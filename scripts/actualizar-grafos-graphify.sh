@@ -1,100 +1,161 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-# Propósito: Extracción y actualización canónica de grafos semánticos AST (Graphify) para Backend y Frontend.
-# Cumple estrictamente con la Regla Cero (ejecución en contenedor Docker efímero, sin demonio :8080).
+# Propósito: Extracción y actualización canónica e incremental de grafos semánticos AST (Graphify)
+# para los stacks presentes en el proyecto (FastAPI, Python, Node, Vue 3, React, PHP, MCP, Backend, Frontend o Raíz).
+# Cumple estrictamente con la Regla Cero (ejecución en contenedor Docker efímero) y salida Pass-Quiet (1 línea).
 
-LC_ALL=C
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE_NAME="${GRAPHIFY_IMAGE:-sinfallas/remote-graphify:latest}"
+IMAGE_NAME="sinfallas/remote-graphify@sha256:08aa6a6fc5e72f25bb6a37da632932fe295ba0d72fd971ae5b365eeea3f778b0"
+FORCE_ALL=false
+TARGET_STACK=""
 
-echo "══════════════════════════════════════════════════════════════════════"
-echo "   🧠 RoSGrid — Extracción y Actualización de Grafos AST Graphify    "
-echo "══════════════════════════════════════════════════════════════════════"
+usage() {
+  echo "Uso: ./scripts/actualizar-grafos-graphify.sh [--all|--force] [stack]"
+  echo "  Actualiza incrementalmente los grafos AST Graphify en Docker efímero (Regla Cero)."
+}
 
-# 1. Verificar disponibilidad de Docker
-if ! command -v docker &> /dev/null; then
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --all | --force)
+      FORCE_ALL=true
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "❌ Error: Opción no reconocida: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+    *)
+      if [ -n "${TARGET_STACK}" ]; then
+        echo "❌ Error: Demasiados argumentos posicionales: $1" >&2
+        exit 1
+      fi
+      TARGET_STACK="$1"
+      shift
+      ;;
+  esac
+done
+
+if ! command -v docker &>/dev/null; then
   echo "❌ Error: Docker no está instalado o no se encuentra en el PATH." >&2
   exit 1
 fi
 
-RAW_ARG="${1:-all}"
-case "${RAW_ARG}" in
-  --all | all) TARGET_STACK="all" ;;
-  backend | fastapi) TARGET_STACK="fastapi" ;;
-  frontend | vue3) TARGET_STACK="vue3" ;;
-  *)
-    echo "❌ Uso: $0 [all|--all|fastapi|backend|vue3|frontend]" >&2
-    exit 1
-    ;;
-esac
-
-# 2. Verificar imagen Graphify
-echo -e "\n📦 Verificando imagen Docker: ${IMAGE_NAME}..."
 if ! docker image inspect "${IMAGE_NAME}" >/dev/null 2>&1; then
-  docker pull "${IMAGE_NAME}"
+  docker pull -q "${IMAGE_NAME}" >/dev/null 2>&1 || true
 fi
 
-extract_stack_graph() {
-  local stack_dir="$1"
-  docker run --rm \
+extract_graph_in_dir() {
+  local target_dir="$1"
+  local log_file=""
+  log_file="$(mktemp /tmp/graphify_ast.XXXXXX.log)"
+  trap 'rm -f "${log_file}"' RETURN
+  if ! docker run --rm --network none \
     -e OLLAMA_BASE_URL="" \
-    -v "${stack_dir}:/app" \
+    -v "${target_dir}:/app" \
     -w /app \
     "${IMAGE_NAME}" \
-    sh -c "graphify extract . --code-only && graphify cluster-only ."
+    sh -c "graphify extract . --code-only && graphify cluster-only ." >"${log_file}" 2>&1; then
+    echo "❌ [Graphify AST] Error al extraer el grafo en '${target_dir}':" >&2
+    cat "${log_file}" >&2
+    return 1
+  fi
+  docker run --rm --network none \
+    -v "${target_dir}:/work" \
+    "${IMAGE_NAME}" \
+    sh -c "rm -rf /work/graphify-out/cache /work/graphify-out/20* /work/graphify-out/.graphify_* /work/graphify-out/.cloud-cta-shown 2>/dev/null || true; chown -R $(id -u):$(id -g) /work/graphify-out 2>/dev/null || true" >/dev/null 2>&1 || true
 }
 
-# 3. Procesar Backend (FastAPI)
-if [[ "${TARGET_STACK}" == "all" || "${TARGET_STACK}" == "fastapi" ]]; then
-  echo -e "\n⚙️ [1/2] Extrayendo y agrupando grafo semántico de Backend (fastapi/)..."
-  extract_stack_graph "${REPO_ROOT}/fastapi"
+stack_needs_update() {
+  local target_dir="$1"
+  local rel_name="$2"
+  local graph_file="${target_dir}/graphify-out/graph.json"
+
+  if [ "${FORCE_ALL}" = true ] || [ ! -f "${graph_file}" ]; then
+    return 0
+  fi
+
+  # 1. Revisar si existen archivos de código más recientes que graph.json
+  local newer_files
+  newer_files=$(find "${target_dir}" -maxdepth 7 \
+    \( -name node_modules -o -name .git -o -name dist -o -name coverage -o -name graphify-out -o -name .venv -o -name vendor \) -prune \
+    -o -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.jsx' -o -name '*.py' -o -name '*.vue' -o -name '*.php' -o -name '*.sh' \) \
+    -newer "${graph_file}" -print -quit 2>/dev/null || true)
+  if [ -n "${newer_files}" ]; then
+    return 0
+  fi
+
+  # 2. Revisar git status para cambios de código (excluyendo *.md y graphify-out)
+  if command -v git &>/dev/null && [ -d "${REPO_ROOT}/.git" ]; then
+    local git_code_changes
+    git_code_changes=$(git -C "${REPO_ROOT}" status --porcelain "${rel_name}" 2>/dev/null |
+      grep -vE '(\.md$|graphify-out/)' || true)
+    if [ -n "${git_code_changes}" ]; then
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+if [ -n "${TARGET_STACK}" ] && [ -d "${REPO_ROOT}/${TARGET_STACK}" ]; then
+  extract_graph_in_dir "${REPO_ROOT}/${TARGET_STACK}"
+  echo "✔ [Graphify AST] Grafo semántico actualizado para '${TARGET_STACK}' -> ${TARGET_STACK}/graphify-out/graph.json."
+  exit 0
+elif [ -n "${TARGET_STACK}" ]; then
+  echo "❌ Error: Directorio de stack inexistente: ${TARGET_STACK}" >&2
+  exit 1
 fi
 
-# 4. Procesar Frontend (Vue 3)
-if [[ "${TARGET_STACK}" == "all" || "${TARGET_STACK}" == "vue3" ]]; then
-  echo -e "\n🎨 [2/2] Extrayendo y agrupando grafo semántico de Frontend (vue3/)..."
-  extract_stack_graph "${REPO_ROOT}/vue3"
+is_active_code_stack() {
+  local dir="$1"
+  [ -d "${dir}" ] || return 1
+  if [ -f "${dir}/package.json" ] || [ -f "${dir}/pyproject.toml" ] || [ -f "${dir}/composer.json" ]; then
+    return 0
+  fi
+  if [ -d "${dir}/src" ] || [ -d "${dir}/app" ]; then
+    return 0
+  fi
+  if [ -n "$(find "${dir}" -maxdepth 2 -type f \( -name '*.py' -o -name '*.ts' -o -name '*.sh' \) -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  return 1
+}
+
+STACKS=()
+for s in fastapi python node-backend vue3 react-frontend php mcp-server ai-evals mobile-appium vibe-rescue bash-scripts backend frontend; do
+  if is_active_code_stack "${REPO_ROOT}/${s}"; then
+    STACKS+=("${s}")
+  fi
+done
+
+UPDATED=()
+SKIPPED=()
+
+# Si existen scripts o validadores en la raíz (.agents/scripts o scripts), mantener también el grafo raíz al día
+if [ -d "${REPO_ROOT}/scripts" ] || [ -d "${REPO_ROOT}/.agents/scripts" ] || [ ${#STACKS[@]} -eq 0 ]; then
+  if stack_needs_update "${REPO_ROOT}" "."; then
+    extract_graph_in_dir "${REPO_ROOT}"
+    UPDATED+=("root")
+  else
+    SKIPPED+=("root")
+  fi
 fi
 
-# 5. Normalizar permisos solo sobre directorios existentes
-echo -e "\n🔒 Normalizando permisos de salida (UID $(id -u):$(id -g))..."
-CHOWN_DIRS=()
-[ -d "${REPO_ROOT}/fastapi/graphify-out" ] && CHOWN_DIRS+=("/work/fastapi/graphify-out")
-[ -d "${REPO_ROOT}/vue3/graphify-out" ] && CHOWN_DIRS+=("/work/vue3/graphify-out")
-if [ "${#CHOWN_DIRS[@]}" -gt 0 ]; then
-  docker run --rm -v "${REPO_ROOT}:/work" "${IMAGE_NAME}" chown -R "$(id -u):$(id -g)" "${CHOWN_DIRS[@]}"
-fi
+for s in "${STACKS[@]}"; do
+  if stack_needs_update "${REPO_ROOT}/${s}" "${s}"; then
+    extract_graph_in_dir "${REPO_ROOT}/${s}"
+    UPDATED+=("${s}")
+  else
+    SKIPPED+=("${s}")
+  fi
+done
 
-# Sincronizar copia en graphify-out/ raíz para herramientas MCP (certify_11x_gate / inspect_ast_blast_radius)
-mkdir -p "${REPO_ROOT}/graphify-out"
-if [ -f "${REPO_ROOT}/fastapi/graphify-out/graph.json" ]; then
-  cp "${REPO_ROOT}/fastapi/graphify-out/graph.json" "${REPO_ROOT}/graphify-out/graph.json"
-  cp "${REPO_ROOT}/fastapi/graphify-out/GRAPH_REPORT.md" "${REPO_ROOT}/graphify-out/GRAPH_REPORT.md" 2>/dev/null || true
-fi
-if [ -f "${REPO_ROOT}/vue3/graphify-out/graph.json" ]; then
-  cp "${REPO_ROOT}/vue3/graphify-out/graph.json" "${REPO_ROOT}/graphify-out/graph-vue3.json"
-  cp "${REPO_ROOT}/vue3/graphify-out/GRAPH_REPORT.md" "${REPO_ROOT}/graphify-out/GRAPH_REPORT_VUE3.md" 2>/dev/null || true
-fi
-
-# Limpiar caches efímeras de graphify y normalizar permisos de lectura/ejecución
-rm -rf "${REPO_ROOT}/fastapi/graphify-out/cache" "${REPO_ROOT}/vue3/graphify-out/cache" "${REPO_ROOT}/graphify-out/cache" 2>/dev/null || true
-rm -rf "${REPO_ROOT}/fastapi/graphify-out"/20* "${REPO_ROOT}/vue3/graphify-out"/20* 2>/dev/null || true
-rm -f "${REPO_ROOT}/fastapi/graphify-out"/.graphify_* "${REPO_ROOT}/vue3/graphify-out"/.graphify_* 2>/dev/null || true
-chmod -R a+rX "${REPO_ROOT}/fastapi/graphify-out" "${REPO_ROOT}/vue3/graphify-out" "${REPO_ROOT}/graphify-out" 2>/dev/null || true
-
-# 6. Mostrar resumen
-echo -e "\n✅ Extracción completada exitosamente. Resumen de grafos generados:"
-if [ -f "${REPO_ROOT}/fastapi/graphify-out/GRAPH_REPORT.md" ]; then
-  echo "  - Backend:  $(grep -m 1 "Summary" -A 1 "${REPO_ROOT}/fastapi/graphify-out/GRAPH_REPORT.md" | tail -n 1)"
-fi
-if [ -f "${REPO_ROOT}/vue3/graphify-out/GRAPH_REPORT.md" ]; then
-  echo "  - Frontend: $(grep -m 1 "Summary" -A 1 "${REPO_ROOT}/vue3/graphify-out/GRAPH_REPORT.md" | tail -n 1)"
-fi
-
-echo -e "\n📁 Artefactos disponibles:"
-echo "  - Backend:  fastapi/graphify-out/ (GRAPH_REPORT.md, graph.html, graph.json)"
-echo "  - Frontend: vue3/graphify-out/ (GRAPH_REPORT.md, graph.html, graph.json)"
-echo "══════════════════════════════════════════════════════════════════════"
+echo "✔ [Graphify AST] Actualizados: ${#UPDATED[@]} (${UPDATED[*]:-ninguno}) | Omitidos sin cambios de código: ${#SKIPPED[@]} (${SKIPPED[*]:-ninguno})."

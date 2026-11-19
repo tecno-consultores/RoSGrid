@@ -20,6 +20,7 @@ if [[ "${1:-}" == "--deep" || "${1:-}" == "--all" ]]; then
   DOWN_FLAGS+=(-v)
 fi
 docker compose -f docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f docker-compose.e2e.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
 docker compose -f fastapi/docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
 docker compose -f fastapi/docker-compose.qa.yml --profile chaos "${DOWN_FLAGS[@]}" 2>/dev/null || true
 docker compose -f vue3/docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
