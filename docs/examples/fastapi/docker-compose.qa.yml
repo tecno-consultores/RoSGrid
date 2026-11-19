@@ -40,7 +40,7 @@ services:
       retries: 10
 
   rosgrid-redis:
-    image: eqalpha/keydb:6.3.4
+    image: eqalpha/keydb:alpine
     container_name: fastapi_qa_redis
     hostname: rosgrid-redis
     restart: unless-stopped

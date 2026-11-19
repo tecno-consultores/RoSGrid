@@ -69,7 +69,8 @@ def upgrade() -> None:
                         EXECUTE format('GRANT rosgrid_app TO %I', current_user);
                     END IF;
                     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'tenants') THEN
-                        REVOKE INSERT, DELETE ON TABLE tenants FROM rosgrid_app;
+                        -- Preservar INSERT en tenants para bootstrap_initial_admin y create_tenant (SET LOCAL ROLE rosgrid_app)
+                        REVOKE DELETE ON TABLE tenants FROM rosgrid_app;
                     END IF;
                 END IF;
             END
@@ -88,7 +89,7 @@ def downgrade() -> None:
             BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rosgrid_app')
                    AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'tenants') THEN
-                    GRANT INSERT, DELETE ON TABLE tenants TO rosgrid_app;
+                    GRANT DELETE ON TABLE tenants TO rosgrid_app;
                 END IF;
             END
             $$;

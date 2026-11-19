@@ -616,23 +616,25 @@
         <div v-if="liveEvents.length === 0" class="events-empty-state">
           <p>No se registran eventos críticos recientes en la flota.</p>
         </div>
-        <ul v-else class="events-list" role="log" aria-live="polite">
-          <li
-            v-for="evt in liveEvents"
-            :key="evt.id"
-            class="event-item"
-            :class="`event-item--${evt.severity}`"
-          >
-            <div class="event-meta">
-              <span class="event-time font-mono">{{ evt.timestamp }}</span>
-              <span class="event-type-badge font-mono">{{ getBadgeLabel(evt.type) }}</span>
-            </div>
-            <div class="event-body">
-              <strong class="event-router">{{ evt.router_identity }}</strong>
-              <p class="event-msg">{{ evt.message }}</p>
-            </div>
-          </li>
-        </ul>
+        <div v-else class="events-log-region" role="log" aria-live="polite">
+          <ul class="events-list">
+            <li
+              v-for="evt in liveEvents"
+              :key="evt.id"
+              class="event-item"
+              :class="`event-item--${evt.severity}`"
+            >
+              <div class="event-meta">
+                <span class="event-time font-mono">{{ evt.timestamp }}</span>
+                <span class="event-type-badge font-mono">{{ getBadgeLabel(evt.type) }}</span>
+              </div>
+              <div class="event-body">
+                <strong class="event-router">{{ evt.router_identity }}</strong>
+                <p class="event-msg">{{ evt.message }}</p>
+              </div>
+            </li>
+          </ul>
+        </div>
       </section>
     </div>
   </div>
@@ -1202,6 +1204,14 @@
     color: var(--rg-text-secondary);
     font-size: 0.85rem;
     text-align: center;
+  }
+
+  .events-log-region {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .events-list {

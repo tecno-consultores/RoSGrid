@@ -23,6 +23,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 - **Seguridad, Concurrencia y Permisos (`fastapi/src/`, `vue3/src/`):**
   - Protección Anti-SSRF fail-closed con soporte IPv6/SMTP y validación HMAC en WebSockets (CSWSH) + consumo atómico 2FA `SEC-16` + anti-CRLF SIEM + script Lua `register_script` en `diagnostic_governor.py`.
   - Eliminación de dependencias inversas entre servicios/workers y capa API, permisos legibles `0644` en `cve_catalog_ros.json` para ejecución non-root y migración `0019_fk_indexes_and_role_grants.py`.
+  - **Validación Viva E2E, Migración `0019`, Compose y WCAG 2.1 AA:** Ajuste de `0019_fk_indexes_and_role_grants.py` a `REVOKE DELETE ON TABLE tenants FROM rosgrid_app;` preservando `INSERT` para `/api/v1/auth/bootstrap` y `POST /api/v1/tenants` bajo `SET LOCAL ROLE rosgrid_app`; estandarización Compose con `eqalpha/keydb:alpine` (`user: "999:1000"`), `mem_limit: 1536m` y `--no-dev`; corrección de emails/códigos `201`/`204` en `@multi_tenant_e2e` (`189/189` Karate API BDD); orden LIFO en mocks Playwright (`10/10` E2E + Axe 0 violaciones WCAG 2.1 AA) tras corregir contraste en `.btn-reject`/`.btn--verify`/`.btn-layer-l2`, subrayado en `.footer-link`, `role="application"` en mapa y contenedor `role="log"` en `NocWallboardView.vue`. (Pendiente estructural documentado: `vue3/test/ui_business_flow.feature` requiere imagen Karate con Chrome/Chromium y backend/auth activo en Compose QA).
 
 ---
 

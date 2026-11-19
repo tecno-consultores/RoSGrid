@@ -996,7 +996,7 @@
 
     <!-- Contenedor del Mapa Cartográfico -->
     <div class="map-view-body" role="region" aria-label="Visor cartográfico de red">
-      <div ref="mapContainer" class="unified-leaflet-container" tabindex="0" aria-label="Mapa de Red Unificado"></div>
+      <div ref="mapContainer" class="unified-leaflet-container" role="application" tabindex="0" aria-label="Mapa de Red Unificado"></div>
 
       <!-- Drawer Lateral de Detalle con Gobernanza RBAC y Prevención de Colisiones -->
       <aside
@@ -1224,7 +1224,7 @@
 
 .counter {
   font-size: 0.75rem;
-  opacity: 0.8;
+  opacity: 0.92;
 }
 
 .filter-controls-group {
@@ -1854,7 +1854,7 @@
 .btn-layer-l2.btn-layer-toggle--active {
   background: rgba(6, 182, 212, 0.18);
   border-color: #06B6D4;
-  color: #06B6D4;
+  color: var(--rg-accent-cyan, #22d3ee);
   box-shadow: 0 0 8px rgba(6, 182, 212, 0.3);
 }
 

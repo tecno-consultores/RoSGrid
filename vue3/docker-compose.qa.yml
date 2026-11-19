@@ -1,9 +1,9 @@
 services:
   ui-prod:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: vue_ui_prod
     hostname: vue_ui_prod
-    pull_policy: always
+    pull_policy: if_not_present
     environment:
       TZ: 'America/Caracas'
     volumes:
@@ -17,7 +17,7 @@ services:
     image: sinfallas/base-node-ionic:26
     container_name: vue_qa_frontend
     hostname: vue_qa_frontend
-    pull_policy: always
+    pull_policy: if_not_present
     environment:
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
@@ -32,7 +32,7 @@ services:
     image: mcr.microsoft.com/playwright:v1.43.0-jammy
     container_name: vue_ui_e2e
     hostname: vue_ui_e2e
-    pull_policy: always
+    pull_policy: if_not_present
     environment:
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
@@ -47,10 +47,10 @@ services:
     command: bash -c "echo 'Contenedor E2E listo. Usa docker compose run --rm ui-e2e [comando]'; sleep infinity"
 
   karatelabs:
-    image: sinfallas/karatelabs:latest
+    image: sinfallas/karatelabs:1.5.1
     container_name: vue_ui_karate
     hostname: vue_ui_karate
-    pull_policy: always
+    pull_policy: if_not_present
     depends_on:
       - ui-prod
     environment:
@@ -73,7 +73,7 @@ services:
       - ui-prod
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.55.1
     container_name: vue_prometheus
     hostname: vue_prometheus
     profiles:

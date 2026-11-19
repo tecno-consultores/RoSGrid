@@ -1,6 +1,6 @@
 # Especificación 115: Remediación Integral de Auditoría de Repositorio — Seguridad, Telemetría, Accesibilidad WCAG 2.1 AA y Gobernanza 11X (Hito 30.43)
 
-- **Estado:** EN EJECUCIÓN / INTEGRACIÓN POR OLEADAS (Hito `30.43` — Estándar QA 11X)
+- **Estado:** COMPLETADA / CERTIFICADA (Hito `30.43` — Estándar QA 11X)
 - **Versión Objetivo:** `1.3.0`
 - **Alcance:** Arquitectura transversal multi-oleada (`W1-A`, `W1-B`, `W1-C1`, `W1-C2`, `W1-D1`, `W1-D2` y `Wave 2`) sobre Backend FastAPI, Frontend Vue 3, Infraestructura Docker/CI-CD y Enciclopedia Documental (`docs/`).
 - **Referencias Cruzadas:** [Índice Maestro](./00_MASTER_INDEX_AND_11X_GOVERNANCE.md), [Spec 113](./113_MCP_ZERO_TRUST_MAKER_CHECKER_28_CIS_FIELD_MAP_AND_DOC_UNIFICATION.md) y [Spec 114](./114_COMPREHENSIVE_SECURITY_WORM_RLS_WCAG_AND_INFRA_REMEDIATION.md).
@@ -89,7 +89,7 @@ flowchart LR
 2. **Plantillas `docs/examples/` y Observabilidad:**
    - Eliminación del volcado accidental `docs/examples/vue3/changelog`.
    - Actualización de `docs/examples/vue3/` a Node 26 (`sinfallas/base-node-ionic:26`), `"private": true`, `pnpm audit --prod`, carpeta `e2e/`, separación de puerto `:8080` sin colisión con `graphify` (`8081:8080`) y corrección de `graphifyy` -> `graphify`.
-   - Actualización de `docs/examples/fastapi/` a `version = "1.3.0"`, `requires-python = ">=3.13"`, `zaproxy/zap-stable:latest`, servicios `postgres:17.2-alpine` y `eqalpha/keydb:6.3.4`, y corrección de `graphifyy` -> `graphify`.
+   - Actualización de `docs/examples/fastapi/` a `version = "1.3.0"`, `requires-python = ">=3.13"`, `zaproxy/zap-stable:latest`, servicios `postgres:17.2-alpine` y `eqalpha/keydb:alpine`, y corrección de `graphifyy` -> `graphify`.
    - Reemplazo del token Bearer hardcodeado en [`prometheus.yml`](../examples/prometheus/prometheus.yml) por `<TU_PROMETHEUS_SCRAPE_TOKEN>`.
    - En [`rosgrid_mikrotik_fleet_dashboard.json`](../examples/grafana/rosgrid_mikrotik_fleet_dashboard.json): variable de plantilla `$tenant_id`, filtros `{tenant_id=~"$tenant_id", identity=~"$router"}` en paneles 1–10 y `increase(rosgrid_router_syslog_critical_events_total{...}[5m])` en el panel 10.
 3. **Especificaciones y Archivo Histórico (`docs/specs/**`, `docs/archive/**`):**
@@ -103,4 +103,10 @@ flowchart LR
 ## 6. Criterios de Aceptación y Compuertas QA 11X (`Wave 2`)
 
 - **Cero enlaces no portables ni rotos en `docs/`:** Verificación automatizada dentro de contenedor `sinfallas/base-python-uv:3.15` confirmando `0` rutas locales no portables y `100%` de enlaces Markdown relativos apuntando a archivos existentes.
-- **Suites Completas bajo Regla Cero:** Ejecución en Docker efímero de `make build-local`, `make lint`, `make test` (`>= 95%` cobertura backend y frontend), regeneración de [`rosgrid-sbom.cdx.json`](../sbom/rosgrid-sbom.cdx.json) (`v1.3.0`), `make graphify`, `./.agents/scripts/certify_task_completion.sh --strict`, `certify_11x_gate` y `clean_workspace_11x`.
+- **Suites Completas bajo Regla Cero:** Ejecución en Docker efímero de `make build-local`, `make lint`, `make test` (`845/845` Pytest con **`95.04%`** cobertura; `89/89` suites / `661/661` Vitest con **`95.01%`** lines/statements), regeneración de [`rosgrid-sbom.cdx.json`](../sbom/rosgrid-sbom.cdx.json) (`v1.3.0`), `./scripts/actualizar-grafos-graphify.sh`, `./.agents/scripts/certify_task_completion.sh --strict` (10/10), `certify_11x_gate` y `clean_workspace_11x`.
+- **Verificación Viva E2E y Remediación (`PostgreSQL 17` / `KeyDB` / `Karate API` / `Playwright + Axe`):**
+  - Integración `PostgreSQL 17.2` + `Alembic` (`0001`–`0019`) + RLS (`-m integration`): **`2/2 passed`** tras corregir [`0019_fk_indexes_and_role_grants.py`](../../fastapi/migrations/versions/0019_fk_indexes_and_role_grants.py) a `REVOKE DELETE ON TABLE tenants FROM rosgrid_app;` (preservando `INSERT` para bootstrap y creación de tenants bajo `SET LOCAL ROLE rosgrid_app`).
+  - Infraestructura Compose validada (`docker compose config -q` en los 8 archivos): uso de `eqalpha/keydb:alpine` con `user: "999:1000"` y `1536m` / `--no-dev` en `fastapi/docker-compose.qa.yml`.
+  - Karate API BDD en vivo ([`api_test.feature`](../../fastapi/test/api_test.feature)): **`189/189 passed`** (`0 failed`, `@multi_tenant_e2e` actualizado a correos `@rosgrid-qa.net` y códigos `201`/`204`).
+  - Playwright E2E + Axe WCAG 2.1 AA en vivo (`vue3/e2e/`): **`10/10 passed`** (`7/7` rutas con 0 violaciones WCAG 2.1 AA tras corregir contraste en `.btn-reject`/`.btn--verify`/`.btn-layer-l2`, subrayado `.footer-link`, `role="application"` en mapa, contenedor `role="log"` en `NocWallboardView.vue` y orden LIFO en `page.route()`).
+  - **Bloqueo Estructural Documentado de Karate UI BDD ([`ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature)):** No ejecutable en el entorno actual debido a ausencia de binario Chrome/Chromium en `sinfallas/karatelabs:1.5.1` (y `:latest`), falta de backend/auth activo en `vue3/docker-compose.qa.yml` y deriva de selectores/textos heredados.

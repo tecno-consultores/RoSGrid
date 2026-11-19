@@ -443,5 +443,6 @@ async def test_models_exports_utc_onupdate_zero_metrics_and_migration_0019(fake_
     assert mod.down_revision == "0018_harden_rls_and_worm_seq"
     assert len(mod._FK_INDEXES) >= 25
     src_text = mig_path.read_text(encoding="utf-8")
-    assert "REVOKE INSERT, DELETE ON TABLE tenants FROM rosgrid_app" in src_text
+    assert "REVOKE DELETE ON TABLE tenants FROM rosgrid_app" in src_text
+    assert "REVOKE INSERT, DELETE ON TABLE tenants FROM rosgrid_app" not in src_text
     assert "GRANT rosgrid_app TO" in src_text

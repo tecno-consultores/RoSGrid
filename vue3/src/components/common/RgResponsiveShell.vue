@@ -1427,8 +1427,16 @@
   .footer-link,
   .footer-github-link {
     color: var(--rg-accent-cyan);
-    text-decoration: none;
     transition: color 0.15s ease;
+  }
+
+  .footer-link {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .footer-github-link {
+    text-decoration: none;
   }
 
   .footer-link:hover,

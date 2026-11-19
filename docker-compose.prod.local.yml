@@ -39,9 +39,10 @@ services:
       - rosgrid_internal_net
 
   rosgrid-redis:
-    image: eqalpha/keydb:6.3.4
+    image: eqalpha/keydb:alpine
     container_name: rosgrid_redis_local
     hostname: rosgrid_redis
+    user: "999:1000"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
     security_opt:

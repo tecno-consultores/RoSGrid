@@ -661,7 +661,7 @@
     background: rgba(239, 68, 68, 0.15);
     border: 1px solid #ef4444;
     border-radius: 6px;
-    color: #ef4444;
+    color: #f87171;
     font-weight: 600;
     cursor: pointer;
   }

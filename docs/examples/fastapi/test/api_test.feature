@@ -1769,13 +1769,13 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
         "tenant_name": "ISP Alpha QA",
         "tenant_slug": "isp-alpha-qa",
         "admin_username": "qa_superadmin",
-        "admin_email": "qa@rosgrid.local",
+        "admin_email": "qa@rosgrid-qa.net",
         "admin_password": "Spec115KaratePass!9",
         "admin_full_name": "QA Super Admin"
       }
       """
     When method post
-    Then status 200
+    Then status 201
     * def cid = response.challenge_id
     * def backupCode = response.backup_codes[0]
 
@@ -1802,7 +1802,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
         "slug": "isp-beta-qa",
         "name": "ISP Beta QA",
         "admin_username": "beta_admin",
-        "admin_email": "beta@rosgrid.local",
+        "admin_email": "beta@rosgrid-qa.net",
         "admin_password": "BetaAdminPassword2026!"
       }
       """
@@ -1838,7 +1838,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Given path '/api/v1/auth/logout'
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
     When method post
-    Then status 200
+    Then status 204
 
   Scenario: 186. Flujo autenticado multi-tenant completo si cluster aun no inicializado (Spec 115)
     Given path '/api/v1/auth/bootstrap-status'
@@ -1849,7 +1849,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
   Scenario: 187. Rechazo 422 por DoS de password (>256 chars) en login y 401 anonimo en session-closing (Spec 115)
     * def longPwd = 'A'.repeat(260)
     Given path '/api/v1/auth/login'
-    And request { tenant_slug: 'isp-alpha', email: 'qa@rosgrid.local', password: '#(longPwd)' }
+    And request { tenant_slug: 'isp-alpha', email: 'qa@rosgrid-qa.net', password: '#(longPwd)' }
     When method post
     Then status 422
 

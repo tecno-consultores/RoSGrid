@@ -69,6 +69,15 @@ const STATIC_OSM_TILE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 async function installApiAndAssetMocks(page: Page): Promise<void> {
+  // Playwright evalúa page.route() en orden LIFO: el catch-all debe registrarse primero.
+  await page.route('**/api/**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'mocked', items: MOCK_ROUTERS }),
+    });
+  });
+
   await page.route('**/api/v1/auth/me', async (apiRoute) => {
     await apiRoute.fulfill({
       status: 200,
@@ -137,14 +146,6 @@ async function installApiAndAssetMocks(page: Page): Promise<void> {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify([]),
-    });
-  });
-
-  await page.route('**/api/**', async (apiRoute) => {
-    await apiRoute.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ status: 'mocked', items: MOCK_ROUTERS }),
     });
   });
 

@@ -514,7 +514,7 @@
   }
 
   .btn--verify {
-    background: #0284c7;
+    background: #0369a1;
     color: white;
     border-color: #38bdf8;
   }

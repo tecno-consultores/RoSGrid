@@ -24,6 +24,15 @@ const STATIC_OSM_TILE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 async function installWorkflowMocks(page: Page): Promise<void> {
+  // Playwright evalúa page.route() en orden LIFO: el catch-all debe registrarse primero.
+  await page.route('**/api/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'ok', items: [] }),
+    });
+  });
+
   await page.route('**/api/v1/auth/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/bootstrap-status')) {
@@ -107,14 +116,6 @@ async function installWorkflowMocks(page: Page): Promise<void> {
 
   await page.route('**/api/v1/subscriber-devices**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
-  });
-
-  await page.route('**/api/**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ status: 'ok', items: [] }),
-    });
   });
 
   await page.route('**/*tile.openstreetmap.org/**', async (tileRoute) => {

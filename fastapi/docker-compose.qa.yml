@@ -32,7 +32,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
-    mem_limit: 1g
+    mem_limit: 1536m
     cpus: 1.5
     environment:
       HOME: /tmp
@@ -65,7 +65,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    command: bash -c "uv sync --frozen --all-extras -q && uv run --frozen alembic upgrade head && uv run --frozen uvicorn src.main:app --host 0.0.0.0 --port 8000"
+    command: bash -c "uv sync --frozen --no-dev -q && uv run --frozen --no-dev alembic upgrade head && uv run --frozen --no-dev uvicorn src.main:app --host 0.0.0.0 --port 8000"
 
   rosgrid-db:
     image: postgres:17.2-alpine
@@ -98,9 +98,10 @@ services:
       retries: 10
 
   rosgrid-redis:
-    image: eqalpha/keydb:6.3.4
+    image: eqalpha/keydb:alpine
     container_name: fastapi_qa_redis
     hostname: rosgrid-redis
+    user: "999:1000"
     pull_policy: if_not_present
     security_opt:
       - no-new-privileges:true
@@ -158,7 +159,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
-    mem_limit: 1g
+    mem_limit: 1536m
     cpus: 1.5
     depends_on:
       uv-cache-init:
@@ -198,7 +199,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
-    mem_limit: 1g
+    mem_limit: 1536m
     cpus: 1.0
     depends_on:
       api:

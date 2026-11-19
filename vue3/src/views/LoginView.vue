@@ -1613,8 +1613,17 @@
   .footer-github-link,
   .badge-license {
     color: var(--rg-accent-cyan, #22d3ee);
-    text-decoration: none;
     transition: color 0.15s ease;
+  }
+
+  .footer-link {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .footer-github-link,
+  .badge-license {
+    text-decoration: none;
   }
 
   .footer-link:hover,
