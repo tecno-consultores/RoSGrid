@@ -8,6 +8,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ### Added
 - **Hito 30.43 / Spec 115 (`docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md`):**
+  - Lanzador efímero [`scripts/make-docker.sh`](scripts/make-docker.sh) sobre `alpine:3.21` con soporte Docker-out-of-Docker y mapeo automático `UID:GID` para ejecutar objetivos de [`Makefile`](Makefile) en hosts sin `make` instalado.
   - Endurecimiento criptográfico y aislamiento AST del módulo `mikrotik/` (`vault_client.py`, `safemode.py` anti-interpolación `$[...]`, `client.py` pinning DER en stream HTTP).
   - Respaldo privado explícito de paquetes (`"private": true`, `pnpm-workspace.yaml`, `Private :: Do Not Upload`), manuales `fastapi/README.md` y `vue3/README.md`, y manifiesto PWA completo (`manifest.webmanifest`, íconos PNG 192/512).
   - Registro centralizado de purga de sesiones multi-tenant en Pinia (`sessionResetRegistry.ts` / `resetTenantStores.ts`) y preservación de `Idempotency-Key` en reintentos tras rotación `401`.

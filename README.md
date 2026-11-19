@@ -361,7 +361,7 @@ Para que RoSGrid pueda gestionar un router mediante su REST API nativa sobre TLS
 
 ## 🧪 Certificación de Calidad (Estándar QA 11X)
 
-Toda prueba unitaria, de mutación, análisis estático, accesibilidad WCAG 2.1 AA, rendimiento y caos se ejecuta exclusivamente dentro de contenedores efímeros a través de los `Makefile` de cada ecosistema. Consulta [TESTING.md](./TESTING.md) para ver los comandos detallados de validación.
+Toda prueba unitaria, de mutación, análisis estático, accesibilidad WCAG 2.1 AA, rendimiento y caos se ejecuta exclusivamente dentro de contenedores efímeros a través de los `Makefile` de cada ecosistema. Consulta [TESTING.md](./TESTING.md) para ver los comandos detallados de validación. En entornos donde no exista `make` en el host, puedes ejecutar cualquier objetivo mediante Docker efímero usando [`scripts/make-docker.sh`](./scripts/make-docker.sh) (por ejemplo `./scripts/make-docker.sh help` o `./scripts/make-docker.sh lint`).
 
 ---
 
