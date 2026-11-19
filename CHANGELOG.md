@@ -7,6 +7,8 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 ## [Unreleased]
 
 ### Added
+- **Hito 30.44 / Spec 116 (`docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md` — Diseño Planificado):**
+  - Especificación arquitectónica aprobada en `/grill-me` (pendiente de aprobación para implementación) para rehabilitar los `133` escenarios de [`vue3/test/ui_business_flow.feature`](vue3/test/ui_business_flow.feature) mediante `docker-compose.e2e.yml`, `chrome-sidecar` CDP (`mcr.microsoft.com/playwright:v1.43.0-jammy`), `karatelabs-ui` secuencial, seeder PostgreSQL 17/KeyDB, simulador HTTPS/TOFU RouterOS v7 (`/rest/*`) y helper real `auth_session.feature`.
 - **Hito 30.43 / Spec 115 (`docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md`):**
   - Lanzador efímero [`scripts/make-docker.sh`](scripts/make-docker.sh) sobre `alpine:3.21` con soporte Docker-out-of-Docker y mapeo automático `UID:GID` para ejecutar objetivos de [`Makefile`](Makefile) en hosts sin `make` instalado.
   - Endurecimiento criptográfico y aislamiento AST del módulo `mikrotik/` (`vault_client.py`, `safemode.py` anti-interpolación `$[...]`, `client.py` pinning DER en stream HTTP).
