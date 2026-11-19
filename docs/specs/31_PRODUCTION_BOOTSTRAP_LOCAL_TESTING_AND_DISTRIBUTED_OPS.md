@@ -153,7 +153,7 @@ Para comprobar que las imágenes construidas con `Dockerfile` funcionan correcta
         - Verificación de aislamiento estricto de puertos internos (PostgreSQL 5432 y KeyDB 6379 cerrados al host).
         - Purga de volúmenes efímeros o entrega de entorno persistente (`--keep-alive` / `--wizard`) para inspección manual en el navegador.
    - **Gatekeeper en `scripts/build.sh`:** El script de compilación multi-plataforma invoca `./scripts/probar-prod-local.sh` como Paso 0 mandatorio previo a publicar a Docker Hub.
-   - **Manual Operativo:** Especificación completa en [docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md).
+   - **Manual Operativo:** Especificación completa en [docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](../08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md).
 
 ---
 

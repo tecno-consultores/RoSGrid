@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 import type { WifiSecurityProfileItem } from '@/types';
@@ -35,6 +35,18 @@ const newProfile = ref({
 });
 const isCreating = ref(false);
 
+function extractSecError(rawErr: unknown, fallback: string): string {
+  if (rawErr && typeof rawErr === 'object') {
+    const err = rawErr as {
+      detail?: string;
+      message?: string;
+      response?: { data?: { detail?: string; message?: string } };
+    };
+    return err.detail || err.response?.data?.detail || err.response?.data?.message || err.message || fallback;
+  }
+  return fallback;
+}
+
 async function fetchProfiles() {
   isLoading.value = true;
   errorMsg.value = '';
@@ -44,8 +56,7 @@ async function fetchProfiles() {
     );
     profiles.value = res.data || [];
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value = err.response?.data?.detail || err.message || t('wifi.fetch_sec_error', 'Error al cargar perfiles de seguridad.');
+    errorMsg.value = extractSecError(rawErr, t('wifi.fetch_sec_error', 'Error al cargar perfiles de seguridad.'));
   } finally {
     isLoading.value = false;
   }
@@ -80,8 +91,7 @@ async function handleCreateProfile() {
     await fetchProfiles();
     emit('updated');
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value = err.response?.data?.detail || err.message || t('wifi.create_sec_error', 'Error creando perfil.');
+    errorMsg.value = extractSecError(rawErr, t('wifi.create_sec_error', 'Error creando perfil.'));
   } finally {
     isCreating.value = false;
   }
@@ -94,14 +104,28 @@ async function handleDeleteProfile(secId: string) {
     await fetchProfiles();
     emit('updated');
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value = err.response?.data?.detail || err.message || t('wifi.delete_sec_error', 'Error eliminando perfil.');
+    errorMsg.value = extractSecError(rawErr, t('wifi.delete_sec_error', 'Error eliminando perfil.'));
+  }
+}
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.show) {
+    emit('close');
   }
 }
 
 onMounted(() => {
   if (props.show && props.routerId) {
     fetchProfiles();
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleEscapeKey);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleEscapeKey);
   }
 });
 </script>

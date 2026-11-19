@@ -5,9 +5,11 @@
   import { computed, ref } from 'vue';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TenantFeatureFlags } from '@/types';
 
   const authStore = useAuthStore();
+  const { t } = useI18n();
 
   const emit = defineEmits<{
     (e: 'completed'): void;
@@ -72,7 +74,19 @@
     }
   }
 
-  const tenantName = computed(() => authStore.user?.tenant_slug || 'Tenant Principal');
+  const tenantName = computed(
+    () => authStore.user?.tenant_slug || t('onboarding.default_tenant', 'Tenant Principal'),
+  );
+
+  const selectedArchetypeLabel = computed(() => {
+    if (selectedArchetype.value === 'CORPORATE') {
+      return t('onboarding.arch_corporate_short', 'Corporativo');
+    }
+    if (selectedArchetype.value === 'ISP') {
+      return t('onboarding.arch_isp_short', 'ISP');
+    }
+    return t('onboarding.arch_custom_short', 'Personalizado');
+  });
 
   async function handleCompleteOnboarding() {
     const tid = authStore.user?.tenant_id;
@@ -97,7 +111,7 @@
         err?.detail ||
         err?.response?.data?.detail ||
         err?.message ||
-        'Error al persistir la configuración inicial del tenant.';
+        t('onboarding.err_persist', 'Error al persistir la configuración inicial del tenant.');
     } finally {
       saving.value = false;
     }
@@ -118,10 +132,10 @@
         </div>
         <div>
           <h2 id="onboarding-modal-title" class="onboarding-title">
-            Configuración Inicial de Despliegue — RoSGrid
+            {{ t('onboarding.title', 'Configuración Inicial de Despliegue — RoSGrid') }}
           </h2>
           <p class="onboarding-subtitle">
-            Bienvenido, Administrador. Configura los módulos y políticas operativas activas para
+            {{ t('onboarding.subtitle_prefix', 'Bienvenido, Administrador. Configura los módulos y políticas operativas activas para') }}
             <strong>{{ tenantName }}</strong>.
           </p>
         </div>
@@ -134,8 +148,14 @@
         </div>
 
         <section class="archetype-section">
-          <h3 class="section-title">1. Selecciona el Tipo de Operación de tu Red</h3>
-          <div class="archetype-grid" role="radiogroup" aria-label="Arquetipo de red">
+          <h3 class="section-title">
+            {{ t('onboarding.step1_title', '1. Selecciona el Tipo de Operación de tu Red') }}
+          </h3>
+          <div
+            class="archetype-grid"
+            role="radiogroup"
+            :aria-label="t('onboarding.archetype_group_aria', 'Arquetipo de red')"
+          >
             <!-- Corporación -->
             <button
               type="button"
@@ -145,18 +165,17 @@
               :aria-checked="selectedArchetype === 'CORPORATE'"
               @click="selectArchetype('CORPORATE')"
             >
-              <div class="archetype-badge">Recomendado</div>
+              <div class="archetype-badge">{{ t('onboarding.badge_recommended', 'Recomendado') }}</div>
               <span class="archetype-emoji" aria-hidden="true">🏢</span>
-              <strong class="archetype-name">Corporativo / Empresa</strong>
+              <strong class="archetype-name">{{ t('onboarding.corp_name', 'Corporativo / Empresa') }}</strong>
               <p class="archetype-desc">
-                Ideal para sucursales, campus y oficinas. Optimizado para seguridad de control plane,
-                Wi-Fi CAPsMAN, túneles SD-WAN, auditoría WORM y Drift.
+                {{ t('onboarding.corp_desc', 'Ideal para sucursales, campus y oficinas. Optimizado para seguridad de control plane, Wi-Fi CAPsMAN, túneles SD-WAN, auditoría WORM y Drift.') }}
               </p>
               <ul class="feature-bullets">
-                <li>✓ CIS Hardening & WORM</li>
-                <li>✓ Config Drift & Baselines</li>
-                <li>✓ Wi-Fi CAPsMAN & SD-WAN</li>
-                <li>✓ Matriz de CVEs en Flota</li>
+                <li>{{ t('onboarding.corp_b1', '✓ CIS Hardening & WORM') }}</li>
+                <li>{{ t('onboarding.corp_b2', '✓ Config Drift & Baselines') }}</li>
+                <li>{{ t('onboarding.corp_b3', '✓ Wi-Fi CAPsMAN & SD-WAN') }}</li>
+                <li>{{ t('onboarding.corp_b4', '✓ Matriz de CVEs en Flota') }}</li>
               </ul>
             </button>
 
@@ -169,18 +188,17 @@
               :aria-checked="selectedArchetype === 'ISP'"
               @click="selectArchetype('ISP')"
             >
-              <div class="archetype-badge">Proveedores</div>
+              <div class="archetype-badge">{{ t('onboarding.badge_providers', 'Proveedores') }}</div>
               <span class="archetype-emoji" aria-hidden="true">🌐</span>
-              <strong class="archetype-name">Proveedor ISP / WISP</strong>
+              <strong class="archetype-name">{{ t('onboarding.isp_name', 'Proveedor ISP / WISP') }}</strong>
               <p class="archetype-desc">
-                Optimizado para distribución de ancho de banda masivo, gestión de clientes,
-                Looking Glass BGP, telemetría óptica SFP DDM y analítica IPFIX.
+                {{ t('onboarding.isp_desc', 'Optimizado para distribución de ancho de banda masivo, gestión de clientes, Looking Glass BGP, telemetría óptica SFP DDM y analítica IPFIX.') }}
               </p>
               <ul class="feature-bullets">
-                <li>✓ Gestión de Clientes ISP & Planes</li>
-                <li>✓ BGP Looking Glass & Prefix Limits</li>
-                <li>✓ Telemetría Óptica SFP DDM</li>
-                <li>✓ Analítica de Flujo IPFIX</li>
+                <li>{{ t('onboarding.isp_b1', '✓ Gestión de Clientes ISP & Planes') }}</li>
+                <li>{{ t('onboarding.isp_b2', '✓ BGP Looking Glass & Prefix Limits') }}</li>
+                <li>{{ t('onboarding.isp_b3', '✓ Telemetría Óptica SFP DDM') }}</li>
+                <li>{{ t('onboarding.isp_b4', '✓ Analítica de Flujo IPFIX') }}</li>
               </ul>
             </button>
 
@@ -194,16 +212,15 @@
               @click="selectArchetype('CUSTOM')"
             >
               <span class="archetype-emoji" aria-hidden="true">⚙️</span>
-              <strong class="archetype-name">Personalizado</strong>
+              <strong class="archetype-name">{{ t('onboarding.custom_name', 'Personalizado') }}</strong>
               <p class="archetype-desc">
-                Configura manualmente cada módulo y feature flag de la plataforma para adaptar
-                exactamente el ecosistema a requerimientos específicos.
+                {{ t('onboarding.custom_desc', 'Configura manualmente cada módulo y feature flag de la plataforma para adaptar exactamente el ecosistema a requerimientos específicos.') }}
               </p>
               <ul class="feature-bullets">
-                <li>✓ Ajuste fino de 15+ módulos</li>
-                <li>✓ Configuración de Gobernanza</li>
-                <li>✓ Safe Mode & Maker-Checker</li>
-                <li>✓ Monitoreo y Telemetría</li>
+                <li>{{ t('onboarding.custom_b1', '✓ Ajuste fino de 15+ módulos') }}</li>
+                <li>{{ t('onboarding.custom_b2', '✓ Configuración de Gobernanza') }}</li>
+                <li>{{ t('onboarding.custom_b3', '✓ Safe Mode & Maker-Checker') }}</li>
+                <li>{{ t('onboarding.custom_b4', '✓ Monitoreo y Telemetría') }}</li>
               </ul>
             </button>
           </div>
@@ -211,85 +228,85 @@
 
         <!-- Detalle de Feature Flags si es personalizado o inspección -->
         <section v-if="selectedArchetype === 'CUSTOM'" class="custom-flags-section">
-          <h3 class="section-title">2. Personalización Fina de Feature Flags</h3>
+          <h3 class="section-title">{{ t('onboarding.step2_title', '2. Personalización Fina de Feature Flags') }}</h3>
           <div class="flags-grid">
             <label class="flag-item">
               <input v-model="form.isp_module_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Módulo de Clientes ISP & Suscripciones</strong>
-                <small>Habilita la administración de abonados y planes de velocidad</small>
+                <strong>{{ t('onboarding.flag_isp_title', 'Módulo de Clientes ISP & Suscripciones') }}</strong>
+                <small>{{ t('onboarding.flag_isp_desc', 'Habilita la administración de abonados y planes de velocidad') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.bgp_looking_glass_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>BGP Looking Glass</strong>
-                <small>Consultas en vivo de tablas BGP y estado de peers</small>
+                <strong>{{ t('onboarding.flag_bgp_title', 'BGP Looking Glass') }}</strong>
+                <small>{{ t('onboarding.flag_bgp_desc', 'Consultas en vivo de tablas BGP y estado de peers') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.sfp_ddm_telemetry_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Telemetría Óptica SFP DDM</strong>
-                <small>Monitoreo de potencia óptica Rx/Tx y temperatura</small>
+                <strong>{{ t('onboarding.flag_sfp_title', 'Telemetría Óptica SFP DDM') }}</strong>
+                <small>{{ t('onboarding.flag_sfp_desc', 'Monitoreo de potencia óptica Rx/Tx y temperatura') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.ipfix_analytics_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Analítica IPFIX / NetFlow</strong>
-                <small>Recopilación y visualización de flujos de tráfico L3/L4</small>
+                <strong>{{ t('onboarding.flag_ipfix_title', 'Analítica IPFIX / NetFlow') }}</strong>
+                <small>{{ t('onboarding.flag_ipfix_desc', 'Recopilación y visualización de flujos de tráfico L3/L4') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.cis_audit_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Auditoría CIS Hardening</strong>
-                <small>Escaneo y auto-endurecimiento de directivas CIS en routers</small>
+                <strong>{{ t('onboarding.flag_cis_title', 'Auditoría CIS Hardening') }}</strong>
+                <small>{{ t('onboarding.flag_cis_desc', 'Escaneo y auto-endurecimiento de directivas CIS en routers') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.config_drift_monitoring_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Monitoreo de Config Drift</strong>
-                <small>Detección de desvíos contra plantillas homologadas Golden</small>
+                <strong>{{ t('onboarding.flag_drift_title', 'Monitoreo de Config Drift') }}</strong>
+                <small>{{ t('onboarding.flag_drift_desc', 'Detección de desvíos contra plantillas homologadas Golden') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.sdwan_orchestrator_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Orquestador SD-WAN WireGuard</strong>
-                <small>Topologías Hub-and-Spoke automáticas y túneles cifrados</small>
+                <strong>{{ t('onboarding.flag_sdwan_title', 'Orquestador SD-WAN WireGuard') }}</strong>
+                <small>{{ t('onboarding.flag_sdwan_desc', 'Topologías Hub-and-Spoke automáticas y túneles cifrados') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.capsman_wifi_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Gestor Wi-Fi CAPsMAN</strong>
-                <small>Aprovisionamiento de SSIDs centralizado y monitoreo de APs</small>
+                <strong>{{ t('onboarding.flag_wifi_title', 'Gestor Wi-Fi CAPsMAN') }}</strong>
+                <small>{{ t('onboarding.flag_wifi_desc', 'Aprovisionamiento de SSIDs centralizado y monitoreo de APs') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.enforce_maker_checker" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Gobernanza Maker-Checker (4 Ojos)</strong>
-                <small>Requiere aprobación de segundo operador para comandos críticos</small>
+                <strong>{{ t('onboarding.flag_mc_title', 'Gobernanza Maker-Checker (4 Ojos)') }}</strong>
+                <small>{{ t('onboarding.flag_mc_desc', 'Requiere aprobación de segundo operador para comandos críticos') }}</small>
               </div>
             </label>
 
             <label class="flag-item">
               <input v-model="form.auto_safemode_enforced" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>Safe Mode Automático (60 segundos)</strong>
-                <small>Protección contra cortes de conectividad accidental</small>
+                <strong>{{ t('onboarding.flag_sm_title', 'Safe Mode Automático (60 segundos)') }}</strong>
+                <small>{{ t('onboarding.flag_sm_desc', 'Protección contra cortes de conectividad accidental') }}</small>
               </div>
             </label>
           </div>
@@ -298,7 +315,8 @@
 
       <footer class="onboarding-footer">
         <div class="footer-note text-subtle text-xs">
-          Podrás modificar estas configuraciones posteriormente desde <em>Administración → Tenants</em>.
+          {{ t('onboarding.footer_note_prefix', 'Podrás modificar estas configuraciones posteriormente desde') }}
+          <em>{{ t('onboarding.footer_note_path', 'Administración → Tenants') }}</em>.
         </div>
         <button
           id="btn-confirm-onboarding"
@@ -307,8 +325,8 @@
           :disabled="saving"
           @click="handleCompleteOnboarding"
         >
-          <span v-if="saving">⏳ Aplicando configuración...</span>
-          <span v-else>🚀 Comenzar con Perfil {{ selectedArchetype === 'CORPORATE' ? 'Corporativo' : selectedArchetype === 'ISP' ? 'ISP' : 'Personalizado' }}</span>
+          <span v-if="saving">{{ t('onboarding.applying_btn', '⏳ Aplicando configuración...') }}</span>
+          <span v-else>🚀 {{ t('onboarding.start_with_profile', { profile: selectedArchetypeLabel }) }}</span>
         </button>
       </footer>
     </div>

@@ -6,6 +6,24 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
+### Added
+- **Hito 30.43 / Spec 115 (`docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md`):**
+  - Endurecimiento criptográfico y aislamiento AST del módulo `mikrotik/` (`vault_client.py`, `safemode.py` anti-interpolación `$[...]`, `client.py` pinning DER en stream HTTP).
+  - Respaldo privado explícito de paquetes (`"private": true`, `pnpm-workspace.yaml`, `Private :: Do Not Upload`), manuales `fastapi/README.md` y `vue3/README.md`, y manifiesto PWA completo (`manifest.webmanifest`, íconos PNG 192/512).
+  - Registro centralizado de purga de sesiones multi-tenant en Pinia (`sessionResetRegistry.ts` / `resetTenantStores.ts`) y preservación de `Idempotency-Key` en reintentos tras rotación `401`.
+  - Nuevas suites de endurecimiento y regresión Spec 115 (`test_spec115_hardening.unit.py`, `test_spec115_services_and_models.unit.py`) y umbrales de cobertura Vitest activados en CI/Makefile (`95%` lines/statements).
+
+### Changed
+- **Docker Non-Root & Infraestructura (`fastapi/Dockerfile`, `vue3/Dockerfile`, `vue3/nginx/default.conf`, `.github/`, `.agents/`):**
+  - Migración idempotente a usuario/grupo `10001:10001` en ambos Dockerfiles de construcción (`USER root` acotado en backend solo para preparar `/var/lib/rosgrid/backups` antes de `uv sync` como `10001:10001`), Nginx hardening (`HSTS`, `COOP`, CSP `connect-src 'self'`, `proxy_buffering off`), puerto web canónico `:8085` y unificación de correo de seguridad (`soporte@tecnoconsultores.net`).
+- **Paridad Documental, I18n, WCAG 2.1 AA y AST:**
+  - Actualización de manuales `docs/*.md` (eliminación de 346 enlaces `file://` locales por rutas relativas, espejo completo en `docs/examples/`), paridad `es.json`/`en.json` (`1867 == 1867` claves sin duplicados), mejoras de contraste, roles ARIA `listbox` y manejo de evento `Escape`/canvas bajo demanda.
+
+### Fixed
+- **Seguridad, Concurrencia y Permisos (`fastapi/src/`, `vue3/src/`):**
+  - Protección Anti-SSRF fail-closed con soporte IPv6/SMTP y validación HMAC en WebSockets (CSWSH) + consumo atómico 2FA `SEC-16` + anti-CRLF SIEM + script Lua `register_script` en `diagnostic_governor.py`.
+  - Eliminación de dependencias inversas entre servicios/workers y capa API, permisos legibles `0644` en `cve_catalog_ros.json` para ejecución non-root y migración `0019_fk_indexes_and_role_grants.py`.
+
 ---
 
 ## [1.3.0] - 2026-11-11

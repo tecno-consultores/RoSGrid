@@ -91,6 +91,16 @@ describe('useLiveTelemetryStore & TelemetryRingBuffer — 100% RAM Cero-DB', () 
       store.resetChartsBuffer();
       expect(store.telemetryPoints).toEqual([]);
       expect(store.latestPoint).toBeNull();
+
+      store.pushTelemetryPoint({
+        timestampEpoch: Date.now(),
+        timestampIso: new Date().toISOString(),
+        cpuLoadPct: 20,
+        freeMemoryPct: 70,
+      });
+      store.resetState();
+      expect(store.telemetryPoints).toEqual([]);
+      expect(store.latestPoint).toBeNull();
     });
   });
 });

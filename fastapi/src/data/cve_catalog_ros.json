@@ -432,42 +432,6 @@
     "source": "BOTH"
   },
   {
-    "cve_id": "CVE-2023-54126",
-    "title": "Bolet\u00edn oficial NIST NVD (CVE-2023-54126)",
-    "cvss_score": 5.0,
-    "severity": "MEDIUM",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
-    "description_es": "In the Linux kernel, the following vulnerability has been resolved:\n\ncrypto: safexcel - Cleanup ring IRQ workqueues on load failure\n\nA failure loading the safexcel driver results in the following warning\non boot, because the IRQ affinity has not been correctly cleaned up.\nEnsure we clean up the affinity and workqueu...",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2023-54126).",
-    "published_date": "2025-12-24",
-    "source": "BOTH"
-  },
-  {
-    "cve_id": "CVE-2024-27686",
-    "title": "Vulnerabilidad CWE-400 en RouterOS v7 (CVE-2024-27686)",
-    "cvss_score": 7.5,
-    "severity": "HIGH",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
-    "description_es": "Mikrotik RouterOS (x86) 6.40.5 hasta 6.49.10 (corregido en 7) permite a un atacante remoto causar una denegaci\u00f3n de servicio (ca\u00edda del dispositivo) a trav\u00e9s de datos de paquete especialmente dise\u00f1ados al servicio SMB en el puerto TCP 445.",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2024-27686).",
-    "published_date": "2026-05-08",
-    "source": "BOTH"
-  },
-  {
-    "cve_id": "CVE-2026-48695",
-    "title": "Vulnerabilidad CWE-78 en RouterOS v7 (CVE-2026-48695)",
-    "cvss_score": 8.1,
-    "severity": "HIGH",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
-    "description_es": "FastNetMon Community Edition hasta la versi\u00f3n 1.2.9 contiene una vulnerabilidad de inyecci\u00f3n de comandos del sistema operativo en el plugin de integraci\u00f3n de router MikroTik. La funci\u00f3n _log() en src/mikrotik_plugin/fastnetmon_mikrotik.php (l\u00edneas 107-108) construye comandos de shell concatenando el par\u00e1metro $msg d...",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-48695).",
-    "published_date": "2026-05-26",
-    "source": "BOTH"
-  },
-  {
     "cve_id": "CVE-2026-39042",
     "title": "Vulnerabilidad CWE-190 en RouterOS v7 (CVE-2026-39042)",
     "cvss_score": 7.5,
@@ -552,18 +516,6 @@
     "source": "BOTH"
   },
   {
-    "cve_id": "CVE-2026-108108",
-    "title": "Vulnerabilidad CWE-287 en RouterOS v7 (CVE-2026-108108)",
-    "cvss_score": 7.1,
-    "severity": "HIGH",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
-    "description_es": "PHPNuxBill through 2025.3.20 contains an authentication bypass vulnerability in RADIUS CHAP verification because Password::chap_verify() returns true when the supplied response does not match. Attackers who know a valid customer or PPPoE username can log in through MikroTik hotspot or PPPoE CHAP with any incorrect p...",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-108108).",
-    "published_date": "2026-10-09",
-    "source": "BOTH"
-  },
-  {
     "cve_id": "CVE-2026-103903",
     "title": "Vulnerabilidad CWE-863 en RouterOS v7 (CVE-2026-103903)",
     "cvss_score": 8.8,
@@ -573,18 +525,6 @@
     "description_es": "An incorrect authorization vulnerability in the WinBox\nauthentication flow of MikroTik RouterOS allows a remote authenticated attacker\nwith credentials for a low-privilege account permitted to use WinBox to obtain\nthe authorization policy of a different existing account. The stage-one EC-SRP\nchallenge and proof are ...",
     "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-103903).",
     "published_date": "2026-10-12",
-    "source": "BOTH"
-  },
-  {
-    "cve_id": "CVE-2026-98489",
-    "title": "Bolet\u00edn oficial NIST NVD (CVE-2026-98489)",
-    "cvss_score": 5.0,
-    "severity": "MEDIUM",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
-    "description_es": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet: atl1c: fix soft lockup on out-of-range tpd_cons read\n\nThe hardware can report an out-of-range tpd_cons (seen as 0xffff)\nwhile the PCIe link/MAC is resetting. An out-of-range value can\nnever be reached and the loop below would spin forever. To ...",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-98489).",
-    "published_date": "2026-10-18",
     "source": "BOTH"
   },
   {
@@ -604,10 +544,10 @@
     "title": "Vulnerabilidad CWE-613 en RouterOS v7 (CVE-2026-89035)",
     "cvss_score": 7.4,
     "severity": "HIGH",
-    "affected_versions_expr": ">=7.0.0,<7.24.2",
-    "fixed_in_version": "7.24.2",
+    "affected_versions_expr": ">=7.0.0,<7.24.6",
+    "fixed_in_version": "7.24.6",
     "description_es": "MikroTik RouterOS through 7.24.5 contains a session token replay vulnerability in the WebFig interface that allows attackers to bypass authentication by replaying captured session tokens across new ECDH sessions. The makeSessionKey function in libucrypto.so generates tokens using fixed salts without incorporating ch...",
-    "remediation": "Actualizar a RouterOS v7.24.2 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-89035).",
+    "remediation": "Actualizar a RouterOS v7.24.6 o superior seg\u00fan registro oficial NIST NVD (CVE-2026-89035).",
     "published_date": "2026-10-21",
     "source": "BOTH"
   }

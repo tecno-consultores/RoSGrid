@@ -3,8 +3,9 @@
 
 <script setup lang="ts" generic="T extends object = Record<string, unknown>">
   /* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, onMounted, ref, useSlots } from 'vue';
   import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn, TableRowFlags } from '@/types';
 
   const props = withDefaults(
@@ -45,9 +46,27 @@
   }>();
 
   const themeStore = useThemeAndLayoutStore();
+  const { t } = useI18n();
+  const slots = useSlots();
 
   // Filtrar columna 'actions' duplicada cuando se usa el slot #actions
   const dataColumns = computed(() => props.columns.filter((c) => c.key !== 'actions'));
+
+  const totalVisibleColumns = computed(
+    () =>
+      dataColumns.value.length +
+      1 +
+      (props.selectable ? 1 : 0) +
+      (props.sortableRows ? 1 : 0) +
+      (slots.actions ? 1 : 0) +
+      (themeStore.effectiveTableDensity === 'comfortable' ? 1 : 0),
+  );
+
+  const densityVisibleLabel = computed(() =>
+    themeStore.effectiveTableDensity === 'compact'
+      ? t('data_table.density_compact', 'Compacta (32px)')
+      : t('data_table.density_comfortable', 'Cómoda (44px)'),
+  );
 
   // Virtual Scrolling Nativo (> 100 filas)
   const scrollContainerRef = ref<HTMLElement | null>(null);
@@ -188,6 +207,17 @@
     });
   }
 
+  function handleRowKeydown(index: number, e: KeyboardEvent): void {
+    if (!props.sortableRows || !e.altKey) return;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveRow(index, 'up');
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      moveRow(index, 'down');
+    }
+  }
+
   function handleDragStart(index: number, e: DragEvent): void {
     draggedIndex = index;
     if (e.dataTransfer) {
@@ -213,19 +243,19 @@
     <!-- Barra Superior: Conmutador de Densidad y Total -->
     <header class="rg-table-toolbar">
       <div class="rg-table-toolbar__title">
-        <span class="rg-table-counter">{{ totalRows }} recursos</span>
+        <span class="rg-table-counter">{{ totalRows }} {{ t('data_table.resources_count', 'recursos') }}</span>
       </div>
       <div class="rg-table-toolbar__actions">
         <button
           type="button"
           class="rg-density-toggle"
-          :aria-label="`Cambiar densidad de tabla (actual: ${themeStore.effectiveTableDensity})`"
+          :aria-label="`${densityVisibleLabel} — ${t('data_table.toggle_density', 'Cambiar densidad de tabla')}`"
           @click="themeStore.toggleTableDensity()"
         >
           <span v-if="themeStore.effectiveTableDensity === 'compact'" aria-hidden="true"
-            >≡ Compacta (32px)</span
+            >≡ {{ t('data_table.density_compact', 'Compacta (32px)') }}</span
           >
-          <span v-else aria-hidden="true">☰ Cómoda (44px)</span>
+          <span v-else aria-hidden="true">☰ {{ t('data_table.density_comfortable', 'Cómoda (44px)') }}</span>
         </button>
       </div>
     </header>
@@ -252,12 +282,12 @@
                 type="checkbox"
                 class="rg-checkbox-select-all"
                 :checked="isAllSelected"
-                aria-label="Seleccionar todas las filas"
+                :aria-label="t('data_table.select_all', 'Seleccionar todas las filas')"
                 @change="toggleSelectAll"
               />
             </th>
-            <th v-if="sortableRows" class="col-drag" scope="col" aria-label="Orden">#</th>
-            <th class="col-flags" scope="col" aria-label="Banderas MikroTik">Flags</th>
+            <th v-if="sortableRows" class="col-drag" scope="col" :aria-label="t('data_table.order_col', 'Orden')">#</th>
+            <th class="col-flags" scope="col" :aria-label="t('data_table.flags_col', 'Banderas MikroTik')">Flags</th>
             <th
               v-for="col in dataColumns"
               :key="col.key"
@@ -267,13 +297,13 @@
             >
               {{ col.label }}
             </th>
-            <th v-if="$slots.actions" class="col-custom-actions" scope="col">Acciones</th>
+            <th v-if="$slots.actions" class="col-custom-actions" scope="col">{{ t('data_table.actions_col', 'Acciones') }}</th>
             <th
               v-if="themeStore.effectiveTableDensity === 'comfortable'"
               class="col-actions"
               scope="col"
             >
-              Detalles
+              {{ t('data_table.details_col', 'Detalles') }}
             </th>
           </tr>
         </thead>
@@ -284,7 +314,7 @@
             :style="{ height: `${topSpacerHeight}px` }"
             aria-hidden="true"
           >
-            <td :colspan="dataColumns.length + 3"></td>
+            <td :colspan="totalVisibleColumns"></td>
           </tr>
 
           <!-- Filas Visibles -->
@@ -295,8 +325,10 @@
                 'rg-row--active': selectedKey === getKey(row, visibleRange.start + idx),
                 'rg-row--disabled': getRowFlags(row).disabled,
               }"
+              :tabindex="sortableRows ? 0 : undefined"
               :draggable="sortableRows"
               @click="handleRowClick(row)"
+              @keydown="handleRowKeydown(visibleRange.start + idx, $event)"
               @dragstart="handleDragStart(visibleRange.start + idx, $event)"
               @dragover.prevent
               @drop="handleDrop(visibleRange.start + idx, $event)"
@@ -307,7 +339,7 @@
                   type="checkbox"
                   class="rg-checkbox-row"
                   :checked="isRowSelected(getKey(row, visibleRange.start + idx))"
-                  :aria-label="`Seleccionar fila ${getKey(row, visibleRange.start + idx)}`"
+                  :aria-label="`${t('data_table.select_row', 'Seleccionar fila')} ${getKey(row, visibleRange.start + idx)}`"
                   @change="toggleRowSelection(getKey(row, visibleRange.start + idx))"
                 />
               </td>
@@ -318,7 +350,7 @@
                   <button
                     type="button"
                     class="btn-arrow"
-                    aria-label="Mover fila hacia arriba"
+                    :aria-label="t('data_table.move_row_up', { row: visibleRange.start + idx + 1 })"
                     :disabled="visibleRange.start + idx === 0"
                     @click="moveRow(visibleRange.start + idx, 'up')"
                   >
@@ -327,7 +359,7 @@
                   <button
                     type="button"
                     class="btn-arrow"
-                    aria-label="Mover fila hacia abajo"
+                    :aria-label="t('data_table.move_row_down', { row: visibleRange.start + idx + 1 })"
                     :disabled="visibleRange.start + idx === totalRows - 1"
                     @click="moveRow(visibleRange.start + idx, 'down')"
                   >
@@ -348,7 +380,7 @@
                   <span
                     v-if="getRowFlags(row).invalid"
                     class="rg-flag rg-flag--i"
-                    :title="getRowFlags(row).invalidReason || 'Regla Inválida'"
+                    :title="getRowFlags(row).invalidReason || t('data_table.invalid_rule', 'Regla Inválida')"
                     >[I]</span
                   >
                   <span v-if="getRowFlags(row).running" class="rg-flag rg-flag--r" title="Running"
@@ -385,10 +417,17 @@
                   type="button"
                   class="btn-details-toggle"
                   :aria-expanded="expandedRowKeys.has(getKey(row, visibleRange.start + idx))"
+                  :aria-label="
+                    expandedRowKeys.has(getKey(row, visibleRange.start + idx))
+                      ? `${t('data_table.hide_details', 'Ocultar')} ${t('data_table.details_col', 'Detalles')}`
+                      : `${t('data_table.show_details', '+ Ver')} ${t('data_table.details_col', 'Detalles')}`
+                  "
                   @click="toggleDetails(getKey(row, visibleRange.start + idx))"
                 >
                   {{
-                    expandedRowKeys.has(getKey(row, visibleRange.start + idx)) ? 'Ocultar' : '+ Ver'
+                    expandedRowKeys.has(getKey(row, visibleRange.start + idx))
+                      ? t('data_table.hide_details', 'Ocultar')
+                      : t('data_table.show_details', '+ Ver')
                   }}
                 </button>
               </td>
@@ -399,7 +438,7 @@
               v-if="expandedRowKeys.has(getKey(row, visibleRange.start + idx))"
               class="rg-row-details"
             >
-              <td :colspan="dataColumns.length + 3">
+              <td :colspan="totalVisibleColumns">
                 <dl class="details-grid">
                   <template v-for="col in dataColumns" :key="col.key">
                     <dt>{{ col.label }}:</dt>
@@ -418,7 +457,7 @@
             :style="{ height: `${bottomSpacerHeight}px` }"
             aria-hidden="true"
           >
-            <td :colspan="dataColumns.length + 3"></td>
+            <td :colspan="totalVisibleColumns"></td>
           </tr>
         </tbody>
       </table>

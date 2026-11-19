@@ -2,7 +2,7 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (100% — incluyendo Subhitos `30.1` al `30.42` / `Spec 114` Certificados en Docker Efímero para v1.3.0).
+- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (100% — incluyendo Subhitos `30.1` al `30.43` / `Spec 115` Certificados en Docker Efímero para v1.3.0).
 - **Fase Siguiente en Planificación:** Proceso de Cierre y Publicación Final (`./scripts/build.sh` en Docker Hub).
 - **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
 
@@ -42,13 +42,13 @@
 | **Hito 27** | WebFig v7 Táctico Total, 28 Directivas CIS, RBAC 30×11 y Observabilidad Dual | `Specs 46–55` | ✅ Completado | `100%` |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | `Specs 56–70, 73–78` | ✅ Completado | `100%` |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | `Specs 71–72` | ✅ Completado | `100%` |
-| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–114` | ✅ Completado | `100%` |
+| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–115` | ✅ Completado | `100%` |
 
 ---
 
-## ✅ HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 114`)
+## ✅ HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 115`)
 
-> **Archivos Guía:** `docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md` al `docs/specs/114_COMPREHENSIVE_SECURITY_WORM_RLS_WCAG_AND_INFRA_REMEDIATION.md`
+> **Archivos Guía:** `docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md` al `docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md`
 
 - [x] **30.1** **Unificación del Isotipo de Alta Definición (`512×512` Mesh + Glow) en `RgBrandLogo.vue` para Cabecera Global (`RgResponsiveShell.vue`) y Pantalla de Acceso (`LoginView.vue`) (`docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md`):**
   - [x] **30.1.1 Diagnóstico Forense de Discrepancia Visual del Logo y Especificación Flash-Ready (`docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md`):** Identificación de por qué el logo en `NocWallboardView.vue` lucía detallado (`/favicon.svg` `512×512` con contenedor redondeado azul marino, retícula, malla poligonal de nodos, contornos `R`/`G` y filtro `neonGlow`), mientras que `RgBrandLogo.vue` (usado en la cabecera global `RgResponsiveShell.vue` y en `LoginView.vue`) renderizaba un `<svg viewBox="0 0 140 100">` simplificado de 15 líneas rectas y ocultaba `<img src="/favicon.svg">` con `opacity: 0`.
@@ -244,6 +244,7 @@
   - [x] **30.42.2 Bloque 2: Comprobador Pasivo de Nuevas Versiones GitHub (Zero Auto-Update):** Lectura canónica `pyproject.toml` vía `tomllib`, worker pasivo en segundo plano `VersionCheckWorker` con caché KeyDB y cooldown 60s, endpoints `/version-check` y `/refresh`, store Pinia `useVersionCheckStore`, píldora táctica en `RgResponsiveShell.vue`, enlace a releases en notificación y Escenario Karate BDD 185.
   - [x] **30.42.3 Bloque 3: Restauración de Semitransparencia Real (Glass HUD) en Wallboard NOC:** Tokens `--rg-hud-glass-*` en 3 temas (`dark`, `light`, `noc-high-contrast`), desenfoque táctico `blur(5px) saturate(130%)` sin eclipsar mapa OSM, Escenario Karate BDD 132 y pruebas unitarias anti-regresión.
   - [x] **30.42.4 Bloque 4: Herramienta MCP #23 (`rosgrid_get_platform_diagnostics`):** Herramienta de solo lectura para agentes IA que resume estado operativo, CPU/RAM, Redis, workers y últimos logs filtrados por tenant con sanitización de secretos obligatoria, sincronización del catálogo a 23 herramientas en frontend, `SKILL.md` (ambos) y docs.
+- [x] **30.43 Remediación Integral de Auditoría de Repositorio (`Spec 115`):** Endurecimiento integral de código, Dockerfiles non-root (`10001:10001`), Nginx, empaquetado privado npm/Python, seguridad MCP/SSRF/WORM/SafeMode/WebSockets, WCAG 2.1 AA, i18n (`1867` claves en paridad), documentación/espejos `docs/`, SBOM `v1.3.0` y grafos AST Graphify.
 
 ---
 

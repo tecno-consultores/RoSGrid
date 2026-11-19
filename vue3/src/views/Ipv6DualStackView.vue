@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -55,28 +55,34 @@
   const editingPoolId = ref('');
   const editPoolForm = ref({ name: '', prefix: '', prefix_length: 64 });
 
+  type WebFigListResponse = WebFigDynamic[] | { items?: WebFigDynamic[] };
+  function extractListItems(data: WebFigListResponse | undefined): WebFigDynamic[] {
+    if (Array.isArray(data)) return data;
+    return data?.items || [];
+  }
+
   async function loadData(forceRefresh = false) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'addresses') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses${query}`);
-        ipv6Addresses.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses${query}`);
+        ipv6Addresses.value = extractListItems(res.data);
       } else if (activeTab.value === 'dhcp-client') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients${query}`);
-        dhcpv6Clients.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients${query}`);
+        dhcpv6Clients.value = extractListItems(res.data);
       } else if (activeTab.value === 'dhcp-server') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers${query}`);
-        dhcpv6Servers.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers${query}`);
+        dhcpv6Servers.value = extractListItems(res.data);
       } else if (activeTab.value === 'pools') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools${query}`);
-        ipv6Pools.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools${query}`);
+        ipv6Pools.value = extractListItems(res.data);
       } else if (activeTab.value === 'ndp') {
-        const resNeigh = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/neighbors${query}`);
-        ipv6Neighbors.value = Array.isArray(resNeigh.data) ? resNeigh.data : resNeigh.data?.items || [];
-        const resNd = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ipv6/nd${query}`);
-        ndSettings.value = Array.isArray(resNd.data) ? resNd.data : resNd.data?.items || [];
+        const resNeigh = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/neighbors${query}`);
+        ipv6Neighbors.value = extractListItems(resNeigh.data);
+        const resNd = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/nd${query}`);
+        ndSettings.value = extractListItems(resNd.data);
       }
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -322,18 +328,40 @@
     }
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadData(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 
@@ -476,7 +504,7 @@
             <tr v-if="ipv6Addresses.length === 0">
               <td colspan="7" class="empty-cell">No hay direcciones IPv6 configuradas.</td>
             </tr>
-            <tr v-for="addr in ipv6Addresses" :key="addr.id || addr['.id']">
+            <tr v-for="addr in ipv6Addresses" :key="String(addr.id || addr['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ addr.address }}</td>
               <td><span class="badge-interface">{{ addr.interface }}</span></td>
               <td>
@@ -534,7 +562,7 @@
             <tr v-if="dhcpv6Clients.length === 0">
               <td colspan="7" class="empty-cell">No hay clientes DHCPv6 configurados.</td>
             </tr>
-            <tr v-for="cli in dhcpv6Clients" :key="cli.id || cli['.id']">
+            <tr v-for="cli in dhcpv6Clients" :key="String(cli.id || cli['.id'] || '')">
               <td class="font-bold"><span class="badge-interface">{{ cli.interface }}</span></td>
               <td>{{ cli.request || 'prefix' }}</td>
               <td class="font-mono text-cyan">{{ cli['pool-name'] || cli.pool_name || '—' }}</td>
@@ -587,7 +615,7 @@
             <tr v-if="dhcpv6Servers.length === 0">
               <td colspan="6" class="empty-cell">No hay servidores DHCPv6 activos.</td>
             </tr>
-            <tr v-for="srv in dhcpv6Servers" :key="srv.id || srv['.id']">
+            <tr v-for="srv in dhcpv6Servers" :key="String(srv.id || srv['.id'] || '')">
               <td class="font-bold text-cyan">{{ srv.name }}</td>
               <td><span class="badge-interface">{{ srv.interface }}</span></td>
               <td class="font-mono">{{ srv['address-pool'] || srv.address_pool }}</td>
@@ -637,7 +665,7 @@
             <tr v-if="ipv6Pools.length === 0">
               <td colspan="4" class="empty-cell">No hay pools de prefijos IPv6 configurados.</td>
             </tr>
-            <tr v-for="pool in ipv6Pools" :key="pool.id || pool['.id']">
+            <tr v-for="pool in ipv6Pools" :key="String(pool.id || pool['.id'] || '')">
               <td class="font-bold text-cyan">{{ pool.name }}</td>
               <td class="font-mono">{{ pool.prefix }}</td>
               <td class="font-mono">/{{ pool['prefix-length'] || pool.prefix_length || 64 }}</td>
@@ -682,7 +710,7 @@
             <tr v-if="ipv6Neighbors.length === 0">
               <td colspan="4" class="empty-cell">No hay vecinos IPv6 descubiertos en los enlaces.</td>
             </tr>
-            <tr v-for="neigh in ipv6Neighbors" :key="neigh.id || neigh['.id']">
+            <tr v-for="neigh in ipv6Neighbors" :key="String(neigh.id || neigh['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ neigh.address }}</td>
               <td class="font-mono">{{ neigh['mac-address'] || neigh.mac_address || '—' }}</td>
               <td><span class="badge-interface">{{ neigh.interface }}</span></td>

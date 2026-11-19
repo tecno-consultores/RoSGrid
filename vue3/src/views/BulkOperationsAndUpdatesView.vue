@@ -180,6 +180,19 @@
     });
   }
 
+  function getVarInputId(v: { key: string; var_type?: string; options?: string[] }): string {
+    if (
+      v.key !== 'update_channel' &&
+      v.key !== 'upgrade_firmware' &&
+      v.var_type === 'select' &&
+      Array.isArray(v.options) &&
+      v.options.length > 0
+    ) {
+      return `tpl-var-${v.key}`;
+    }
+    return `var-${v.key}`;
+  }
+
   // Paso 2: Plantillas y Variables
   const templates = ref<ConfigTemplate[]>([]);
   const selectedTemplateId = ref<string>('');
@@ -267,9 +280,16 @@
       selectedTemplateId.value = '';
       await fetchTemplates();
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       alert(
-        errorObj.response?.data?.detail || errorObj.message || 'Error al eliminar la plantilla.',
+        errorObj.detail ||
+          errorObj.response?.data?.detail ||
+          errorObj.message ||
+          'Error al eliminar la plantilla.',
       );
     }
   }
@@ -475,11 +495,19 @@
         job.progress = 100;
       });
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       progressPercent.value = 100;
       executionResults.value.forEach((job) => {
         job.status = 'FAILED';
-        job.details = errorObj.response?.data?.detail || errorObj.message || 'Fallo de ejecución';
+        job.details =
+          errorObj.detail ||
+          errorObj.response?.data?.detail ||
+          errorObj.message ||
+          'Fallo de ejecución';
         job.progress = 0;
       });
     } finally {
@@ -495,9 +523,14 @@
         onSelectTemplate(templates.value[0].id);
       }
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       alert(
-        errorObj.response?.data?.detail ||
+        errorObj.detail ||
+          errorObj.response?.data?.detail ||
           errorObj.message ||
           'Error al sincronizar plantillas predefinidas.',
       );
@@ -627,8 +660,12 @@
       router.update_available = false;
       router.upgraded_in_session = true;
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      updateSuccess.value = `Error al actualizar ${router.identity}: ${errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+      updateSuccess.value = `Error al actualizar ${router.identity}: ${errorObj.detail || errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
     } finally {
       upgradingRouterId.value = null;
       setTimeout(() => {
@@ -687,8 +724,12 @@
         updateSuccess.value = `Actualización masiva (${selectedUpdateChannel.value}) iniciada para ${pendingRouters.length} equipos con ordenamiento PoE-Aware (Safety Stop: ${safetyStopThreshold.value}%).`;
       }
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      updateSuccess.value = `Error en actualización masiva: ${errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+      updateSuccess.value = `Error en actualización masiva: ${errorObj.detail || errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
     } finally {
       updatingFleet.value = false;
       setTimeout(() => {
@@ -1000,12 +1041,12 @@
               :key="v.key"
               class="form-group"
             >
-              <label :for="v.var_type === 'select' ? 'tpl-var-' + v.key : `var-${v.key}`" class="form-label font-bold">
+              <label :for="getVarInputId(v)" class="form-label font-bold">
                 {{ v.label }}:
               </label>
               <select
                 v-if="v.key === 'update_channel'"
-                :id="`var-${v.key}`"
+                :id="getVarInputId(v)"
                 v-model="templateVars[v.key]"
                 class="form-select font-mono"
                 @change="onTemplateUpdateChannelChange(templateVars[v.key])"
@@ -1017,7 +1058,7 @@
               </select>
               <select
                 v-else-if="v.key === 'upgrade_firmware'"
-                :id="`var-${v.key}`"
+                :id="getVarInputId(v)"
                 v-model="templateVars[v.key]"
                 class="form-select font-mono"
                 @change="generatePreview"
@@ -1027,7 +1068,7 @@
               </select>
               <select
                 v-else-if="v.var_type === 'select' && Array.isArray(v.options) && v.options.length > 0"
-                :id="'tpl-var-' + v.key"
+                :id="getVarInputId(v)"
                 v-model="templateVars[v.key]"
                 class="form-select font-mono"
                 @change="generatePreview"
@@ -1038,7 +1079,7 @@
               </select>
               <input
                 v-else
-                :id="`var-${v.key}`"
+                :id="getVarInputId(v)"
                 v-model="templateVars[v.key]"
                 type="text"
                 class="form-input font-mono"

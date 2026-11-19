@@ -3,7 +3,6 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
-  import type { WebFigDynamic } from '@/types';
   import { ref, onMounted } from 'vue';
   import { useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
@@ -284,9 +283,21 @@
     return d.toLocaleString();
   }
 
+  type BeaconStatusPayload = {
+    enabled: boolean;
+    instance_id?: string;
+    last_sent_at?: string | null;
+    last_heartbeat_at?: string | null;
+    fleet_bucket?: string;
+    router_count?: number;
+    last_status?: string;
+    status?: string;
+    message?: string;
+  };
+
   async function loadBeaconStatus() {
     try {
-      const res = await http.get<WebFigDynamic>('/api/v1/system/telemetry-beacon/status');
+      const res = await http.get<BeaconStatusPayload>('/api/v1/system/telemetry-beacon/status');
       beaconStatus.value = res.data;
     } catch {
       beaconStatus.value = null;
@@ -297,12 +308,18 @@
     isTriggeringBeacon.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post<WebFigDynamic>('/api/v1/system/telemetry-beacon/trigger');
+      const res = await http.post<Partial<BeaconStatusPayload>>(
+        '/api/v1/system/telemetry-beacon/trigger',
+      );
       if (res.data && typeof res.data === 'object') {
-        beaconStatus.value = { ...beaconStatus.value, ...res.data };
+        beaconStatus.value = {
+          enabled: beaconStatus.value?.enabled ?? false,
+          ...beaconStatus.value,
+          ...res.data,
+        };
       }
       successMessage.value =
-        res.data?.message || 'Latido de telemetría anónima emitido exitosamente.';
+        String(res.data?.message || '') || 'Latido de telemetría anónima emitido exitosamente.';
       await loadBeaconStatus();
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };

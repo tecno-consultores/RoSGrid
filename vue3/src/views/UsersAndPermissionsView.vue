@@ -15,6 +15,7 @@
   import RbacRoleMatrixPanel from '@/components/admin/RbacRoleMatrixPanel.vue';
   import RgMcpTokenModal from '@/components/admin/RgMcpTokenModal.vue';
   import RgUserProfileFlagsModal from '@/components/admin/RgUserProfileFlagsModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
 
@@ -411,22 +412,34 @@
     }
   }
 
-  async function handleRejectUser(user: UserManagementItem) {
-    const confirmed = window.confirm(
-      `¿Confirmas el rechazo y eliminación de la solicitud del operador @${user.username}?`,
-    );
-    if (!confirmed) return;
+  const pendingRejectUser = ref<UserManagementItem | null>(null);
+  const isRejectingUser = ref(false);
 
+  function handleRejectUser(user: UserManagementItem) {
+    pendingRejectUser.value = user;
+  }
+
+  async function confirmRejectUser() {
+    const user = pendingRejectUser.value;
+    if (!user) return;
+    isRejectingUser.value = true;
     try {
       await http.delete(`/api/v1/users/${user.id}/reject`);
       usersList.value = usersList.value.filter((u) => u.id !== user.id);
-      successMessage.value = `Solicitud de @${user.username} rechazada y eliminada del sistema.`;
+      pendingRejectUser.value = null;
+      successMessage.value = t('users_mgmt.msg_rejected', { username: user.username });
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const error = err as { detail?: string; message?: string };
-      errorMessage.value = error.detail || error.message || 'Error al rechazar usuario.';
+      const error = err as { detail?: string; response?: { data?: { detail?: string } }; message?: string };
+      errorMessage.value =
+        error.detail ||
+        error.response?.data?.detail ||
+        error.message ||
+        t('users_mgmt.err_reject', 'Error al rechazar usuario.');
+    } finally {
+      isRejectingUser.value = false;
     }
   }
 
@@ -1226,6 +1239,22 @@
       :target-user="targetUserForPassword"
       @close="isChangePasswordModalOpen = false"
       @password-changed="handlePasswordChanged"
+    />
+
+    <!-- Modal Accesible de Confirmación de Rechazo -->
+    <RgConfirmModal
+      :is-open="Boolean(pendingRejectUser)"
+      :title="t('users_mgmt.reject_modal_title', 'Rechazar solicitud de operador')"
+      :message="
+        pendingRejectUser
+          ? t('users_mgmt.confirm_reject', { username: pendingRejectUser.username })
+          : ''
+      "
+      :confirm-label="t('users_mgmt.btn_reject_confirm', 'Rechazar y Eliminar')"
+      variant="danger"
+      :is-busy="isRejectingUser"
+      @confirm="confirmRejectUser"
+      @cancel="pendingRejectUser = null"
     />
   </div>
 </template>

@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+# Orquestador QA 11X Unificado en Raíz (Regla Cero: ejecución 100% en contenedores efímeros)
+
+services:
+  rosgrid-qa-db:
+    image: postgres:17.2-alpine
+    container_name: rosgrid_qa_root_db
+    hostname: rosgrid_db
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      TZ: "${TZDATA:-America/Caracas}"
+      POSTGRES_DB: "${POSTGRES_DB:-rosgrid}"
+      POSTGRES_USER: "${POSTGRES_USER:-rosgrid_user}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-cambiar_en_entorno_local}"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-rosgrid_user} -d $${POSTGRES_DB:-rosgrid}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rosgrid_qa_net
+
+  rosgrid-qa-redis:
+    image: eqalpha/keydb:6.3.4
+    container_name: rosgrid_qa_root_redis
+    hostname: rosgrid_redis
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      TZ: "${TZDATA:-America/Caracas}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+    command:
+      - keydb-server
+      - --server-threads
+      - "2"
+      - --appendonly
+      - "no"
+      - --save
+      - ""
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-lru
+      - --protected-mode
+      - "yes"
+      - --tcp-keepalive
+      - "300"
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - FLUSHDB
+      - ""
+      - --rename-command
+      - CONFIG
+      - ""
+      - --rename-command
+      - DEBUG
+      - ""
+      - --requirepass
+      - "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD:-cambiar_en_entorno_local}\" keydb-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - rosgrid_qa_net
+
+  qa-backend:
+    image: sinfallas/base-python-uv:3.15
+    container_name: rosgrid_qa_root_backend
+    hostname: qa_backend
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
+    depends_on:
+      rosgrid-qa-db:
+        condition: service_healthy
+      rosgrid-qa-redis:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      TZ: "${TZDATA:-America/Caracas}"
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_PROJECT_ENVIRONMENT: /tmp/venv
+      COVERAGE_FILE: /tmp/.coverage
+      PYTHONPATH: /app/src
+      ROSGRID_ENV: "qa_unit"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_db:5432/${POSTGRES_DB:-rosgrid}"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_db:5432/${POSTGRES_DB:-rosgrid}"
+      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_redis:6379/0"
+    volumes:
+      - ./fastapi:/app
+    working_dir: /app
+    command: ["bash", "-c", "echo 'Contenedor QA Backend RoSGrid listo'; sleep infinity"]
+    networks:
+      - rosgrid_qa_net
+
+  qa-frontend:
+    image: sinfallas/base-node-ionic:26
+    container_name: rosgrid_qa_root_frontend
+    hostname: qa_frontend
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
+    environment:
+      HOME: /tmp
+      TZ: "${TZDATA:-America/Caracas}"
+      PNPM_HOME: /tmp/pnpm
+      pnpm_config_store_dir: /tmp/.pnpm-store
+    volumes:
+      - ./vue3:/app
+    working_dir: /app
+    command: ["bash", "-c", "echo 'Contenedor QA Frontend RoSGrid listo'; sleep infinity"]
+    networks:
+      - rosgrid_qa_net
+
+networks:
+  rosgrid_qa_net:
+    driver: bridge

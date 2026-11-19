@@ -3,10 +3,56 @@
 
 """Esquemas Pydantic para Paquete de Diagnóstico 1-Click y Conector SIEM del ISP (Spec 72)."""
 
+import ipaddress
+import re
+import unicodedata
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_HOSTNAME_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+_BLOCKED_SIEM_HOSTS = frozenset(
+    {"rosgrid-db", "rosgrid-redis", "rosgrid-keydb", "metadata", "metadata.google.internal"}
+)
+_BLOCKED_SIEM_PORTS = frozenset({5432, 6379, 27017})
+
+
+_FORBIDDEN_HOST_CHARS = (" ", "\t", "\r", "\n", "\x00", "/", "?", "#", "@")
+
+
+def _is_valid_siem_ip_literal(clean: str) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(clean.strip("[]"))
+    except ValueError:
+        return False
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+        raise ValueError(f"Dirección IP no permitida para destino SIEM: '{clean}'")
+    return True
+
+
+def _normalize_clean_siem_host(raw_host: Any) -> str:
+    if not isinstance(raw_host, str):
+        raise ValueError("El host SIEM debe ser una cadena válida")
+    clean = unicodedata.normalize("NFKC", raw_host).strip().rstrip(".")
+    if not clean or any(ch in clean for ch in _FORBIDDEN_HOST_CHARS):
+        raise ValueError("El host SIEM contiene caracteres o delimitadores no permitidos")
+    if clean.lower().replace("_", "-") in _BLOCKED_SIEM_HOSTS:
+        raise ValueError(f"Host interno bloqueado para destino SIEM: '{clean}'")
+    return clean
+
+
+def _validate_siem_host_value(raw_host: Any) -> str:
+    """Valida que el destino SIEM sea una IP o hostname válido sin caracteres de inyección ni metadatos."""
+    clean = _normalize_clean_siem_host(raw_host)
+    if _is_valid_siem_ip_literal(clean):
+        return clean
+    if ":" in clean or not _HOSTNAME_RE.match(clean):
+        raise ValueError(f"Hostname o IP SIEM inválido: '{clean}'")
+    return clean
+
 
 BundleArchiveFormat = Literal["zip", "tar.gz"]
 SiemProtocolType = Literal["GELF_UDP", "GELF_HTTP", "SYSLOG_UDP", "SYSLOG_TCP", "LOKI_HTTP"]
@@ -15,6 +61,8 @@ SiemLogLevelType = Literal["INFO", "WARNING", "ERROR", "CRITICAL"]
 
 class UiErrorTelemetryItem(BaseModel):
     """Evento individual capturado en el Ring Buffer de diagnóstico del Frontend Vue 3."""
+
+    model_config = ConfigDict(extra="forbid")
 
     timestamp: str = Field(..., max_length=64, description="Marca de tiempo ISO-8601 del evento en el navegador.")
     category: Literal["HTTP_ERROR", "VUE_EXCEPTION", "UNHANDLED_REJECTION", "API_LATENCY", "MANUAL_NOTE"] = Field(
@@ -122,6 +170,26 @@ class SiemForwarderConfigUpdateRequest(BaseModel):
         max_length=512,
         description="Token Bearer opcional para colectores HTTP autenticados (se preserva si se envía vacío).",
     )
+
+    @field_validator("host", mode="before")
+    @classmethod
+    def validate_siem_host(cls, v: Any) -> str:
+        return _validate_siem_host_value(v)
+
+    @field_validator("port")
+    @classmethod
+    def validate_siem_port(cls, v: int) -> int:
+        if v in _BLOCKED_SIEM_PORTS:
+            raise ValueError(f"Puerto reservado no permitido para destino SIEM: {v}")
+        return v
+
+    @field_validator("endpoint_path")
+    @classmethod
+    def validate_siem_endpoint_path(cls, v: str) -> str:
+        clean = v.strip()
+        if not clean.startswith("/") or any(tok in clean for tok in ("..", "://", "\r", "\n", "\x00")):
+            raise ValueError("endpoint_path SIEM inválido")
+        return clean
 
 
 class SiemForwarderConfigResponse(BaseModel):

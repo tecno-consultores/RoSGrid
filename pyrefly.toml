@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Configuración Pyrefly para Antigravity IDE
 
+python-version = "3.15"
+
 search-path = [
     "fastapi",
     "fastapi/src",

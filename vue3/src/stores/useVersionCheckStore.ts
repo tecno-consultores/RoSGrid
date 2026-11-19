@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { registerTenantResetHandler } from './sessionResetRegistry';
 
 export interface VersionCheckStatus {
   enabled: boolean;
@@ -78,6 +79,18 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
     }
   }
 
+  function resetState(): void {
+    latestVersion.value = null;
+    updateAvailable.value = false;
+    releaseName.value = null;
+    publishedAt.value = null;
+    lastCheckedAt.value = null;
+    lastStatus.value = 'pending';
+    isRefreshing.value = false;
+  }
+
+  registerTenantResetHandler(resetState);
+
   return {
     currentVersion,
     latestVersion,
@@ -93,5 +106,6 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
     applyStatus,
     fetchVersionStatus,
     refreshVersionCheck,
+    resetState,
   };
 });

@@ -68,7 +68,7 @@ def main() -> int:
         print(f"\n❌ Se detectaron {len(orphans)} componente(s) .vue huérfano(s) sin pruebas unitarias:")
         for o in orphans:
             print(f"   - {o}")
-        print("\nDirectiva Incumplida: Invariante de Cero Componentes Vue Huérfanos (.agents/rules/mandatory_qa_pyramid_and_doc_sync.md)")
+        print("\nDirectiva Incumplida: Invariante de Cero Componentes Vue Huérfanos (.agents/rules/domain_rosgrid_rules.md)")
         return 1
 
     print("✔ Cero componentes .vue huérfanos. 100% de componentes y vistas cuentan con pruebas unitarias.")

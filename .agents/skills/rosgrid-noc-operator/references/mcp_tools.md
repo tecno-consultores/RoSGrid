@@ -1,6 +1,6 @@
 # RoSGrid MCP Tools Catalog (`/api/v1/mcp`)
 
-This document details the input parameters, schemas, and governance directives for all **22 MCP tools** exposed by the RoSGrid server (`POST /api/v1/mcp`) exclusively for `SERVICE_ACCOUNT` tokens with a non-empty `allowed_cidr_list`.
+This document details the input parameters, schemas, and governance directives for all **23 MCP tools** exposed by the RoSGrid server (`POST /api/v1/mcp`) exclusively for `SERVICE_ACCOUNT` tokens with a non-empty `allowed_cidr_list`.
 
 ---
 
@@ -125,11 +125,17 @@ This document details the input parameters, schemas, and governance directives f
   - `ask` (string, optional): Specific question to resolve.
   - `goal` (string, optional): Operational goal in the NOC workflow.
 
+### `rosgrid_get_platform_diagnostics`
+- **Description:** Queries a structured, `[REDACTED]`-sanitized summary of RoSGrid internal platform health (KeyDB, workers, frontend UI telemetry errors, SIEM status, and backend alerts) strictly scoped to the `SERVICE_ACCOUNT` tenant (Read-Only).
+- **Parameters:**
+  - `max_events` (integer, optional, range 1-50, default 25): Maximum recent error or alert events to return.
+  - `min_level` (string enum: `["WARNING", "ERROR", "CRITICAL"]`, optional, default `"WARNING"`): Minimum severity level for backend alerts.
+
 ---
 
 ## 6. Governed Level-3 Mutations (All 6 Require Maker-Checker `AWAITING_APPROVAL` + 60s Safe Mode)
 
-> **STRICT ZERO-TRUST INVARIANT (Spec 113):** None of the 6 tools below touches the router directly when called by an AI agent. Every call inserts an `ApprovalRequest` (`status: "AWAITING_APPROVAL"`, `safe_mode_timeout_seconds: 60`) and executes only after a human `Checker` approves it in `POST /api/v1/approvals/{request_id}/approve`.
+> **STRICT ZERO-TRUST INVARIANT (Spec 113):** None of the 6 tools below touches the router directly when called by an AI agent. Every call inserts an `ApprovalRequest` (`status: "AWAITING_APPROVAL"`, `safe_mode_timeout_seconds: 60`) and executes only after a human `Checker` approves it in `POST /api/v1/operations/approvals/{approval_id}/approve`.
 
 ### `rosgrid_reconnect_pppoe_client`
 - **Description:** Queues an `ApprovalRequest` (`AWAITING_APPROVAL`) to terminate a subscriber's active PPPoE session in `/ppp/active` for clean LCP renegotiation.

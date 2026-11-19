@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import type { TableColumn, SfpOpticalDdmInfo } from '@/types';
@@ -81,14 +81,16 @@
     isLoading.value = true;
     try {
       const query = forceRefresh ? '?refresh=true' : '';
-      const res = await http.get<InterfaceRow[] | { items: InterfaceRow[] }>(
+      const res = await http.get<WebFigDynamic[] | { items: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/interfaces${query}`,
       );
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       interfacesList.value = raw.map((item: WebFigDynamic) => ({
-        ...item,
-        id: item.id || item['.id'] || item.name,
-        mac_address: item.mac_address || item['mac-address'] || '',
+        ...(item as unknown as InterfaceRow),
+        id: String(item.id || item['.id'] || item.name || ''),
+        name: String(item.name || ''),
+        type: String(item.type || 'ether'),
+        mac_address: String(item.mac_address || item['mac-address'] || ''),
         mtu: Number(item.mtu || item['actual-mtu'] || 1500),
         running: item.running === true || item.running === 'true',
         disabled: item.disabled === true || item.disabled === 'true',
@@ -114,7 +116,7 @@
     }
   }
 
-  const selectedCableTest = ref<WebFigDynamic>(null);
+  const selectedCableTest = ref<WebFigDynamic | null>(null);
   const isCableTestModalOpen = ref(false);
   const isRunningCableTest = ref(false);
 
@@ -138,7 +140,7 @@
 
   async function loadWifiRegistrationTable() {
     try {
-      const res = await http.get<WebFigDynamic>(
+      const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/interfaces/wifi/registration-table`,
       );
       wifiRegistrationList.value = Array.isArray(res.data) ? res.data : (res.data?.items || []);
@@ -331,18 +333,40 @@
     }
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadInterfaces(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadInterfaces();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 
@@ -492,7 +516,7 @@
             <tr v-if="wifiRegistrationList.length === 0">
               <td colspan="5" class="text-center" style="padding: 1rem; color: #64748b;">No hay clientes Wi-Fi asociados en este momento.</td>
             </tr>
-            <tr v-for="c in wifiRegistrationList" :key="c.mac_address || c['mac-address'] || c['.id']">
+            <tr v-for="c in wifiRegistrationList" :key="String(c.mac_address || c['mac-address'] || c['.id'] || '')">
               <td class="font-mono text-cyan font-bold">{{ c.mac_address || c['mac-address'] }}</td>
               <td class="font-mono">{{ c.interface || c.ssid || 'wifi1' }}</td>
               <td class="font-mono text-emerald">{{ c.signal || c['signal-strength'] || '-55 dBm' }}</td>
@@ -735,7 +759,7 @@
 
         <div class="modal-body font-tabular">
           <div style="background: rgba(14, 23, 42, 0.6); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 6px; padding: 12px; margin-bottom: 12px;">
-            <div>Estado General: <strong :style="{ color: selectedCableTest.status === 'ok' || selectedCableTest.status === 'connected' ? '#10b981' : '#f59e0b' }">{{ selectedCableTest.status?.toUpperCase() || 'COMPLETADO' }}</strong></div>
+            <div>Estado General: <strong :style="{ color: selectedCableTest.status === 'ok' || selectedCableTest.status === 'connected' ? '#10b981' : '#f59e0b' }">{{ String(selectedCableTest.status || 'COMPLETADO').toUpperCase() }}</strong></div>
             <div v-if="selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs" style="margin-top: 6px; font-size: 0.85rem; color: #94a3b8;">
               Pares: {{ selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs }}
             </div>

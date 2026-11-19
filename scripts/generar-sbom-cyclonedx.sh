@@ -8,13 +8,28 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/docs/sbom"
+TRIVY_IMAGE="${TRIVY_IMAGE:-aquasec/trivy:0.58.2}"
+VERSION="$(awk -F'"' '/^version =/{print $2; exit}' "${ROOT_DIR}/fastapi/pyproject.toml")"
+VERSION="${VERSION:-1.3.0}"
+
 mkdir -p "${OUT_DIR}"
 
-echo "[SBOM] Generando CycloneDX SBOM para Backend (FastAPI) y Frontend (Vue 3) en contenedor efímero Trivy..."
+if ! docker image inspect "${TRIVY_IMAGE}" >/dev/null 2>&1; then
+  docker pull "${TRIVY_IMAGE}"
+fi
+
+echo "[SBOM] Generando CycloneDX SBOM v${VERSION} para Backend (fastapi/) y Frontend (vue3/) en contenedor efímero Trivy..."
 docker run --rm \
   --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp \
+  -e TRIVY_CACHE_DIR=/tmp/trivy-cache \
   -v "${ROOT_DIR}:/workspace:ro" \
   -v "${OUT_DIR}:/out" \
-  aquasec/trivy:latest fs --format cyclonedx --output /out/rosgrid-sbom.cdx.json /workspace
+  "${TRIVY_IMAGE}" fs \
+  --config /workspace/.trivy.yaml \
+  --skip-dirs docs,scripts,.agents,.github,fastapi/mutants,vue3/node_modules,vue3/dist,fastapi/.venv,.git \
+  --format cyclonedx \
+  --output /out/rosgrid-sbom.cdx.json \
+  /workspace
 
-echo "[OK] SBOM CycloneDX generado en docs/sbom/rosgrid-sbom.cdx.json"
+echo "[OK] SBOM CycloneDX v${VERSION} (fastapi/ + vue3/) generado en docs/sbom/rosgrid-sbom.cdx.json"

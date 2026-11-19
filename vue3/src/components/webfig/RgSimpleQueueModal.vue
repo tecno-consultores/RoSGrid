@@ -14,7 +14,7 @@
 
   const emit = defineEmits<{
     (e: 'close'): void;
-    (e: 'save', payload: Record<string, WebFigDynamic>): void;
+    (e: 'save', payload: WebFigDynamic): void;
   }>();
 
   const name = ref('');
@@ -40,13 +40,13 @@
     (open) => {
       if (open) {
         if (props.isEditing && props.initialQueue) {
-          const q = (props.initialQueue as WebFigDynamic);
-          name.value = q.name || '';
-          target.value = q.target || '';
-          maxLimit.value = q.max_limit || '25M/50M';
-          limitAt.value = q.limit_at || '';
-          burstLimit.value = q.burst_limit || '';
-          comment.value = q.comment || '';
+          const q = props.initialQueue as unknown as WebFigDynamic;
+          name.value = String(q.name || '');
+          target.value = String(q.target || '');
+          maxLimit.value = String(q.max_limit || '25M/50M');
+          limitAt.value = String(q.limit_at || '');
+          burstLimit.value = String(q.burst_limit || '');
+          comment.value = String(q.comment || '');
           disabled.value = Boolean(q.disabled);
           showAdvanced.value = Boolean(q.limit_at || q.burst_limit);
         } else {
@@ -75,7 +75,7 @@
   }
 
   function handleSubmit() {
-    const payload: Record<string, WebFigDynamic> = {
+    const payload: WebFigDynamic = {
       name: name.value.trim(),
       target: target.value.trim(),
       max_limit: maxLimit.value.trim(),

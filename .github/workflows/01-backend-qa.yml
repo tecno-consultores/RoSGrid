@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-name: "Paso 1: QA Backend FastAPI (Ruff, Mypy Strict, Pytest >=95% & Gobernanza)"
+name: "Paso 1: QA Backend FastAPI (Ruff, Mypy Strict, Bandit, Radon, Pytest >=95% & Gobernanza)"
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.2-alpine
         env:
           POSTGRES_USER: rosgrid_user
           POSTGRES_PASSWORD: cambiar_en_entorno_local
@@ -32,7 +32,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U rosgrid_user -d rosgrid"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
@@ -44,7 +44,7 @@ jobs:
       - name: 🐳 Construir imagen local de prueba del Backend
         run: docker build -t sinfallas/rosgrid-backend:local-test ./fastapi
 
-      - name: 🔍 Ejecutar Ruff, Mypy Strict y Pytest (>=95% Cobertura)
+      - name: 🔍 Ejecutar Ruff, Mypy Strict, Bandit, Radon y Pytest (>=95% Cobertura)
         run: |
           docker run --rm --entrypoint sh \
             -e COVERAGE_FILE=/tmp/.coverage \
@@ -52,7 +52,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /app \
             sinfallas/rosgrid-backend:local-test \
-            -c "ruff check --no-cache src/ tests/ && ruff format --check --no-cache src/ tests/ && UV_PROJECT_ENVIRONMENT=/tmp/venv UV_CACHE_DIR=/tmp/uv-cache PYTHONPATH=/app/src uv run --frozen --with mypy --with pytest --with pytest-asyncio --with pytest-cov sh -c 'mypy --cache-dir=/tmp/mypy src/ && pytest -o addopts=\"\" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m \"not integration\" --cov=src --cov-fail-under=95 -q --tb=short tests/'"
+            -c "ruff check --no-cache src/ tests/ && ruff format --check --no-cache src/ tests/ && UV_PROJECT_ENVIRONMENT=/tmp/venv UV_CACHE_DIR=/tmp/uv-cache PYTHONPATH=/app/src uv run --frozen --with mypy --with bandit --with radon --with pytest --with pytest-asyncio --with pytest-cov sh -c 'mypy --cache-dir=/tmp/mypy src/ && bandit -c pyproject.toml -q -r src/ -lll && python -c \"import subprocess, sys; out = subprocess.check_output([\\\"radon\\\", \\\"cc\\\", \\\"-a\\\", \\\"--total-average\\\", \\\"src/\\\"], text=True); print(out.splitlines()[-1]); sys.exit(0 if \\\"Average complexity: A\\\" in out else 1)\" && pytest -o addopts=\"\" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m \"not integration\" --cov=src --cov-fail-under=95 -q --tb=short tests/'"
 
       - name: 🐘 Ejecutar Tests de Integración PostgreSQL RLS y Alembic
         run: |
@@ -61,12 +61,13 @@ jobs:
             -v "${GITHUB_WORKSPACE}/fastapi:/app" \
             -w /app \
             sinfallas/rosgrid-backend:local-test \
-            -c "UV_PROJECT_ENVIRONMENT=/tmp/venv UV_CACHE_DIR=/tmp/uv-cache PYTHONPATH=/app/src uv run --frozen --with pytest --with pytest-asyncio pytest -o addopts=\"\" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m \"integration\" tests/integration/"
+            -c "UV_PROJECT_ENVIRONMENT=/tmp/venv UV_CACHE_DIR=/tmp/uv-cache PYTHONPATH=/app/src uv run --frozen --with pytest --with pytest-asyncio pytest -o addopts=\"\" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m \"integration\" --no-cov tests/integration/"
 
       - name: 🛡️ Verificar scripts de gobernanza 11X
         run: |
           ./scripts/actualizar-grafos-graphify.sh
-          docker run --rm --entrypoint sh \
+          docker run --rm --network none --entrypoint sh \
+            -u "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /workspace \
             sinfallas/rosgrid-backend:local-test \

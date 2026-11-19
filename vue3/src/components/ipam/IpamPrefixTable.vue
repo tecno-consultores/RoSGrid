@@ -47,10 +47,14 @@
 
   function getErrorMessage(err: unknown, defaultMsg: string): string {
     if (err && typeof err === 'object') {
-      const resData = (err as { response?: { data?: { detail?: string } } }).response?.data;
-      if (resData?.detail) return resData.detail;
-      const msg = (err as { message?: string }).message;
-      if (msg) return msg;
+      const e = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+      if (e.detail) return e.detail;
+      if (e.response?.data?.detail) return e.response.data.detail;
+      if (e.message) return e.message;
     }
     return defaultMsg;
   }

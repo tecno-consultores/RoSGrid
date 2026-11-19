@@ -36,9 +36,9 @@ from src.workers.syslog_collector import (
 
 
 def test_parse_semver_valid():
-    assert parse_ros_version("7.16.2") == (7, 16, 2)
-    assert parse_ros_version("v7.15") == (7, 15, 0)
-    assert parse_ros_version("7.13rc2") == (7, 13, 0)
+    assert parse_ros_version("7.16.2") == (7, 16, 2, 3, 0)
+    assert parse_ros_version("v7.15") == (7, 15, 0, 3, 0)
+    assert parse_ros_version("7.13rc2") == (7, 13, 0, 2, 2)
     assert parse_ros_version("invalid") is None
     assert parse_ros_version(None) is None
 

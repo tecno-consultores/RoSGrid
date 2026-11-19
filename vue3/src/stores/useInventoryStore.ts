@@ -2,10 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, triggerRef } from 'vue';
+import type { ApiResponse } from '@/api/httpClient';
 import type { MaintenanceWindowItem, RouterItem } from '@/types';
+import { registerTenantResetHandler } from './sessionResetRegistry';
+
+interface RawRouterPayload extends Omit<Partial<RouterItem>, 'latitude' | 'longitude'> {
+  model_name?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+}
 
 export const useInventoryStore = defineStore('inventory', () => {
   // shallowRef obligatorio para colecciones masivas de hardware
@@ -16,6 +23,18 @@ export const useInventoryStore = defineStore('inventory', () => {
   const filterRole = ref<string | null>(null);
   const filterStatus = ref<string | null>(null);
   const searchQuery = ref<string>('');
+
+  const defaultRoles = [
+    'CORE',
+    'EDGE_BGP',
+    'WAN_BALANCER',
+    'BRAS_PPPOE',
+    'DISTRIBUTION_SWITCH',
+    'TOWER_AP',
+    'CORPORATE_CPE',
+  ];
+  const networkRoles = ref<string[]>([...defaultRoles]);
+  const customRoles = ref<Array<{ id: string; role_name: string; description?: string }>>([]);
 
   const selectedRouter = computed<RouterItem | null>(() => {
     if (!selectedRouterId.value) return null;
@@ -70,39 +89,64 @@ export const useInventoryStore = defineStore('inventory', () => {
     triggerRef(maintenanceWindows);
   }
 
+  function resetState(): void {
+    clearInventory();
+    filterRole.value = null;
+    filterStatus.value = null;
+    searchQuery.value = '';
+    networkRoles.value = [...defaultRoles];
+    customRoles.value = [];
+  }
+
+  registerTenantResetHandler(resetState);
+
   async function fetchRouters(refresh: boolean = false): Promise<void> {
     try {
       const { http } = await import('@/api/httpClient');
       const url = refresh ? '/api/v1/inventory/routers?refresh=true' : '/api/v1/inventory/routers';
-      const res = await http.get<RouterItem[] | { items: RouterItem[] }>(url);
+      const res = await http.get<RawRouterPayload[] | { items: RawRouterPayload[] }>(url);
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
-      const items: RouterItem[] = raw.map((item: WebFigDynamic) => ({
-        ...item,
-        latitude:
-          item.latitude !== null && item.latitude !== undefined && item.latitude !== ''
-            ? Number(item.latitude)
-            : undefined,
-        longitude:
-          item.longitude !== null && item.longitude !== undefined && item.longitude !== ''
-            ? Number(item.longitude)
-            : undefined,
-        model: item.model || item.model_name || item.board_name,
-        ip_address:
-          item.ip_address ||
-          (item.api_base_url
-            ? item.api_base_url
-                .replace(/^https?:\/\//, '')
-                .split('/')[0]
-                .split(':')[0]
-            : ''),
-        ros_version: item.ros_version || 'v7',
-        is_reachable: Boolean(item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE'),
-        operational_status: item.operational_status || (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
-        syslog_active: Boolean(item.syslog_active),
-        syslog_event_count: Number(item.syslog_event_count || 0),
-      }));
+      const items: RouterItem[] = raw.map((item) => {
+        const base = item as unknown as RouterItem;
+        const rawLat = item.latitude;
+        const rawLng = item.longitude;
+        return {
+          ...base,
+          latitude:
+            rawLat !== null && rawLat !== undefined && rawLat !== ''
+              ? Number(rawLat)
+              : undefined,
+          longitude:
+            rawLng !== null && rawLng !== undefined && rawLng !== ''
+              ? Number(rawLng)
+              : undefined,
+          model: item.model || item.model_name || item.board_name,
+          ip_address:
+            item.ip_address ||
+            (item.api_base_url
+              ? item.api_base_url
+                  .replace(/^https?:\/\//, '')
+                  .split('/')[0]
+                  .split(':')[0]
+              : ''),
+          ros_version: item.ros_version || 'v7',
+          is_reachable: Boolean(
+            item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE',
+          ),
+          operational_status:
+            item.operational_status ||
+            (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
+          syslog_active: Boolean(item.syslog_active),
+          syslog_event_count: Number(item.syslog_event_count || 0),
+        };
+      });
       setRouters(items);
-    } catch (err) {
+    } catch (err: unknown) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 401 || status === 403) {
+        setRouters([]);
+        return;
+      }
       // Directiva Anti-Degradación: Preservar estado previo si ya existían routers en memoria
       if (routers.value.length === 0) {
         setRouters([]);
@@ -127,24 +171,14 @@ export const useInventoryStore = defineStore('inventory', () => {
     }
   }
 
-  async function deleteRouter(routerId: string): Promise<void> {
+  async function deleteRouter(routerId: string): Promise<ApiResponse<unknown>> {
     const { http } = await import('@/api/httpClient');
-    await http.delete(`/api/v1/inventory/routers/${routerId}`);
+    const res = await http.delete(`/api/v1/inventory/routers/${routerId}`);
+    if (res.isMakerCheckerIntercepted) return res;
     routers.value = routers.value.filter((r) => r.id !== routerId);
+    triggerRef(routers);
+    return res;
   }
-
-  // Roles de red configurables
-  const defaultRoles = [
-    'CORE',
-    'EDGE_BGP',
-    'WAN_BALANCER',
-    'BRAS_PPPOE',
-    'DISTRIBUTION_SWITCH',
-    'TOWER_AP',
-    'CORPORATE_CPE',
-  ];
-  const networkRoles = ref<string[]>([...defaultRoles]);
-  const customRoles = ref<Array<{ id: string; role_name: string; description?: string }>>([]);
 
   async function fetchNetworkRoles(): Promise<void> {
     try {
@@ -193,6 +227,7 @@ export const useInventoryStore = defineStore('inventory', () => {
     setMaintenanceWindows,
     selectRouter,
     clearInventory,
+    resetState,
     fetchRouters,
     syncRouterSyslog,
     deleteRouter,

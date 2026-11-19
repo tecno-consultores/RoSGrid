@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -156,32 +156,34 @@
           : `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}`;
       const query = forceRefresh ? '?refresh=true' : '';
       const endpoint = `${baseEndpoint}${query}`;
-      const res = await http.get<FirewallRuleItem[] | { items: FirewallRuleItem[] }>(endpoint);
+      const res = await http.get<WebFigDynamic[] | { items: WebFigDynamic[] }>(endpoint);
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       rulesList.value = raw.map((item: WebFigDynamic) => ({
-        ...item,
-        id: item.id || item['.id'] || '',
-        chain:
+        ...(item as unknown as FirewallRuleItem),
+        id: String(item.id || item['.id'] || ''),
+        chain: String(
           item.chain ||
-          (activeTab.value === 'address-list'
-            ? item.list || ''
-            : activeTab.value === 'connections'
-              ? item['tcp-state'] || 'active'
-              : 'forward'),
-        action:
+            (activeTab.value === 'address-list'
+              ? item.list || ''
+              : activeTab.value === 'connections'
+                ? item['tcp-state'] || 'active'
+                : 'forward'),
+        ),
+        action: String(
           item.action ||
-          (activeTab.value === 'address-list'
-            ? item.address || ''
-            : activeTab.value === 'connections'
-              ? item.protocol || ''
-              : 'accept'),
-        src_address: item.src_address || item['src-address'] || '',
-        dst_address: item.dst_address || item['dst-address'] || '',
-        protocol: item.protocol || '',
-        dst_port: item.dst_port || item['dst-port'] || '',
+            (activeTab.value === 'address-list'
+              ? item.address || ''
+              : activeTab.value === 'connections'
+                ? item.protocol || ''
+                : 'accept'),
+        ),
+        src_address: String(item.src_address || item['src-address'] || ''),
+        dst_address: String(item.dst_address || item['dst-address'] || ''),
+        protocol: String(item.protocol || ''),
+        dst_port: String(item.dst_port || item['dst-port'] || ''),
         bytes: Number(item.bytes || 0),
         packets: Number(item.packets || 0),
-        comment: item.comment || item.timeout || '',
+        comment: String(item.comment || item.timeout || ''),
         disabled: item.disabled === true || item.disabled === 'true',
         dynamic: item.dynamic === true || item.dynamic === 'true',
         invalid: item.invalid === true || item.invalid === 'true',
@@ -198,11 +200,16 @@
     }
   }
 
-  function isInterceptedResponse(res: WebFigDynamic): boolean {
+  function isInterceptedResponse(res: unknown): boolean {
+    const rec = (res && typeof res === 'object' ? res : null) as {
+      status?: number;
+      isMakerCheckerIntercepted?: boolean;
+      data?: { status?: string };
+    } | null;
     return (
-      res?.status === 202 ||
-      Boolean(res?.isMakerCheckerIntercepted) ||
-      (res?.data as { status?: string })?.status === 'INTERCEPTED_FOR_APPROVAL'
+      rec?.status === 202 ||
+      Boolean(rec?.isMakerCheckerIntercepted) ||
+      rec?.data?.status === 'INTERCEPTED_FOR_APPROVAL'
     );
   }
 
@@ -226,7 +233,7 @@
       addressListForm.value = {
         list: rule.chain,
         address: rule.action,
-        timeout: String((rule as WebFigDynamic).timeout || ''),
+        timeout: String((rule as unknown as WebFigDynamic).timeout || ''),
         comment: String(rule.comment || ''),
       };
       isAddressListModalOpen.value = true;
@@ -287,7 +294,7 @@
     isRuleModalOpen.value = true;
   }
 
-  async function handleSaveRule(payload: Record<string, WebFigDynamic>) {
+  async function handleSaveRule(payload: WebFigDynamic) {
     errorMessage.value = '';
     actionMessage.value = '';
 
@@ -504,18 +511,40 @@
     }
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadFirewallRules(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadFirewallRules();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 

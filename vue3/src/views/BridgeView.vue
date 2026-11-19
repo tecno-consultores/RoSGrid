@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -196,53 +196,57 @@
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'bridges') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         bridgesList.value = items.map((b: WebFigDynamic) => ({
           ...b,
-          id: b.id || b['.id'] || b.name,
-          mac_address: b.mac_address || b['mac-address'] || '',
-          vlan_filtering: b.vlan_filtering ?? b['vlan-filtering'] === 'true' ?? false,
-          protocol_mode: b.protocol_mode || b['protocol-mode'] || 'none',
+          id: String(b.id || b['.id'] || b.name || ''),
+          name: String(b.name || ''),
+          mac_address: String(b.mac_address || b['mac-address'] || ''),
+          vlan_filtering: Boolean(b.vlan_filtering ?? b['vlan-filtering'] === 'true'),
+          protocol_mode: String(b.protocol_mode || b['protocol-mode'] || 'none'),
           running: b.running !== 'false' && b.running !== false,
           disabled: b.disabled === 'true' || b.disabled === true,
         }));
       } else if (activeTab.value === 'ports') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         portsList.value = items.map((p: WebFigDynamic) => ({
           ...p,
-          id: p.id || p['.id'] || `${p.bridge}-${p.interface}`,
+          id: String(p.id || p['.id'] || `${String(p.bridge || '')}-${String(p.interface || '')}`),
+          interface: String(p.interface || ''),
+          bridge: String(p.bridge || ''),
           pvid: p.pvid ? Number(p.pvid) : 1,
-          frame_types: p.frame_types || p['frame-types'] || 'admit-all',
-          ingress_filtering: p.ingress_filtering ?? p['ingress-filtering'] === 'true',
+          frame_types: String(p.frame_types || p['frame-types'] || 'admit-all'),
+          ingress_filtering: Boolean(p.ingress_filtering ?? p['ingress-filtering'] === 'true'),
           disabled: p.disabled === 'true' || p.disabled === true,
         }));
       } else if (activeTab.value === 'vlans') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         vlansList.value = items.map((v: WebFigDynamic) => ({
           ...v,
-          id: v.id || v['.id'] || `${v.bridge}-${v.vlan_ids || v['vlan-ids']}`,
-          vlan_ids: v.vlan_ids || v['vlan-ids'] || '',
-          current_tagged: v.current_tagged || v['current-tagged'] || '',
-          current_untagged: v.current_untagged || v['current-untagged'] || '',
+          id: String(v.id || v['.id'] || `${String(v.bridge || '')}-${String(v.vlan_ids || v['vlan-ids'] || '')}`),
+          bridge: String(v.bridge || ''),
+          vlan_ids: String(v.vlan_ids || v['vlan-ids'] || ''),
+          current_tagged: String(v.current_tagged || v['current-tagged'] || ''),
+          current_untagged: String(v.current_untagged || v['current-untagged'] || ''),
         }));
       } else if (activeTab.value === 'hosts') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/hosts${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         hostsList.value = items.map((h: WebFigDynamic) => ({
           ...h,
-          id: h.id || h['.id'] || `${h.bridge}-${h.mac_address || h['mac-address']}`,
-          mac_address: h.mac_address || h['mac-address'] || '',
+          id: String(h.id || h['.id'] || `${String(h.bridge || '')}-${String(h.mac_address || h['mac-address'] || '')}`),
+          mac_address: String(h.mac_address || h['mac-address'] || ''),
           vid: h.vid ? Number(h.vid) : undefined,
           dynamic: h.dynamic === 'true' || h.dynamic === true,
           local: h.local === 'true' || h.local === true,
@@ -577,18 +581,40 @@
     loadData();
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadData(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 

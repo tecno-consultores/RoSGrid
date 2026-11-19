@@ -721,17 +721,24 @@ async def test_audit_filters_and_integrity(fake_op_context: dict[str, Any]) -> N
     api_audit._apply_date_filters(stmt_date, now, now, 200)
     assert stmt_date.where.call_count == 3
 
-    # WORM chain integrity verification
+    # WORM chain integrity verification (16-field parity con src.core.audit)
     payload_rec = {
         "tenant_id": str(ctx["tenant_id"]),
         "actor_user_id": str(ctx["user_id"]),
         "actor_username": "admin",
+        "actor_role": SystemRoleEnum.TENANT_ADMIN.value,
+        "actor_ip": "127.0.0.1",
         "event_category": "AUTH",
         "event_action": "LOGIN",
         "router_id": None,
+        "ros_rest_method": None,
+        "ros_rest_endpoint": None,
+        "idempotency_key": None,
         "status_code": 200,
+        "error_message": None,
         "before_state": None,
         "after_state": None,
+        "seq_num": 1,
     }
     rec_hash = compute_audit_record_hash(GENESIS_AUDIT_HASH, payload_rec)
     rec1 = AuditLog(
@@ -744,6 +751,7 @@ async def test_audit_filters_and_integrity(fake_op_context: dict[str, Any]) -> N
         event_category="AUTH",
         event_action="LOGIN",
         status_code=200,
+        seq_num=1,
         prev_record_hash=GENESIS_AUDIT_HASH,
         record_sha256_hash=rec_hash,
         created_at=datetime.now(UTC),

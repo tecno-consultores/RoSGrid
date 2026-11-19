@@ -8,12 +8,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import require_feature, require_roles
+from src.api.deps import get_client_ip, require_feature, require_roles
 from src.api.v1.webfig_common import get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -119,6 +119,7 @@ async def isolate_network_service(
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
+    request: Request = None,  # type: ignore[assignment]
 ) -> NetworkServiceActionResponse:
     """Aísla técnicamente el servicio de red en RouterOS (agrega a AISLADOS_TECNICO o conmuta cola a 64k/64k).
 
@@ -194,7 +195,7 @@ async def isolate_network_service(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("username", "api")),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
         event_action="NETWORK_SERVICE_ISOLATED",
         status_code=200,
@@ -235,6 +236,7 @@ async def restore_network_service(
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
+    request: Request = None,  # type: ignore[assignment]
 ) -> NetworkServiceActionResponse:
     """Restaura el servicio técnico de red en RouterOS (elimina de AISLADOS_TECNICO y normaliza colas).
 
@@ -313,7 +315,7 @@ async def restore_network_service(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("username", "api")),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
         event_action="NETWORK_SERVICE_RESTORED",
         status_code=200,
@@ -355,6 +357,7 @@ async def change_network_service_rate_limit(
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
+    request: Request = None,  # type: ignore[assignment]
 ) -> NetworkServiceActionResponse:
     """Modifica en caliente los límites de ancho de banda y QoS en RouterOS sin desconectar la sesión física del abonado."""
     _ensure_provisioning_role(claims)
@@ -412,7 +415,7 @@ async def change_network_service_rate_limit(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("username", "api")),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
         event_action="NETWORK_SERVICE_RATE_LIMIT_CHANGED",
         status_code=200,

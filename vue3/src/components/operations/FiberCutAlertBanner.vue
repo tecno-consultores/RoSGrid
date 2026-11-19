@@ -36,7 +36,7 @@
           <span class="banner-tag">ALERTA CRÍTICA GPON / FIBRA</span>
           <span class="banner-timestamp">{{ new Date(inc.detected_at).toLocaleTimeString() }}</span>
         </div>
-        <h4 class="banner-headline">{{ inc.incident_summary }}</h4>
+        <h2 class="banner-headline">{{ inc.incident_summary }}</h2>
         <div class="banner-details">
           <span
             >Puerto PON: <strong>{{ inc.pon_port }}</strong></span

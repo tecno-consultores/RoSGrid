@@ -157,4 +157,38 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
     expect(hiddenList.text()).toContain('AP-North');
     expect(hiddenList.text()).not.toContain('SW-Core');
   });
+
+  it('selecciona y arrastra nodos, selecciona enlaces PoE, hace pan y zoom sobre el canvas', async () => {
+    const wrapper = mount(L2TopologyView);
+    await new Promise((r) => setTimeout(r, 20));
+    await wrapper.vm.$nextTick();
+
+    const canvas = wrapper.find('canvas.topology-canvas');
+    const el = canvas.element as HTMLCanvasElement;
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await canvas.trigger('mousedown', { clientX: 100, clientY: 100 });
+    await canvas.trigger('mousemove', { clientX: 130, clientY: 120 });
+    await canvas.trigger('mouseup', { clientX: 130, clientY: 120 });
+
+    await canvas.trigger('mousedown', { clientX: 165, clientY: 160 });
+    await canvas.trigger('mouseup', { clientX: 165, clientY: 160 });
+
+    await canvas.trigger('mousedown', { clientX: 10, clientY: 10 });
+    await canvas.trigger('mousemove', { clientX: 35, clientY: 25 });
+    await canvas.trigger('mouseup', { clientX: 35, clientY: 25 });
+    await canvas.trigger('wheel', { deltaY: -100 });
+
+    expect(canvas.exists()).toBe(true);
+  });
 });

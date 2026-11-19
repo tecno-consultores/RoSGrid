@@ -7,12 +7,14 @@
   import QRCode from 'qrcode';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
   import RgBrandLogo from '@/components/common/RgBrandLogo.vue';
   import type { UserInfo } from '@/types';
 
   const route = useRoute();
   const router = useRouter();
   const authStore = useAuthStore();
+  const { t } = useI18n();
 
   // Estados de etapas de Login
   type LoginStep = 'CREDENTIALS' | 'ENROLL_2FA' | 'VERIFY_2FA' | 'BOOTSTRAP' | 'REGISTER';
@@ -65,19 +67,42 @@
     }
     const reason = route.query.reason;
     if (reason === 'logged_out') {
-      return 'Tu sesión autenticada ha sido cerrada de forma segura y el almacenamiento temporal fue limpiado.';
+      return t(
+        'login.reason_logged_out',
+        'Tu sesión autenticada ha sido cerrada de forma segura y el almacenamiento temporal fue limpiado.',
+      );
     }
     if (reason === 'session_revoked' || reason === 'killed_by_admin') {
-      return 'Tu sesión fue revocada por un Administrador o por la activación del Kill-Switch.';
+      return t(
+        'login.reason_revoked',
+        'Tu sesión fue revocada por un Administrador o por la activación del Kill-Switch.',
+      );
     }
     if (reason === 'session_expired') {
-      return 'Tu sesión ha expirado por inactividad. Por favor, ingresa de nuevo.';
+      return t(
+        'login.reason_expired',
+        'Tu sesión ha expirado por inactividad. Por favor, ingresa de nuevo.',
+      );
     }
     if (reason === 'unauthorized') {
-      return 'Debes iniciar sesión para acceder a ese recurso.';
+      return t('login.reason_unauthorized', 'Debes iniciar sesión para acceder a ese recurso.');
     }
     return '';
   });
+
+  function passwordMismatchMessage(): string {
+    return t('login.err_password_mismatch', 'Las contraseñas no coinciden.');
+  }
+
+  function visibilityLabel(isVisible: boolean): string {
+    return isVisible ? t('login.hide_password', 'Ocultar') : t('login.show_password', 'Mostrar');
+  }
+
+  function visibilityAriaLabel(isVisible: boolean): string {
+    return isVisible
+      ? t('login.hide_password_aria', 'Ocultar contraseña')
+      : t('login.show_password_aria', 'Mostrar contraseña');
+  }
 
   // Normalización automática de tenantSlug a minúsculas y caracteres válidos
   function onTenantSlugInput(e: Event) {
@@ -93,7 +118,10 @@
         challengeCountdown.value--;
       } else {
         stopCountdown();
-        errorMessage.value = 'El desafío 2FA ha expirado. Por favor, ingresa de nuevo.';
+        errorMessage.value = t(
+          'login.err_challenge_expired',
+          'El desafío 2FA ha expirado. Por favor, ingresa de nuevo.',
+        );
         currentStep.value = 'CREDENTIALS';
       }
     }, 1000);
@@ -159,7 +187,7 @@
   async function handleCredentialsSubmit() {
     errorMessage.value = '';
     if (!tenantSlug.value.trim() || !usernameOrEmail.value.trim() || !password.value) {
-      errorMessage.value = 'Todos los campos son obligatorios.';
+      errorMessage.value = t('login.err_all_required', 'Todos los campos son obligatorios.');
       return;
     }
 
@@ -201,7 +229,9 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Credenciales inválidas o tenant no encontrado.';
+        error.detail ||
+        error.message ||
+        t('login.err_invalid_credentials', 'Credenciales inválidas o tenant no encontrado.');
     } finally {
       isLoading.value = false;
     }
@@ -211,7 +241,10 @@
   async function handleEnrollConfirm() {
     errorMessage.value = '';
     if (totpCode.value.length !== 6) {
-      errorMessage.value = 'Ingresa el código de 6 dígitos generado por tu app autenticadora.';
+      errorMessage.value = t(
+        'login.err_enroll_totp_len',
+        'Ingresa el código de 6 dígitos generado por tu app autenticadora.',
+      );
       return;
     }
 
@@ -229,7 +262,9 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Código TOTP incorrecto. Verifica la hora de tu app.';
+        error.detail ||
+        error.message ||
+        t('login.err_enroll_totp_invalid', 'Código TOTP incorrecto. Verifica la hora de tu app.');
     } finally {
       isLoading.value = false;
     }
@@ -240,13 +275,18 @@
     errorMessage.value = '';
     if (isUsingBackupCode.value) {
       if (totpCode.value.length !== 8) {
-        errorMessage.value =
-          'El código de respaldo debe tener exactamente 8 caracteres alfanuméricos.';
+        errorMessage.value = t(
+          'login.err_backup_len',
+          'El código de respaldo debe tener exactamente 8 caracteres alfanuméricos.',
+        );
         return;
       }
     } else {
       if (totpCode.value.length !== 6) {
-        errorMessage.value = 'El código debe tener exactamente 6 dígitos numéricos.';
+        errorMessage.value = t(
+          'login.err_totp_len',
+          'El código debe tener exactamente 6 dígitos numéricos.',
+        );
         return;
       }
     }
@@ -265,7 +305,9 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Código de seguridad o de respaldo incorrecto o expirado.';
+        error.detail ||
+        error.message ||
+        t('login.err_verify_invalid', 'Código de seguridad o de respaldo incorrecto o expirado.');
     } finally {
       isLoading.value = false;
     }
@@ -315,15 +357,21 @@
       !bootstrapAdminUsername.value.trim() ||
       !bootstrapAdminEmail.value.trim()
     ) {
-      errorMessage.value = 'Todos los campos marcados con asterisco son obligatorios.';
+      errorMessage.value = t(
+        'login.err_bootstrap_required',
+        'Todos los campos marcados con asterisco son obligatorios.',
+      );
       return;
     }
     if (bootstrapAdminPassword.value.length < 15) {
-      errorMessage.value = 'La contraseña debe tener al menos 15 caracteres.';
+      errorMessage.value = t(
+        'login.err_bootstrap_pass_len',
+        'La contraseña debe tener al menos 15 caracteres.',
+      );
       return;
     }
     if (bootstrapAdminPassword.value !== bootstrapAdminPasswordConfirm.value) {
-      errorMessage.value = 'Las contraseñas no coinciden.';
+      errorMessage.value = passwordMismatchMessage();
       return;
     }
 
@@ -358,7 +406,9 @@
       startCountdown(300);
     } catch (err: unknown) {
       const error = err as { detail?: string };
-      errorMessage.value = error.detail || 'Error al aprovisionar el Super Administrador inicial.';
+      errorMessage.value =
+        error.detail ||
+        t('login.err_bootstrap_failed', 'Error al aprovisionar el Super Administrador inicial.');
     } finally {
       isLoading.value = false;
     }
@@ -374,15 +424,18 @@
       !registerFullName.value.trim() ||
       !registerPassword.value
     ) {
-      errorMessage.value = 'Todos los campos son obligatorios.';
+      errorMessage.value = t('login.err_all_required_reg', 'Todos los campos son obligatorios.');
       return;
     }
     if (registerPassword.value.length < 8) {
-      errorMessage.value = 'La contraseña debe tener al menos 8 caracteres.';
+      errorMessage.value = t(
+        'login.err_reg_pass_len',
+        'La contraseña debe tener al menos 8 caracteres.',
+      );
       return;
     }
     if (registerPassword.value !== registerPasswordConfirm.value) {
-      errorMessage.value = 'Las contraseñas no coinciden.';
+      errorMessage.value = passwordMismatchMessage();
       return;
     }
 
@@ -398,7 +451,10 @@
 
       registerSuccess.value =
         res.data.message ||
-        'Solicitud enviada con éxito. Tu cuenta se encuentra PENDIENTE DE APROBACIÓN por un Administrador.';
+        t(
+          'login.reg_success_default',
+          'Solicitud enviada con éxito. Tu cuenta se encuentra PENDIENTE DE APROBACIÓN por un Administrador.',
+        );
 
       // Pre-cargar valores en el formulario de login para agilizar
       tenantSlug.value = registerTenantSlug.value.trim().toLowerCase();
@@ -425,7 +481,8 @@
       } else if (error.message) {
         detailStr = error.message;
       }
-      errorMessage.value = detailStr || 'Error al procesar la solicitud de registro.';
+      errorMessage.value =
+        detailStr || t('login.err_reg_failed', 'Error al procesar la solicitud de registro.');
     } finally {
       isLoading.value = false;
     }
@@ -495,13 +552,13 @@
           target="_blank"
           rel="noopener noreferrer"
           class="brand-logo"
-          aria-label="Sitio web oficial de RoSGrid (abre en una nueva pestaña)"
-          title="Sitio web oficial de RoSGrid"
+          :aria-label="t('login.official_site_aria', 'Sitio web oficial de RoSGrid (abre en una nueva pestaña)')"
+          :title="t('login.official_site_title', 'Sitio web oficial de RoSGrid')"
         >
           <RgBrandLogo :size="64" img-class="brand-logo-img" />
         </a>
         <h1 id="login-heading" class="brand-title">RoSGrid</h1>
-        <p class="brand-subtitle">Gestión Multi-Tenant para Flotas MikroTik RouterOS v7+</p>
+        <p class="brand-subtitle">{{ t('login.brand_subtitle', 'Gestión Multi-Tenant para Flotas MikroTik RouterOS v7+') }}</p>
       </header>
 
       <!-- Banner de advertencia/motivo de redirección -->
@@ -545,25 +602,24 @@
         @submit.prevent="handleBootstrapSubmit"
       >
         <div class="bootstrap-intro">
-          <h2 class="section-title">🚀 Configuración Inicial de RoSGrid</h2>
+          <h2 class="section-title">{{ t('login.bootstrap_title', '🚀 Configuración Inicial de RoSGrid') }}</h2>
           <p class="section-desc">
-            No se detectaron usuarios en la base de datos. Registra la Organización Principal y la
-            cuenta del
-            <strong>Super Administrador Global</strong>.
+            {{ t('login.bootstrap_desc_prefix', 'No se detectaron usuarios en la base de datos. Registra la Organización Principal y la cuenta del') }}
+            <strong>{{ t('login.bootstrap_desc_role', 'Super Administrador Global') }}</strong>.
           </p>
         </div>
 
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-tenant-name" class="form-label">
-              Organización Principal <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_main_org', 'Organización Principal') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-tenant-name"
               v-model="bootstrapTenantName"
               type="text"
               required
-              placeholder="ej. Empresa Principal"
+              :placeholder="t('login.ph_main_org', 'ej. Empresa Principal')"
               class="form-input"
               :disabled="isLoading"
             />
@@ -571,7 +627,7 @@
 
           <div class="form-group">
             <label for="bootstrap-tenant-slug" class="form-label">
-              Slug de Organización <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_org_slug', 'Slug de Organización') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-tenant-slug"
@@ -594,7 +650,7 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-admin-user" class="form-label">
-              Usuario Super Administrador <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_superadmin_user', 'Usuario Super Administrador') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-user"
@@ -609,14 +665,14 @@
 
           <div class="form-group">
             <label for="bootstrap-admin-name" class="form-label">
-              Nombre Completo <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_fullname', 'Nombre Completo') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-name"
               v-model="bootstrapAdminFullName"
               type="text"
               required
-              placeholder="ej. Administrador Global"
+              :placeholder="t('login.ph_admin_name', 'ej. Administrador Global')"
               class="form-input"
               :disabled="isLoading"
             />
@@ -625,7 +681,7 @@
 
         <div class="form-group">
           <label for="bootstrap-admin-email" class="form-label">
-            Correo Electrónico <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_email', 'Correo Electrónico') }} <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="bootstrap-admin-email"
@@ -641,7 +697,7 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-admin-pass" class="form-label">
-              Contraseña (Mín. 15 caracteres)&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_pass_min15', 'Contraseña (Mín. 15 caracteres)') }}&nbsp;<span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-pass"
@@ -657,7 +713,7 @@
 
           <div class="form-group">
             <label for="bootstrap-admin-pass-confirm" class="form-label">
-              Confirmar Contraseña&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_confirm_pass', 'Confirmar Contraseña') }}&nbsp;<span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-pass-confirm"
@@ -680,7 +736,9 @@
         >
           <span v-if="isLoading" class="spinner" aria-hidden="true"></span>
           <span>{{
-            isLoading ? 'Inicializando...' : 'Crear Super Administrador y Continuar'
+            isLoading
+              ? t('login.initializing_btn', 'Inicializando...')
+              : t('login.create_superadmin_btn', 'Crear Super Administrador y Continuar')
           }}</span>
         </button>
       </form>
@@ -694,7 +752,7 @@
       >
         <div class="form-group">
           <label for="tenant-slug" class="form-label">
-            Organización / Empresa <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_org', 'Organización / Empresa') }} <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="tenant-slug"
@@ -711,7 +769,7 @@
 
         <div class="form-group">
           <label for="login-email" class="form-label">
-            Usuario o Correo <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_user_or_email', 'Usuario o Correo') }} <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="login-email"
@@ -728,15 +786,15 @@
         <div class="form-group">
           <div class="label-row">
             <label for="login-password" class="form-label">
-              Contraseña <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_password', 'Contraseña') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <button
               type="button"
               class="btn-toggle-visibility"
-              :aria-label="showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+              :aria-label="visibilityAriaLabel(showPassword)"
               @click="showPassword = !showPassword"
             >
-              {{ showPassword ? 'Ocultar' : 'Mostrar' }}
+              {{ visibilityLabel(showPassword) }}
             </button>
           </div>
           <input
@@ -753,11 +811,15 @@
 
         <button type="submit" class="btn-submit" :disabled="isLoading">
           <span v-if="isLoading" class="spinner" aria-hidden="true">⏳</span>
-          <span>{{ isLoading ? 'Verificando...' : 'Continuar con 2FA →' }}</span>
+          <span>{{
+            isLoading
+              ? t('login.verifying_btn', 'Verificando...')
+              : t('login.continue_2fa_btn', 'Continuar con 2FA →')
+          }}</span>
         </button>
 
         <div v-if="isBootstrapped && registrationEnabled" class="register-footer-hint">
-          <span class="register-hint-text">¿No tienes cuenta de operador?</span>
+          <span class="register-hint-text">{{ t('login.no_account_hint', '¿No tienes cuenta de operador?') }}</span>
           <button
             type="button"
             class="btn-switch-register"
@@ -767,7 +829,7 @@
               currentStep = 'REGISTER';
             "
           >
-            Solicitar Registro de Operador →
+            {{ t('login.request_reg_btn', 'Solicitar Registro de Operador →') }}
           </button>
         </div>
       </form>
@@ -780,18 +842,18 @@
         @submit.prevent="handleRegisterSubmit"
       >
         <div class="bootstrap-intro">
-          <h2 class="section-title">📝 Solicitud de Registro</h2>
+          <h2 class="section-title">{{ t('login.reg_title', '📝 Solicitud de Registro') }}</h2>
           <p class="section-desc">
-            Ingresa tus datos para registrarte. Tu cuenta quedará en estado
-            <strong>Pendiente de Aprobación</strong> y deberá ser autorizada por un Administrador
-            antes de tu primer ingreso.
+            {{ t('login.reg_desc_1', 'Ingresa tus datos para registrarte. Tu cuenta quedará en estado') }}
+            <strong>{{ t('login.reg_desc_pending', 'Pendiente de Aprobación') }}</strong>
+            {{ t('login.reg_desc_2', 'y deberá ser autorizada por un Administrador antes de tu primer ingreso.') }}
           </p>
         </div>
 
         <div class="form-row-2col">
           <div class="form-group">
             <label for="reg-tenant-slug" class="form-label">
-              Organización / Empresa <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_org_reg', 'Organización / Empresa') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-tenant-slug"
@@ -812,7 +874,7 @@
 
           <div class="form-group">
             <label for="reg-username" class="form-label">
-              Nombre de Usuario <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_username', 'Nombre de Usuario') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-username"
@@ -830,7 +892,7 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="reg-email" class="form-label">
-              Correo Electrónico <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_email_reg', 'Correo Electrónico') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-email"
@@ -846,7 +908,7 @@
 
           <div class="form-group">
             <label for="reg-fullname" class="form-label">
-              Nombre y Apellido <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_first_last_name', 'Nombre y Apellido') }} <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-fullname"
@@ -864,15 +926,15 @@
           <div class="form-group">
             <div class="label-row">
               <label for="reg-password" class="form-label">
-                Contraseña (Mín. 8 caract.)&nbsp;<span class="required" aria-hidden="true">*</span>
+                {{ t('login.label_pass_min8', 'Contraseña (Mín. 8 caract.)') }}&nbsp;<span class="required" aria-hidden="true">*</span>
               </label>
               <button
                 type="button"
                 class="btn-toggle-visibility"
-                :aria-label="showRegisterPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+                :aria-label="visibilityAriaLabel(showRegisterPassword)"
                 @click="showRegisterPassword = !showRegisterPassword"
               >
-                {{ showRegisterPassword ? 'Ocultar' : 'Mostrar' }}
+                {{ visibilityLabel(showRegisterPassword) }}
               </button>
             </div>
             <input
@@ -889,7 +951,7 @@
 
           <div class="form-group">
             <label for="reg-password-confirm" class="form-label">
-              Confirmar Contraseña&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_confirm_pass_reg', 'Confirmar Contraseña') }}&nbsp;<span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-password-confirm"
@@ -906,7 +968,11 @@
 
         <button type="submit" class="btn-submit" :disabled="isLoading">
           <span v-if="isLoading" class="spinner" aria-hidden="true">⏳</span>
-          <span>{{ isLoading ? 'Enviando...' : 'Enviar Solicitud de Registro' }}</span>
+          <span>{{
+            isLoading
+              ? t('login.sending_btn', 'Enviando...')
+              : t('login.send_reg_btn', 'Enviar Solicitud de Registro')
+          }}</span>
         </button>
 
         <button
@@ -919,43 +985,42 @@
             currentStep = 'CREDENTIALS';
           "
         >
-          ← Volver al Inicio de Sesión
+          {{ t('login.back_to_login', '← Volver al Inicio de Sesión') }}
         </button>
       </form>
 
       <!-- ETAPA 2A: Enrolamiento Inicial 2FA TOTP -->
       <div v-else-if="currentStep === 'ENROLL_2FA'" class="enroll-container">
-        <h2 class="step-title">Enrolamiento de Seguridad 2FA (Obligatorio)</h2>
+        <h2 class="step-title">{{ t('login.enroll_title', 'Enrolamiento de Seguridad 2FA (Obligatorio)') }}</h2>
         <p class="step-desc">
-          Escanea el código QR desde tu aplicación autenticadora (Google Authenticator, Aegis o
-          FreeOTP).
+          {{ t('login.enroll_desc', 'Escanea el código QR desde tu aplicación autenticadora (Google Authenticator, Aegis o FreeOTP).') }}
         </p>
 
         <div class="qr-canvas-box">
           <canvas
             ref="qrCanvasRef"
             class="qr-canvas"
-            aria-label="Código QR de enrolamiento TOTP"
+            :aria-label="t('login.qr_aria', 'Código QR de enrolamiento TOTP')"
           ></canvas>
         </div>
 
         <div class="secret-manual-box">
-          <span class="secret-label">Clave Secreta Manual:</span>
+          <span class="secret-label">{{ t('login.secret_manual_label', 'Clave Secreta Manual:') }}</span>
           <code class="secret-key">{{ secretKey }}</code>
         </div>
 
         <div v-if="backupCodes.length > 0" class="backup-codes-box">
           <p class="backup-note">
-            Guarda estos códigos de recuperación en caso de pérdida de tu dispositivo:
+            {{ t('login.backup_note', 'Guarda estos códigos de recuperación en caso de pérdida de tu dispositivo:') }}
           </p>
           <button type="button" class="btn-download-backup" @click="downloadBackupCodes">
-            💾 Descargar Códigos de Emergencia (.txt)
+            {{ t('login.download_backup_btn', '💾 Descargar Códigos de Emergencia (.txt)') }}
           </button>
         </div>
 
         <form class="confirm-form" @submit.prevent="handleEnrollConfirm">
           <label for="enroll-totp-input" class="form-label">
-            Ingresa el código de 6 dígitos generado por tu app:
+            {{ t('login.enroll_totp_label', 'Ingresa el código de 6 dígitos generado por tu app:') }}
           </label>
           <input
             id="enroll-totp-input"
@@ -972,11 +1037,15 @@
           />
 
           <div class="timer-countdown" aria-live="polite">
-            Tiempo restante: <strong>{{ challengeCountdown }}s</strong>
+            {{ t('login.time_remaining', 'Tiempo restante:') }} <strong>{{ challengeCountdown }}s</strong>
           </div>
 
           <button type="submit" class="btn-submit" :disabled="isLoading || totpCode.length !== 6">
-            <span>{{ isLoading ? 'Confirmando...' : 'Confirmar y Acceder' }}</span>
+            <span>{{
+              isLoading
+                ? t('login.confirming_btn', 'Confirmando...')
+                : t('login.confirm_and_enter', 'Confirmar y Acceder')
+            }}</span>
           </button>
         </form>
       </div>
@@ -986,22 +1055,26 @@
         <h2 class="step-title">
           {{
             isUsingBackupCode
-              ? 'Código de Respaldo de Emergencia'
-              : 'Verificación de Segundo Factor (2FA)'
+              ? t('login.verify_backup_title', 'Código de Respaldo de Emergencia')
+              : t('login.verify_2fa_title', 'Verificación de Segundo Factor (2FA)')
           }}
         </h2>
         <p class="step-desc">
           {{
             isUsingBackupCode
-              ? 'Introduce uno de tus códigos de recuperación de 8 caracteres alfanuméricos.'
-              : 'Introduce el código de 6 dígitos que muestra tu aplicación autenticadora.'
+              ? t('login.verify_backup_desc', 'Introduce uno de tus códigos de recuperación de 8 caracteres alfanuméricos.')
+              : t('login.verify_2fa_desc', 'Introduce el código de 6 dígitos que muestra tu aplicación autenticadora.')
           }}
         </p>
 
         <form class="verify-form" @submit.prevent="handleVerifySubmit">
           <div class="form-group">
             <label for="verify-totp-input" class="form-label">
-              {{ isUsingBackupCode ? 'Código de Respaldo' : 'Código de Seguridad TOTP' }}
+              {{
+                isUsingBackupCode
+                  ? t('login.backup_code_label', 'Código de Respaldo')
+                  : t('login.totp_security_label', 'Código de Seguridad TOTP')
+              }}
               <span class="required" aria-hidden="true">*</span>
             </label>
             <input
@@ -1024,7 +1097,7 @@
           </div>
 
           <div class="timer-countdown" aria-live="polite">
-            Desafío válido por: <strong>{{ challengeCountdown }}s</strong>
+            {{ t('login.challenge_valid_for', 'Desafío válido por:') }} <strong>{{ challengeCountdown }}s</strong>
           </div>
 
           <button
@@ -1034,7 +1107,11 @@
               isLoading || (isUsingBackupCode ? totpCode.length !== 8 : totpCode.length !== 6)
             "
           >
-            <span>{{ isLoading ? 'Validando...' : 'Acceder al Sistema' }}</span>
+            <span>{{
+              isLoading
+                ? t('login.validating_btn', 'Validando...')
+                : t('login.enter_system_btn', 'Acceder al Sistema')
+            }}</span>
           </button>
 
           <button
@@ -1045,8 +1122,8 @@
           >
             {{
               isUsingBackupCode
-                ? '← Usar código dinámico de la app (6 dígitos)'
-                : '🔑 ¿No tienes tu app? Usar código de respaldo (8 caracteres)'
+                ? t('login.use_dynamic_app_code', '← Usar código dinámico de la app (6 dígitos)')
+                : t('login.use_backup_code_btn', '🔑 ¿No tienes tu app? Usar código de respaldo (8 caracteres)')
             }}
           </button>
 
@@ -1059,7 +1136,7 @@
               stopCountdown();
             "
           >
-            ← Volver a ingresar credenciales
+            {{ t('login.back_to_credentials', '← Volver a ingresar credenciales') }}
           </button>
         </form>
       </div>
@@ -1069,7 +1146,7 @@
     <footer class="login-footer" role="contentinfo">
       <div class="login-footer-content">
         <span class="footer-attribution">
-          Elaborado por
+          {{ t('login.developed_by', 'Elaborado por') }}
           <a
             href="https://www.tecnoconsultores.net/"
             target="_blank"
@@ -1088,14 +1165,14 @@
           rel="noopener noreferrer"
           class="badge-license"
         >
-          Licencia GNU GPLv3
+          {{ t('login.license_badge', 'Licencia GNU GPLv3') }}
         </a>
         <a
           href="https://github.com/tecno-consultores/RoSGrid/"
           target="_blank"
           rel="noopener noreferrer"
           class="footer-github-link"
-          aria-label="Repositorio GitHub oficial de RoSGrid"
+          :aria-label="t('login.github_aria', 'Repositorio GitHub oficial de RoSGrid')"
         >
           <svg
             class="github-icon"

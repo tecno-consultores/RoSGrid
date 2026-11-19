@@ -416,24 +416,32 @@ async def test_sessions_and_killswitch_endpoints(
         {sid: float(time.time()), other_sid: float(time.time())},
     )
 
-    # 1. Listar sesiones activas
-    res = await async_client.get("/api/v1/sessions/active", headers=headers)
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total_active_sessions"] == 2
+    db = MockDbSession()
+    app.dependency_overrides[get_db_session] = lambda: db
+    try:
+        # 1. Listar sesiones activas
+        res = await async_client.get("/api/v1/sessions/active", headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["total_active_sessions"] == 2
 
-    # 2. Terminar una sesión ajena (Kill-Switch)
-    idemp_headers = {**headers, "Idempotency-Key": str(uuid.uuid4())}
-    res_kill = await async_client.delete(f"/api/v1/sessions/{other_sid}", headers=idemp_headers)
-    assert res_kill.status_code == 200
-    assert res_kill.json()["status"] == "terminated"
+        # 2. Terminar una sesión ajena (Kill-Switch)
+        idemp_headers = {**headers, "Idempotency-Key": str(uuid.uuid4())}
+        res_kill = await async_client.delete(f"/api/v1/sessions/{other_sid}", headers=idemp_headers)
+        assert res_kill.status_code == 200
+        assert res_kill.json()["status"] == "terminated"
 
-    # 3. Terminar todas las sesiones de otro usuario
-    other_user_id = str(uuid.uuid4())
-    idemp_headers_all = {**headers, "Idempotency-Key": str(uuid.uuid4())}
-    res_kill_all = await async_client.delete(f"/api/v1/sessions/user/{other_user_id}/all", headers=idemp_headers_all)
-    assert res_kill_all.status_code == 200
-    assert res_kill_all.json()["status"] == "terminated_all"
+        # 3. Terminar todas las sesiones de otro usuario
+        other_user_id = str(uuid.uuid4())
+        idemp_headers_all = {**headers, "Idempotency-Key": str(uuid.uuid4())}
+        res_kill_all = await async_client.delete(
+            f"/api/v1/sessions/user/{other_user_id}/all", headers=idemp_headers_all
+        )
+        assert res_kill_all.status_code == 200
+        assert res_kill_all.json()["status"] == "terminated_all"
+        assert len([item for item in db.added if hasattr(item, "event_action")]) >= 2
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
 
 
 @pytest.mark.asyncio
@@ -661,16 +669,6 @@ async def test_user_registration_toggle_approve_reject_and_permissions(
     headers = {"Authorization": superadmin_auth["Authorization"]}
     tid = uuid.UUID(superadmin_auth["tid"])
 
-    # 1. Toggle public registration
-    res_toggle = await async_client.post(
-        "/api/v1/users/registration-toggle",
-        json={"enabled": True},
-        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
-    )
-    assert res_toggle.status_code == 200
-    assert res_toggle.json()["registration_enabled"] is True
-
-    # 2. Approve user
     target_user = User()
     target_user.id = uuid.uuid4()
     target_user.tenant_id = tid
@@ -687,6 +685,16 @@ async def test_user_registration_toggle_approve_reject_and_permissions(
     db = MockDbSession(users=[target_user])
     app.dependency_overrides[get_db_session] = lambda: db
     try:
+        # 1. Toggle public registration
+        res_toggle = await async_client.post(
+            "/api/v1/users/registration-toggle",
+            json={"enabled": True},
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_toggle.status_code == 200
+        assert res_toggle.json()["registration_enabled"] is True
+
+        # 2. Approve user
         res_approve = await async_client.put(
             f"/api/v1/users/{target_user.id}/approve",
             json={"role": SystemRoleEnum.NOC_MONITOR.value, "has_all_routers_access": True, "allowed_cidr_list": []},
@@ -1088,8 +1096,16 @@ async def test_reset_2fa_self_user_allowed(
     user_auth = {"Authorization": f"Bearer {token}"}
 
     try:
+        res_missing = await async_client.post(
+            f"/api/v1/users/{user_id}/reset-2fa",
+            json={},
+            headers={**user_auth, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_missing.status_code == 400
+
         res = await async_client.post(
             f"/api/v1/users/{user_id}/reset-2fa",
+            json={"current_password": "TotpSecret123!"},
             headers={**user_auth, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res.status_code == 200

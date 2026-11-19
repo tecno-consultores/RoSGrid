@@ -15,12 +15,15 @@ echo "          🧹 Limpieza Unificada del Espacio de Trabajo RoSGrid          
 echo "=============================================================================="
 
 echo "[1/4] Deteniendo contenedores efímeros y redes de prueba..."
-docker compose -f fastapi/docker-compose.qa.yml down --remove-orphans -v 2>/dev/null || true
-docker compose -f fastapi/docker-compose.qa.yml --profile chaos down --remove-orphans -v 2>/dev/null || true
-docker compose -f fastapi/docker-compose.qa.yml --profile graphify down --remove-orphans -v 2>/dev/null || true
-docker compose -f vue3/docker-compose.qa.yml down --remove-orphans -v 2>/dev/null || true
-docker compose -f vue3/docker-compose.qa.yml --profile observability down --remove-orphans -v 2>/dev/null || true
-docker compose -f vue3/docker-compose.qa.yml --profile graphify down --remove-orphans -v 2>/dev/null || true
+DOWN_FLAGS=(down --remove-orphans)
+if [[ "${1:-}" == "--deep" || "${1:-}" == "--all" ]]; then
+  DOWN_FLAGS+=(-v)
+fi
+docker compose -f docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f fastapi/docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f fastapi/docker-compose.qa.yml --profile chaos "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f vue3/docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f vue3/docker-compose.qa.yml --profile observability "${DOWN_FLAGS[@]}" 2>/dev/null || true
 if [[ "${1:-}" == "--deep" || "${1:-}" == "--all" ]]; then
   echo "  -> Deteniendo stack local de producción (--deep/--all)..."
   docker compose -f docker-compose.prod.local.yml down --remove-orphans -v 2>/dev/null || true
@@ -83,10 +86,6 @@ rm -rf vue3/.eslintcache 2>/dev/null || true
 rm -f vue3/*.tsbuildinfo 2>/dev/null || true
 rm -f vue3/*.log 2>/dev/null || true
 rm -rf vue3/prometheus_data 2>/dev/null || true
-
-# Purgar caché de Graphify en vue3 preservando GRAPH_REPORT.md
-rm -rf vue3/graphify-out/cache 2>/dev/null || true
-rm -f vue3/graphify-out/.graphify_* vue3/graphify-out/.cloud-cta-shown 2>/dev/null || true
 
 echo "[4/4] Eliminando archivos temporales en la raíz y normalizando permisos..."
 rm -f ./*.log 2>/dev/null || true

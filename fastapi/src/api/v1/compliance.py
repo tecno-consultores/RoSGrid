@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
-from src.core.audit import audit_actor_from_claims, write_audit_log
+from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
@@ -406,7 +406,7 @@ async def revert_config_drift(
             await client.close()
 
     # Registrar evento inmutable WORM
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     log_entry = await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -931,7 +931,7 @@ async def update_cis_policies(
     }
     await redis.set(key, json.dumps(doc_data, ensure_ascii=False))
 
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -2007,7 +2007,7 @@ async def auto_harden_router(
         logger.warning("No se pudo persistir en KeyDB cis_applied: %s", exc)
 
     # Registrar en WORM audit
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     log_entry = await write_audit_log(
         session=db,
         tenant_id=tenant_id,

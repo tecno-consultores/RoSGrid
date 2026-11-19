@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm, hash_password
+from src.db.session import set_tenant_context
 from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
 
 
@@ -107,78 +108,84 @@ async def main() -> None:
     engine = create_async_engine(settings.ROSGRID_DATABASE_URL, echo=False)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async with session_factory() as session:
-        is_init = await check_is_initialized(session)
-        if args.check_only:
+    try:
+        async with session_factory() as session:
+            await set_tenant_context(session, None, is_superadmin=True)
+            is_init = await check_is_initialized(session)
+            if args.check_only:
+                if is_init:
+                    print("[RoSGrid Seeder] El sistema ya está inicializado con al menos un usuario.")
+                    sys.exit(0)
+                else:
+                    print("[RoSGrid Seeder] El sistema NO está inicializado (0 usuarios en base de datos).")
+                    sys.exit(1)
+
             if is_init:
-                print("[RoSGrid Seeder] El sistema ya está inicializado con al menos un usuario.")
+                print("[AVISO] Ya existen usuarios registrados en la base de datos de RoSGrid.")
+                print("Para crear usuarios adicionales, utiliza la API administrativa o la consola web.")
                 sys.exit(0)
-            else:
-                print("[RoSGrid Seeder] El sistema NO está inicializado (0 usuarios en base de datos).")
-                sys.exit(1)
 
-        if is_init:
-            print("[AVISO] Ya existen usuarios registrados en la base de datos de RoSGrid.")
-            print("Para crear usuarios adicionales, utiliza la API administrativa o la consola web.")
-            sys.exit(0)
+            print("==============================================================================")
+            print("          🛡️ Asistente de Inicialización de Super Administrador RoSGrid        ")
+            print("==============================================================================")
 
-        print("==============================================================================")
-        print("          🛡️ Asistente de Inicialización de Super Administrador RoSGrid        ")
-        print("==============================================================================")
+            tenant_name = args.tenant_name or input("Nombre de la Organización Principal [Empresa Principal]: ").strip()
+            tenant_name = tenant_name or "Empresa Principal"
 
-        tenant_name = args.tenant_name or input("Nombre de la Organización Principal [Empresa Principal]: ").strip()
-        tenant_name = tenant_name or "Empresa Principal"
+            tenant_slug = args.tenant_slug or input("Slug único de la Organización [master]: ").strip().lower()
+            tenant_slug = tenant_slug or "master"
 
-        tenant_slug = args.tenant_slug or input("Slug único de la Organización [master]: ").strip().lower()
-        tenant_slug = tenant_slug or "master"
+            username = args.username or input("Nombre de usuario del Super Administrador [superadmin]: ").strip()
+            username = username or "superadmin"
 
-        username = args.username or input("Nombre de usuario del Super Administrador [superadmin]: ").strip()
-        username = username or "superadmin"
+            email = args.email or input("Correo electrónico del Super Administrador [admin@rosgrid.local]: ").strip()
+            email = email or "admin@rosgrid.local"
 
-        email = args.email or input("Correo electrónico del Super Administrador [admin@rosgrid.local]: ").strip()
-        email = email or "admin@rosgrid.local"
+            full_name = (
+                args.full_name or input("Nombre completo del Super Administrador [Super Administrador]: ").strip()
+            )
+            full_name = full_name or "Super Administrador"
 
-        full_name = args.full_name or input("Nombre completo del Super Administrador [Super Administrador]: ").strip()
-        full_name = full_name or "Super Administrador"
+            password = args.password
+            while not password or len(password) < 12:
+                if password and len(password) < 12:
+                    print("[ERROR] La contraseña debe tener al menos 12 caracteres.")
+                password = getpass.getpass("Contraseña del Super Administrador (mínimo 12 caracteres): ")
 
-        password = args.password
-        while not password or len(password) < 12:
-            if password and len(password) < 12:
-                print("[ERROR] La contraseña debe tener al menos 12 caracteres.")
-            password = getpass.getpass("Contraseña del Super Administrador (mínimo 12 caracteres): ")
+            print("\nAprovisionando organización y Super Administrador...")
+            tenant, user, totp_secret, backup_codes = await create_superadmin(
+                session=session,
+                tenant_name=tenant_name,
+                tenant_slug=tenant_slug,
+                username=username,
+                email=email,
+                password=password,
+                full_name=full_name,
+            )
 
-        print("\nAprovisionando organización y Super Administrador...")
-        tenant, user, totp_secret, backup_codes = await create_superadmin(
-            session=session,
-            tenant_name=tenant_name,
-            tenant_slug=tenant_slug,
-            username=username,
-            email=email,
-            password=password,
-            full_name=full_name,
-        )
+            totp = pyotp.totp.TOTP(totp_secret)
+            uri = totp.provisioning_uri(name=email, issuer_name="RoSGrid")
 
-        totp = pyotp.totp.TOTP(totp_secret)
-        uri = totp.provisioning_uri(name=email, issuer_name="RoSGrid")
-
-        print("==============================================================================")
-        print("🎉 ¡Super Administrador Inicial de RoSGrid Aprovisionado Exitosamente!")
-        print("==============================================================================")
-        print(f"  • Organización (Tenant Name): {tenant.name}")
-        print(f"  • Slug de Organización:       {tenant.slug}")
-        print(f"  • Usuario (Username):         {user.username}")
-        print(f"  • Correo (Email):             {user.email}")
-        print(f"  • Rol Asignado:               {user.role.value}")
-        print("------------------------------------------------------------------------------")
-        print("🔑 Credenciales de Autenticación de Dos Factores (2FA TOTP):")
-        print(f"  • Secreto TOTP Manual:        {totp_secret}")
-        print(f"  • URI de Aprovisionamiento:   {uri}")
-        print("------------------------------------------------------------------------------")
-        print("🛡️ Códigos de Respaldo de Emergencia (Guárdalos en un lugar seguro fuera de línea):")
-        for i, code in enumerate(backup_codes, 1):
-            print(f"    [{i}] {code}")
-        print("==============================================================================")
-        print("Accede a la interfaz web con el Slug, Usuario y Clave configurados.")
+            print("==============================================================================")
+            print("🎉 ¡Super Administrador Inicial de RoSGrid Aprovisionado Exitosamente!")
+            print("==============================================================================")
+            print(f"  • Organización (Tenant Name): {tenant.name}")
+            print(f"  • Slug de Organización:       {tenant.slug}")
+            print(f"  • Usuario (Username):         {user.username}")
+            print(f"  • Correo (Email):             {user.email}")
+            print(f"  • Rol Asignado:               {user.role.value}")
+            print("------------------------------------------------------------------------------")
+            print("🔑 Credenciales de Autenticación de Dos Factores (2FA TOTP):")
+            print(f"  • Secreto TOTP Manual:        {totp_secret}")
+            print(f"  • URI de Aprovisionamiento:   {uri}")
+            print("------------------------------------------------------------------------------")
+            print("🛡️ Códigos de Respaldo de Emergencia (Guárdalos en un lugar seguro fuera de línea):")
+            for i, code in enumerate(backup_codes, 1):
+                print(f"    [{i}] {code}")
+            print("==============================================================================")
+            print("Accede a la interfaz web con el Slug, Usuario y Clave configurados.")
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

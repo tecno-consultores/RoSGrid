@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
+import type { Mock } from 'vitest';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
@@ -95,7 +95,7 @@ describe('ChangePasswordModal.vue — Cambio Seguro de Contraseña', () => {
   });
 
   it('envía petición exitosa y emite eventos password-changed y close', async () => {
-    (http.post as WebFigDynamic).mockResolvedValueOnce({ data: { status: 'password_changed' } } as never);
+    (http.post as unknown as Mock).mockResolvedValueOnce({ data: { status: 'password_changed' } } as never);
 
     const wrapper = mount(ChangePasswordModal, {
       props: {

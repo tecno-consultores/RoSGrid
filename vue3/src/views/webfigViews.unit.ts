@@ -2,8 +2,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+interface WebFigTestVm {
+  isRuleModalOpen: boolean;
+  isEditingRule: boolean;
+  rulesList: Array<Record<string, unknown>>;
+  activeTab: string;
+  masqueradeWan: string;
+  actionMessage: string;
+  portForward: Record<string, unknown>;
+  newRoute: Record<string, unknown>;
+  newBgp: Record<string, unknown>;
+  newTable: Record<string, unknown>;
+  newRule: Record<string, unknown>;
+  isCreateQueueModalOpen: boolean;
+  isEditingQueue: boolean;
+  editSecretForm: Record<string, unknown>;
+  editServerForm: Record<string, unknown>;
+  handleSaveRule: (payload: Record<string, unknown>) => Promise<void>;
+  openEditRuleModal: (row: Record<string, unknown>) => void;
+  handleDuplicateRule: (row: Record<string, unknown>) => void;
+  handleToggleRule: (row: Record<string, unknown>) => Promise<void>;
+  handleDeleteRule: (row: Record<string, unknown>) => Promise<void>;
+  handleExecuteMasquerade: () => Promise<void>;
+  handleExecutePortForward: () => Promise<void>;
+  handleCreateRoute: () => Promise<void>;
+  handleToggleRoute: (row: Record<string, unknown>) => Promise<void>;
+  handleDeleteRoute: (row: Record<string, unknown>) => Promise<void>;
+  handleCreateBgpConnection: () => Promise<void>;
+  handleCreateTable: () => Promise<void>;
+  handleCreateRule: () => Promise<void>;
+  openCreateQueueModal: () => void;
+  handleSaveQueue: (payload: Record<string, unknown>) => Promise<void>;
+  openEditQueueModal: (row: Record<string, unknown>) => void;
+  handleToggleQueue: (row: Record<string, unknown>) => Promise<void>;
+  handleDeleteQueue: (row: Record<string, unknown>) => Promise<void>;
+  handleToggleSecret: (row: Record<string, unknown>) => Promise<void>;
+  handleDeleteSecret: (row: Record<string, unknown>) => Promise<void>;
+  handleDeleteProfile: (row: Record<string, unknown>) => Promise<void>;
+  openEditIfaceModal: (row: Record<string, unknown>) => void;
+  handleUpdateIface: () => Promise<void>;
+  handleDeleteIface: (row: Record<string, unknown>) => Promise<void>;
+  openEditPeerModal: (row: Record<string, unknown>) => void;
+  handleUpdatePeer: () => Promise<void>;
+  handleDeletePeer: (row: Record<string, unknown>) => Promise<void>;
+  openEditPortModal: (row: Record<string, unknown>) => void;
+  handleUpdatePort: () => Promise<void>;
+  handleDeletePort: (row: Record<string, unknown>) => Promise<void>;
+  openEditSecretModal: (row: Record<string, unknown>) => void;
+  handleUpdateSecret: () => Promise<void>;
+  openEditProfileModal: (row: Record<string, unknown>) => void;
+  handleUpdateProfile: () => Promise<void>;
+  openEditServerModal: (row: Record<string, unknown>) => void;
+  handleUpdateServer: () => Promise<void>;
+}
+import { h, KeepAlive, ref, type Component, type Ref } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import { http } from '@/api/httpClient';
@@ -336,7 +390,12 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await flushPromises();
       expect(webFigStore.isSafeModeActive).toBe(true);
 
-      // Toggle safemode off (detiene)
+      // Toggle safemode off (confirma en backend y desactiva)
+      vi.spyOn(http, 'post').mockResolvedValueOnce({
+        status: 200,
+        data: { status: 'confirmed' },
+        headers: new Headers(),
+      });
       header.vm.$emit('toggle-safemode');
       await flushPromises();
       expect(webFigStore.isSafeModeActive).toBe(false);
@@ -948,10 +1007,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     const btnNewRule = wrapper.find('.btn-primary-action');
     if (btnNewRule.exists()) {
       await btnNewRule.trigger('click');
-      expect((wrapper.vm as unknown as WebFigDynamic).isRuleModalOpen).toBe(true);
+      expect((wrapper.vm as unknown as WebFigTestVm).isRuleModalOpen).toBe(true);
 
       // Guardar regla nueva
-      await (wrapper.vm as unknown as WebFigDynamic).handleSaveRule({
+      await (wrapper.vm as unknown as WebFigTestVm).handleSaveRule({
         chain: 'forward',
         action: 'accept',
         comment: 'Test rule',
@@ -961,11 +1020,11 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     }
 
     // Editar regla existente
-    const rowSample = (wrapper.vm as unknown as WebFigDynamic).rulesList[0];
+    const rowSample = (wrapper.vm as unknown as WebFigTestVm).rulesList[0];
     if (rowSample) {
-      (wrapper.vm as unknown as WebFigDynamic).openEditRuleModal(rowSample);
-      expect((wrapper.vm as unknown as WebFigDynamic).isEditingRule).toBe(true);
-      await (wrapper.vm as unknown as WebFigDynamic).handleSaveRule({
+      (wrapper.vm as unknown as WebFigTestVm).openEditRuleModal(rowSample);
+      expect((wrapper.vm as unknown as WebFigTestVm).isEditingRule).toBe(true);
+      await (wrapper.vm as unknown as WebFigTestVm).handleSaveRule({
         chain: 'forward',
         action: 'accept',
         comment: 'Updated comment',
@@ -973,15 +1032,15 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await flushPromises();
 
       // Duplicar regla
-      (wrapper.vm as unknown as WebFigDynamic).handleDuplicateRule(rowSample);
-      expect((wrapper.vm as unknown as WebFigDynamic).isRuleModalOpen).toBe(true);
+      (wrapper.vm as unknown as WebFigTestVm).handleDuplicateRule(rowSample);
+      expect((wrapper.vm as unknown as WebFigTestVm).isRuleModalOpen).toBe(true);
 
       // Toggle regla
-      await (wrapper.vm as unknown as WebFigDynamic).handleToggleRule(rowSample);
+      await (wrapper.vm as unknown as WebFigTestVm).handleToggleRule(rowSample);
       await flushPromises();
 
       // Eliminar regla
-      await (wrapper.vm as unknown as WebFigDynamic).handleDeleteRule(rowSample);
+      await (wrapper.vm as unknown as WebFigTestVm).handleDeleteRule(rowSample);
       await flushPromises();
     }
 
@@ -1013,7 +1072,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     }
 
     // Wizards NAT (Masquerade & Port Forwarding)
-    const vmFw = (wrapper.vm as unknown as WebFigDynamic);
+    const vmFw = (wrapper.vm as unknown as WebFigTestVm);
     const postSpyFw = vi.spyOn(http, 'post');
     vmFw.activeTab = 'nat';
     vmFw.masqueradeWan = 'ether1';
@@ -1117,7 +1176,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(wrapper.text()).toContain('Permitir ICMPv6 NDP');
 
     // Crear nueva regla IPv6
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as WebFigTestVm);
     vm.isEditingRule = false;
     await vm.handleSaveRule({
       chain: 'forward',
@@ -1281,7 +1340,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await flushPromises();
     }
 
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as WebFigTestVm);
 
     // Rutas Estáticas
     vm.activeTab = 'routes';
@@ -1399,7 +1458,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     }
 
     // Modal de colas simples y creación
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as WebFigTestVm);
     if (typeof vm.openCreateQueueModal === 'function') {
       vm.openCreateQueueModal();
       expect(vm.isCreateQueueModalOpen).toBe(true);
@@ -2001,7 +2060,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     // Editar y eliminar interfaz de túnel WireGuard y Peer
     vi.spyOn(http, 'patch').mockResolvedValue({ status: 200, data: { status: 'success' }, headers: new Headers() });
     vi.spyOn(http, 'delete').mockResolvedValue({ status: 200, data: { status: 'success' }, headers: new Headers() });
-    const wgVm = (wrapper.vm as unknown as WebFigDynamic);
+    const wgVm = (wrapper.vm as unknown as WebFigTestVm);
     wgVm.openEditIfaceModal({ id: '*wg1', name: 'wg0', listen_port: 13231, mtu: 1420, public_key: 'abc=', running: true, disabled: false, comment: 'Túnel' });
     await wgVm.handleUpdateIface();
     await flushPromises();
@@ -2053,7 +2112,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     // 1. BridgeView: editar puerto y sacar puerto del bridge
     const bridgeWrapper = mount(BridgeView);
     await flushPromises();
-    const brVm = (bridgeWrapper.vm as unknown as WebFigDynamic);
+    const brVm = (bridgeWrapper.vm as unknown as WebFigTestVm);
     brVm.openEditPortModal({
       id: '*bp1',
       interface: 'ether2',
@@ -2094,7 +2153,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     // 2. PppAndQueuesView: editar secreto, perfil y servidor PPPoE
     const pppWrapper = mount(PppAndQueuesView);
     await flushPromises();
-    const pppVm = (pppWrapper.vm as unknown as WebFigDynamic);
+    const pppVm = (pppWrapper.vm as unknown as WebFigTestVm);
 
     pppVm.openEditSecretModal({
       id: '*sec1',
@@ -2196,5 +2255,142 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     const banner = wrapper.find('#layer2-package-not-installed-banner');
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain('/system/package');
+  });
+
+  it('KeepAlive WebFig: FirewallRulesView y DynamicLayer2ResourceView solo recargan cuando están activas', async () => {
+    mockRouteParam = { routerId: 'r-ka-1', rosPath: 'snmp' };
+    const getSpy = vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/layer2/resource')) {
+        return {
+          status: 200,
+          data: {
+            ros_path: 'snmp',
+            is_singleton: true,
+            columns_schema: [],
+            items: [],
+            form_data: { enabled: true },
+          },
+          headers: new Headers(),
+        };
+      }
+      return { status: 200, data: [], headers: new Headers() };
+    });
+
+    const mountKeepAliveHost = (targetComp: Component, visible: Ref<boolean>, idleLabel: string) =>
+      mount({
+        setup() {
+          return () =>
+            h(KeepAlive, null, {
+              default: () => (visible.value ? h(targetComp) : h('div', idleLabel)),
+            });
+        },
+      });
+
+    const callsForKa = () =>
+      getSpy.mock.calls.filter(([url]) => String(url).includes('r-ka-1')).length;
+
+    const showFw = ref(true);
+    const fwWrapper = mountKeepAliveHost(FirewallRulesView, showFw, 'idle-fw');
+    await flushPromises();
+    const afterFwMount = callsForKa();
+
+    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    await flushPromises();
+    expect(callsForKa()).toBeGreaterThan(afterFwMount);
+
+    const beforeDeactivate = callsForKa();
+    showFw.value = false;
+    await flushPromises();
+    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    await flushPromises();
+    expect(callsForKa()).toBe(beforeDeactivate);
+
+    showFw.value = true;
+    await flushPromises();
+    const beforeReactivateRefresh = callsForKa();
+    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    await flushPromises();
+    expect(callsForKa()).toBeGreaterThan(beforeReactivateRefresh);
+    fwWrapper.unmount();
+
+    // DynamicLayer2ResourceView en KeepAlive
+    const showL2 = ref(true);
+    const l2Wrapper = mountKeepAliveHost(DynamicLayer2ResourceView, showL2, 'idle-l2');
+    await flushPromises();
+    const afterL2Mount = callsForKa();
+
+    showL2.value = false;
+    await flushPromises();
+    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    await flushPromises();
+    expect(callsForKa()).toBe(afterL2Mount);
+
+    showL2.value = true;
+    await flushPromises();
+    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    await flushPromises();
+    expect(callsForKa()).toBeGreaterThan(afterL2Mount);
+    l2Wrapper.unmount();
+  });
+
+  it('RouterWebFigLayout — handleToggleSafeMode invoca confirmSafeModeChanges al desactivar Safe Mode activo', async () => {
+    const { useWebFigStore } = await import('@/stores/useWebFigStore');
+    const webFigStore = useWebFigStore();
+    const confirmSpy = vi.spyOn(webFigStore, 'confirmSafeModeChanges').mockResolvedValueOnce();
+
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: {
+        id: 'r-01',
+        tenant_id: 't-1',
+        display_name: 'CCR-Safe',
+        ip_address: '10.0.0.1',
+        api_port: 8728,
+        ros_version: '7.18',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RouterWebFigLayout, {
+      global: { stubs: { RouterView: true } },
+    });
+    await flushPromises();
+
+    // Activar Safe Mode tras clearRouterWorkspace del montaje inicial
+    webFigStore.isSafeModeActive = true;
+    wrapper.findComponent(RouterContextHeader).vm.$emit('toggle-safemode');
+    await flushPromises();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('RouterLiveDashboardView — elimina bucle requestAnimationFrame y limpia ringBuffer cuando resetChartsBuffer pone latestPoint en null', async () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
+    const { useLiveTelemetryStore } = await import('@/stores/useLiveTelemetryStore');
+    const telStore = useLiveTelemetryStore();
+    telStore.pushTelemetryPoint({
+      timestampEpoch: 1700000100,
+      timestampIso: new Date().toISOString(),
+      cpuLoadPct: 82,
+      freeMemoryPct: 30,
+      rxBps: 1500000,
+      txBps: 900000,
+      temperatureC: 44,
+    });
+
+    const wrapper = mount(RouterLiveDashboardView);
+    await flushPromises();
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('82%');
+
+    telStore.resetChartsBuffer();
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(telStore.latestPoint).toBeNull();
+    expect(wrapper.text()).toContain('0%');
+    wrapper.unmount();
   });
 });

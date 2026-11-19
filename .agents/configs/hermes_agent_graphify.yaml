@@ -1,9 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-# Configuración de MCP Server de Graphify AST para Hermes Agent (Nous Research)
+# Configuración de MCP Server de Graphify AST (stdio, sin demonio :8080) para Hermes Agent (Nous Research)
 
 mcp_servers:
   rosgrid_graphify:
-    url: "http://localhost:8080/mcp"
-    transport: "http"
-    description: "Servidor MCP de Topología AST, Árbol de Dependencias y Comunidades para RoSGrid"
+    transport: "stdio"
+    command: "docker"
+    args:
+      - "run"
+      - "-i"
+      - "--rm"
+      - "--network"
+      - "none"
+      - "-v"
+      - "/ruta/a/RoSGrid:/app:ro"
+      - "sinfallas/remote-graphify:latest"
+      - "graphify-mcp"
+      - "/app/graphify-out/graph.json"
+      - "--transport"
+      - "stdio"
+    description: "Servidor MCP stdio de Topología AST, Árbol de Dependencias y Comunidades para RoSGrid"

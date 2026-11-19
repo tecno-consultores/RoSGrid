@@ -297,4 +297,41 @@ describe('OsmRouterMap.vue — Mapa Interactivo Leaflet & OpenStreetMap', () => 
       );
     }
   });
+
+  it('activa marcador con Enter y Space (preventDefault) mediante teclado', async () => {
+    const singleRouter: RouterItem = {
+      id: 'r-kbd-osm',
+      tenant_id: 't-1',
+      display_name: 'CCR-Keyboard-OSM',
+      ip_address: '10.10.20.1',
+      api_port: 8728,
+      ros_version: '7.16',
+      admin_state: 'PRODUCTION',
+      is_reachable: true,
+      latitude: 10.48,
+      longitude: -66.9,
+    };
+
+    const wrapper = mount(OsmRouterMap, {
+      props: { routers: [singleRouter] },
+    });
+    await wrapper.vm.$nextTick();
+
+    const btnEl = wrapper.find('.rg-map-pin[role="button"]');
+    expect(btnEl.exists()).toBe(true);
+    expect(btnEl.attributes('tabindex')).toBe('0');
+
+    await btnEl.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('select-router')).toEqual([['r-kbd-osm']]);
+
+    const spaceEv = new KeyboardEvent('keydown', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    });
+    btnEl.element.dispatchEvent(spaceEv);
+    expect(spaceEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('select-router')).toHaveLength(2);
+    wrapper.unmount();
+  });
 });

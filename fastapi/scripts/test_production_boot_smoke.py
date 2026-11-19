@@ -10,6 +10,7 @@ dependencias de desarrollo instaladas.
 
 import asyncio
 import importlib
+import importlib.util
 import os
 import pkgutil
 import sys
@@ -27,16 +28,16 @@ if venv_site.exists() and str(venv_site) not in sys.path:
 
 
 def verificar_ausencia_paquetes_dev() -> None:
-    """Verifica que paquetes exclusivos de desarrollo no estén presentes en sys.modules."""
+    """Verifica que paquetes exclusivos de desarrollo no estén instalados en el entorno productivo."""
     dev_packages = ["pytest", "pytest_asyncio", "pytest_mock", "hypothesis", "freezegun", "radon"]
-    detectados = []
-    for pkg in dev_packages:
-        if pkg in sys.modules:
-            detectados.append(pkg)
+    detectados = [pkg for pkg in dev_packages if importlib.util.find_spec(pkg) is not None]
     if detectados:
-        print(f"[AVISO] Módulos de desarrollo presentes en sys.modules: {detectados}")
-    else:
-        print("✔ Verificado: Ningún módulo de desarrollo cargado en el entorno.")
+        print(
+            f"❌ Paquetes de desarrollo detectados en entorno productivo (--no-dev violado): {detectados}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print("✔ Verificado: Ningún paquete de desarrollo instalado en el entorno.")
 
 
 def verificar_importaciones_productivas() -> None:

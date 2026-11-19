@@ -38,7 +38,7 @@ from src.services.diagnostics_and_siem import (
     send_siem_test_event,
     update_siem_forwarder_config,
 )
-from tests.conftest import FakeAsyncRedis
+from tests.conftest import FakeAsyncRedis, make_asserting_audit_mock
 
 
 async def _create_test_session(fake_redis: FakeAsyncRedis, role: SystemRoleEnum) -> tuple[str, dict[str, str]]:
@@ -244,7 +244,7 @@ async def test_siem_config_and_test_event() -> None:
 async def test_dispatch_siem_protocol_variants() -> None:
     """Verifica el despacho de eventos en los 5 protocolos SIEM soportados con simulación de red."""
     cfg_base = {
-        "host": "127.0.0.1",
+        "host": "9.9.9.9",
         "port": 12201,
         "custom_stream_label": "test-label",
         "use_tls": False,
@@ -456,29 +456,39 @@ async def test_api_siem_config_endpoints_rbac(
     assert (await async_client.post("/api/v1/system/siem-config/test", headers=headers_l1_test)).status_code == 403
 
     # TENANT_ADMIN -> 200
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+
     _, headers_admin = await _create_test_session(fake_redis, SystemRoleEnum.TENANT_ADMIN)
     resp_get = await async_client.get("/api/v1/system/siem-config", headers=headers_admin)
     assert resp_get.status_code == 200
 
-    headers_admin_put = {**headers_admin, "Idempotency-Key": str(uuid.uuid4())}
-    resp_put = await async_client.put(
-        "/api/v1/system/siem-config",
-        headers=headers_admin_put,
-        json={
-            "enabled": True,
-            "protocol": "LOKI_HTTP",
-            "host": "loki.internal",
-            "port": 3100,
-            "endpoint_path": "/loki/api/v1/push",
-            "use_tls": False,
-            "min_level": "WARNING",
-            "include_frontend_errors": True,
-            "include_audit_events": True,
-            "custom_stream_label": "rosgrid-noc",
-        },
-    )
-    assert resp_put.status_code == 200
-    assert resp_put.json()["protocol"] == "LOKI_HTTP"
+    mock_db = AsyncMock()
+    app.dependency_overrides[get_tenant_db_session] = lambda: mock_db
+    try:
+        with patch("src.api.v1.system.write_audit_log", make_asserting_audit_mock()) as mock_siem_audit:
+            headers_admin_put = {**headers_admin, "Idempotency-Key": str(uuid.uuid4())}
+            resp_put = await async_client.put(
+                "/api/v1/system/siem-config",
+                headers=headers_admin_put,
+                json={
+                    "enabled": True,
+                    "protocol": "LOKI_HTTP",
+                    "host": "loki.internal",
+                    "port": 3100,
+                    "endpoint_path": "/loki/api/v1/push",
+                    "use_tls": False,
+                    "min_level": "WARNING",
+                    "include_frontend_errors": True,
+                    "include_audit_events": True,
+                    "custom_stream_label": "rosgrid-noc",
+                },
+            )
+            assert resp_put.status_code == 200
+            assert resp_put.json()["protocol"] == "LOKI_HTTP"
+            mock_siem_audit.assert_awaited_once()
+    finally:
+        app.dependency_overrides.pop(get_tenant_db_session, None)
 
     headers_admin_test = {**headers_admin, "Idempotency-Key": str(uuid.uuid4())}
     resp_test = await async_client.post("/api/v1/system/siem-config/test", headers=headers_admin_test)

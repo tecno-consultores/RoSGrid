@@ -28,10 +28,20 @@ def test_production_secrets_fail_fast_validation() -> None:
             ROSGRID_CSRF_HMAC_SECRET="b" * 40,
         )
 
+    valid_vault_key = "CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk="
+
+    with pytest.raises(ValueError, match="ROSGRID_MASTER_VAULT_KEY"):
+        Settings(
+            ROSGRID_ENV="production",
+            ROSGRID_MASTER_VAULT_KEY="not-base64-or-32-bytes",
+            ROSGRID_JWT_SECRET_KEY="a" * 40,
+            ROSGRID_CSRF_HMAC_SECRET="b" * 40,
+        )
+
     with pytest.raises(ValueError, match="ROSGRID_JWT_SECRET_KEY"):
         Settings(
             ROSGRID_ENV="production",
-            ROSGRID_MASTER_VAULT_KEY="1a2b3c4d" * 8,
+            ROSGRID_MASTER_VAULT_KEY=valid_vault_key,
             ROSGRID_JWT_SECRET_KEY="qa_jwt_secret_key_for_ephemeral_testing_only",
             ROSGRID_CSRF_HMAC_SECRET="b" * 40,
         )
@@ -39,14 +49,14 @@ def test_production_secrets_fail_fast_validation() -> None:
     with pytest.raises(ValueError, match="ROSGRID_CSRF_HMAC_SECRET"):
         Settings(
             ROSGRID_ENV="production",
-            ROSGRID_MASTER_VAULT_KEY="1a2b3c4d" * 8,
+            ROSGRID_MASTER_VAULT_KEY=valid_vault_key,
             ROSGRID_JWT_SECRET_KEY="a" * 40,
             ROSGRID_CSRF_HMAC_SECRET="short",
         )
 
     valid = Settings(
         ROSGRID_ENV="production",
-        ROSGRID_MASTER_VAULT_KEY="1a2b3c4d" * 8,
+        ROSGRID_MASTER_VAULT_KEY=valid_vault_key,
         ROSGRID_JWT_SECRET_KEY="a" * 40,
         ROSGRID_CSRF_HMAC_SECRET="b" * 40,
     )
@@ -134,7 +144,7 @@ async def test_idempotency_check_detects_in_flight_lock_and_audit_chain_in_tx() 
     """Verifica que check_idempotency_state detecte lock en vuelo y write_audit_log encadene en transacción."""
     redis = AsyncMock()
     redis.hgetall = AsyncMock(return_value={})
-    redis.setnx = AsyncMock(return_value=False)
+    redis.set = AsyncMock(return_value=False)
     resp, should_proceed = await check_idempotency_state(redis, "rg:t1:idemp:k1", "reqhash-1")
     assert should_proceed is False
     assert resp is not None and resp.status_code == 409

@@ -411,10 +411,14 @@
 
   function getErrorMessage(err: unknown, defaultMsg: string): string {
     if (err && typeof err === 'object') {
-      const resData = (err as { response?: { data?: { detail?: string } } }).response?.data;
-      if (resData?.detail) return resData.detail;
-      const msg = (err as { message?: string }).message;
-      if (msg) return msg;
+      const e = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+      if (e.detail) return e.detail;
+      if (e.response?.data?.detail) return e.response.data.detail;
+      if (e.message) return e.message;
     }
     return defaultMsg;
   }
@@ -541,6 +545,10 @@
 
 <template>
   <div class="ipam-management-view" role="region" aria-label="Gestor IPAM y Servicios de Abonados">
+    <header class="view-header">
+      <h1 class="view-title">🌐 {{ t('ipam.view_title', 'Gestor IPAM y Servicios de Abonados') }}</h1>
+    </header>
+
     <!-- Banner de Alerta de Corte de Fibra (Si hay ONUs caídas en el mismo puerto PON) -->
     <FiberCutAlertBanner />
 
@@ -607,7 +615,7 @@
     <!-- Contenido 2: Abonados FTTH -->
     <section v-if="activeSubTab === 'subscribers'" class="subscribers-section">
       <header class="section-toolbar">
-        <h3>{{ t('ipam.subscribers_list_title') }}</h3>
+        <h2>{{ t('ipam.subscribers_list_title') }}</h2>
         <div style="display: flex; gap: 8px;">
           <button
             id="btn-simulate-dhcp-subscribers"
@@ -761,7 +769,7 @@
     <section v-if="activeSubTab === 'bandwidth'" class="subscribers-section bandwidth-section">
       <header class="section-toolbar">
         <div>
-          <h3>⚡ Planes de Ancho de Banda y Calidad de Servicio (QoS)</h3>
+          <h2>⚡ Planes de Ancho de Banda y Calidad de Servicio (QoS)</h2>
           <p class="section-subtitle">Gestión centralizada de límites de bajada/subida, ráfagas (Burst) y colas PCQ.</p>
         </div>
         <button type="button" class="btn-rg btn-rg--cyan" @click="openCreateBandwidthModal">
@@ -836,13 +844,19 @@
     <!-- Contenido 3: Sincronización MikroTik -->
     <section v-if="activeSubTab === 'sync'" class="sync-section">
       <div class="sync-card">
-        <h3>{{ t('ipam.sync_title') }}</h3>
+        <h2>{{ t('ipam.sync_title') }}</h2>
         <p class="sync-desc">
           {{ t('ipam.sync_desc') }}
         </p>
 
         <div class="form-row-sync">
-          <select v-model="selectedSyncRouterId" class="rg-select select-lg">
+          <label for="ipam-sync-router-select" class="sr-only">Router MikroTik a sincronizar</label>
+          <select
+            id="ipam-sync-router-select"
+            v-model="selectedSyncRouterId"
+            class="rg-select select-lg"
+            aria-label="Router MikroTik a sincronizar"
+          >
             <option v-for="r in inventoryStore.routers" :key="r.id" :value="r.id">
               {{ r.display_name }} ({{ r.ip_address }}) — {{ r.network_role }}
             </option>
@@ -869,7 +883,7 @@
 
 
         <div v-if="syncResult" class="sync-result-box">
-          <h4>Resultado de la Sincronización:</h4>
+          <h3>Resultado de la Sincronización:</h3>
           <p>{{ syncResult.message }}</p>
           <div class="result-counters">
             <span
@@ -903,9 +917,9 @@
     >
       <div class="rg-modal">
         <header class="modal-header">
-          <h3 id="modal-pair-subscriber-title">
+          <h2 id="modal-pair-subscriber-title">
             🔗 Emparejar Red de Abonado FTTH ({{ selectedSubForPair?.customer_name || selectedSubForPair?.endpoint_identifier }})
-          </h3>
+          </h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="pairModalOpen = false">✕</button>
         </header>
 
@@ -1114,7 +1128,7 @@
     <div v-if="newSubscriberModalOpen" class="rg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-new-subscriber-title">
       <div class="rg-modal">
         <header class="modal-header">
-          <h3 id="modal-new-subscriber-title">Registrar Nuevo Servicio FTTH</h3>
+          <h2 id="modal-new-subscriber-title">Registrar Nuevo Servicio FTTH</h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="newSubscriberModalOpen = false">✕</button>
         </header>
         <form class="modal-body" @submit.prevent="handleCreateSubscriber">
@@ -1255,7 +1269,7 @@
     <div v-if="locationModalOpen" class="rg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-client-location-title">
       <div class="rg-modal rg-modal--sm">
         <header class="modal-header">
-          <h3 id="modal-client-location-title">📍 Ubicación Geográfica de Cliente</h3>
+          <h2 id="modal-client-location-title">📍 Ubicación Geográfica de Cliente</h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="locationModalOpen = false">✕</button>
         </header>
         <div class="modal-body">
@@ -1343,7 +1357,7 @@
     <div v-if="isBandwidthModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-qos-profile-title">
       <div class="modal-card">
         <header class="modal-header">
-          <h3 id="modal-qos-profile-title">{{ editingProfileId ? '✏️ Editar Perfil de Ancho de Banda' : '➕ Nuevo Perfil de Ancho de Banda QoS' }}</h3>
+          <h2 id="modal-qos-profile-title">{{ editingProfileId ? '✏️ Editar Perfil de Ancho de Banda' : '➕ Nuevo Perfil de Ancho de Banda QoS' }}</h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="isBandwidthModalOpen = false">✕</button>
         </header>
         <div class="modal-body form-grid">
@@ -1395,7 +1409,7 @@
     <div v-if="isScriptModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-script-viewer-title">
       <div class="modal-card">
         <header class="modal-header">
-          <h3 id="modal-script-viewer-title">{{ scriptTitle }}</h3>
+          <h2 id="modal-script-viewer-title">{{ scriptTitle }}</h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="isScriptModalOpen = false">✕</button>
         </header>
         <div class="modal-body">
@@ -1419,7 +1433,7 @@
     <div v-if="isChangeRateLimitModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-change-rate-limit-title">
       <div class="modal-card">
         <header class="modal-header">
-          <h3 id="modal-change-rate-limit-title">⚡ Modificar Plan de Ancho de Banda (En Caliente)</h3>
+          <h2 id="modal-change-rate-limit-title">⚡ Modificar Plan de Ancho de Banda (En Caliente)</h2>
           <button type="button" class="btn-close" aria-label="Cerrar" @click="isChangeRateLimitModalOpen = false">✕</button>
         </header>
         <div class="modal-body">

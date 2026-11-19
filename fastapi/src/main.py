@@ -3,13 +3,14 @@
 # API Principal FastAPI con middleware de seguridad y validación de esquemas NFKC.
 
 import asyncio
+import hmac
 import logging
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, ORJSONResponse
@@ -30,6 +31,7 @@ from src.mikrotik.client import (
     MikrotikConnectionError,
     MikrotikTimeoutError,
 )
+from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.redis_layer.client import close_redis_client, get_redis_client
 from src.redis_layer.idempotency import IdempotencyMiddleware
 
@@ -162,25 +164,56 @@ def _setup_cors(app: FastAPI) -> None:
         )
 
 
+def _is_dev_environment(env_name: str | None = None) -> bool:
+    """Determina si el entorno corresponde a desarrollo, local, test o QA."""
+    clean = (env_name if env_name is not None else settings.ROSGRID_ENV).strip().lower()
+    return clean in {"development", "local", "test", "qa"} or clean.startswith(("qa", "test"))
+
+
+def _verify_metrics_scrape_token(authorization: str | None = Header(default=None)) -> None:
+    """Protege /metrics con ROSGRID_PROMETHEUS_SCRAPE_TOKEN cuando esté definido o fuera de dev/test."""
+    expected_token = settings.ROSGRID_PROMETHEUS_SCRAPE_TOKEN
+    is_dev = _is_dev_environment()
+    if not expected_token:
+        if is_dev:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="ROSGRID_PROMETHEUS_SCRAPE_TOKEN es obligatorio para /metrics fuera de desarrollo.",
+        )
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer token requerido para consultar /metrics.",
+        )
+    provided = authorization.split("Bearer ", 1)[1].strip()
+    if not hmac.compare_digest(provided.encode("utf-8"), expected_token.encode("utf-8")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de scraping inválido.",
+        )
+
+
 def create_app() -> FastAPI:
-    is_prod = settings.ROSGRID_ENV == "production"
-    docs_url = None if is_prod else "/docs"
-    redoc_url = None if is_prod else "/redoc"
-    openapi_url = None if is_prod else "/openapi.json"
+    is_dev = _is_dev_environment()
 
     app = FastAPI(
         title="RoSGrid API",
         version=settings.VERSION,
         description="Plataforma Centralizada Multi-Tenant para Flotas MikroTik RouterOS v7+ (GPL-3.0-only)",
         default_response_class=ORJSONResponse,
-        docs_url=docs_url,
-        redoc_url=redoc_url,
-        openapi_url=openapi_url,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
         lifespan=lifespan,
     )
 
     # 1. Observabilidad obligatoria (Nivel 11X)
-    Instrumentator().instrument(app).expose(app)
+    Instrumentator().instrument(app).expose(
+        app,
+        include_in_schema=is_dev,
+        dependencies=[Depends(_verify_metrics_scrape_token)],
+    )
 
     # 2. Middlewares de seguridad e infraestructura (orden inverso de ejecución en Starlette)
     app.add_middleware(IdempotencyMiddleware)
@@ -239,6 +272,16 @@ def create_app() -> FastAPI:
                 "Fallo de autenticación con el router MikroTik."
                 if is_prod
                 else f"Fallo de autenticación con el router: {exc}"
+            )
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content={"detail": msg},
+            )
+        if isinstance(exc, MikrotikSSLFingerprintMismatchError):
+            msg = (
+                "La huella del certificado TLS del router no coincide con la anclada (SSL TOFU)."
+                if is_prod
+                else str(exc)
             )
             return JSONResponse(
                 status_code=status.HTTP_502_BAD_GATEWAY,

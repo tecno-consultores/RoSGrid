@@ -40,7 +40,7 @@ flowchart TD
 | **2/6** | **Despliegue Sintético** | Limpieza de huérfanos y arranque de PostgreSQL 17, KeyDB, FastAPI API, Worker y Nginx UI con `docker-compose.prod.local.yml`. | Contenedores creados e iniciados sin conflicto de puertos. |
 | **3/6** | **Healthchecks** | Sondeo activo con `docker inspect` hasta 45 intentos de PostgreSQL 17, KeyDB, FastAPI y `rosgrid-worker`. | Los cuatro servicios reportan estado `healthy`. |
 | **4/6** | **Pruebas Sintéticas y Hardening** | Ejecución de `test_production_boot_smoke.py` (`--no-dev`), consultas `curl` a `/health`, `/metrics`, `/api/v1/auth/bootstrap-status`, bundle servido en `/` (UI Nginx), **validación de proxy inverso Nginx** (`http://127.0.0.1:${UI_PORT}/api/...`), **ocultamiento estricto de Swagger/OpenAPI** (`/docs` y `/openapi.json` = HTTP 404) y **prueba negativa de autenticación** (`/api/v1/auth/me` sin token = HTTP 401). | 113 submódulos importados sin dependencias dev, HTTP 200 en endpoints operativos, HTTP 404 en Swagger, HTTP 401 en llamadas no autenticadas y bundle Nginx servido con cabeceras de seguridad. |
-| **5/6** | **Aprovisionamiento E2E, MCP y Contratos Front-Back** | Ejecución de `crear_admin.py`, consulta de transición a `is_bootstrapped: true`, emisión de token MCP y validación en `/api/v1/auth/me`. **Invocación JSON-RPC 2.0 a `POST /api/v1/mcp`** (`tools/list`). Ejecución de **`validar_comunicacion_front_back.py`** (26 contratos de rutas y funciones de la UI contra FastAPI y RouterOS real). | Super Admin creado con 2FA, token Bearer validado en KeyDB, motor JSON-RPC 2.0 respondiendo catálogo de tools y 100% de éxito (26/26) en rutas UI-API. |
+| **5/6** | **Aprovisionamiento E2E, MCP y Contratos Front-Back** | Ejecución de `crear_admin.py`, consulta de transición a `is_bootstrapped: true`, emisión de token MCP y validación en `/api/v1/auth/me`. **Invocación JSON-RPC 2.0 a `POST /api/v1/mcp`** (`tools/list`). Ejecución de **`validar_comunicacion_front_back.py`** (28 contratos de rutas y funciones de la UI contra FastAPI y RouterOS real). | Super Admin creado con 2FA, token Bearer validado en KeyDB, motor JSON-RPC 2.0 respondiendo catálogo de tools y 100% de éxito (28/28) en rutas UI-API. |
 | **6/6** | **Cierre, Aislamiento y Limpieza** | Inspección de logs en `rosgrid_api_local` y `rosgrid_worker_local` en busca de `Traceback`, **verificación de aislamiento de puertos internos** (5432 y 6379 inaccesibles desde el host) y purga de volúmenes con `docker compose down -v` (o modo interactivo con `-k`). | 0 excepciones no controladas en logs, puertos internos protegidos y host limpio. |
 
 ---
@@ -60,7 +60,7 @@ Uso: ./scripts/probar-prod-local.sh [OPCIONES]
 | `-w` | `--wizard` | **Modo Asistente Inicial:** Omite la creación de admin_local y mantiene el sistema activo en `is_bootstrapped: false` para registrarse manualmente desde el navegador (incluye `--keep-alive` implícito). |
 | `-s` | `--skip-build` | **Modo Rápido:** Omite la compilación Docker si las imágenes ya existen en la caché local. Reduce el tiempo a solo unos segundos. |
 | `-a` | `--audit` | **Modo Seguridad:** Ejecuta `./scripts/auditar-infra.sh` (ShellCheck + Trivy IaC, CVEs y secretos) previo al despliegue. |
-| `-p` | `--port <PUERTO>` | Define el puerto TCP del host para exponer la interfaz de usuario Nginx (Predeterminado: `8085` o `$ROSGRID_HTTP_PORT`). |
+| `-p` | `--port <PUERTO>` | Define el puerto TCP del host para exponer la interfaz de usuario Nginx (Predeterminado: `8085` o `$ROSGRID_WEB_PORT`). |
 
 ---
 
@@ -134,7 +134,7 @@ sequenceDiagram
     Build->>Pipeline: Paso 0: Ejecutar compuerta local obligatoria
     Pipeline->>Stack: Despliegue sintético de PostgreSQL + KeyDB + API + Nginx
     Stack->>Pipeline: Healthchecks Healthy (4/4 servicios)
-    Pipeline->>Stack: Smoke test (113 módulos) + 26 contratos UI-API
+    Pipeline->>Stack: Smoke test (113 módulos) + 28 contratos UI-API
     alt Fallo en pruebas o contratos
         Pipeline-->>Build: Salida con código 1 (Error crítico)
         Build-->>Dev: ❌ Compilación abortada: No se publica en Docker Hub
@@ -173,7 +173,7 @@ Si un servicio local ya está utilizando el puerto `8085` o `8000`:
 - O exporta la variable en tu sesión:
 
   ```bash
-  export ROSGRID_HTTP_PORT=8095
+  export ROSGRID_WEB_PORT=8095
   ./scripts/probar-prod-local.sh
   ```
 

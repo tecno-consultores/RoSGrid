@@ -24,7 +24,7 @@ scrape_configs:
     metrics_path: '/api/v1/metrics/fleet'
     authorization:
       type: Bearer
-      credentials: 'rg_prom_scrape_9f8e7d6c5b4a3f2e1d0c'
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-api:8000']
         labels:

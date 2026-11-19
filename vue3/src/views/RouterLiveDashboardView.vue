@@ -7,6 +7,7 @@
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
   import {
     useTelemetryRingBuffer,
     type TelemetryWindowKey,
@@ -18,6 +19,7 @@
   const ringBuffer = useTelemetryRingBuffer();
   const webFigStore = useWebFigStore();
   const inventoryStore = useInventoryStore();
+  const themeStore = useThemeAndLayoutStore();
 
   const cpuCanvasRef = ref<HTMLCanvasElement | null>(null);
   const trafficCanvasRef = ref<HTMLCanvasElement | null>(null);
@@ -49,8 +51,8 @@
     }
   }
 
-  let animationFrameId: number | null = null;
-  const isDeterministic = typeof navigator !== 'undefined' && Boolean(navigator.webdriver);
+  let isDashboardMounted = false;
+  let canvasResizeObserver: ResizeObserver | null = null;
 
   // Sincronizar puntos entrantes del store global al RingBuffer local
   watch(
@@ -58,12 +60,22 @@
     (newPoint) => {
       if (newPoint) {
         ringBuffer.addPoint(newPoint);
-        if (isDeterministic) {
-          drawCanvasCharts();
-        }
+      } else {
+        ringBuffer.clearBuffer();
+      }
+      if (isDashboardMounted) {
+        drawCanvasCharts();
       }
     },
-    { immediate: true },
+  );
+
+  watch(
+    () => themeStore.theme,
+    () => {
+      if (isDashboardMounted) {
+        drawCanvasCharts();
+      }
+    },
   );
 
   const WINDOW_AXIS_LABELS: Record<TelemetryWindowKey, [string, string, string]> = {
@@ -81,11 +93,18 @@
 
   function handleSelectWindow(w: TelemetryWindowKey) {
     ringBuffer.setWindow(w);
-    if (animationFrameId !== null) {
-      cancelAnimationFrame(animationFrameId);
-      animationFrameId = null;
-    }
     drawCanvasCharts();
+  }
+
+  function resizeChartsToParent() {
+    if (cpuCanvasRef.value) {
+      cpuCanvasRef.value.width = cpuCanvasRef.value.parentElement?.clientWidth || 600;
+      cpuCanvasRef.value.height = 200;
+    }
+    if (trafficCanvasRef.value) {
+      trafficCanvasRef.value.width = trafficCanvasRef.value.parentElement?.clientWidth || 600;
+      trafficCanvasRef.value.height = 200;
+    }
   }
 
   function drawCanvasCharts() {
@@ -120,10 +139,6 @@
       if (ctx) {
         drawTrafficChart(ctx, canvas.width, canvas.height, pts, windowCapacity, windowKey);
       }
-    }
-
-    if (!isDeterministic) {
-      animationFrameId = requestAnimationFrame(drawCanvasCharts);
     }
   }
 
@@ -290,43 +305,54 @@
     return `${bps} bps`;
   }
 
+  function attachResizeObserver() {
+    if (typeof ResizeObserver === 'undefined' || canvasResizeObserver) return;
+    canvasResizeObserver = new ResizeObserver(() => {
+      resizeChartsToParent();
+      drawCanvasCharts();
+    });
+    if (cpuCanvasRef.value?.parentElement) {
+      canvasResizeObserver.observe(cpuCanvasRef.value.parentElement);
+    }
+    if (trafficCanvasRef.value?.parentElement) {
+      canvasResizeObserver.observe(trafficCanvasRef.value.parentElement);
+    }
+  }
+
+  function detachResizeObserver() {
+    if (canvasResizeObserver) {
+      canvasResizeObserver.disconnect();
+      canvasResizeObserver = null;
+    }
+  }
+
   onMounted(() => {
-    // Sincronizar historial de puntos previo desde el store global
+    isDashboardMounted = true;
+    ringBuffer.clearBuffer();
     if (liveStore.telemetryPoints && liveStore.telemetryPoints.length > 0) {
       liveStore.telemetryPoints.forEach((pt) => ringBuffer.addPoint(pt));
     }
-
-    // Inicializar canvas si existen
-    if (cpuCanvasRef.value) {
-      cpuCanvasRef.value.width = cpuCanvasRef.value.parentElement?.clientWidth || 600;
-      cpuCanvasRef.value.height = 200;
-    }
-    if (trafficCanvasRef.value) {
-      trafficCanvasRef.value.width = trafficCanvasRef.value.parentElement?.clientWidth || 600;
-      trafficCanvasRef.value.height = 200;
-    }
+    resizeChartsToParent();
+    attachResizeObserver();
     loadRealInterfaces();
     drawCanvasCharts();
   });
 
   onActivated(() => {
-    if (animationFrameId === null && !isDeterministic) {
-      animationFrameId = requestAnimationFrame(drawCanvasCharts);
-    }
+    isDashboardMounted = true;
+    resizeChartsToParent();
+    attachResizeObserver();
+    drawCanvasCharts();
   });
 
   onDeactivated(() => {
-    if (animationFrameId !== null) {
-      cancelAnimationFrame(animationFrameId);
-      animationFrameId = null;
-    }
+    isDashboardMounted = false;
+    detachResizeObserver();
   });
 
   onBeforeUnmount(() => {
-    if (animationFrameId !== null) {
-      cancelAnimationFrame(animationFrameId);
-      animationFrameId = null;
-    }
+    isDashboardMounted = false;
+    detachResizeObserver();
   });
 
   // Modales de Identidad y Reinicio (Spec 60 & Spec 67)

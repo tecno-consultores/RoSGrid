@@ -6,7 +6,7 @@
 - **Estado:** COMPLETADO (100%) (Hito 28.12 — Certificado bajo estándar Level-11X)
 - **Fecha:** 2026-11-02
 - **Ámbito:** Frontend (`vue3/src/views/RouterLiveDashboardView.vue`, `vue3/src/views/RouterWebFigLayout.vue`, `vue3/src/views/DynamicLayer2ResourceView.vue`, `vue3/src/views/RouterInventoryView.vue`), Backend (`fastapi/src/schemas/webfig_ops.py`, `fastapi/src/api/v1/webfig_system_tools.py`, `fastapi/src/api/v1/webfig_layer2.py`), Pruebas 11X y Escenarios Karate Labs BDD.
-- **Referencias Cruzadas:** Especificaciones [05](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/05_MIKROTIK_V7_REST_CLIENT_AND_SAFEMODE.md), [12](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/12_FRONTEND_WEBFIG_TACTICAL_UI_ARCHITECTURE.md), [54](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/54_WEBFIG_TOTAL_DYNAMIC_SCHEMA_INSPECT_RPC_QUERY_AND_BULK.md) y [60](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/60_ORPHAN_API_ENDPOINTS_AUDIT_AND_FRONTEND_PARITY.md).
+- **Referencias Cruzadas:** Especificaciones [08](./08_MIKROTIK_REST_V7_CLIENT_TOFU_AND_SAFEMODE.md), [22](./22_FRONTEND_VIEWS_WEBFIG_CONSOLE_RINGBUFFER_AND_LAYERS.md), [54](./54_WEBFIG_L2_UNIVERSAL_ENGINE_NEXTGEN_RPC_INSPECT_QUERY_BULK_AND_PROFILES.md) y [60](./60_ORPHAN_API_ENDPOINTS_AUDIT_AND_FRONTEND_PARITY.md).
 
 ---
 
@@ -16,13 +16,13 @@ Al pulsar el botón **`🏷️ Cambiar Identity`** (`#btn-change-identity`) dent
 
 La auditoría forense sobre el código fuente y la base de datos PostgreSQL local (`rosgrid_db_local`) identificó **5 causas raíz encadenadas**:
 
-1. **Causa Raíz 1 — Ausencia total de actualización reactiva en Pinia (`useWebFigStore` y `useInventoryStore`) tras `handleChangeIdentity()` y `handleSyncDiscovery()` en [`RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L267-L298):**
+1. **Causa Raíz 1 — Ausencia total de actualización reactiva en Pinia (`useWebFigStore` y `useInventoryStore`) tras `handleChangeIdentity()` y `handleSyncDiscovery()` en [`RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue#L267-L298):**
    - `openIdentityModal()` inicializaba `newIdentityName.value = ''` en blanco en lugar de precargar el identity vigente del router (`ros_identity` o `display_name`).
    - `handleChangeIdentity()` ejecutaba `await http.patch('/api/v1/routers/${routerId.value}/webfig/system/identity', { name: ... })` y cerraba el modal **sin actualizar `webFigStore.currentRouter` ni `inventoryStore.routers`**.
    - Del mismo modo, `handleSyncDiscovery()` ejecutaba `await http.post('/api/v1/inventory/routers/${routerId.value}/sync-discovery')` descartando el `RouterResponse` devuelto por el backend sin sincronizar `webFigStore` ni `inventoryStore`.
 
-2. **Causa Raíz 2 — Trampa de prioridad reactiva en [`RouterWebFigLayout.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue#L28-L45):**
-   - En `RouterWebFigLayout.vue`, la propiedad computada `currentRouter` que alimenta a [`RouterContextHeader.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/webfig/RouterContextHeader.vue#L60-L63) (`{{ router?.display_name }} ({{ router?.ros_identity }})`) estaba definida como:
+2. **Causa Raíz 2 — Trampa de prioridad reactiva en [`RouterWebFigLayout.vue`](../../vue3/src/views/RouterWebFigLayout.vue#L28-L45):**
+   - En `RouterWebFigLayout.vue`, la propiedad computada `currentRouter` que alimenta a [`RouterContextHeader.vue`](../../vue3/src/components/webfig/RouterContextHeader.vue#L60-L63) (`{{ router?.display_name }} ({{ router?.ros_identity }})`) estaba definida como:
      ```ts
      const currentRouter = computed<RouterItem | null>(() => {
        return (
@@ -34,24 +34,24 @@ La auditoría forense sobre el código fuente y la base de datos PostgreSQL loca
      ```
    - Como `inventoryStore.routers.find(...)` se evaluaba **antes** que `webFigStore.currentRouter`, y `loadRouterData()` solo actualizaba `webFigStore.setCurrentRouter(res.data)` sin llamar a `inventoryStore.updateRouter(res.data)`, la cabecera superior de WebFig y el título de la pestaña quedaban permanentemente congelados con los datos antiguos de `inventoryStore.routers`.
 
-3. **Causa Raíz 3 — Divergencia entre `ros_identity` y `display_name` en la Tabla `routers` de PostgreSQL ([`webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py#L121-L135)) y Omisión de Refresco/Columna en [`RouterInventoryView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterInventoryView.vue#L100):**
+3. **Causa Raíz 3 — Divergencia entre `ros_identity` y `display_name` en la Tabla `routers` de PostgreSQL ([`webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py#L121-L135)) y Omisión de Refresco/Columna en [`RouterInventoryView.vue`](../../vue3/src/views/RouterInventoryView.vue#L100):**
    - En la tabla `routers` de PostgreSQL, existen dos columnas: `display_name` (nombre asignado al importar el equipo, ej. `"r1"`) y `ros_identity` (el `/system/identity` del MikroTik). Al ejecutar `PATCH /api/v1/routers/{id}/webfig/system/identity` con `{"name": "r11"}`, `update_identity` actualizaba únicamente `router_obj.ros_identity = "r11"`, dejando `router_obj.display_name = "r1"`.
-   - **Por qué sí se veía en la pantalla de actualizar Sistema Operativo (`/bulk-ops` — [`BulkOperationsAndUpdatesView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/BulkOperationsAndUpdatesView.vue#L115-L151)) pero no en WebFig ni en Inventario (`/inventory`):**
+   - **Por qué sí se veía en la pantalla de actualizar Sistema Operativo (`/bulk-ops` — [`BulkOperationsAndUpdatesView.vue`](../../vue3/src/views/BulkOperationsAndUpdatesView.vue#L115-L151)) pero no en WebFig ni en Inventario (`/inventory`):**
      1. `BulkOperationsAndUpdatesView.vue` ejecuta incondicionalmente `await inventoryStore.fetchRouters()` en su `onMounted()` (línea 150) recargando desde PostgreSQL, y además en las líneas 116-118 concatena `${r.display_name} (${r.ros_identity})` (`r1 (r11)`).
      2. Por el contrario, `RouterInventoryView.vue` tenía `if (inventoryStore.routers.length === 0) { inventoryStore.fetchRouters(); }` en su `onMounted()` (línea 283, por lo que no recargaba la BD al volver desde WebFig) y su columna **`Identity`** (línea 100) renderizaba únicamente `display_name` (`"r1"`) ignorando `ros_identity` (`"r11"`).
    - Además, `update_identity` no invalidaba la caché corta de WebFig en KeyDB (`invalidate_webfig_cache`) ni registraba el evento en la bitácora WORM (`write_audit_log`).
 
-4. **Causa Raíz 4 — Edición de `/system/identity` desde WebFig Capa 2 ([`webfig_layer2.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_layer2.py#L874-L1016) y [`DynamicLayer2ResourceView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/DynamicLayer2ResourceView.vue#L438-L468)) sin persistencia en PostgreSQL ni actualización de stores:**
+4. **Causa Raíz 4 — Edición de `/system/identity` desde WebFig Capa 2 ([`webfig_layer2.py`](../../fastapi/src/api/v1/webfig_layer2.py#L874-L1016) y [`DynamicLayer2ResourceView.vue`](../../vue3/src/views/DynamicLayer2ResourceView.vue#L438-L468)) sin persistencia en PostgreSQL ni actualización de stores:**
    - Cuando el operador editaba el recurso singleton **Sistema → Identidad (`/system/identity`)** en Capa 2, `update_singleton_resource` enviaba `POST /rest/system/identity/set` al MikroTik pero **no actualizaba `router_obj.ros_identity` ni `router_obj.display_name` en PostgreSQL**, y `DynamicLayer2ResourceView.vue` tampoco actualizaba `webFigStore` ni `inventoryStore`.
 
-5. **Causa Raíz 5 — Banner de estado sin estilos CSS `.banner--success` / `.banner--error` en [`RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L387-L389):**
+5. **Causa Raíz 5 — Banner de estado sin estilos CSS `.banner--success` / `.banner--error` en [`RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue#L387-L389):**
    - `RouterLiveDashboardView.vue` carecía de las clases `.banner`, `.banner--success` y `.banner--error` en su bloque `<style scoped>` y mostraba cualquier error de red usando `class="banner banner--success"`.
 
 ---
 
 ## 2. Instrucciones Exactas de Implementación (Flash-Ready `Target` / `Replacement`)
 
-### 2.1. Backend: Esquema `SystemIdentityUpdateRequest` en [`fastapi/src/schemas/webfig_ops.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/webfig_ops.py#L142-L144)
+### 2.1. Backend: Esquema `SystemIdentityUpdateRequest` en [`fastapi/src/schemas/webfig_ops.py`](../../fastapi/src/schemas/webfig_ops.py#L142-L144)
 
 Añadir el atributo `sync_display_name: bool = Field(default=True)` a `SystemIdentityUpdateRequest`:
 
@@ -73,7 +73,7 @@ class SystemIdentityUpdateRequest(StrictBaseModel):
 
 ---
 
-### 2.2. Backend: Endpoint `PATCH /api/v1/routers/{router_id}/webfig/system/identity` en [`fastapi/src/api/v1/webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py)
+### 2.2. Backend: Endpoint `PATCH /api/v1/routers/{router_id}/webfig/system/identity` en [`fastapi/src/api/v1/webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py)
 
 1. Importar `invalidate_webfig_cache` desde `src.api.v1.webfig_common`.
 2. En `update_identity`, ejecutar `POST /system/identity/set` con fallback a `PATCH /system/identity`, actualizar `router_obj.ros_identity = new_name` y (si `payload.sync_display_name` es `True`) `router_obj.display_name = new_name`, invalidar la caché de KeyDB para `system/identity`, registrar auditoría WORM (`SYSTEM_IDENTITY_UPDATED`) y retornar `res or {"name": new_name, "ros_identity": router_obj.ros_identity, "display_name": router_obj.display_name}`.
@@ -181,7 +181,7 @@ async def update_identity(
 
 ---
 
-### 2.3. Backend: Sincronización de `system/identity` desde WebFig Capa 2 en [`fastapi/src/api/v1/webfig_layer2.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_layer2.py#L893-L1005)
+### 2.3. Backend: Sincronización de `system/identity` desde WebFig Capa 2 en [`fastapi/src/api/v1/webfig_layer2.py`](../../fastapi/src/api/v1/webfig_layer2.py#L893-L1005)
 
 Cuando se actualiza el singleton `system/identity` mediante `PATCH /api/v1/routers/{router_id}/webfig/layer2/resource/system/identity` (o `/singleton/system/identity`), sincronizar también `router_obj.ros_identity` y `router_obj.display_name` en PostgreSQL:
 
@@ -231,7 +231,7 @@ Cuando se actualiza el singleton `system/identity` mediante `PATCH /api/v1/route
 
 ---
 
-### 2.4. Frontend: Prioridad Reactiva y Sincronización de Stores en [`vue3/src/views/RouterWebFigLayout.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue#L28-L45)
+### 2.4. Frontend: Prioridad Reactiva y Sincronización de Stores en [`vue3/src/views/RouterWebFigLayout.vue`](../../vue3/src/views/RouterWebFigLayout.vue#L28-L45)
 
 Priorizar `webFigStore.currentRouter` (cuando su `id` coincide con `routerId.value`) sobre el caché previo de `inventoryStore.routers`, y asegurar que `loadRouterData()` sincronice ambos stores:
 
@@ -287,7 +287,7 @@ Priorizar `webFigStore.currentRouter` (cuando su `id` coincide con `routerId.val
 
 ---
 
-### 2.5. Frontend: Modal, Reactividad Inmediata y Banners en [`vue3/src/views/RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue)
+### 2.5. Frontend: Modal, Reactividad Inmediata y Banners en [`vue3/src/views/RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue)
 
 1. Importar `useInventoryStore` y sincronizar tanto `webFigStore.setCurrentRouter(...)` como `inventoryStore.updateRouter(...)` inmediatamente después de `handleChangeIdentity()` y `handleSyncDiscovery()`.
 2. Precargar `newIdentityName.value` con la identidad actual del router al abrir el modal (`openIdentityModal()`) e incluir el checkbox `#chk-sync-display-name` (`syncDisplayName`, activo por defecto).
@@ -695,7 +695,7 @@ Priorizar `webFigStore.currentRouter` (cuando su `id` coincide con `routerId.val
 
 ---
 
-### 2.6. Frontend: Sincronización Reactiva desde Capa 2 (`system/identity`) en [`vue3/src/views/DynamicLayer2ResourceView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/DynamicLayer2ResourceView.vue#L438-L468)
+### 2.6. Frontend: Sincronización Reactiva desde Capa 2 (`system/identity`) en [`vue3/src/views/DynamicLayer2ResourceView.vue`](../../vue3/src/views/DynamicLayer2ResourceView.vue#L438-L468)
 
 1. Importar `useInventoryStore` en `DynamicLayer2ResourceView.vue`.
 2. Cuando `handleSaveRecord()` guarda el singleton `system/identity`, actualizar inmediatamente `webFigStore.currentRouter` e `inventoryStore.routers`:
@@ -771,7 +771,7 @@ Priorizar `webFigStore.currentRouter` (cuando su `id` coincide con `routerId.val
 
 ---
 
-### 2.7. Frontend: Columna `Identity` y Refresco Automático al Montar en [`vue3/src/views/RouterInventoryView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterInventoryView.vue#L98-L103) y [`vue3/src/stores/useInventoryStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useInventoryStore.ts#L98-L106)
+### 2.7. Frontend: Columna `Identity` y Refresco Automático al Montar en [`vue3/src/views/RouterInventoryView.vue`](../../vue3/src/views/RouterInventoryView.vue#L98-L103) y [`vue3/src/stores/useInventoryStore.ts`](../../vue3/src/stores/useInventoryStore.ts#L98-L106)
 
 1. En `RouterInventoryView.vue`, formatear la columna `display_name` (`Identity`) exactamente igual que en `BulkOperationsAndUpdatesView.vue` (mostrando `${r.display_name} (${r.ros_identity})` cuando difieren, o `r.display_name` cuando coinciden) e invocar `inventoryStore.fetchRouters()` siempre en `onMounted()`.
 2. En `useInventoryStore.ts`, proteger `fetchRouters()` (`if (items.length > 0 || routers.value.length === 0) { setRouters(items); }`) para no sobrescribir con un arreglo vacío `[]` los routers pre-sembrados en pruebas unitarias aisladas cuando `http.get` devuelve `data: []`.
@@ -839,7 +839,7 @@ Priorizar `webFigStore.currentRouter` (cuando su `id` coincide con `routerId.val
 
 ---
 
-### 2.8. Backend y Cabecera WebFig: Sincronización de `_discover_identity` en PostgreSQL ([`fastapi/src/api/v1/inventory_helpers.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/inventory_helpers.py#L84-L91)), Estado de Actualización OS ([`fastapi/src/api/v1/bulk_and_updates.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/bulk_and_updates.py#L1672-L1745)) y Selector Rápido ([`vue3/src/components/webfig/RouterContextHeader.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/webfig/RouterContextHeader.vue#L86-L90))
+### 2.8. Backend y Cabecera WebFig: Sincronización de `_discover_identity` en PostgreSQL ([`fastapi/src/api/v1/inventory_helpers.py`](../../fastapi/src/api/v1/inventory_helpers.py#L84-L91)), Estado de Actualización OS ([`fastapi/src/api/v1/bulk_and_updates.py`](../../fastapi/src/api/v1/bulk_and_updates.py#L1672-L1745)) y Selector Rápido ([`vue3/src/components/webfig/RouterContextHeader.vue`](../../vue3/src/components/webfig/RouterContextHeader.vue#L86-L90))
 
 1. En `_discover_identity` (`fastapi/src/api/v1/inventory_helpers.py`), cuando se consulta `/system/identity` en el router y el identity ha cambiado respecto al `r.ros_identity` previo (o cuando `r.display_name == old_ident`), sincronizar también `r.display_name = new_ident` en PostgreSQL para evitar que `display_name` quede congelado con el nombre antiguo tras un cambio de identity o un `sync-discovery`.
 2. En `get_fleet_updates_status` y `_probe_single_router_update` (`fastapi/src/api/v1/bulk_and_updates.py`), devolver `display_name` incluyendo `ros_identity` cuando difieran (`f"{r.display_name} ({r.ros_identity})"`), manteniendo coherencia total entre el Paso 1 y el Paso 2 de la pantalla de actualización de Sistema Operativo (`/bulk-ops`).

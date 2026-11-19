@@ -17,14 +17,15 @@ Este manual detalla los requerimientos de infraestructura, la configuración de 
 ### 1.2 Requisitos de Red y Firewall
 
 - **Red IPv4 Exclusiva:** Docker configurado con driver `bridge` IPv4. IPv6 se mantiene deshabilitado en contenedores de acuerdo al perfil de seguridad Trivy IaC.
-- **Acceso a Routers MikroTik:** La red interna de RoSGrid o el host de despliegue debe tener visibilidad IP bidireccional hacia el puerto HTTPS/REST (predeterminado `443` o puerto personalizado `ROSGRID_API_PORT`) de cada router.
+- **Acceso a Routers MikroTik:** La red interna de RoSGrid o el host de despliegue debe tener visibilidad IP bidireccional hacia el puerto HTTPS/REST (predeterminado `443` o el puerto personalizado configurado en `api_port` para `/ip/service/www-ssl`) de cada router.
 - **Puertos Expuestos:**
-  - `8080/TCP`: Interfaz Web y punto de entrada unificado Nginx (`rosgrid-ui`).
+  - `8085/TCP` (`ROSGRID_WEB_PORT=8085`): Interfaz Web y punto de entrada unificado Nginx (`rosgrid-ui`, escuchando internamente en `:8080` sin privilegios `non-root`).
+  - `5514/UDP` (y alias `514:5514/UDP` mediante `ROSGRID_SYSLOG_PORT=5514`): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
   - Las bases de datos PostgreSQL (`5432`) y KeyDB (`6379`) permanecen estrictamente aisladas en la red interna `rosgrid_internal_net` sin mapeo de puertos hacia el host.
 
 ```mermaid
 flowchart TD
-    Client["Operador / Navegador Web"] -->|HTTP/HTTPS 8080| UI["Nginx Gateway: rosgrid-ui"]
+    Client["Operador / Navegador Web"] -->|HTTP/HTTPS 8085 -> 8080| UI["Nginx Gateway: rosgrid-ui"]
     UI -->|Reverse Proxy /api/ & /ws/| API["FastAPI Backend: rosgrid-api"]
     
     subgraph Net["Red Interna Aislada (rosgrid_internal_net - Cero Exposición al Host)"]
@@ -35,7 +36,8 @@ flowchart TD
     end
     
     API -->|HTTPS 443 /rest/* Pool TLS Keep-Alive| MT["Flota MikroTik RouterOS v7"]
-    Worker -->|HTTPS 443 /rest/* Sondeo 30s / Backups| MT
+    Worker -->|HTTPS 443 /rest/* Sondeo 180s / Backups| MT
+    MT -.->|UDP 5514 / 514 Syslog BSD| Worker
 ```
 
 ---
@@ -54,7 +56,8 @@ chmod 600 .env
 | Variable | Tipo | Valor Predeterminado | Descripción y Consideraciones de Producción |
 | :--- | :--- | :--- | :--- |
 | `ROSGRID_ENV` | String | `production` | Entorno de ejecución (`production`, `qa_test`, `development`). En `production`, Swagger y OpenAPI se ocultan permanentemente. |
-| `ROSGRID_HTTP_PORT` | Entero | `8080` | Puerto en el host donde escuchará el servidor Nginx de RoSGrid. |
+| `ROSGRID_WEB_PORT` | Entero | `8085` | Puerto TCP expuesto en el host donde escucha el proxy inverso Nginx de RoSGrid (mapeado hacia `:8080` interno). |
+| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (expuesto en `5514/UDP` y `514:5514/UDP`). |
 | `ROSGRID_INSTALL_DIR` | String | `/opt/rosgrid` | Directorio de destino en el host para instalación remota o standalone desatendida vía curl (`scripts/instalar-rosgrid.sh`). |
 | `POSTGRES_HOST` | String | `rosgrid_db` | Hostname o dirección IP del servidor PostgreSQL 17 (permite conectar clústeres externos o DB administrada). |
 | `POSTGRES_PORT` | Entero | `5432` | Puerto de conexión al servicio PostgreSQL. |
@@ -67,16 +70,29 @@ chmod 600 .env
 | `ROSGRID_MASTER_VAULT_KEY` | Base64 (32 B) | *(Obligatorio)* | Llave criptográfica maestra para cifrar/descifrar credenciales de routers con `AES-256-GCM`. |
 | `ROSGRID_JWT_SECRET_KEY` | String (64+ B) | *(Obligatorio)* | Secreto para firma de tokens JWT (`HS256`) con verificación de sesión en KeyDB. |
 | `ROSGRID_CSRF_HMAC_SECRET` | String (64+ B) | *(Obligatorio)* | Secreto HMAC para la firma y validación de tokens anti-CSRF (`X-CSRF-Token`). |
+| `ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS` | Entero | `5` | Ventana de gracia (segundos) para rotación concurrente de Refresh Tokens entre pestañas. |
+| `ROSGRID_MAX_LOGIN_ATTEMPTS` | Entero | `3` | Máximo de intentos fallidos antes de bloquear la cuenta (DISA ASD STIG `V-222432`). |
+| `ROSGRID_LOGIN_LOCKOUT_SECONDS` | Entero | `900` | Duración del bloqueo temporal tras agotar intentos fallidos (15 minutos por defecto). |
+| `ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS` | Entero | `600` | Tiempo máximo de inactividad para roles administrativos antes de invalidar la sesión (`10m`, STIG `V-222390`). |
+| `ROSGRID_USER_IDLE_TIMEOUT_SECONDS` | Entero | `900` | Tiempo máximo de inactividad para operadores y técnicos antes de invalidar la sesión (`15m`, STIG `V-222389`). |
+| `ROSGRID_PASSWORD_HISTORY_GENERATIONS` | Entero | `5` | Número de contraseñas históricas impedidas para reutilización (STIG `V-222545`). |
+| `ROSGRID_FORWARDED_ALLOW_IPS` | String | `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | CIDRs de proxies inversos de confianza para resolución de IP cliente (`X-Forwarded-For`). |
 | `ROSGRID_MIKROTIK_TIMEOUT_SECONDS` | Entero | `10` | Tiempo límite en segundos para llamadas HTTP a la REST API de MikroTik. |
 | `ROSGRID_SAFEMODE_ROLLBACK_SECONDS` | Entero | `60` | Tiempo de gracia del *Dead Man's Switch* en MikroTik antes de abortar cambios sin confirmar. |
 | `ROSGRID_BACKUP_RETENTION_DAYS` | Entero | `30` | Días de retención para respaldos automáticos y manuales de configuraciones `.rsc`. |
+| `ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS` | Entero | `180` | Intervalo en segundos del ciclo de sondeo pasivo de salud y abonados ejecutado por `rosgrid-worker`. |
+| `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED` | Booleano | `true` | Habilita la sonda ICMP ligera (`/rest/ping` `count=1`) en el poller híbrido de abonados DHCP/PPPoE. |
+| `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | String | `""` | Token Bearer obligatorio en `ROSGRID_ENV=production` para autenticar el scraping de `GET /api/v1/metrics/fleet`. |
 | `ROSGRID_MCP_ENABLED` | Booleano | `false` | Activa el servidor Model Context Protocol (`POST /api/v1/mcp`) para agentes IA como Hermes o Claude. |
 | `ROSGRID_MCP_RATE_LIMIT_PER_MIN` | Entero | `30` | Límite de peticiones MCP por minuto por cuenta `SERVICE_ACCOUNT`. |
-| `ROSGRID_CORS_ORIGINS` | String | `*` | Lista de orígenes permitidos separados por comas para despliegues con Backend y Frontend en servidores separados (ej. `https://app.tuempresa.com,http://localhost:8080`). |
+| `ROSGRID_CORS_ORIGINS` | String | `*` | Lista de orígenes permitidos separados por comas para despliegues con Backend y Frontend en servidores separados (ej. `https://app.tuempresa.com,http://localhost:8085`). |
 | `ROSGRID_CROSS_ORIGIN_COOKIES` | Booleano | `false` | Si es `true`, emite cookies de sesión sin prefijo `__Host-` con `SameSite=None; Secure` para permitir autenticación cross-domain. |
 | `ROSGRID_TELEMETRY_BEACON_ENABLED` | Booleano | `false` | Modelo **Opt-In** por defecto (Specs 55 y 113): si se habilita explícitamente (`true`), envía latido anónimo zero-PII con tolerancia air-gapped. |
 | `ROSGRID_TELEMETRY_BEACON_URL` | String | `https://rosgrid.net/api/telemetry/heartbeat` | Endpoint remoto oficial para el latido anónimo de telemetría de versiones. |
 | `ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS` | Entero | `21600` | Frecuencia en segundos entre latidos de telemetría anónima (por defecto cada 6 horas). |
+| `ROSGRID_VERSION_CHECK_ENABLED` | Booleano | `true` | Habilita la comprobación pasiva de nuevas versiones en GitHub Releases (solo notificación visual, cero auto-update). |
+| `ROSGRID_GITHUB_RELEASES_API_URL` | String | `https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest` | Endpoint oficial de GitHub Releases consultado por `VersionCheckWorker`. |
+| `ROSGRID_VERSION_CHECK_INTERVAL_SECONDS` | Entero | `21600` | Intervalo en segundos entre comprobaciones automáticas de nueva versión (por defecto cada 6 horas). |
 | `ROSGRID_OUTBOUND_ALLOWED_CIDRS` | String | `""` | Lista opcional de CIDRs RFC1918 separados por comas autorizados para colectores SIEM/Webhooks en LAN privada (ej. `10.10.0.0/24`). |
 | `ROSGRID_CVE_NVD_API_URL` | String | `https://services.nvd.nist.gov/rest/json/cves/2.0` | URL base del conector oficial NIST NVD REST API v2.0 (Spec 71 / Hito 29.1). |
 | `ROSGRID_CVE_NVD_API_KEY` | String | `None` | API Key opcional de NIST NVD para elevar el rate limit de 5 req/30s a 50 req/30s. |
@@ -84,7 +100,7 @@ chmod 600 .env
 | `ROSGRID_CVE_NVD_RESULTS_PER_PAGE` | Entero | `200` | Cantidad de registros CVE consultados por página en peticiones REST a NIST NVD. |
 | `ROSGRID_DIAGNOSTIC_LOG_RING_SIZE` | Entero | `1000` | Tamaño máximo del búfer circular en memoria para bitácoras operativas de diagnóstico (Spec 72). |
 | `ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS` | Entero | `5` | Tiempo límite en segundos para la transmisión y prueba de latencia hacia el SIEM del ISP. |
-| `VITE_API_BASE_URL` | String | `http://localhost:8080` | URL base del Backend API para compilación de la SPA Vue 3 si se despliega desacoplada del proxy Nginx. |
+| `VITE_API_BASE_URL` | String | `http://localhost:8085` | URL base del Backend API para compilación de la SPA Vue 3 si se despliega desacoplada del proxy Nginx. |
 | `TZDATA` | String | `America/Caracas` | Zona horaria inyectada en los contenedores (`TZ`) para bitácoras y reloj local. |
 | `restart` | String | `unless-stopped` | Política de reinicio de contenedores Docker Compose (`always`, `unless-stopped`, `no`, `on-failure`). |
 
@@ -196,7 +212,7 @@ sequenceDiagram
     Stack->>Host: Healthchecks OK (DB migrada con pg_advisory_lock)
     Host->>Admin: Asistente interactivo en /dev/tty: Crear Super Administrador
     Admin->>Stack: Ingresa credenciales del Superadmin
-    Stack-->>Admin: ¡Instalación Completada! Accede a http://localhost:8080
+    Stack-->>Admin: ¡Instalación Completada! Accede a http://localhost:8085
 ```
 
 #### Método Manual Paso a Paso
@@ -290,7 +306,7 @@ El script `./scripts/build.sh`:
 En una instalación limpia con base de datos virgen (`COUNT(users) == 0`), RoSGrid provee dos mecanismos para aprovisionar la primera organización y al Super Administrador Global:
 
 1. **Vía Consola Web (Recomendado para Operadores):**
-   - Al acceder por primera vez a `http://localhost:8080`, la interfaz detecta automáticamente el estado de inicialización y muestra el formulario de bienvenida de **Configuración Inicial de RoSGrid**.
+   - Al acceder por primera vez a `http://localhost:8085`, la interfaz detecta automáticamente el estado de inicialización y muestra el formulario de bienvenida de **Configuración Inicial de RoSGrid**.
    - Ingresa el nombre de la organización, slug, credenciales del Super Administrador y confirma. El sistema aprovisionará la cuenta y te presentará inmediatamente el código QR para el enrolamiento 2FA TOTP y los códigos de respaldo.
 
 2. **Vía CLI en el Servidor (Recomendado para SysAdmins y Automatización):**
@@ -325,7 +341,7 @@ RoSGrid permite desplegar el Frontend (Nginx) y el Backend (FastAPI + Bases de D
     - Configura en `.env`:
 
       ```bash
-      ROSGRID_CORS_ORIGINS="https://app.tuempresa.com,http://localhost:8080"
+      ROSGRID_CORS_ORIGINS="https://app.tuempresa.com,http://localhost:8085"
       ROSGRID_CROSS_ORIGIN_COOKIES=true
       ```
 

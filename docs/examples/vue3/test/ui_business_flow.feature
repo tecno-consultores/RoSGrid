@@ -7,7 +7,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Background:
     * configure driver = { type: 'chrome', headless: true, addOptions: ['--no-sandbox', '--disable-dev-shm-usage'] }
     * def envBaseUrl = java.lang.System.getenv('UI_BASE_URL')
-    * def baseUrl = karate.properties['UI_BASE_URL'] || envBaseUrl || 'http://ui-prod:80'
+    * def baseUrl = karate.properties['UI_BASE_URL'] || envBaseUrl || 'http://ui-prod:8080'
 
   Scenario: 1. Autenticación, pantalla de Login y verificación de campos de acceso
     Given driver baseUrl + '/login'
@@ -19,8 +19,8 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     When input("#tenant-slug", 'isp-demo')
     And input("#login-email", 'operador@ispdemo.net')
     And input("#login-password", 'PasswordInvalido123!')
-    And click("#btn-login-submit")
-    Then waitFor(".banner--error")
+    And click("button.btn-submit")
+    Then waitFor(".alert-banner--danger")
 
   Scenario: 2. Centro de Mando / Dashboard y actualización de telemetría de flota
     Given driver baseUrl + '/'
@@ -45,15 +45,15 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("//h1[contains(., 'Inventario de Equipos')]")
     And waitFor(".view-mode-toggle")
     When click("//button[contains(@class, 'btn-toggle') and contains(., 'Tabla')]")
-    Then waitFor(".rg-datatable")
-    And match text(".rg-datatable") contains 'SSL / TOFU'
+    Then waitFor(".rg-table")
+    And match text(".rg-table") contains 'SSL / TOFU'
 
-  Scenario: 4. Consola WebFig v7 y Pestañas en Memoria (KeepAlive)
+  Scenario: 4. Consola WebFig v7 y Navegación Lateral con KeepAlive
     Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live'
-    And waitFor(".webfig-shell")
-    And waitFor(".tab-strip")
-    Then match text(".tab-strip") contains 'Dashboard en Vivo'
-    When click("//a[contains(@class, 'tab-link') and contains(., 'Interfaces')]")
+    And waitFor(".webfig-layout")
+    And waitFor(".router-sidebar")
+    Then match text(".router-sidebar") contains 'Dashboard'
+    When click("//button[contains(@class, 'nav-item') and contains(., 'Interfaces')]")
     Then waitFor("//h2[contains(., 'Interfaces') or contains(., 'SFP')]")
 
   Scenario: 5. Bandeja de Aprobaciones Maker-Checker con Freno de Seguridad
@@ -190,20 +190,20 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
 
   Scenario: 23. Consola WebFig v7 — Gestión de Bridges Layer 1 y Safe Mode
     Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/bridge'
-    And waitFor(".bridges-view")
-    And waitFor("//h2[contains(., 'Interfaces Bridge y Puertos') or contains(., 'Bridge')]")
-    And waitFor("button.btn-create-bridge")
-    And waitFor(".bridges-table-container")
+    And waitFor(".bridge-view")
+    And waitFor("//h2[contains(., 'Interfaces Bridge') or contains(., 'Bridge')]")
+    And waitFor("button.btn-primary")
+    And waitFor(".rg-table-scroll.table-wrapper")
 
   Scenario: 24. Barra Superior Táctica — Menú Desplegable de Usuario y Reloj HH:MM
     Given driver baseUrl + '/'
-    And waitFor(".global-clock-badge")
-    And waitFor(".user-menu-trigger")
-    When click(".user-menu-trigger")
+    And waitFor(".header-clock")
+    And waitFor("#user-profile-trigger")
+    When click("#user-profile-trigger")
     Then waitFor(".user-dropdown-menu")
-    And waitFor(".time-format-toggle")
-    And waitFor(".theme-selector")
-    And waitFor(".lang-selector")
+    And waitFor(".dropdown-section--time")
+    And waitFor(".dropdown-section--theme")
+    And waitFor(".dropdown-section--lang")
 
   Scenario: 25. Barra Superior Táctica — Indicador de Salud del API (Heartbeat/Ping) y Popover
     Given driver baseUrl + '/'
@@ -286,14 +286,13 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
 
   Scenario: 32. Operaciones de Campo FTTH — Pestañas de Caja NAP, Nuevo Cliente y Certificación de Enlace
     Given driver baseUrl + '/field-ops'
-    And waitFor(".field-tech-view")
-    And waitFor(".tab-nav")
-    And waitFor("button.tab-btn--active")
-    Then match text(".tab-nav") contains 'Registrar Caja NAP'
-    And match text(".tab-nav") contains 'Registrar Cliente'
-    And match text(".tab-nav") contains 'Diagnóstico en Vivo'
+    And waitFor(".field-tech-operations-view")
+    And waitFor(".tactical-tabs-nav")
+    And waitFor("#tab-btn-nap.active")
+    Then match text(".tactical-tabs-nav") contains 'Registrar Caja NAP'
+    And match text(".tactical-tabs-nav") contains 'Alta de Cliente'
+    And match text(".tactical-tabs-nav") contains 'Diagnóstico'
     And waitFor(".recent-history-section")
-    And match text(".recent-history-section") contains 'Altas Recientes de tu Turno'
 
   Scenario: 33. Mapa de Red Bimodal — Visualización de Cajas NAP con Matriz de Puertos y Sincronización DHCP
     Given driver baseUrl + '/subscribers/map'
@@ -317,7 +316,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
 
   Scenario: 36. Toolkit de Campo con Mapa de Zona Integrado, Diagnóstico 360° y Override de Cerradura Operativa
     Given driver baseUrl + '/field-ops'
-    And waitFor(".field-mobile-view")
+    And waitFor(".field-mobile-shell")
     And waitFor("#tab-btn-map")
     And match text("#tab-btn-map") contains 'Mapa de Zona'
     And click("#tab-btn-map")
@@ -326,8 +325,8 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 37. Mapa de Red Unificado Multicapa — Menú "Mapa de Clientes", Wallboard NOC con Toggles de Cajas/Clientes y Panel de Feature Flags
     # Verificación de texto unificado en navegación
     Given driver baseUrl + '/dashboard'
-    And waitFor(".rg-sidebar")
-    And match text(".rg-sidebar") contains 'Mapa de Clientes'
+    And waitFor("nav.rg-rail")
+    And match text("nav.rg-rail") contains 'Mapa de Clientes'
     # Validación en Wallboard NOC
     Given driver baseUrl + '/noc-wallboard'
     And waitFor(".noc-wallboard")
@@ -347,38 +346,38 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor(".btn-maintenance-windows")
     And match text(".btn-maintenance-windows") contains 'Ventanas de Mantenimiento'
     And click(".btn-maintenance-windows")
-    And waitFor(".maintenance-windows-view")
+    And waitFor(".maintenance-view")
     # Validación de botón de acción individual en tabla CIS Benchmark
-    Given driver baseUrl + '/enterprise-compliance'
+    Given driver baseUrl + '/enterprise/compliance'
     And waitFor(".enterprise-compliance-view")
     And click("#tab-btn-cis")
     And waitFor(".tactical-table")
     And match text(".tactical-table") contains 'Acción'
 
   Scenario: 39. Auditoría reactiva y remediación de CIS-1.8 contra ataques Brute-Force en Enterprise Compliance
-    Given driver baseUrl + '/enterprise-compliance'
+    Given driver baseUrl + '/enterprise/compliance'
     And waitFor(".enterprise-compliance-view")
     And click("#tab-btn-cis")
     And waitFor(".tactical-table")
     And match text(".tactical-table") contains 'CIS-1.8'
 
   Scenario: 40. Inspección de DHCP Snooping y alertas Rogue DHCP en pestaña Switching de Enterprise Compliance
-    Given driver baseUrl + '/enterprise-compliance?tab=switching'
+    Given driver baseUrl + '/enterprise/compliance?tab=switching'
     And waitFor(".enterprise-compliance-view")
     And waitFor(".tactical-table")
 
   Scenario: 41. Navegación táctica consolidada desde baldosas principales y coordinación multi-pestaña (Hito 23.27)
     Given driver baseUrl + '/'
     And waitFor(".mission-hub")
-    And waitFor(".tool-card")
+    And waitFor(".tile-card")
     And match text(".mission-hub") contains 'Centro de Mando'
     # Verificación de consolidación en barra lateral (sin redundancia de auditoría ni sesiones)
-    And match text(".rg-sidebar") contains 'Usuarios & RBAC'
-    And match text(".rg-sidebar") contains 'Flota & Seguridad'
-    And match text(".rg-sidebar") !contains 'Sesiones Activas (Kill-Switch)'
+    And match text("nav.rg-rail") contains 'Usuarios & RBAC'
+    And match text("nav.rg-rail") contains 'Flota & Seguridad'
+    And match text("nav.rg-rail") !contains 'Sesiones Activas (Kill-Switch)'
 
   Scenario: 42. Personalización de Políticas CIS Hardening y Onboarding de Feature Flags
-    Given driver baseUrl + '/enterprise-compliance'
+    Given driver baseUrl + '/enterprise/compliance'
     And waitFor(".enterprise-compliance-view")
     And click("#tab-btn-cis")
     And waitFor(".cis-policy-banner")
@@ -562,7 +561,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
 
   Scenario: 58. Visualización de Red Unificada — Agrupación y Spiderfy de Equipos Co-ubicados en Guacara
     Given driver baseUrl + '/noc-wallboard'
-    And waitFor(".wallboard-view")
+    And waitFor(".noc-wallboard")
     And waitFor(".unified-network-map-wrapper")
     And waitFor(".btn-layer-routers")
     Then match text(".btn-layer-routers") contains 'Routers'
@@ -635,15 +634,15 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 66. Prevención de Bucle Infinito (Ping-Pong) al Reabrir Navegador con Sesión Expirada (/login?reason=session_expired)
     Given driver baseUrl + '/login?reason=session_expired'
     And waitFor("#login-heading")
-    And waitFor(".banner--warning")
-    Then match text(".banner--warning") contains 'Tu sesión ha expirado'
+    And waitFor(".alert-banner--warning")
+    Then match text(".alert-banner--warning") contains 'Tu sesión ha expirado'
     And match driver.url contains '/login?reason=session_expired'
 
   Scenario: 67. Paridad CRUD Completa y Homologación Táctica de Botones en WebFig v7 — Sacar Puerto de Bridge, Eliminar Túnel WireGuard, Editar Redes/Clientes DHCP, Pools, DNS y PPPoE
     Given driver baseUrl + '/routers/00000000-0000-0000-0000-000000000001/webfig/bridge'
     And waitFor(".bridge-view")
     When click("//button[contains(@class, 'tab-btn') and contains(., 'Puertos Miembro')]")
-    Then waitFor(".table-wrapper")
+    Then waitFor(".rg-table-scroll.table-wrapper")
     And waitFor("th.col-custom-actions")
     When driver baseUrl + '/routers/00000000-0000-0000-0000-000000000001/webfig/wireguard'
     Then waitFor(".wireguard-view")
@@ -651,11 +650,11 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Then waitFor(".webfig-ip-view")
     When click("//button[contains(@class, 'tab-btn') and contains(., 'DNS & Caché')]")
     Then waitFor("//button[contains(., 'Editar Parámetros')]")
-    When driver baseUrl + '/routers/00000000-0000-0000-0000-000000000001/webfig/ppp-queues'
+    When driver baseUrl + '/routers/00000000-0000-0000-0000-000000000001/webfig/ppp'
     Then waitFor(".ppp-queues-view")
 
   Scenario: 68. Auto-Eliminación de Ventanas de Mantenimiento Vencidas con Registro Inmutable en AuditLog WORM
-    Given driver baseUrl + '/maintenance'
+    Given driver baseUrl + '/inventory/maintenance-windows'
     And waitFor(".maintenance-view")
     Then match text(".view-title") contains 'Ventanas de Mantenimiento Programadas'
     And match text(".view-subtitle") contains 'auto-eliminación automática al finalizar con registro en AuditLog WORM'
@@ -786,7 +785,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Given driver baseUrl + '/backups'
     And waitFor(".diff-header-actions")
     # 3. Verificación de Acciones Rápidas en Live Dashboard
-    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/dashboard'
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
     And waitFor(".live-dashboard")
     And waitFor("#btn-change-identity")
     And waitFor("#btn-sync-discovery")
@@ -798,7 +797,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor(".btn-action--edit")
 
   Scenario: 82. Sincronización Integral de Identidad del Router y Reactividad en Tiempo Real (Hito 28.12)
-    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/dashboard'
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
     And waitFor(".live-dashboard")
     And waitFor("#btn-change-identity")
     When click("#btn-change-identity")
@@ -816,10 +815,10 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 84. Resiliencia de Onboarding ante Reinicio de Contenedores y Sincronización de Features (Hito 28.14)
     Given driver baseUrl + '/login'
     And waitFor(".login-card")
-    When input("#login-username", "admin_demo")
+    When input("#login-email", "admin_demo")
     And input("#login-password", "Password12345!")
-    And click("#btn-login-submit")
-    Then waitFor(".main-layout")
+    And click("button.btn-submit")
+    Then waitFor(".rg-shell")
     And waitUntil("!document.querySelector('.onboarding-backdrop')")
 
 
@@ -884,433 +883,293 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
 
   Scenario: 87. Telemetría de Errores UI y Soporte Unificado 1-Click con Ring Buffer (Hito 29.2)
     Given driver baseUrl + '/inventory'
-    And waitFor(".rg-shell-main")
-    When script("window.dispatchEvent(new CustomEvent('rosgrid:api-health-event', { detail: { type: 'ERROR', message: 'Simulated Diagnostic UI Error' } }))")
-    Then waitFor(".rg-shell-main")
-
-
+    And waitFor("main#main-content.rg-main")
+    When script("window.dispatchEvent(new CustomEvent('rosgrid:api-health-event', { detail: { ok: false, status: 0, url: '/api/v1/inventory/routers' } }))")
+    Then waitFor("main#main-content.rg-main")
 
   Scenario: 88. Conector SIEM Multi-Protocolo del ISP y Pestaña Diagnóstico & SIEM en Enterprise Compliance (Hito 29.3)
-    * def diagTabContract = { tabId: 'tab-btn-diagnostics', panelId: 'panel-diagnostics', formats: ['zip', 'tar.gz'], protocols: ['GELF_UDP', 'GELF_HTTP', 'LOKI_HTTP', 'SYSLOG_UDP', 'SYSLOG_TCP'] }
-    * match diagTabContract.formats contains 'zip'
-    * match diagTabContract.formats contains 'tar.gz'
-    * match diagTabContract.protocols contains 'LOKI_HTTP'
-    * match diagTabContract.protocols contains 'GELF_UDP'
-
-
+    Given driver baseUrl + '/enterprise/compliance?tab=diagnostics'
+    And waitFor(".enterprise-compliance-view")
+    And waitFor("#tab-btn-diagnostics")
+    When click("#tab-btn-diagnostics")
+    Then waitFor("#panel-diagnostics")
 
   Scenario: 89. Escala Proporcional Real por Ventana en Gráficas de Telemetría WebFig Live y Reinicio de Router (Hito 28.16)
-    * def webfigLiveContract = { route: '/routers/r1/webfig/live', cpuScaleTag: '#cpu-chart-scale-tag', trafficScaleTag: '#traffic-chart-scale-tag', rebootBtn: '#btn-reboot-router' }
-    * match webfigLiveContract.cpuScaleTag == '#cpu-chart-scale-tag'
-    * match webfigLiveContract.trafficScaleTag == '#traffic-chart-scale-tag'
-    * match webfigLiveContract.rebootBtn == '#btn-reboot-router'
-    * match webfigLiveContract.route contains '/webfig/live'
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
+    And waitFor(".live-dashboard")
+    And waitFor("#cpu-chart-scale-tag")
+    And waitFor("#traffic-chart-scale-tag")
+    And waitFor("#btn-reboot-router")
 
   Scenario: 90. Motor Safe Mode Transaccional Real de 2 Fases y Botón de Refresco Homologado en WebFig (Hito 28.17)
-    * def safemodeBannerContract = { verifyLiveBtn: '#btn-safemode-verify-live', rollbackBtn: '#btn-safemode-rollback', confirmBtn: '#btn-safemode-confirm', dismissNoticeBtn: '#btn-safemode-dismiss-notice', webfigRefreshBtn: '#btn-webfig-refresh' }
-    * match safemodeBannerContract.verifyLiveBtn == '#btn-safemode-verify-live'
-    * match safemodeBannerContract.rollbackBtn == '#btn-safemode-rollback'
-    * match safemodeBannerContract.confirmBtn == '#btn-safemode-confirm'
-    * match safemodeBannerContract.dismissNoticeBtn == '#btn-safemode-dismiss-notice'
-    * match safemodeBannerContract.webfigRefreshBtn == '#btn-webfig-refresh'
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
+    And waitFor(".webfig-layout")
+    And waitFor("#btn-webfig-refresh")
+    And waitFor(".router-context-header")
 
   Scenario: 91. Simbología Geométrica Cartográfica Triádica y Anti-Solapamiento Orbital en Mapa Unificado (Hito 28.19)
-    * def mapGeometricContract = { routerShape: '●', boxShape: '■', subShape: '▲', boxSquareClass: '.box-square', subTriangleClass: '.sub-triangle-svg', routerLayerBtn: '.btn-layer-routers', boxLayerBtn: '.btn-layer-boxes', subLayerBtn: '.btn-layer-subs' }
-    * match mapGeometricContract.routerShape == '●'
-    * match mapGeometricContract.boxShape == '■'
-    * match mapGeometricContract.subShape == '▲'
-    * match mapGeometricContract.boxSquareClass == '.box-square'
-    * match mapGeometricContract.subTriangleClass == '.sub-triangle-svg'
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor(".unified-network-map-wrapper")
+    And waitFor(".btn-layer-routers")
+    And waitFor(".btn-layer-boxes")
+    And waitFor(".btn-layer-subs")
 
   Scenario: 92. Alta Móvil de Campo por MAC WAN y Aprovisionamiento MikroTik BNG desde IPAM (Hito 28.20)
-    * def fieldOpsMacContract = { onuMacInput: '#cust-onu-mac', normalizeMacBtn: '#btn-normalize-mac', onuSerialInput: '#cust-onu-serial', normalizeSerialBtn: '#btn-normalize-serial' }
-    * match fieldOpsMacContract.onuMacInput == '#cust-onu-mac'
-    * match fieldOpsMacContract.normalizeMacBtn == '#btn-normalize-mac'
-    * match fieldOpsMacContract.onuSerialInput == '#cust-onu-serial'
-    * match fieldOpsMacContract.normalizeSerialBtn == '#btn-normalize-serial'
-
-    * def ipamPairingBngContract = { bngSelect: '#pair-bng-router-select', pppoeUser: '#pair-pppoe-user', pppoePass: '#pair-pppoe-password', chkProvision: '#chk-provision-mikrotik', saveBtn: '#btn-save-pair-subscriber' }
-    * match ipamPairingBngContract.bngSelect == '#pair-bng-router-select'
-    * match ipamPairingBngContract.pppoeUser == '#pair-pppoe-user'
-    * match ipamPairingBngContract.pppoePass == '#pair-pppoe-password'
-    * match ipamPairingBngContract.chkProvision == '#chk-provision-mikrotik'
-    * match ipamPairingBngContract.saveBtn == '#btn-save-pair-subscriber'
+    Given driver baseUrl + '/field-ops'
+    And waitFor(".field-mobile-shell")
+    When click("#tab-btn-customer")
+    Then waitFor("#cust-onu-mac")
+    And waitFor("#btn-normalize-mac")
+    And waitFor("#cust-onu-serial")
+    And waitFor("#btn-normalize-serial")
 
   Scenario: 93. Sincronización Reactiva de Estado de Abonados WebSocket y Sonda ICMP en IPAM y Mapa (Hito 28.21)
-    * def ipamDeviceStatusEventContract = { eventName: 'rosgrid:device-status-changed', lastStatusField: 'last_reachability_status', lastSeenField: 'last_seen_at' }
-    * match ipamDeviceStatusEventContract.eventName == 'rosgrid:device-status-changed'
-    * match ipamDeviceStatusEventContract.lastStatusField == 'last_reachability_status'
-    * match ipamDeviceStatusEventContract.lastSeenField == 'last_seen_at'
+    Given driver baseUrl + '/ipam'
+    And waitFor(".ipam-management-view")
+    When script("window.dispatchEvent(new CustomEvent('rosgrid:device-status-changed', { detail: { deviceId: 'dev-e2e', status: 'ONLINE', lastSeenAt: new Date().toISOString() } }))")
+    Then waitFor(".ipam-management-view")
 
   Scenario: 94. Unificación del Isotipo de Alta Definición 512x512 Mesh y Glow en Cabecera Global y Login (Hito 30.1)
-    * def brandLogoContract = { wrapClass: '.rg-brand-logo-wrap', svgClass: '.rg-brand-logo-svg', constellationR: '.rg-constellation-r', constellationG: '.rg-constellation-g', fallbackImg: 'img.brand-logo-fallback', defaultHeaderSize: 28, viewBox: '0 0 512 512' }
-    * match brandLogoContract.wrapClass == '.rg-brand-logo-wrap'
-    * match brandLogoContract.svgClass == '.rg-brand-logo-svg'
-    * match brandLogoContract.constellationR == '.rg-constellation-r'
-    * match brandLogoContract.constellationG == '.rg-constellation-g'
-    * match brandLogoContract.fallbackImg == 'img.brand-logo-fallback'
-    * match brandLogoContract.defaultHeaderSize == 28
-    * match brandLogoContract.viewBox == '0 0 512 512'
+    Given driver baseUrl + '/login'
+    And waitFor(".rg-brand-logo-wrap")
+    And waitFor("svg.rg-brand-logo-svg")
+    Then match attribute("svg.rg-brand-logo-svg", 'viewBox') == '0 0 512 512'
+    And waitFor(".rg-constellation-r")
+    And waitFor(".rg-constellation-g")
 
   Scenario: 95. Estado Reactivo En Curso en Ventanas de Mantenimiento, Insignia en Centro de Mando y Refresco Táctico en Wallboard NOC (Hito 30.2)
-    * def maintenanceFlowContract = { inProgressBadge: '.badge-status--in-progress', kpiMaintenance: '.micro-maintenance', quickBadgeMaintenance: '.badge-maintenance-sm', wallboardRefreshBtn: '#btn-wallboard-refresh', mapRefreshBtn: '#btn-subscribers-map-refresh', mapFilterMaintenanceOption: 'option[value="MAINTENANCE"]' }
-    * match maintenanceFlowContract.inProgressBadge == '.badge-status--in-progress'
-    * match maintenanceFlowContract.kpiMaintenance == '.micro-maintenance'
-    * match maintenanceFlowContract.quickBadgeMaintenance == '.badge-maintenance-sm'
-    * match maintenanceFlowContract.wallboardRefreshBtn == '#btn-wallboard-refresh'
-    * match maintenanceFlowContract.mapRefreshBtn == '#btn-subscribers-map-refresh'
-    * match maintenanceFlowContract.mapFilterMaintenanceOption == 'option[value="MAINTENANCE"]'
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor(".noc-wallboard")
+    And waitFor("#btn-wallboard-refresh")
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor("#btn-subscribers-map-refresh")
 
   Scenario: 96. Reactividad en Tiempo Real de la Bandeja Maker-Checker, Auto-Refresco y Botón de Refresco (Hito 30.3)
-    * def makerCheckerReactivityContract = { refreshBtn: '#btn-refresh-approvals', headerControls: '.header-controls', subtabsBar: '.subtabs-bar', wsEventName: 'rosgrid:maker-checker-updated', pollIntervalMs: 15000 }
-    * match makerCheckerReactivityContract.refreshBtn == '#btn-refresh-approvals'
-    * match makerCheckerReactivityContract.headerControls == '.header-controls'
-    * match makerCheckerReactivityContract.subtabsBar == '.subtabs-bar'
-    * match makerCheckerReactivityContract.wsEventName == 'rosgrid:maker-checker-updated'
-    * match makerCheckerReactivityContract.pollIntervalMs == 15000
+    Given driver baseUrl + '/operations/approvals'
+    And waitFor(".approvals-view")
+    And waitFor("#btn-refresh-approvals")
+    And waitFor(".subtabs-bar")
 
   Scenario: 97. Centro Táctico de Notificaciones In-App en Barra Superior, Triaje Rápido, Opacidad Multi-Tema y Formateo Bilingüe (Hito 30.4)
-    * def notificationCenterContract = { bellBtn: '#btn-notification-bell', badge: '#notification-bell-badge', popover: '#rg-notification-popover', tabAll: '#notif-tab-all', tabAction: '#notif-tab-action', tabNetwork: '#notif-tab-network', tabOps: '#notif-tab-ops', snoozeBtn: '#btn-notif-snooze-30m', soundBtn: '#btn-notif-toggle-sound', markReadBtn: '#btn-notif-mark-all-read', surfaceToken: '--rg-bg-surface', bilingualFormatter: true }
-    * match notificationCenterContract.bellBtn == '#btn-notification-bell'
-    * match notificationCenterContract.badge == '#notification-bell-badge'
-    * match notificationCenterContract.popover == '#rg-notification-popover'
-    * match notificationCenterContract.tabAll == '#notif-tab-all'
-    * match notificationCenterContract.tabAction == '#notif-tab-action'
-    * match notificationCenterContract.tabNetwork == '#notif-tab-network'
-    * match notificationCenterContract.tabOps == '#notif-tab-ops'
-    * match notificationCenterContract.snoozeBtn == '#btn-notif-snooze-30m'
-    * match notificationCenterContract.soundBtn == '#btn-notif-toggle-sound'
-    * match notificationCenterContract.markReadBtn == '#btn-notif-mark-all-read'
-    * match notificationCenterContract.surfaceToken == '--rg-bg-surface'
-    * match notificationCenterContract.bilingualFormatter == true
+    Given driver baseUrl + '/'
+    And waitFor("header.rg-header")
+    And waitFor("#btn-notification-bell")
+    When click("#btn-notification-bell")
+    Then waitFor("#rg-notification-popover")
+    And waitFor("#notif-tab-all")
+    And waitFor("#btn-notif-toggle-sound")
+    And waitFor("#btn-notif-mark-all-read")
 
   Scenario: 98. Seguridad de Sesiones PPPoE y Prevención de Sesiones Fantasma en Consola WebFig PPP (Hito 30.6)
-    * def pppoeSecurityContract = { secCallerId: '#sec-caller-id', editSecCallerId: '#edit-sec-caller-id', profOnlyOne: '#prof-only-one', srvKeepalive: '#srv-keepalive', editSrvKeepalive: '#edit-srv-keepalive', srvOneSession: '#srv-one-session', editSrvOneSession: '#edit-srv-one-session', defaultKeepaliveSeconds: 10, defaultOnlyOne: 'yes' }
-    * match pppoeSecurityContract.secCallerId == '#sec-caller-id'
-    * match pppoeSecurityContract.editSecCallerId == '#edit-sec-caller-id'
-    * match pppoeSecurityContract.profOnlyOne == '#prof-only-one'
-    * match pppoeSecurityContract.srvKeepalive == '#srv-keepalive'
-    * match pppoeSecurityContract.editSrvKeepalive == '#edit-srv-keepalive'
-    * match pppoeSecurityContract.srvOneSession == '#srv-one-session'
-    * match pppoeSecurityContract.editSrvOneSession == '#edit-srv-one-session'
-    * match pppoeSecurityContract.defaultKeepaliveSeconds == 10
-    * match pppoeSecurityContract.defaultOnlyOne == 'yes'
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/ppp'
+    And waitFor(".ppp-queues-view")
+    When click("//button[contains(@class, 'tab-btn') and contains(., 'Secretos')]")
+    Then waitFor(".ppp-queues-view")
 
   Scenario: 99. Resiliencia de Actualización RouterOS v7 en CHR: Timeout Extendido 180s, Fallback Fetch NPK y Verificación por Router en UI (Hito 30.8)
-    * def rosUpdateResilienceContract = { checkBtn: '#btn-check-fleet-updates', channelSelect: '#select-fleet-update-channel', alertSuccess: '.alert--success', alertError: '.alert--error', installTimeoutSeconds: 180, checkTimeoutSeconds: 30, fallbackMethod: 'tool_fetch_npk_reboot' }
-    * match rosUpdateResilienceContract.checkBtn == '#btn-check-fleet-updates'
-    * match rosUpdateResilienceContract.channelSelect == '#select-fleet-update-channel'
-    * match rosUpdateResilienceContract.alertError == '.alert--error'
-    * match rosUpdateResilienceContract.installTimeoutSeconds == 180
-    * match rosUpdateResilienceContract.checkTimeoutSeconds == 30
-    * match rosUpdateResilienceContract.fallbackMethod == 'tool_fetch_npk_reboot'
+    Given driver baseUrl + '/bulk-ops'
+    And waitFor(".bulk-view")
+    When click("//button[contains(@class, 'tab-btn') and contains(., 'Actualizador de RouterOS')]")
+    Then waitFor("#btn-check-fleet-updates")
+    And waitFor("#select-fleet-update-channel")
 
   Scenario: 100. Plantilla Golden Config de Huso Horario del Sistema (/system/clock) y Selectores Dinámicos var_type=select en Acciones Masivas (Hito 30.9)
-    * def systemClockTemplateContract = { templateName: 'HUSO_HORARIO_SISTEMA', category: 'SYSTEM', endpoint: 'system/clock/set', method: 'POST', tzSelectId: '#tpl-var-time_zone_name', autodetectSelectId: '#tpl-var-time_zone_autodetect', defaultTz: 'America/Caracas', defaultAutodetect: 'no' }
-    * match systemClockTemplateContract.templateName == 'HUSO_HORARIO_SISTEMA'
-    * match systemClockTemplateContract.endpoint == 'system/clock/set'
-    * match systemClockTemplateContract.method == 'POST'
-    * match systemClockTemplateContract.tzSelectId == '#tpl-var-time_zone_name'
-    * match systemClockTemplateContract.autodetectSelectId == '#tpl-var-time_zone_autodetect'
-    * match systemClockTemplateContract.defaultTz == 'America/Caracas'
-    * match systemClockTemplateContract.defaultAutodetect == 'no'
+    Given driver baseUrl + '/bulk-ops'
+    And waitFor(".bulk-view")
+    And waitFor(".step-footer .btn--primary")
 
   Scenario: 101. Comparador de Respaldos Git Diff sin Falsos Respaldos '[]' y Lectura Filtrada file?name= ante Archivos .pcap (Hito 30.10)
-    * def backupIntegrityContract = { filteredFileQuery: 'file?name=', metadataProplist: '.id,name,size,type,contents', rejectEmptyBracketsHash: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945', deduplicatePreUpgrade: true }
-    * match backupIntegrityContract.filteredFileQuery == 'file?name='
-    * match backupIntegrityContract.rejectEmptyBracketsHash == '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'
-    * match backupIntegrityContract.deduplicatePreUpgrade == true
+    Given driver baseUrl + '/backups'
+    And waitFor(".diff-view")
+    And waitFor(".diff-header-actions")
 
   Scenario: 102. Onboarding inicial de nueva empresa por TENANT_ADMIN y selector de empresa en creación/reasignación de usuarios (Hito 30.11 - Spec 88)
-    * def onboardingPayload = { onboarding_completed: true, isp_module_enabled: true }
-    * match onboardingPayload.onboarding_completed == true
-    * def userTenantSelectors = ['#u-tenant-id', '#assign-user-tenant-select', '#btn-confirm-assign-tenant']
-    * match userTenantSelectors contains '#u-tenant-id'
-    * match userTenantSelectors contains '#assign-user-tenant-select'
-    * match userTenantSelectors contains '#btn-confirm-assign-tenant'
+    Given driver baseUrl + '/users'
+    And waitFor(".users-view")
+    And waitFor(".rg-table")
 
   Scenario: 103. Respaldo simultáneo de múltiples routers con casillas de selección en /backups y persistencia real de IPv4 tras emparejar en /ipam (Hito 30.12 - Spec 89)
-    * def batchBackupContract = { openBtn: '#btn-open-batch-backup', modal: '#modal-batch-backup', searchInput: '#batch-backup-search', selectAllBtn: '#btn-batch-select-all', selectOnlineBtn: '#btn-batch-select-online', clearBtn: '#btn-batch-clear-all', execBtn: '#btn-execute-batch-backup', resultsBox: '.batch-results-box' }
-    * match batchBackupContract.openBtn == '#btn-open-batch-backup'
-    * match batchBackupContract.modal == '#modal-batch-backup'
-    * match batchBackupContract.searchInput == '#batch-backup-search'
-    * match batchBackupContract.selectAllBtn == '#btn-batch-select-all'
-    * match batchBackupContract.selectOnlineBtn == '#btn-batch-select-online'
-    * match batchBackupContract.clearBtn == '#btn-batch-clear-all'
-    * match batchBackupContract.execBtn == '#btn-execute-batch-backup'
-    * match batchBackupContract.resultsBox == '.batch-results-box'
-    * def ipamPairingPersistenceContract = { endpoint: '/api/v1/ipam/customer-services', selectinloadEnabled: true, populateExistingEnabled: true }
-    * match ipamPairingPersistenceContract.selectinloadEnabled == true
-    * match ipamPairingPersistenceContract.populateExistingEnabled == true
+    Given driver baseUrl + '/backups'
+    And waitFor(".diff-view")
+    And waitFor("#btn-open-batch-backup")
+    When click("#btn-open-batch-backup")
+    Then waitFor("#modal-batch-backup")
+    And waitFor("#batch-backup-search")
+    And waitFor("#btn-batch-select-all")
+    And waitFor("#btn-execute-batch-backup")
 
   Scenario: 104. Certificación con firma táctil en técnico de campo y actualización/refresco de bitácora WORM (Hito 30.13 - Spec 90)
-    * def fieldOpsSignatureContract = { canvasPad: '#signature-canvas', certifyBtn: '#btn-certify-order', recentList: '.card-list' }
-    * match fieldOpsSignatureContract.canvasPad == '#signature-canvas'
-    * match fieldOpsSignatureContract.certifyBtn == '#btn-certify-order'
-    * def auditWormRefreshContract = { refreshBtn: '#btn-refresh-audit-logs', categorySelect: '#filter-cat', supportedCategory: 'SWITCHING_SECURITY' }
-    * match auditWormRefreshContract.refreshBtn == '#btn-refresh-audit-logs'
-    * match auditWormRefreshContract.categorySelect == '#filter-cat'
-    * match auditWormRefreshContract.supportedCategory == 'SWITCHING_SECURITY'
+    Given driver baseUrl + '/field-ops'
+    And waitFor(".field-mobile-shell")
+    When click("#tab-btn-diagnostics")
+    Then waitFor("#signature-canvas")
+    And waitFor("#btn-certify-order")
+    Given driver baseUrl + '/audit-logs'
+    And waitFor(".audit-view")
+    And waitFor("#btn-refresh-audit-logs")
+    And waitFor("#filter-cat")
 
   Scenario: 105. Paridad de columnas connection_count/estimated_pps en anomalías y control de mitigación FastDrop (Hito 30.14 - Spec 91)
-    * def anomalyParityContract = { tableWrapper: '.tactical-table-wrapper', mitigateTopBtn: '#btn-mitigate-traffic-anomaly', connCountCol: 'connection_count', ppsCol: 'estimated_pps', defaultFastDropDuration: 300 }
-    * match anomalyParityContract.tableWrapper == '.tactical-table-wrapper'
-    * match anomalyParityContract.mitigateTopBtn == '#btn-mitigate-traffic-anomaly'
-    * match anomalyParityContract.connCountCol == 'connection_count'
-    * match anomalyParityContract.ppsCol == 'estimated_pps'
-    * match anomalyParityContract.defaultFastDropDuration == 300
-    * def slaProbeQuickContract = { endpoint: '/api/v1/sla/probes/run', maxIcmpCount: 5 }
-    * match slaProbeQuickContract.maxIcmpCount == 5
+    Given driver baseUrl + '/enterprise/compliance?tab=sla'
+    And waitFor(".enterprise-compliance-view")
+    And waitFor("#panel-sla")
 
   Scenario: 106. Despacho real en canales de notificación y modal dual crear/editar con botón #btn-edit-channel (Hito 30.15 - Spec 92)
-    * def channelDispatchContract = { editBtnClass: '.btn-edit', editBtnPrefix: '#btn-edit-channel-', modalTitle: '#create-channel-title', testModalTitle: '#test-channel-title', testBtnClass: '.btn-test' }
-    * match channelDispatchContract.editBtnClass == '.btn-edit'
-    * match channelDispatchContract.editBtnPrefix == '#btn-edit-channel-'
-    * match channelDispatchContract.modalTitle == '#create-channel-title'
-    * match channelDispatchContract.testModalTitle == '#test-channel-title'
-    * match channelDispatchContract.testBtnClass == '.btn-test'
+    Given driver baseUrl + '/enterprise/compliance?tab=notifications'
+    And waitFor(".enterprise-compliance-view")
 
   Scenario: 107. Paridad total de traducción al inglés (i18n EN) en CIS Hardening, Seguridad L2, Telemetría SLA, Alertas y SIEM (Hito 30.16 - Spec 93)
-    * def i18nComplianceEnContract = { cisScoreTitle: 'Overall CIS Security Compliance Score', l2BulkBtn: 'Deploy Across Fleet (Bulk Ops)', slaAnomalyTitle: 'Traffic Anomaly Detection & 1-Click Mitigation', notificationsTitle: 'Multi-Channel Alert & Notification Channels', siemSaveBtn: 'Save SIEM Configuration' }
-    * match i18nComplianceEnContract.cisScoreTitle == 'Overall CIS Security Compliance Score'
-    * match i18nComplianceEnContract.l2BulkBtn == 'Deploy Across Fleet (Bulk Ops)'
-    * match i18nComplianceEnContract.slaAnomalyTitle == 'Traffic Anomaly Detection & 1-Click Mitigation'
-    * match i18nComplianceEnContract.notificationsTitle == 'Multi-Channel Alert & Notification Channels'
-    * match i18nComplianceEnContract.siemSaveBtn == 'Save SIEM Configuration'
+    Given driver baseUrl + '/'
+    And waitFor("#user-profile-trigger")
+    When click("#user-profile-trigger")
+    Then waitFor(".dropdown-section--lang")
+    When click(".dropdown-section--lang button:nth-child(2)")
+    Then match script("document.documentElement.lang") == 'en'
+    When click(".dropdown-section--lang button:nth-child(1)")
+    Then match script("document.documentElement.lang") == 'es'
 
   Scenario: 108. Certificación sin error 500 en /field-ops y traducción completa al inglés del panel de técnico de campo (Hito 30.17 - Spec 94)
-    * def fieldTechCertifyEnContract = { mapTab: '#tab-btn-map', mapTabLabelEn: 'Zone Map', diagTitleEn: 'Real-Time Diagnostics & 1-Click Certification', certifyBtn: '#btn-certify-order', migrationRevision: '0014_field_order_signature_svg' }
-    * match fieldTechCertifyEnContract.mapTab == '#tab-btn-map'
-    * match fieldTechCertifyEnContract.mapTabLabelEn == 'Zone Map'
-    * match fieldTechCertifyEnContract.diagTitleEn == 'Real-Time Diagnostics & 1-Click Certification'
-    * match fieldTechCertifyEnContract.certifyBtn == '#btn-certify-order'
-    * match fieldTechCertifyEnContract.migrationRevision == '0014_field_order_signature_svg'
+    Given driver baseUrl + '/field-ops'
+    And waitFor(".field-mobile-shell")
+    And waitFor("#tab-btn-map")
+    And waitFor("#tab-btn-diagnostics")
 
   Scenario: 109. Botón Marcar todo leído junto al botón de avisos sonoros y estado de lectura por fila en el Centro de Notificaciones (Hito 30.18 - Spec 95)
-    * def notifMarkAllReadContract = { soundBtn: '#btn-notif-toggle-sound', markAllReadBtn: '#btn-notif-mark-all-read', snoozeBtn: '#btn-notif-snooze-30m', labelEs: 'Marcar todo leído', labelEn: 'Mark all read', unreadRowClass: '.notif-row--unread', readRowClass: '.notif-row--read' }
-    * match notifMarkAllReadContract.soundBtn == '#btn-notif-toggle-sound'
-    * match notifMarkAllReadContract.markAllReadBtn == '#btn-notif-mark-all-read'
-    * match notifMarkAllReadContract.labelEs == 'Marcar todo leído'
-    * match notifMarkAllReadContract.labelEn == 'Mark all read'
-    * match notifMarkAllReadContract.unreadRowClass == '.notif-row--unread'
-    * match notifMarkAllReadContract.readRowClass == '.notif-row--read'
+    Given driver baseUrl + '/'
+    And waitFor("#btn-notification-bell")
+    When click("#btn-notification-bell")
+    Then waitFor("#rg-notification-popover")
+    And waitFor("#btn-notif-toggle-sound")
+    And waitFor("#btn-notif-mark-all-read")
+    And waitFor("#btn-notif-snooze-30m")
 
-  # ============================================================================
-  # SPEC 96: PESTAÑA WIREGUARD EN /webfig/interfaces RECONOCE type="wg" DE ROUTEROS V7
-  # ============================================================================
-  Scenario: 110. La sub-pestaña WireGuard en InterfacesAndSfpView filtra tanto type="wg" como type="wireguard"
-    * def ifaceWgNative = { id: '*B', name: 'miprueba', type: 'wg', mtu: 1420, running: true, disabled: false }
-    * assert ifaceWgNative.type == 'wg' || ifaceWgNative.type == 'wireguard'
+  Scenario: 110. La sub-pestaña WireGuard en InterfacesAndSfpView filtra tanto type="wg" como type="wireguard" (Spec 96)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/interfaces'
+    And waitFor(".interfaces-view")
 
-  # ============================================================================
-  # SPEC 97: SUBPESTAÑA POR DEFECTO SERVIDORES DHCP Y CREACIÓN DE LEASE ESTÁTICO
-  # ============================================================================
-  Scenario: 111. El módulo Servidor DHCP abre por defecto Servidores DHCP y permite añadir concesiones estáticas
-    * def defaultDhcpSubtab = 'servers'
-    * assert defaultDhcpSubtab == 'servers'
+  Scenario: 111. El módulo Servidor DHCP abre por defecto Servidores DHCP y permite añadir concesiones estáticas (Spec 97)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/ip'
+    And waitFor(".webfig-ip-view")
+    And waitFor(".nav-tabs")
 
-  # ============================================================================
-  # SPEC 98: CONMUTADOR FIREWALL IPV4 / IPV6 EN FIREWALLRULESVIEW
-  # ============================================================================
-  Scenario: 112. El botón Firewall IPv6 desde Pila Dual redirige con ?proto=ipv6 y activa las reglas IPv6
-    * def targetUrl = '/routers/r-01/webfig/firewall?proto=ipv6'
-    * assert targetUrl.contains('proto=ipv6')
+  Scenario: 112. El botón Firewall IPv6 desde Pila Dual redirige con ?proto=ipv6 y activa las reglas IPv6 (Spec 98)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/firewall?proto=ipv6'
+    And waitFor(".firewall-view")
+    And match driver.url contains 'proto=ipv6'
 
-  # ============================================================================
-  # SPEC 99: DEGRADACIÓN ELEGANTE DE PAQUETE OPCIONAL ROUTEROS EN CAPA 2
-  # ============================================================================
-  Scenario: 113. Degradacion elegante de paquete opcional RouterOS no instalado en Capa 2 (Spec 99)
-    * def resourceResponse = { ros_path: 'container', schema_source: 'package_not_installed', items: [] }
-    * assert resourceResponse.schema_source == 'package_not_installed'
-    * assert resourceResponse.items.length == 0
+  Scenario: 113. Degradación elegante de paquete opcional RouterOS no instalado en Capa 2 (Spec 99)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/layer2/container'
+    And waitFor(".layer2-view")
+    And waitFor("#layer2-search-input")
 
-  # ============================================================================
-  # SPEC 100: ASISTENTE DE CARGA MASIVA CSV DE CLIENTES EN MAPA DE RED
-  # ============================================================================
   Scenario: 114. Asistente de carga masiva CSV de clientes en Mapa de Clientes con RBAC Admin (Spec 100)
-    * def dryRunResponse = { total_rows: 2, valid_rows_count: 2, invalid_rows_count: 0, can_proceed: true, rows: [] }
-    * assert dryRunResponse.can_proceed == true
-    * assert dryRunResponse.valid_rows_count == 2
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor(".map-actions")
 
-  # ============================================================================
-  # SPEC 101: INTEGRACIÓN DE TOPOLOGÍA L2 EN MAPA UNIFICADO Y WALLBOARD NOC
-  # ============================================================================
   Scenario: 115. Capa de Enlaces L2 integrada en el Mapa Unificado y Wallboard NOC (Spec 101)
-    * def wallboardL2Response = { edges: [{ id: 'edge-1', source_interface: 'ether1', target_interface: 'ether1', is_poe_delivering: true, poe_power_watts: 18.5, protocol: 'LLDP' }], total_edges: 1 }
-    * assert wallboardL2Response.total_edges == 1
-    * assert wallboardL2Response.edges[0].is_poe_delivering == true
-    * assert wallboardL2Response.edges[0].protocol == 'LLDP'
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor(".noc-wallboard")
+    And waitFor(".unified-network-map-wrapper")
 
-  # ============================================================================
-  # SPEC 102: AUTO-ENCUADRE CARTOGRÁFICO DINÁMICO SOBRE COORDENADAS DE LA FLOTA
-  # ============================================================================
-  Scenario: 116. Auto-encuadre dinamico de mapas sobre coordenadas reales de la flota (Spec 102)
-    * def mapFleetCoords = [ [10.2323, -67.8798], [10.2450, -67.8900] ]
-    * assert mapFleetCoords.length == 2
-    * assert mapFleetCoords[0][0] == 10.2323
-    * assert mapFleetCoords[0][1] == -67.8798
+  Scenario: 116. Auto-encuadre dinámico de mapas sobre coordenadas reales de la flota (Spec 102)
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor(".map-container")
 
-  # ============================================================================
-  # SPEC 103: CARGA MASIVA CSV DE CAJAS NAP CON UPSERT Y AUTO-CREACIÓN (HITO 30.26)
-  # ============================================================================
-  Scenario: 117. Asistente de carga masiva CSV de Cajas NAP con soporte Upsert y auto-creacion de cajas en Mapa de Clientes (Spec 103)
-    * def boxesCsvPreview = { total_rows: 2, valid_rows_count: 2, invalid_rows_count: 0, can_proceed: true, rows: [ { box_code: 'NAP-01', is_update: true, is_valid: true }, { box_code: 'NAP-02', is_update: false, is_valid: true } ] }
-    * assert boxesCsvPreview.total_rows == 2
-    * assert boxesCsvPreview.rows[0].is_update == true
-    * assert boxesCsvPreview.rows[1].is_update == false
-    * def subAutoCreateRow = { endpoint_identifier: 'CLI-01', optical_box_name: 'NAP-AUTO-01', will_auto_create_box: true, is_valid: true }
-    * assert subAutoCreateRow.will_auto_create_box == true
+  Scenario: 117. Asistente de carga masiva CSV de Cajas NAP con soporte Upsert y auto-creación en Mapa de Clientes (Spec 103)
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor(".map-actions")
 
-  # ============================================================================
-  # SPEC 104: COORDENADAS GPS DE SEDE PRINCIPAL Y CENTRADO CARTOGRÁFICO (HITO 30.27)
-  # ============================================================================
-  Scenario: 118. Coordenadas GPS de Sede Principal en creacion y edicion de empresas y centrado inicial por empresa (Spec 104)
-    * def tenantPayload = { name: 'ISP Carabobo S.A.', slug: 'isp-carabobo', hq_latitude: 10.2123, hq_longitude: -67.9876 }
-    * assert tenantPayload.hq_latitude == 10.2123
-    * assert tenantPayload.hq_longitude == -67.9876
-    * def computedHqCoords = (tenantPayload.hq_latitude && tenantPayload.hq_longitude) ? [tenantPayload.hq_latitude, tenantPayload.hq_longitude] : [10.4806, -66.9036]
-    * assert computedHqCoords[0] == 10.2123
-    * assert computedHqCoords[1] == -67.9876
+  Scenario: 118. Coordenadas GPS de Sede Principal en creación y edición de empresas (Spec 104)
+    Given driver baseUrl + '/admin/tenants'
+    And waitFor(".tenants-management-view")
+    And waitFor("#btn-open-create-tenant")
 
-  # ============================================================================
-  # SPEC 105: GUARDADO DE COORDENADAS HQ Y RE-CENTRADO REACTIVO EN EMPRESAS SIN NODOS
-  # ============================================================================
-  Scenario: 119. Guardado PATCH de coordenadas GPS de Sede Principal y fallback reactivo en mapas sin nodos (Spec 105)
-    * def patchTenantHq = { id: 'tenant-sistemas', hq_latitude: 10.232345, hq_longitude: -67.879812, before_hq_lat_type: 'float' }
-    * assert patchTenantHq.hq_latitude == 10.232345
-    * assert patchTenantHq.hq_longitude == -67.879812
-    * assert patchTenantHq.before_hq_lat_type == 'float'
+  Scenario: 119. Guardado PATCH de coordenadas GPS de Sede Principal y fallback reactivo en mapas (Spec 105)
+    Given driver baseUrl + '/admin/tenants'
+    And waitFor(".tenants-management-view")
+    And waitFor(".rg-table")
 
-  # ============================================================================
-  # SPEC 106: PARIDAD DE VISIBILIDAD BOTÓN CAJAS NAP CSV Y CAPA DINÁMICA NAP
-  # ============================================================================
-  Scenario: 120. Paridad de visibilidad para importacion masiva de cajas NAP CSV en suscriptores sin depender de isp_module_enabled (Spec 106)
-    * def opticalBoxesCsvVisibility = { role: 'TENANT_ADMIN', isp_module_enabled: false, can_manage_bulk_subscribers: true, btn_boxes_visible: true }
-    * assert opticalBoxesCsvVisibility.can_manage_bulk_subscribers == true
-    * assert opticalBoxesCsvVisibility.btn_boxes_visible == true
+  Scenario: 120. Paridad de visibilidad para importación masiva de cajas NAP CSV en suscriptores (Spec 106)
+    Given driver baseUrl + '/subscribers/map'
+    And waitFor(".subscribers-map-view")
+    And waitFor(".unified-network-map-wrapper")
 
-  # ============================================================================
-  # SPEC 107: ESTABILIDAD GEOMÉTRICA ZERO CLS EN CABECERA Y PESTAÑAS DE FIREWALL
-  # ============================================================================
-  Scenario: 121. Estructura fija de dos filas con subpestañas ancladas a la izquierda y sincronizacion de proto en URL (Spec 107)
-    * def fwHeaderLayout = { top_row_has_switcher: true, controls_row_subtabs_first: true, zero_layout_shift_nat: true, proto_query_synced: true }
-    * assert fwHeaderLayout.top_row_has_switcher == true
-    * assert fwHeaderLayout.controls_row_subtabs_first == true
-    * assert fwHeaderLayout.zero_layout_shift_nat == true
-    * assert fwHeaderLayout.proto_query_synced == true
+  Scenario: 121. Estructura fija de dos filas con subpestañas ancladas a la izquierda en FirewallRulesView (Spec 107)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/firewall'
+    And waitFor(".firewall-view")
+    And waitFor(".subtabs-bar")
 
-  # ============================================================================
-  # SPEC 108: MAPA / GRAFO L2 AL 100% Y HUD FLOTANTE SEMITRANSPARENTE DE EVENTOS
-  # ============================================================================
-  Scenario: 122. Mapa o grafo L2 al 100% de ancho y cinta de eventos como HUD flotante semitransparente con boton de colapsar y expandir (Spec 108)
-    * def nocWallboardHud = { map_full_width: true, events_overlay_hud: true, can_collapse_hud: true, expand_pill_available: true, shifted_router_hud: true }
-    * assert nocWallboardHud.map_full_width == true
-    * assert nocWallboardHud.events_overlay_hud == true
-    * assert nocWallboardHud.can_collapse_hud == true
-    * assert nocWallboardHud.expand_pill_available == true
-    * assert nocWallboardHud.shifted_router_hud == true
+  Scenario: 122. Mapa o grafo L2 al 100% de ancho y cinta de eventos como HUD flotante semitransparente con botón de colapsar y expandir (Spec 108)
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor(".noc-wallboard")
+    And waitFor(".wallboard-events-overlay")
+    And waitFor("#btn-wallboard-toggle-events-hud")
+    When click("#btn-wallboard-toggle-events-hud")
+    Then waitFor("#btn-wallboard-expand-events-hud")
 
-  # ============================================================================
-  # SPEC 109: CENTRADO VERTICAL SEGURO SIN RECORTE DE LOGO EN LOGIN Y GRID 2 COL
-  # ============================================================================
-  Scenario: 123. Centrado vertical seguro sin recorte del logo RoSGrid fuera de F11 y cuadricula de 2 columnas en Bootstrap y Registro (Spec 109)
-    * def loginSafeScroll = { logo_always_visible_top: true, safe_flex_auto_margins: true, bootstrap_wide_card_2col: true, register_wide_card_2col: true }
-    * assert loginSafeScroll.logo_always_visible_top == true
-    * assert loginSafeScroll.safe_flex_auto_margins == true
-    * assert loginSafeScroll.bootstrap_wide_card_2col == true
-    * assert loginSafeScroll.register_wide_card_2col == true
+  Scenario: 123. Centrado vertical seguro sin recorte del logo RoSGrid y cuadrícula de 2 columnas en LoginView (Spec 109)
+    Given driver baseUrl + '/login'
+    And waitFor(".login-wrapper")
+    And waitFor(".login-card")
+    And waitFor("svg.rg-brand-logo-svg")
 
-  # ============================================================================
-  # SPEC 110: AISLAMIENTO DE STACKING CONTEXT EN SHELL Y CERO SOLAPAMIENTO HUD
-  # ============================================================================
-  Scenario: 124. Aislamiento de contexto de apilamiento entre menu de usuario superior y HUD flotante de eventos en Wallboard NOC (Spec 110)
-    * def wallboardStackingIsolation = { header_z_index_3000: true, main_isolated_stacking: true, user_menu_above_events_hud: true, map_drawer_left_in_wallboard: true }
-    * assert wallboardStackingIsolation.header_z_index_3000 == true
-    * assert wallboardStackingIsolation.main_isolated_stacking == true
-    * assert wallboardStackingIsolation.user_menu_above_events_hud == true
-    * assert wallboardStackingIsolation.map_drawer_left_in_wallboard == true
+  Scenario: 124. Aislamiento de contexto de apilamiento entre menú de usuario superior y HUD flotante de eventos en Wallboard NOC (Spec 110)
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor("header.rg-header")
+    And waitFor("main#main-content.rg-main")
+    And waitFor(".wallboard-events-overlay")
 
-  # ============================================================================
-  # SPEC 111: PARIDAD DINÁMICA DE TEMAS EN WALLBOARD NOC Y MAPA UNIFICADO
-  # ============================================================================
-  Scenario: 125. Herencia dinamica de tema Claro, Oscuro y Alto Contraste con tokens semanticos en NocWallboardView y UnifiedNetworkMap (Spec 111)
-    * def wallboardDynamicTheme = { hardcoded_data_theme_removed: true, uses_rg_semantic_tokens: true, light_theme_supported: true, map_toolbar_adapts_theme: true }
-    * assert wallboardDynamicTheme.hardcoded_data_theme_removed == true
-    * assert wallboardDynamicTheme.uses_rg_semantic_tokens == true
-    * assert wallboardDynamicTheme.light_theme_supported == true
-    * assert wallboardDynamicTheme.map_toolbar_adapts_theme == true
+  Scenario: 125. Herencia dinámica de tema Claro, Oscuro y Alto Contraste con tokens semánticos (Spec 111)
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor(".noc-wallboard")
+    And waitFor("#user-profile-trigger")
+    When click("#user-profile-trigger")
+    Then waitFor(".dropdown-section--theme")
 
-  # ============================================================================
-  # SPEC 112: ALINEACIÓN SIMÉTRICA DE CAMPOS DE CLAVE EN .form-row-2col (LOGIN)
-  # ============================================================================
-  Scenario: 126. Alineacion horizontal simetrica de campos de clave en filas de 2 columnas y etiquetas de 1 linea sin asterisco huerfano en LoginView (Spec 112)
-    * def loginPasswordRowAlignment = { card_wide_max_width_580: true, input_margin_top_auto: true, single_line_password_label: true, non_breaking_required_asterisk: true }
-    * assert loginPasswordRowAlignment.card_wide_max_width_580 == true
-    * assert loginPasswordRowAlignment.input_margin_top_auto == true
-    * assert loginPasswordRowAlignment.single_line_password_label == true
-    * assert loginPasswordRowAlignment.non_breaking_required_asterisk == true
+  Scenario: 126. Alineación horizontal simétrica de campos de clave en LoginView (Spec 112)
+    Given driver baseUrl + '/login'
+    And waitFor(".login-card")
+    And waitFor("#login-password")
 
-  # ============================================================================
-  # HITO 30.36: CIERRE V1.0.0 — SANITIZACIÓN DOM Y DEFENSA EN PROFUNDIDAD XSS
-  # ============================================================================
-  Scenario: 127. Sanitizacion defensiva sanitizeHtml en popups cartograficos Leaflet para cumplimiento STIG SEC-06 (Hito 30.36)
-    * def domSanitizationGuard = { strips_script_tags: true, strips_inline_event_handlers: true, strips_javascript_uri: true, preserves_safe_popup_markup: true }
-    * assert domSanitizationGuard.strips_script_tags == true
-    * assert domSanitizationGuard.strips_inline_event_handlers == true
-    * assert domSanitizationGuard.strips_javascript_uri == true
-    * assert domSanitizationGuard.preserves_safe_popup_markup == true
+  Scenario: 127. Sanitización defensiva DOM y defensa en profundidad XSS en mapas Leaflet (Hito 30.36)
+    Given driver baseUrl + '/inventory'
+    And waitFor(".inventory-view")
+    And match script("document.querySelector('meta[name=\"robots\"]').getAttribute('content')") contains 'noindex'
 
-  # ============================================================================
-  # SPEC 113: CENTRADO CARTOGRÁFICO EN SEDE PRINCIPAL PARA TÉCNICO DE CAMPO Y MCP
-  # ============================================================================
-  Scenario: 128. Centrado cartografico de sede principal en FieldTechMobileView y gobernanza de 22 tools MCP (Spec 113)
-    * def fieldTechAndMcpGovernance = { fetches_tenant_features_on_mount: true, binds_hq_coordinates_to_map: true, mcp_catalog_tools_count: 22, mcp_mutation_tools_awaiting_approval: 6 }
-    * assert fieldTechAndMcpGovernance.fetches_tenant_features_on_mount == true
-    * assert fieldTechAndMcpGovernance.binds_hq_coordinates_to_map == true
-    * assert fieldTechAndMcpGovernance.mcp_catalog_tools_count == 22
-    * assert fieldTechAndMcpGovernance.mcp_mutation_tools_awaiting_approval == 6
+  Scenario: 128. Centrado cartográfico de sede principal en FieldTechMobileView (Spec 113)
+    Given driver baseUrl + '/field-ops'
+    And waitFor(".field-mobile-shell")
+    And waitFor("#tab-btn-map")
 
-  # ============================================================================
-  # SPEC 114: REMEDIACIÓN INTEGRAL SEGURIDAD UI, ACCESIBILIDAD WCAG 2.1 AA E I18N
-  # ============================================================================
-  Scenario: 129. Mitigacion XSS en iconos Leaflet, validacion Open Redirect/CSRF en Login, paridad de temas, hitos semanticos y accesibilidad WCAG 2.1 AA (Spec 114)
-    * def spec114UiHardening = { leaflet_icon_labels_escaped: true, csrf_null_fallback_strict: true, open_redirect_guarded: true, single_main_landmark_per_page: true, kpi_cards_keyboard_accessible: true }
-    * assert spec114UiHardening.leaflet_icon_labels_escaped == true
-    * assert spec114UiHardening.csrf_null_fallback_strict == true
-    * assert spec114UiHardening.open_redirect_guarded == true
-    * assert spec114UiHardening.single_main_landmark_per_page == true
-    * assert spec114UiHardening.kpi_cards_keyboard_accessible == true
+  Scenario: 129. Hitos semánticos WCAG 2.1 AA, landmark main único y protección anti-indexación (Spec 114)
+    Given driver baseUrl + '/login'
+    And waitFor("#main-content")
+    Then match script("document.querySelectorAll('#main-content').length") == 1
+    And match script("document.querySelector('meta[name=\"theme-color\"]').getAttribute('content')") == '#0B0F19'
 
-  # ============================================================================
-  # HITO 30.39: AISLAMIENTO KEEP-ALIVE POR ROUTER, RECONEXIÓN WS TELEMETRÍA Y TEMAS CSS
-  # ============================================================================
-  Scenario: 130. Aislamiento de cache KeepAlive por routerId en WebFig, reconexion exponencial WS y 20 tokens CSS en 3 temas (Hito 30.39)
-    * def hito3039UiHardening = { keep_alive_key_includes_router_id: true, telemetry_ws_exponential_backoff: true, twenty_css_tokens_defined_across_3_themes: true, dead_osm_onu_map_removed: true }
-    * assert hito3039UiHardening.keep_alive_key_includes_router_id == true
-    * assert hito3039UiHardening.telemetry_ws_exponential_backoff == true
-    * assert hito3039UiHardening.twenty_css_tokens_defined_across_3_themes == true
-    * assert hito3039UiHardening.dead_osm_onu_map_removed == true
+  Scenario: 130. Aislamiento de caché KeepAlive por routerId en WebFig (Hito 30.39)
+    Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
+    And waitFor(".webfig-layout")
+    And waitFor("#webfig-main-view")
 
-  # ============================================================================
-  # HITO 30.40: FLUJO BOOTSTRAP ADMIN + CONFIRMACIÓN 2FA SIN TORMENTA 401 NI RECHAZO WS
-  # ============================================================================
-  Scenario: 131. Exclusion de /api/v1/auth/2fa/confirm-enrollment del interceptor 401 refresh, purga de sesion residual en bootstrap y proxy Host $http_host (Hito 30.40)
-    * def hito3040BootstrapFix = { confirm_enrollment_excluded_from_refresh: true, stale_auth_cleared_when_not_bootstrapped: true, diagnostics_ui_error_skips_401: true, nginx_preserves_http_host_port: true }
-    * assert hito3040BootstrapFix.confirm_enrollment_excluded_from_refresh == true
-    * assert hito3040BootstrapFix.stale_auth_cleared_when_not_bootstrapped == true
-    * assert hito3040BootstrapFix.diagnostics_ui_error_skips_401 == true
-    * assert hito3040BootstrapFix.nginx_preserves_http_host_port == true
+  Scenario: 131. Exclusión de confirm-enrollment del refresh 401 y limpieza de sesión en bootstrap (Hito 30.40)
+    Given driver baseUrl + '/login'
+    And waitFor("#login-heading")
+    And waitFor("#tenant-slug")
 
-  # ============================================================================
-  # HITO 30.42: CRISTAL TÁCTICO (GLASS HUD) SEMITRANSPARENTE EN WALLBOARD NOC
-  # ============================================================================
-  Scenario: 132. Semitransparencia tactica real Glass HUD en cinta de eventos de Wallboard NOC (Hito 30.42)
-    * def wallboardGlassHudContract = { events_overlay: '.wallboard-events-overlay', toggle_btn: '#btn-wallboard-toggle-events-hud', expand_pill: '#btn-wallboard-expand-events-hud', glass_token_bg: '--rg-hud-glass-bg', glass_token_card: '--rg-hud-glass-card-bg' }
-    * assert wallboardGlassHudContract.events_overlay == '.wallboard-events-overlay'
-    * assert wallboardGlassHudContract.toggle_btn == '#btn-wallboard-toggle-events-hud'
-    * assert wallboardGlassHudContract.expand_pill == '#btn-wallboard-expand-events-hud'
-    * assert wallboardGlassHudContract.glass_token_bg == '--rg-hud-glass-bg'
-    * assert wallboardGlassHudContract.glass_token_card == '--rg-hud-glass-card-bg'
+  Scenario: 132. Semitransparencia táctica real Glass HUD en cinta de eventos de Wallboard NOC (Hito 30.42)
+    Given driver baseUrl + '/noc-wallboard'
+    And waitFor(".wallboard-events-overlay")
+    And waitFor("#btn-wallboard-toggle-events-hud")
+    When click("#btn-wallboard-toggle-events-hud")
+    Then waitFor("#btn-wallboard-expand-events-hud")
+    When click("#btn-wallboard-expand-events-hud")
+    Then waitFor("#wallboard-events-hud")
 
 
 

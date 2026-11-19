@@ -125,7 +125,7 @@
       label: t('inventory.col_hardware'),
       formatter: (row: Record<string, unknown>) => {
         const r = row as unknown as RouterItem;
-        const rawModel = String(r.model || (r as WebFigDynamic).model_name || r.board_name || 'CHR').trim();
+        const rawModel = String(r.model || (r as unknown as WebFigDynamic).model_name || r.board_name || 'CHR').trim();
         const compactModel = rawModel.replace(
           /QEMU Standard PC\s*\([^)]*\)/i,
           'QEMU',

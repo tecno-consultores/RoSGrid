@@ -8,6 +8,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import MaintenanceWindowsView from '../MaintenanceWindowsView.vue';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 import { http } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 import type { RouterItem } from '@/types';
 
 const SAMPLE_ROUTER_1: RouterItem = {
@@ -353,6 +354,35 @@ describe('MaintenanceWindowsView.vue — Ventanas de Mantenimiento Programadas',
 
     expect(getSpy).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).not.toContain('Ventana Próxima a Expirar');
+    wrapper.unmount();
+  });
+
+  it('ejecuta recarga manual desde #btn-refresh-maintenance-windows, cierra modal con Escape y soporta idioma inglés', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(MaintenanceWindowsView);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Scheduled Maintenance Windows');
+
+    const initialCalls = getSpy.mock.calls.length;
+    await wrapper.find('#btn-refresh-maintenance-windows').trigger('click');
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBeGreaterThan(initialCalls);
+
+    await wrapper.find('#btn-open-create-mw-modal').trigger('click');
+    expect(wrapper.find('.rg-modal').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.rg-modal').exists()).toBe(false);
+
+    setLocale('es');
     wrapper.unmount();
   });
 });

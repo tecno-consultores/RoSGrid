@@ -24,4 +24,4 @@ Describe cómo se integraría respetando las reglas de RoSGrid (Cero almacenamie
 ## ✅ Checklist de Arquitectura RoSGrid (Estándar 11X)
 - [ ] Cumple con la filosofía *Zero-Metrics Storage* (no guarda series temporales en PostgreSQL 17).
 - [ ] Si modifica configuraciones críticas en el MikroTik, pasa por el clasificador **Maker-Checker** y **Safe Mode (60s)**.
-- [ ] Puede probarse al 100% en nuestros contenedores efímeros (`sinfallas/base-python-uv:3.13` y `sinfallas/base-node-ionic:22`) manteniendo cobertura `>= 95%`.
+- [ ] Puede probarse al 100% en nuestros contenedores efímeros (`sinfallas/base-python-uv:3.15` y `sinfallas/base-node-ionic:26`) manteniendo cobertura `>= 95%`.

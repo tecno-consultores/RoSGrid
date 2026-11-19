@@ -12,7 +12,8 @@ Actualmente reciben parches de seguridad activos las siguientes ramas e imágene
 
 | Versión | Estado de Soporte | Requisitos de Infraestructura |
 | :--- | :--- | :--- |
-| **1.2.x (`latest`)** | ✅ Soporte Activo | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
+| **1.3.0 (`latest`)** | ✅ Soporte Activo | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
+| **1.2.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **1.1.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **1.0.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **< 1.0.0** | ❌ No Soportado | N/A |
@@ -60,7 +61,15 @@ flowchart TD
         L6["Bitácora WORM Inmutable (audit_logs)<br>Encadenamiento SHA-256 + Índice BRIN"]
     end
 
-    L1 --> L2 --> L3 --> L4 --> L5 --> L6
+    subgraph "Capa 7: Validación Estricta y Anti-SSRF"
+        L7["Pydantic extra=forbid + Anti-SSRF DNS/IP<br>Sanitización 422/XSS y Límite CSV 2MB"]
+    end
+
+    subgraph "Capa 8: Contención MCP y Observabilidad"
+        L8["MCP Zero-Trust (23 Tools, 6 Mutables Maker-Checker)<br>CIDR Allowlist + Rate-Limit + Prometheus/Syslog"]
+    end
+
+    L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
 
 ### 3.1 Aislamiento Multi-Tenant a Nivel de Motor (`FORCE ROW LEVEL SECURITY`)
@@ -110,7 +119,7 @@ flowchart TD
 - **Lista Blanca de Red (CIDR):** La IP del agente IA (Hermes Agent o Claude) debe pertenecer estrictamente a la subred declarada en `user.allowed_cidr`. Cualquier intento fuera de rango responde `403 Forbidden`.
 - **Rate-Limiting en KeyDB:** La variable `ROSGRID_MCP_RATE_LIMIT_PER_MIN` (por defecto `30` req/min) previene sobrecargas al plano de control del MikroTik.
 - **Trazabilidad WORM:** Cada llamada a herramientas (`tools/call`) se registra en la bitácora inmutable con acción `MCP_AI_TOOL_CALL`.
-- **Contención de Mutaciones (Maker-Checker Obligatorio):** Cualquier herramienta de cambio destructivo o mutación de red (`rosgrid_propose_network_change`) no se ejecuta inmediatamente en el router; se retiene con estado `202 Accepted` (`AWAITING_APPROVAL`) para que un operador humano la revise y apruebe, respaldada por *Safe Mode (60s)*. Consulta `docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`.
+- **Contención de Mutaciones (Maker-Checker Obligatorio en 6 Tools Mutables de 23):** Todas las herramientas mutables del catálogo MCP (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit` y `rosgrid_execute_poe_aware_upgrade`) no ejecutan cambios directamente en el router; crean una solicitud retenida con estado `202 Accepted` (`AWAITING_APPROVAL`) para que un operador humano la revise y apruebe, respaldada por *Safe Mode (60s)*. Consulta `docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`.
 
 ### 3.10 Gobernanza de Auto-Registro de Operadores (Maker-Checker)
 
@@ -157,7 +166,7 @@ La integración entre una SPA en Vue 3 y una API asíncrona en FastAPI introduce
 
 Antes de cada commit, push o publicación de imagen en Docker Hub (`./scripts/build.sh`), el código supera:
 
-- **Detección de Secretos:** `gitleaks` vía `lefthook.yml`.
+- **Detección de Secretos:** `./scripts/verificar-secretos.sh` + `gitleaks` efímero vía `lefthook.yml`.
 - **SAST Backend & Frontend:** `Bandit` (Python) y `eslint-plugin-security` (Vue 3 / TypeScript), más `.npmrc` con `ignore-scripts=true`.
 - **Auditoría IaC y Contenedores:** `Trivy` (`./scripts/auditar-infra.sh`) exigiendo `0` vulnerabilidades `HIGH` o `CRITICAL` y ejecución con usuarios sin privilegios (`non-root`).
 - **DAST en Vivo:** Escaneo dinámico con **OWASP ZAP Baseline** contra el contenedor compilado.

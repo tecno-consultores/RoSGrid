@@ -137,7 +137,7 @@ Por ley innegociable del Estándar 11X (`docs/specs/qa-11x/AI_MASTER_PROMPT.md` 
 ### B. Ecosistema Backend (`cd fastapi`)
 ```bash
 # Paso 0: Ingestión de Contexto IA (Graphify MCP)
-docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify bash -c "uvx graphifyy extract"
+docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
 docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
 
 # Suite Estándar (Lint + Mypy + Radon + Bandit + Pytest >= 95% + Mutmut)
@@ -158,7 +158,7 @@ make clean-cache
 ### C. Ecosistema Frontend (`cd vue3`)
 ```bash
 # Paso 0: Ingestión de Contexto IA (Graphify MCP)
-docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify bash -c "uvx graphifyy extract"
+docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
 docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
 
 # Suite Completa (Lint + SonarJS + Vitest >= 95% + Stryker + Lighthouse CI + Playwright/Axe + Karate UI)

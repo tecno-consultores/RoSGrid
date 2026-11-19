@@ -7,6 +7,7 @@ import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import RgApiHealthBadge from './RgApiHealthBadge.vue';
 import { useApiHeartbeatStore } from '@/stores/useApiHeartbeatStore';
+import { useI18n } from '@/composables/useI18n';
 
 describe('RgApiHealthBadge.vue — Indicador Táctico de Disponibilidad de API', () => {
   beforeEach(() => {
@@ -84,5 +85,24 @@ describe('RgApiHealthBadge.vue — Indicador Táctico de Disponibilidad de API',
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('.rg-health-popover').exists()).toBe(false);
+  });
+
+  it('traduce etiquetas de telemetría backend al cambiar idioma a inglés', async () => {
+    const { setLocale } = useI18n();
+    const heartbeatStore = useApiHeartbeatStore();
+    heartbeatStore.status = 'online';
+    heartbeatStore.latencyMs = 15;
+    heartbeatStore.services = { database: 'connected', redis: 'connected' };
+
+    setLocale('en');
+    const wrapper = mount(RgApiHealthBadge);
+    await wrapper.find('.rg-health-badge').trigger('click');
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('Backend Telemetry');
+    expect(wrapper.text()).toContain('KeyDB Cache:');
+    expect(wrapper.text()).toContain('CONNECTED');
+
+    setLocale('es');
   });
 });

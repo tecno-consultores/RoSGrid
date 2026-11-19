@@ -394,7 +394,7 @@ class WifiSsidProfile(BaseModel):
     name: str
     ssid: str
     security_type: str
-    vlan_id: int | None = None
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)
     client_isolation: bool = False
     rate_limit_profile: str | None = None
     disabled: bool = False
@@ -472,7 +472,7 @@ class WifiConfigurationCreate(BaseModel):
     name: str
     ssid: str
     security_profile: str | None = None
-    vlan_id: int | None = None
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)
     client_isolation: bool = False
     hide_ssid: bool = False
     disabled: bool = False
@@ -486,7 +486,7 @@ class WifiConfigurationUpdate(BaseModel):
 
     ssid: str | None = None
     security_profile: str | None = None
-    vlan_id: int | None = None
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)
     client_isolation: bool | None = None
     hide_ssid: bool | None = None
     disabled: bool | None = None
@@ -531,7 +531,7 @@ class WifiQuickSetupRequest(BaseModel):
     guest_ssid_enabled: bool = False
     guest_ssid: str | None = None
     guest_passphrase: str | None = None
-    guest_vlan_id: int | None = 200
+    guest_vlan_id: int | None = Field(default=200, ge=1, le=4094)
     bridge_name: str = "bridge"
 
 

@@ -8,18 +8,18 @@
 > **Motor de Ejecución Asignado:** Gemini 3.8 Flash (High)  
 > **Componentes Afectados:**
 > - **Frontend (`vue3/`):**
->   - [vue3/src/views/RouterWebFigLayout.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue) — Eliminación de `<RouterWorkspaceTabsBar />`, preservación intacta de `<keep-alive :max="5">` en `<router-view>`, e integración del botón responsivo `.btn-webfig-menu-inline` (`☰ Menú`, visible solo en `<= 1024px`) dentro de `.webfig-module-help-bar`.
+>   - [vue3/src/views/RouterWebFigLayout.vue](../../vue3/src/views/RouterWebFigLayout.vue) — Eliminación de `<RouterWorkspaceTabsBar />`, preservación intacta de `<keep-alive :max="5">` en `<router-view>`, e integración del botón responsivo `.btn-webfig-menu-inline` (`☰ Menú`, visible solo en `<= 1024px`) dentro de `.webfig-module-help-bar`.
 >   - `vue3/src/components/webfig/RouterWorkspaceTabsBar.vue` — Eliminación física del archivo del componente (`git rm -f vue3/src/components/webfig/RouterWorkspaceTabsBar.vue`) para erradicar tanto la fila de pestañas en escritorio como la barra flotante inferior `.mobile-bottom-bar` (`position: fixed; bottom: 0`).
 > - **Pruebas Unitarias y BDD Level-11X:**
->   - [vue3/src/views/webfigViews.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/webfigViews.unit.ts) — Eliminación del import de `RouterWorkspaceTabsBar.vue` y sustitución del test de pestañas por la prueba del toggle `.btn-webfig-menu-inline` y ausencia de `.webfig-tabs-bar` en `RouterWebFigLayout.vue`.
->   - [vue3/src/views/views.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/views.unit.ts) — Actualización del test en líneas 92–116 para validar `.btn-webfig-menu-inline` y la ausencia de `.webfig-tab` en `RouterWebFigLayout.vue`.
->   - [vue3/test/ui_business_flow.feature](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature) (+ réplicas en `docs/examples/vue3/test/ui_business_flow.feature` y `docs/examples/vue3/ui_business_flow.feature`) — Verificación de ausencia de `.webfig-tabs-bar` y presencia de `.btn-webfig-menu-inline` en `RouterWebFigLayout.vue`.
+>   - [vue3/src/views/webfigViews.unit.ts](../../vue3/src/views/webfigViews.unit.ts) — Eliminación del import de `RouterWorkspaceTabsBar.vue` y sustitución del test de pestañas por la prueba del toggle `.btn-webfig-menu-inline` y ausencia de `.webfig-tabs-bar` en `RouterWebFigLayout.vue`.
+>   - [vue3/src/views/views.unit.ts](../../vue3/src/views/views.unit.ts) — Actualización del test en líneas 92–116 para validar `.btn-webfig-menu-inline` y la ausencia de `.webfig-tab` en `RouterWebFigLayout.vue`.
+>   - [vue3/test/ui_business_flow.feature](../../vue3/test/ui_business_flow.feature) (+ réplicas en `docs/examples/vue3/test/ui_business_flow.feature` y `docs/examples/vue3/ui_business_flow.feature`) — Verificación de ausencia de `.webfig-tabs-bar` y presencia de `.btn-webfig-menu-inline` en `RouterWebFigLayout.vue`.
 
 ---
 
 ## 1. Diagnóstico Arquitectónico y de Experiencia de Usuario (UX / Refactoring UI)
 
-Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (`/routers/:routerId/webfig/*`), se identificó que cada vez que el operador entra a un módulo (ej. `WireGuard VPN & Peers`), se apila una pestaña horizontal en [`RouterWorkspaceTabsBar.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/webfig/RouterWorkspaceTabsBar.vue) (`📊 Dashboard en Vivo | 🛡️ WireGuard VPN & Peers ×`):
+Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (`/routers/:routerId/webfig/*`), se identificó que cada vez que el operador entra a un módulo (ej. `WireGuard VPN & Peers`), se apila una pestaña horizontal en `RouterWorkspaceTabsBar.vue` *(retirado en esta especificación)* (`📊 Dashboard en Vivo | 🛡️ WireGuard VPN & Peers ×`):
 
 1. **Redundancia de Navegación con `RouterSidebarMenu.vue` (`MÓDULOS WEBFIG V7`):**
    - El panel lateral izquierdo (`RouterSidebarMenu.vue`) permanece **siempre visible** en escritorio (`> 1024px`) y ya resalta en color cian (`.nav-item--active`) el módulo activo, permitiendo cambiar entre cualquiera de los módulos de Capa 1 y Capa 2 en un solo clic.
@@ -28,7 +28,7 @@ Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (
 3. **Desperdicio de ~50px Verticales + Barra Flotante Inferior en Móvil:**
    - `RouterWorkspaceTabsBar.vue` más el `gap: 12px` de `.webfig-console-layout` consume **~50px de altura útil** a todo lo ancho del viewport en escritorio, y en móvil (`<= 768px`) inyectaba además `.mobile-bottom-bar` (`position: fixed; bottom: 0; height: 56px`), contradiciendo la directiva **Anti-Sticky Footer**.
 4. **Caché en Memoria (`<keep-alive :max="5">`) Independiente de la Barra Visual:**
-   - En [`RouterWebFigLayout.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue#L201-L205), la retención en memoria RAM de los últimos 5 módulos visitados depende exclusivamente de:
+   - En [`RouterWebFigLayout.vue`](../../vue3/src/views/RouterWebFigLayout.vue#L201-L205), la retención en memoria RAM de los últimos 5 módulos visitados depende exclusivamente de:
      ```vue
      <router-view v-slot="{ Component }">
        <keep-alive :max="5">
@@ -39,7 +39,7 @@ Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (
    - Por tanto, eliminar `<RouterWorkspaceTabsBar />` **preserva al 100% la velocidad y caché en RAM** al cambiar de módulo desde el menú lateral.
 5. **Preservación del Botón Responsivo `.btn-webfig-menu-inline` (`<= 1024px`):**
    - En tablets y móviles (`<= 1024px`), el menú lateral `RouterSidebarMenu.vue` se oculta en modo cajón (*drawer*). El botón `.btn-webfig-menu-inline` (`☰ Menú`) que abre dicho cajón residía dentro de `RouterWorkspaceTabsBar.vue`.
-   - Al eliminar `RouterWorkspaceTabsBar.vue`, el botón `.btn-webfig-menu-inline` se reubica limpiamente en el extremo izquierdo de `.webfig-module-help-bar` dentro de [`RouterWebFigLayout.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue), permaneciendo oculto (`display: none`) en escritorio (`> 1024px`) y visible (`display: inline-flex`) en `<= 1024px`, sin ocupar una fila extra y cumpliendo con la invariante del Escenario 63 de Karate Labs UI (`waitFor(".btn-webfig-menu-inline")`).
+   - Al eliminar `RouterWorkspaceTabsBar.vue`, el botón `.btn-webfig-menu-inline` se reubica limpiamente en el extremo izquierdo de `.webfig-module-help-bar` dentro de [`RouterWebFigLayout.vue`](../../vue3/src/views/RouterWebFigLayout.vue), permaneciendo oculto (`display: none`) en escritorio (`> 1024px`) y visible (`display: inline-flex`) en `<= 1024px`, sin ocupar una fila extra y cumpliendo con la invariante del Escenario 63 de Karate Labs UI (`waitFor(".btn-webfig-menu-inline")`).
 
 ---
 
@@ -47,7 +47,7 @@ Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (
 
 ### Paso 1: Actualizar `vue3/src/views/RouterWebFigLayout.vue`
 
-1. En [vue3/src/views/RouterWebFigLayout.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue) (líneas 12–23), eliminar el import de `RouterWorkspaceTabsBar` e importar `useI18n`:
+1. En [vue3/src/views/RouterWebFigLayout.vue](../../vue3/src/views/RouterWebFigLayout.vue) (líneas 12–23), eliminar el import de `RouterWorkspaceTabsBar` e importar `useI18n`:
 
 **Target (`vue3/src/views/RouterWebFigLayout.vue`):**
 ```ts
@@ -78,7 +78,7 @@ Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (
   const { t } = useI18n();
 ```
 
-2. En el `<template>` de [vue3/src/views/RouterWebFigLayout.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue#L159-L209), eliminar `<RouterWorkspaceTabsBar ... />`, añadir la clase compatible `webfig-layout` al contenedor raíz y colocar el botón `.btn-webfig-menu-inline` dentro de `.webfig-module-help-bar`:
+2. En el `<template>` de [vue3/src/views/RouterWebFigLayout.vue](../../vue3/src/views/RouterWebFigLayout.vue#L159-L209), eliminar `<RouterWorkspaceTabsBar ... />`, añadir la clase compatible `webfig-layout` al contenedor raíz y colocar el botón `.btn-webfig-menu-inline` dentro de `.webfig-module-help-bar`:
 
 > **Nota de compatibilidad con Spec 74:** Si la **Spec 74** ya fue aplicada antes de ejecutar esta Spec, conserva la línea `<RgSafeModeBanner v-if="webFigStore.isSafeModeActive" :router-id="routerId" />` justo debajo de `<RouterContextHeader ... />`.
 
@@ -205,7 +205,7 @@ Durante las pruebas operativas de usuario (UAT) sobre la consola **WebFig v7** (
         </div>
 ```
 
-3. En la sección `<style scoped>` de [vue3/src/views/RouterWebFigLayout.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterWebFigLayout.vue#L241-L285), añadir los estilos de `.webfig-module-help-left` y `.btn-webfig-menu-inline` (oculto en escritorio, visible en `<= 1024px`):
+3. En la sección `<style scoped>` de [vue3/src/views/RouterWebFigLayout.vue](../../vue3/src/views/RouterWebFigLayout.vue#L241-L285), añadir los estilos de `.webfig-module-help-left` y `.btn-webfig-menu-inline` (oculto en escritorio, visible en `<= 1024px`):
 
 **Target (`vue3/src/views/RouterWebFigLayout.vue`):**
 ```css
@@ -291,7 +291,7 @@ rm -f vue3/src/components/webfig/RouterWorkspaceTabsBar.vue
 
 ### Paso 3: Actualizar las Suites Unitarias (`webfigViews.unit.ts` y `views.unit.ts`)
 
-1. En [vue3/src/views/webfigViews.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/webfigViews.unit.ts#L10-L14), eliminar el import de `RouterWorkspaceTabsBar`:
+1. En [vue3/src/views/webfigViews.unit.ts](../../vue3/src/views/webfigViews.unit.ts#L10-L14), eliminar el import de `RouterWorkspaceTabsBar`:
 
 **Target (`vue3/src/views/webfigViews.unit.ts`):**
 ```ts
@@ -308,7 +308,7 @@ import RouterSidebarMenu from '@/components/webfig/RouterSidebarMenu.vue';
 import RouterWebFigLayout from './RouterWebFigLayout.vue';
 ```
 
-2. En [vue3/src/views/webfigViews.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/webfigViews.unit.ts#L143-L186), reemplazar el test `RouterWorkspaceTabsBar — cambia, cierra y navega pestañas móviles` por la prueba de ausencia de barra de pestañas y funcionamiento de `.btn-webfig-menu-inline` y `#btn-webfig-module-help` directamente en `RouterWebFigLayout.vue`:
+2. En [vue3/src/views/webfigViews.unit.ts](../../vue3/src/views/webfigViews.unit.ts#L143-L186), reemplazar el test `RouterWorkspaceTabsBar — cambia, cierra y navega pestañas móviles` por la prueba de ausencia de barra de pestañas y funcionamiento de `.btn-webfig-menu-inline` y `#btn-webfig-module-help` directamente en `RouterWebFigLayout.vue`:
 
 **Target (`vue3/src/views/webfigViews.unit.ts`):**
 ```ts
@@ -395,7 +395,7 @@ import RouterWebFigLayout from './RouterWebFigLayout.vue';
   });
 ```
 
-3. En [vue3/src/views/views.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/views.unit.ts#L92-L116), reemplazar el test que buscaba `.webfig-tab` por la verificación del layout limpio sin pestañas y del toggle `.btn-webfig-menu-inline`:
+3. En [vue3/src/views/views.unit.ts](../../vue3/src/views/views.unit.ts#L92-L116), reemplazar el test que buscaba `.webfig-tab` por la verificación del layout limpio sin pestañas y del toggle `.btn-webfig-menu-inline`:
 
 **Target (`vue3/src/views/views.unit.ts`):**
 ```ts
@@ -448,7 +448,7 @@ import RouterWebFigLayout from './RouterWebFigLayout.vue';
 
 ### Paso 4: Actualizar Escenario 63 en Karate Labs BDD (`vue3/test/ui_business_flow.feature` y réplicas en `docs/examples/`)
 
-En [vue3/test/ui_business_flow.feature](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature#L607-L616) (y sus réplicas idénticas en `docs/examples/vue3/test/ui_business_flow.feature` y `docs/examples/vue3/ui_business_flow.feature`), añadir la aserción `!document.querySelector('.webfig-tabs-bar')` en el Escenario 63:
+En [vue3/test/ui_business_flow.feature](../../vue3/test/ui_business_flow.feature#L607-L616) (y sus réplicas idénticas en `docs/examples/vue3/test/ui_business_flow.feature` y `docs/examples/vue3/ui_business_flow.feature`), añadir la aserción `!document.querySelector('.webfig-tabs-bar')` en el Escenario 63:
 
 **Target (`vue3/test/ui_business_flow.feature`):**
 ```gherkin

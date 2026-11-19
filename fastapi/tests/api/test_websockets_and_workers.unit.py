@@ -229,7 +229,9 @@ async def test_publish_alert_and_event() -> None:
 @pytest.mark.asyncio
 async def test_evaluate_single_router(sample_router: Router) -> None:
     session = AsyncMock()
-    session.execute.return_value.scalar_one_or_none.return_value = None  # Not in maintenance
+    mock_exec = MagicMock()
+    mock_exec.scalars.return_value.all.return_value = []
+    session.execute.return_value = mock_exec  # Not in maintenance
 
     fake_redis = AsyncMock()
     fake_redis.hgetall.return_value = {"state": "ONLINE", "consecutive_failures": "0"}

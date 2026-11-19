@@ -3,9 +3,10 @@
 
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { useI18n } from '@/composables/useI18n';
 import {
-  HELP_CATALOG_LIST,
   formatHelpEntryAsMarkdown,
+  getHelpCatalogList,
   getHelpEntryByKey,
   resolveHelpKeyFromRoute,
   type ContextualHelpEntry,
@@ -17,6 +18,8 @@ const isMarkdownCopied = ref<boolean>(false);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function useContextualHelp() {
+  const { currentLocale } = useI18n();
+
   let route: ReturnType<typeof useRoute> | undefined;
   try {
     route = useRoute();
@@ -42,7 +45,11 @@ export function useContextualHelp() {
   });
 
   const currentHelpEntry = computed<ContextualHelpEntry>(() => {
-    return getHelpEntryByKey(activeHelpKey.value);
+    return getHelpEntryByKey(activeHelpKey.value, currentLocale.value);
+  });
+
+  const allHelpTopics = computed<ContextualHelpEntry[]>(() => {
+    return getHelpCatalogList(currentLocale.value);
   });
 
   function openHelp(key?: string): void {
@@ -86,7 +93,7 @@ export function useContextualHelp() {
   }
 
   async function copyCurrentHelpAsMarkdown(): Promise<string> {
-    const markdown = formatHelpEntryAsMarkdown(currentHelpEntry.value);
+    const markdown = formatHelpEntryAsMarkdown(currentHelpEntry.value, currentLocale.value);
     isMarkdownCopied.value = true;
     if (copyResetTimer) {
       clearTimeout(copyResetTimer);
@@ -122,7 +129,7 @@ export function useContextualHelp() {
     routeHelpKey,
     activeHelpKey,
     currentHelpEntry,
-    allHelpTopics: HELP_CATALOG_LIST,
+    allHelpTopics,
     isMarkdownCopied,
     openHelp,
     closeHelp,

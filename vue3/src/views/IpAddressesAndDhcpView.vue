@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -124,36 +124,44 @@
     leaseTime: '12h',
   });
 
+  type WebFigListResponse = WebFigDynamic[] | { items?: WebFigDynamic[] };
+  function extractListItems(data: WebFigListResponse | undefined): WebFigDynamic[] {
+    if (Array.isArray(data)) return data;
+    return data?.items || [];
+  }
+
   async function loadData(forceRefresh = false) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'addresses') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/addresses${query}`);
-        ipAddresses.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/addresses${query}`);
+        ipAddresses.value = extractListItems(res.data);
       } else if (activeTab.value === 'dhcp-server') {
         const [srvRes, netRes, leaseRes] = await Promise.all([
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers${query}`),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks${query}`),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases${query}`),
+          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers${query}`),
+          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks${query}`),
+          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases${query}`),
         ]);
-        dhcpServers.value = Array.isArray(srvRes.data) ? srvRes.data : srvRes.data?.items || [];
-        dhcpNetworks.value = Array.isArray(netRes.data) ? netRes.data : netRes.data?.items || [];
-        dhcpLeases.value = Array.isArray(leaseRes.data) ? leaseRes.data : leaseRes.data?.items || [];
+        dhcpServers.value = extractListItems(srvRes.data);
+        dhcpNetworks.value = extractListItems(netRes.data);
+        dhcpLeases.value = extractListItems(leaseRes.data);
       } else if (activeTab.value === 'dhcp-client') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients${query}`);
-        dhcpClients.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients${query}`);
+        dhcpClients.value = extractListItems(res.data);
       } else if (activeTab.value === 'pools') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/pools${query}`);
-        ipPools.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/pools${query}`);
+        ipPools.value = extractListItems(res.data);
       } else if (activeTab.value === 'dns') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/dns${query}`);
+        const res = await http.get<{ config?: WebFigDynamic; static_records?: WebFigDynamic[] }>(
+          `/api/v1/routers/${routerId.value}/webfig/ip/dns${query}`,
+        );
         dnsConfig.value = res.data?.config || {};
         dnsStatics.value = res.data?.static_records || [];
       } else if (activeTab.value === 'arp') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/arp${query}`);
-        arpEntries.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ip/arp${query}`);
+        arpEntries.value = extractListItems(res.data);
       }
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -570,7 +578,7 @@
     if (!confirm(`¿Eliminar el pool de conexiones "${pool.name}"?`)) return;
     webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(pool.id || pool['.id'])}`);
+      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(String(pool.id || pool['.id'] || ''))}`);
       actionMessage.value = `Pool de conexiones "${pool.name}" eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
@@ -654,7 +662,7 @@
     if (!confirm(`¿Eliminar el registro DNS "${rec.name}"?`)) return;
     webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(rec.id || rec['.id'])}`);
+      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(String(rec.id || rec['.id'] || ''))}`);
       actionMessage.value = `Registro DNS "${rec.name}" eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
@@ -721,7 +729,7 @@
     if (!confirm(`¿Eliminar la entrada ARP ${arp.address}?`)) return;
     webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(arp.id || arp['.id'])}`);
+      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(String(arp.id || arp['.id'] || ''))}`);
       actionMessage.value = `Entrada ARP ${arp.address} eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
@@ -747,18 +755,40 @@
     }
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadData(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 
@@ -993,7 +1023,7 @@
             <tr v-if="ipAddresses.length === 0">
               <td colspan="6" class="empty-cell">No hay direcciones IP configuradas.</td>
             </tr>
-            <tr v-for="addr in ipAddresses" :key="addr.id || addr['.id']">
+            <tr v-for="addr in ipAddresses" :key="String(addr.id || addr['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ addr.address }}</td>
               <td class="font-mono text-muted">{{ addr.network || '—' }}</td>
               <td><span class="badge-interface">{{ addr.interface }}</span></td>
@@ -1046,7 +1076,7 @@
             <tr v-if="dhcpLeases.length === 0">
               <td colspan="6" class="empty-cell">No hay concesiones DHCP activas actualmente.</td>
             </tr>
-            <tr v-for="lease in dhcpLeases" :key="lease.id || lease['.id']">
+            <tr v-for="lease in dhcpLeases" :key="String(lease.id || lease['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ lease.address }}</td>
               <td class="font-mono">{{ lease['mac-address'] || lease.mac_address || '—' }}</td>
               <td>{{ lease['host-name'] || lease.host_name || 'Desconocido' }}</td>
@@ -1106,7 +1136,7 @@
             <tr v-if="dhcpServers.length === 0">
               <td colspan="7" class="empty-cell">No hay instancias de Servidor DHCP configuradas.</td>
             </tr>
-            <tr v-for="srv in dhcpServers" :key="srv.id || srv['.id']">
+            <tr v-for="srv in dhcpServers" :key="String(srv.id || srv['.id'] || '')">
               <td class="font-bold text-cyan">{{ srv.name }}</td>
               <td><span class="badge-interface">{{ srv.interface }}</span></td>
               <td class="font-mono">{{ srv['address-pool'] || srv.address_pool }}</td>
@@ -1158,7 +1188,7 @@
             <tr v-if="dhcpNetworks.length === 0">
               <td colspan="7" class="empty-cell">No hay redes DHCP configuradas.</td>
             </tr>
-            <tr v-for="net in dhcpNetworks" :key="net.id || net['.id']">
+            <tr v-for="net in dhcpNetworks" :key="String(net.id || net['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ net.address }}</td>
               <td class="font-mono">{{ net.gateway || '—' }}</td>
               <td class="font-mono text-muted">{{ net['dns-server'] || net.dns_server || '—' }}</td>
@@ -1208,7 +1238,7 @@
             <tr v-if="dhcpClients.length === 0">
               <td colspan="7" class="empty-cell">No hay clientes DHCP configurados en interfaces.</td>
             </tr>
-            <tr v-for="cli in dhcpClients" :key="cli.id || cli['.id']">
+            <tr v-for="cli in dhcpClients" :key="String(cli.id || cli['.id'] || '')">
               <td class="font-bold"><span class="badge-interface">{{ cli.interface }}</span></td>
               <td class="font-mono text-cyan">{{ cli.address || 'Buscando...' }}</td>
               <td class="font-mono">{{ cli.gateway || '—' }}</td>
@@ -1275,7 +1305,7 @@
             <tr v-if="ipPools.length === 0">
               <td colspan="4" class="empty-cell">No hay pools de direcciones definidos.</td>
             </tr>
-            <tr v-for="pool in ipPools" :key="pool.id || pool['.id']">
+            <tr v-for="pool in ipPools" :key="String(pool.id || pool['.id'] || '')">
               <td class="font-bold text-cyan">{{ pool.name }}</td>
               <td class="font-mono">{{ pool.ranges }}</td>
               <td class="text-muted">{{ pool['next-pool'] || pool.next_pool || '—' }}</td>
@@ -1360,7 +1390,7 @@
               <tr v-if="dnsStatics.length === 0">
                 <td colspan="4" class="empty-cell">No hay registros DNS estáticos configurados.</td>
               </tr>
-              <tr v-for="rec in dnsStatics" :key="rec.id || rec['.id']">
+              <tr v-for="rec in dnsStatics" :key="String(rec.id || rec['.id'] || '')">
                 <td class="font-bold text-cyan">{{ rec.name }}</td>
                 <td class="font-mono">{{ rec.address }}</td>
                 <td class="font-mono text-muted">{{ rec.ttl || '1d' }}</td>
@@ -1406,7 +1436,7 @@
             <tr v-if="arpEntries.length === 0">
               <td colspan="5" class="empty-cell">Tabla ARP vacía.</td>
             </tr>
-            <tr v-for="arp in arpEntries" :key="arp.id || arp['.id']">
+            <tr v-for="arp in arpEntries" :key="String(arp.id || arp['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ arp.address }}</td>
               <td class="font-mono">{{ arp['mac-address'] || arp.mac_address || '—' }}</td>
               <td><span class="badge-interface">{{ arp.interface }}</span></td>

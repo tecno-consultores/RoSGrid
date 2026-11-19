@@ -175,6 +175,10 @@ Para consultar todos los manuales oficiales de producción de RoSGrid:
 - [04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md](./04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md) — WebFig, RingBuffer, Maker-Checker y Wallboard.
 - [05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR y grafos de arquitectura.
 - [06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Catálogo de endpoints REST, WebSockets, Aprovisionamiento QoS y Webhooks.
-- [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Integración de IA con Model Context Protocol (16 Tools).
-- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline local y suite de 24 pruebas UI-API.
-- [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (75 casos de prueba E2E).
+- [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Integración de IA con Model Context Protocol (23 Tools).
+- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline local y suite de 28 contratos UI-API.
+- [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (88 casos de prueba E2E).
+- [10_REPORTE_INVESTIGACION_PYTHON_3_15.md](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Investigación y adopción de Python 3.15 (`sinfallas/base-python-uv:3.15`).
+- [11_REPORTE_INVESTIGACION_NODE_26.md](./11_REPORTE_INVESTIGACION_NODE_26.md) — Investigación y adopción de Node.js 26 LTS (`sinfallas/base-node-ionic:26`).
+- [12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md](./12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md) — Topología física L2, Syslog UDP `5514`, CVEs y PoE-Aware updates.
+- [13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md](./13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md) — Mapa bimodal de red, cajas NAP FTTH y operaciones de campo.

@@ -175,7 +175,7 @@ async def test_switch_tenant_success_by_id(
         patch("src.api.v1.auth.kill_session", new_callable=AsyncMock) as mock_kill,
         patch("src.api.v1.auth.create_session", new_callable=AsyncMock) as mock_create_sess,
         patch("src.api.v1.auth.kill_all_user_sessions", new_callable=AsyncMock) as mock_kill_dup,
-        patch("src.api.v1.auth.write_audit_log", new_callable=AsyncMock) as mock_audit,
+        patch("src.api.v1.auth.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         mock_kill.return_value = True
         mock_kill_dup.return_value = 0

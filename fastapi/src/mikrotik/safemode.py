@@ -78,15 +78,37 @@ def generate_safemode_job_name(operation_id: str | None = None) -> str:
 
 
 def _format_cli_val(val: Any) -> str:
-    """Formatea valores escalares a representación CLI compatible con RouterOS v7."""
+    """Formatea valores escalares a representación CLI segura frente a inyección RouterOS v7."""
     if isinstance(val, bool):
         return "yes" if val else "no"
     if isinstance(val, str) and val.lower() in {"true", "false"}:
         return "yes" if val.lower() == "true" else "no"
     if isinstance(val, (int, float)):
         return str(val)
-    escaped = str(val).replace("\\", "\\\\").replace('"', '\\"')
+    escaped = (
+        str(val)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("?", "\\?")
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
     return f'"{escaped}"'
+
+
+def _escape_ros_selector_val(val: str) -> str:
+    """Escapa caracteres especiales para valores dentro de selectores [find ...] de RouterOS."""
+    return (
+        str(val)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("?", "\\?")
+        .replace("]", "\\]")
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
 
 
 def _normalize_ros_key(key: str) -> str:
@@ -126,21 +148,22 @@ def _build_set_command(
                 prev_val = before_state.get(norm_k, before_state.get(mk, ""))
                 items.append(f"{norm_k}={_format_cli_val(prev_val)}")
     params_str = " ".join(items)
-    target_selector = f'[find .id="{item_id}"]' if str(item_id).startswith("*") else f'[find name="{item_id}"]'
+    safe_id = _escape_ros_selector_val(str(item_id))
+    target_selector = f'[find .id="{safe_id}"]' if str(item_id).startswith("*") else f'[find name="{safe_id}"]'
     return f"/{clean_menu}/set {target_selector} {params_str}".strip()
 
 
 def _build_create_command(clean_menu: str, item_id: str | None, before_state: dict[str, Any] | None) -> str:
     if item_id:
-        return f'/{clean_menu}/remove [find .id="{item_id}"]'
+        return f'/{clean_menu}/remove [find .id="{_escape_ros_selector_val(str(item_id))}"]'
     if before_state:
         name = before_state.get("name")
         if name:
-            return f'/{clean_menu}/remove [find name="{name}"]'
+            return f'/{clean_menu}/remove [find name="{_escape_ros_selector_val(str(name))}"]'
         comment = before_state.get("comment")
         if comment:
-            return f'/{clean_menu}/remove [find comment="{comment}"]'
-    return f"/{clean_menu}/remove [find]"
+            return f'/{clean_menu}/remove [find comment="{_escape_ros_selector_val(str(comment))}"]'
+    return ":nothing"
 
 
 def _build_delete_command(clean_menu: str, item_id: str, before_state: dict[str, Any] | None = None) -> str:
@@ -148,7 +171,8 @@ def _build_delete_command(clean_menu: str, item_id: str, before_state: dict[str,
         items = _extract_writable_pairs(before_state)
         if items:
             return f"/{clean_menu}/add {' '.join(items)}"
-    return f'/{clean_menu}/set [find .id="{item_id}"] disabled=no'
+    safe_id = _escape_ros_selector_val(str(item_id))
+    return f'/{clean_menu}/set [find .id="{safe_id}"] disabled=no'
 
 
 def build_rollback_command(
@@ -192,8 +216,7 @@ def build_scheduler_payload(
     """Genera el payload para crear el /system/scheduler de reversión automática."""
     interval_str = format_routeros_duration(interval_seconds)
     on_event = (
-        f':do {{ /system/script/run [find name="{job_name}"] }} on-error={{}}; '
-        f":do {{ {rollback_cli} }} on-error={{}}; "
+        f':do {{ /system/script/run [find name="{job_name}"] }} on-error={{ :do {{ {rollback_cli} }} on-error={{}} }}; '
         f':do {{ /system/scheduler/remove [find name="{job_name}"] }} on-error={{}}; '
         f':do {{ /system/script/remove [find name="{job_name}"] }} on-error={{}}'
     )

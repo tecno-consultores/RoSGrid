@@ -16,14 +16,14 @@
 ## 1. Diagnóstico Forense de Discrepancia Visual del Logo
 
 1. **Por qué el logo del NOC Wallboard (`NocWallboardView.vue`) luce superior y detallado:**
-   - En [`vue3/src/views/NocWallboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/NocWallboardView.vue#L382-L389), el encabezado renderiza directamente [`vue3/public/favicon.svg`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/public/favicon.svg) a `32×32px` con `filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.5))`.
+   - En [`vue3/src/views/NocWallboardView.vue`](../../vue3/src/views/NocWallboardView.vue#L382-L389), el encabezado renderiza directamente [`vue3/public/favicon.svg`](../../vue3/public/favicon.svg) a `32×32px` con `filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.5))`.
    - Dicho archivo `favicon.svg` (`viewBox="0 0 512 512"`) contiene el arte oficial completo de **RoSGrid**: contenedor azul marino redondeado (`rx="96"`) con gradiente radial `#111C33 -> #0B111E`, cuadrícula táctica de fondo, malla poligonal de nodos interconectados para la **`R`** (`cyberBlue` `#00F0FF -> #0066FF`) y la **`G`** (`electricOrange` `#FFCC00 -> #FF4500`), contornos tipográficos sólidos y filtro de resplandor `neonGlow`.
 2. **Por qué en la Cabecera Global (`RgResponsiveShell.vue`) y en la Pantalla de Login (`LoginView.vue`) se veía un SVG simple de líneas rectas:**
-   - Ambos componentes utilizan [`vue3/src/components/common/RgBrandLogo.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgBrandLogo.vue).
+   - Ambos componentes utilizan [`vue3/src/components/common/RgBrandLogo.vue`](../../vue3/src/components/common/RgBrandLogo.vue).
    - Sin embargo, `RgBrandLogo.vue` contenía un `<svg viewBox="0 0 140 100">` simplificado compuesto únicamente por 15 segmentos `<line>` sin relleno tipográfico, sin contenedor redondeado ni malla de alta densidad, mientras que la etiqueta `<img src="/favicon.svg">` estaba oculta mediante `.brand-logo-fallback { opacity: 0; width: 1px; height: 1px; }`.
 3. **Solución:**
-   - Incorporar en [`RgBrandLogo.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgBrandLogo.vue) el arte vectorial completo `viewBox="0 0 512 512"` de alta definición (idéntico al del NOC Wallboard, con contenedor redondeado, cuadrícula, malla poligonal, trazos tipográficos `R`/`G`, degradados `cyberBlue`/`electricOrange` y resplandor `drop-shadow(0 0 8px rgba(0, 240, 255, 0.45))`), preservando las clases `.rg-brand-logo-svg`, `.rg-constellation-r` y `.rg-constellation-g`.
-   - Aumentar el tamaño del logo en la cabecera global ([`RgResponsiveShell.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgResponsiveShell.vue#L327)) de `:size="22"` a `:size="28"` para que sus detalles brillen con total nitidez junto al texto `RoSGrid`.
+   - Incorporar en [`RgBrandLogo.vue`](../../vue3/src/components/common/RgBrandLogo.vue) el arte vectorial completo `viewBox="0 0 512 512"` de alta definición (idéntico al del NOC Wallboard, con contenedor redondeado, cuadrícula, malla poligonal, trazos tipográficos `R`/`G`, degradados `cyberBlue`/`electricOrange` y resplandor `drop-shadow(0 0 8px rgba(0, 240, 255, 0.45))`), preservando las clases `.rg-brand-logo-svg`, `.rg-constellation-r` y `.rg-constellation-g`.
+   - Aumentar el tamaño del logo en la cabecera global ([`RgResponsiveShell.vue`](../../vue3/src/components/common/RgResponsiveShell.vue#L327)) de `:size="22"` a `:size="28"` para que sus detalles brillen con total nitidez junto al texto `RoSGrid`.
 
 ---
 
@@ -31,7 +31,7 @@
 
 ### Paso 1: Actualizar `vue3/src/components/common/RgBrandLogo.vue` con el Arte Vectorial Completo `512×512`
 
-Reemplazar el contenido de [`vue3/src/components/common/RgBrandLogo.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgBrandLogo.vue):
+Reemplazar el contenido de [`vue3/src/components/common/RgBrandLogo.vue`](../../vue3/src/components/common/RgBrandLogo.vue):
 
 #### `Target` en `vue3/src/components/common/RgBrandLogo.vue`:
 ```vue
@@ -452,7 +452,7 @@ Reemplazar el contenido de [`vue3/src/components/common/RgBrandLogo.vue`](file:/
 
 ### Paso 2: Ajustar el Tamaño del Logo en la Cabecera Global (`vue3/src/components/common/RgResponsiveShell.vue`)
 
-En [`vue3/src/components/common/RgResponsiveShell.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgResponsiveShell.vue#L326-L330), aumentar `:size` de `22` a `28` para que la malla vectorial y el contenedor redondeado luzcan con la misma presencia visual del NOC Wallboard:
+En [`vue3/src/components/common/RgResponsiveShell.vue`](../../vue3/src/components/common/RgResponsiveShell.vue#L326-L330), aumentar `:size` de `22` a `28` para que la malla vectorial y el contenedor redondeado luzcan con la misma presencia visual del NOC Wallboard:
 
 #### `Target` en `vue3/src/components/common/RgResponsiveShell.vue`:
 ```html

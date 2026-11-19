@@ -1,10 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Configuración oficial de Trivy para RoSGrid (Estándar QA 11X)
+# Sin exclusiones ciegas de compose QA: docker-compose.qa.yml y fastapi/docker-compose.qa.yml se escanean normalmente.
 scan:
   skip-dirs:
+    - "**/node_modules"
+    - "**/.git"
+    - "**/dist"
+    - "**/target"
+    - "**/graphify-out"
+    - "**/.venv"
+    - "**/mutants"
     - docs/examples
-    - fastapi/mutants
-    - vue3/node_modules
-    - vue3/dist
   skip-files:
-    - fastapi/docker-compose.qa.yml
+    # Excepción documentada temporal para entorno QA Vue 3 (propiedad del flujo frontend E2E con Playwright/Prometheus)
     - vue3/docker-compose.qa.yml

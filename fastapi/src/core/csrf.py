@@ -89,6 +89,8 @@ def _extract_cookie_session(request: Request) -> tuple[str | None, str | None]:
                 algorithms=["HS256"],
                 options={"verify_signature": True},
             )
+            if payload.get("typ") != "access":
+                return None, None
             sid = payload.get("sid")
             tid = payload.get("tid")
             sub = payload.get("sub")

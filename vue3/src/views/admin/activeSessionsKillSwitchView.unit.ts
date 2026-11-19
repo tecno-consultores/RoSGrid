@@ -8,6 +8,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import ActiveSessionsKillSwitchView from '../ActiveSessionsKillSwitchView.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { http } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 
 describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch', () => {
   beforeEach(() => {
@@ -273,5 +274,55 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
     await wrapper.find('.btn-confirm-kill').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--success').text()).toContain('Todas las sesiones');
+  });
+
+  it('cierra modal de revocación con Escape y traduce títulos al inglés', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-admin',
+      username: 'sec_admin',
+      email: 'sec@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+    });
+
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: {
+        items: [
+          {
+            session_id: 'sess-kbd-1',
+            user_id: 'u-op',
+            username: 'noc_op',
+            role: 'SUPPORT_L2',
+            ip_address: '10.0.0.5',
+            user_agent: 'Mozilla/5.0',
+            created_at: new Date().toISOString(),
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+            is_service_account: false,
+          },
+        ],
+      },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(ActiveSessionsKillSwitchView);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Active Sessions & Real-Time Kill-Switch');
+    await wrapper.find('.btn-kill-user').trigger('click');
+    expect(wrapper.find('.rg-modal-backdrop').exists()).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.rg-modal-backdrop').exists()).toBe(false);
+
+    setLocale('es');
+    wrapper.unmount();
   });
 });

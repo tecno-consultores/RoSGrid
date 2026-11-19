@@ -299,7 +299,7 @@ async def test_tool_rosgrid_list_inventory(mcp_context: dict[str, Any]) -> None:
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", new_callable=AsyncMock) as mock_audit,
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -626,7 +626,12 @@ def test_helper_edge_cases() -> None:
 
 
 def test_client_ip_headers() -> None:
+    assert api_mcp._is_trusted_proxy_peer(None) is False
+    assert api_mcp._is_trusted_proxy_peer("testclient") is True
+    assert api_mcp._is_trusted_proxy_peer("198.51.100.99") is False
+
     req = MagicMock()
+    req.client.host = "127.0.0.1"
     req.headers = {"X-Real-IP": "203.0.113.195, 10.0.0.1"}
     assert api_mcp._extract_client_ip(req) == "203.0.113.195"
 
@@ -833,7 +838,7 @@ async def test_tool_rosgrid_run_360_diagnostics(mcp_context: dict[str, Any]) -> 
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.run_endpoint_360_diagnostics", new_callable=AsyncMock, return_value=mock_resp),
-        patch("src.api.v1.mcp.write_audit_log", new_callable=AsyncMock) as mock_audit,
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -1169,23 +1174,29 @@ async def test_tool_rosgrid_detect_mass_outage(mcp_context: dict[str, Any]) -> N
 
 @pytest.mark.asyncio
 async def test_get_mcp_skill_markdown() -> None:
-    resp = await api_mcp.get_mcp_skill()
-    assert resp.status_code == 200
-    assert "text/markdown" in resp.media_type
-    assert resp.headers.get("content-disposition") == "inline; filename=SKILL.md"
-    body_text = resp.body.decode("utf-8")
-    assert "rosgrid-noc-operator" in body_text
-    assert "Playbook" in body_text or "Operador NOC" in body_text
+    with patch.object(settings, "ROSGRID_MCP_ENABLED", True):
+        resp = await api_mcp.get_mcp_skill()
+        assert resp.status_code == 200
+        assert "text/markdown" in resp.media_type
+        assert resp.headers.get("content-disposition") == "inline; filename=SKILL.md"
+        body_text = resp.body.decode("utf-8")
+        assert "rosgrid-noc-operator" in body_text
+        assert "Playbook" in body_text or "Operador NOC" in body_text
+
+    with patch.object(settings, "ROSGRID_MCP_ENABLED", False), pytest.raises(HTTPException) as exc_off:
+        await api_mcp.get_mcp_skill()
+    assert exc_off.value.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_get_mcp_skill_json() -> None:
-    resp = await api_mcp.get_mcp_skill(format="json")
-    assert resp.status_code == 200
-    data = json.loads(resp.body.decode("utf-8"))
-    assert data["name"] == "rosgrid-noc-operator"
-    assert data["version"] == "1.3.0"
-    assert "rosgrid-noc-operator" in data["content"]
+    with patch.object(settings, "ROSGRID_MCP_ENABLED", True):
+        resp = await api_mcp.get_mcp_skill(format="json")
+        assert resp.status_code == 200
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["name"] == "rosgrid-noc-operator"
+        assert data["version"] == "1.3.0"
+        assert "rosgrid-noc-operator" in data["content"]
 
 
 def test_load_skill_markdown_fallback() -> None:

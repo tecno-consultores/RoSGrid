@@ -194,7 +194,7 @@ async def test_csrf_middleware_extracts_jwt_from_cookies_and_validates() -> None
 
     token_csrf = generate_csrf_token("sess-jwt-1", "tenant-jwt-1")
     jwt_token = jwt.encode(
-        {"sid": "sess-jwt-1", "tid": "tenant-jwt-1", "sub": "user-1"},
+        {"sid": "sess-jwt-1", "tid": "tenant-jwt-1", "sub": "user-1", "typ": "access"},
         settings.ROSGRID_JWT_SECRET_KEY,
         algorithm="HS256",
     )
@@ -227,3 +227,22 @@ async def test_csrf_middleware_extracts_jwt_from_cookies_and_validates() -> None
     res_blocked = await middleware.dispatch(req_blocked, call_next_blocked)
     assert res_blocked.status_code == 403
     assert call_next_blocked.await_count == 0
+
+    # 3. Token con typ != 'access' (ej. refresh) no debe autenticar sesión CSRF en cookie
+    from src.core.csrf import _extract_cookie_session
+
+    refresh_like_jwt = jwt.encode(
+        {"sid": "sess-jwt-1", "tid": "tenant-jwt-1", "sub": "user-1", "typ": "refresh"},
+        settings.ROSGRID_JWT_SECRET_KEY,
+        algorithm="HS256",
+    )
+    req_wrong_typ = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/routers",
+            "headers": Headers({"cookie": f"rg_at={refresh_like_jwt}", "x-csrf-token": token_csrf}).raw,
+        }
+    )
+    assert _extract_cookie_session(req_wrong_typ) == (None, None)
+    assert getattr(req_wrong_typ.state, "session_id", None) is None

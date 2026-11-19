@@ -82,7 +82,7 @@ sequenceDiagram
 
 ### Paso 1: Variables de Configuración en `fastapi/src/core/config.py`
 
-Editar [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/config.py):
+Editar [`fastapi/src/core/config.py`](../../fastapi/src/core/config.py):
 
 **Target:**
 ```python
@@ -108,7 +108,7 @@ Editar [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-c
 
 ### Paso 2: Crear Esquemas Pydantic en `fastapi/src/schemas/diagnostics_siem.py`
 
-Crear el archivo nuevo [`fastapi/src/schemas/diagnostics_siem.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/diagnostics_siem.py) con el siguiente contenido exacto:
+Crear el archivo nuevo [`fastapi/src/schemas/diagnostics_siem.py`](../../fastapi/src/schemas/diagnostics_siem.py) con el siguiente contenido exacto:
 
 ```python
 # SPDX-License-Identifier: GPL-3.0-only
@@ -264,7 +264,7 @@ class SiemTestDeliveryResponse(BaseModel):
 
 ### Paso 3: Crear Servicio en `fastapi/src/services/diagnostics_and_siem.py`
 
-Crear el archivo nuevo [`fastapi/src/services/diagnostics_and_siem.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/services/diagnostics_and_siem.py) manteniendo `CC <= 4` en todas las funciones:
+Crear el archivo nuevo [`fastapi/src/services/diagnostics_and_siem.py`](../../fastapi/src/services/diagnostics_and_siem.py) manteniendo `CC <= 4` en todas las funciones:
 
 ```python
 # SPDX-License-Identifier: GPL-3.0-only
@@ -808,7 +808,7 @@ async def send_siem_test_event(tenant_id: str) -> SiemTestDeliveryResponse:
 
 ### Paso 4: Registrar los 5 Endpoints en `fastapi/src/api/v1/system.py`
 
-Editar [`fastapi/src/api/v1/system.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/system.py):
+Editar [`fastapi/src/api/v1/system.py`](../../fastapi/src/api/v1/system.py):
 
 **Target:**
 ```python
@@ -1000,7 +1000,7 @@ async def test_isp_siem_delivery(
 
 ### Paso 5: Crear Composable de Captura de Errores de UI en `vue3/src/composables/useDiagnosticsCollector.ts` y su Test Unitario
 
-Crear [`vue3/src/composables/useDiagnosticsCollector.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/composables/useDiagnosticsCollector.ts):
+Crear [`vue3/src/composables/useDiagnosticsCollector.ts`](../../vue3/src/composables/useDiagnosticsCollector.ts):
 
 ```typescript
 // SPDX-License-Identifier: GPL-3.0-only
@@ -1120,7 +1120,7 @@ export function useDiagnosticsCollector() {
 
 #### Paso 5.1: Activar Globalmente `useDiagnosticsCollector()` en `vue3/src/components/common/RgResponsiveShell.vue` (Captura Automática en Pantallas de Técnicos L1/L2/Campo)
 
-Editar [`vue3/src/components/common/RgResponsiveShell.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgResponsiveShell.vue) para que cualquier operador autenticado (incluyendo Técnicos L2, L1 y de Campo) tenga activo el colector en todas las pantallas y reporte automáticamente cualquier falla al buffer compartido del tenant en KeyDB:
+Editar [`vue3/src/components/common/RgResponsiveShell.vue`](../../vue3/src/components/common/RgResponsiveShell.vue) para que cualquier operador autenticado (incluyendo Técnicos L2, L1 y de Campo) tenga activo el colector en todas las pantallas y reporte automáticamente cualquier falla al buffer compartido del tenant en KeyDB:
 
 **Target:**
 ```typescript
@@ -1150,7 +1150,7 @@ Editar [`vue3/src/components/common/RgResponsiveShell.vue`](file:///home/sinfall
   useDiagnosticsCollector();
 ```
 
-Crear [`vue3/src/composables/useDiagnosticsCollector.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/composables/useDiagnosticsCollector.unit.ts):
+Crear [`vue3/src/composables/useDiagnosticsCollector.unit.ts`](../../vue3/src/composables/useDiagnosticsCollector.unit.ts):
 
 ```typescript
 // SPDX-License-Identifier: GPL-3.0-only
@@ -1219,7 +1219,7 @@ describe('useDiagnosticsCollector — Ring Buffer de Diagnóstico UI (Spec 72)',
 
 ### Paso 6: Crear Panel `vue3/src/components/operations/DiagnosticsAndSiemPanel.vue` y su Suite Unitaria
 
-Crear [`vue3/src/components/operations/DiagnosticsAndSiemPanel.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/DiagnosticsAndSiemPanel.vue):
+Crear [`vue3/src/components/operations/DiagnosticsAndSiemPanel.vue`](../../vue3/src/components/operations/DiagnosticsAndSiemPanel.vue):
 
 ```vue
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
@@ -1819,7 +1819,7 @@ Crear [`vue3/src/components/operations/DiagnosticsAndSiemPanel.vue`](file:///hom
 </style>
 ```
 
-Crear [`vue3/src/components/operations/DiagnosticsAndSiemPanel.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/DiagnosticsAndSiemPanel.unit.ts):
+Crear [`vue3/src/components/operations/DiagnosticsAndSiemPanel.unit.ts`](../../vue3/src/components/operations/DiagnosticsAndSiemPanel.unit.ts):
 
 ```typescript
 // SPDX-License-Identifier: GPL-3.0-only
@@ -1945,7 +1945,7 @@ describe('DiagnosticsAndSiemPanel.vue — Paquete 1-Click y SIEM del ISP (Spec 7
 
 ### Paso 7: Integrar la Pestaña `"Diagnóstico & SIEM"` en `vue3/src/views/EnterpriseComplianceView.vue`
 
-Editar [`vue3/src/views/EnterpriseComplianceView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/EnterpriseComplianceView.vue) en 4 bloques exactos:
+Editar [`vue3/src/views/EnterpriseComplianceView.vue`](../../vue3/src/views/EnterpriseComplianceView.vue) en 4 bloques exactos:
 
 #### Bloque 7.1 — Importar `DiagnosticsAndSiemPanel.vue` y ampliar `TabType` y `allTabs`:
 
@@ -2236,7 +2236,7 @@ Editar [`vue3/src/views/EnterpriseComplianceView.vue`](file:///home/sinfallas/Dr
 
 ### Paso 8: Internacionalización (`vue3/src/locales/es.json` y `vue3/src/locales/en.json`)
 
-Editar [`vue3/src/locales/es.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/es.json):
+Editar [`vue3/src/locales/es.json`](../../vue3/src/locales/es.json):
 
 **Target:**
 ```json
@@ -2257,7 +2257,7 @@ Editar [`vue3/src/locales/es.json`](file:///home/sinfallas/Dropbox/git/tecno-con
     "revert_drift": "Revertir a Plantilla Homologada",
 ```
 
-Editar [`vue3/src/locales/en.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/en.json):
+Editar [`vue3/src/locales/en.json`](../../vue3/src/locales/en.json):
 
 **Target:**
 ```json
@@ -2284,7 +2284,7 @@ Editar [`vue3/src/locales/en.json`](file:///home/sinfallas/Dropbox/git/tecno-con
 
 ### 4.1 Suite Unitaria Backend (`fastapi/tests/api/test_diagnostics_and_siem.unit.py`)
 
-Crear [`fastapi/tests/api/test_diagnostics_and_siem.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_diagnostics_and_siem.unit.py) verificando:
+Crear [`fastapi/tests/api/test_diagnostics_and_siem.unit.py`](../../fastapi/tests/api/test_diagnostics_and_siem.unit.py) verificando:
 1. `redact_sensitive_diagnostic_text` reemplaza tokens `Bearer`, `password=...`, `"secret": "..."` y `ROSGRID_MASTER_VAULT_KEY` por `[REDACTED]` e incrementa `redacted_secrets_count`.
 2. `build_support_bundle_archive` genera un `.zip` válido (`zipfile.is_zipfile`) y un `.tar.gz` válido (`tarfile.is_tarfile`) con `metadata.json`, `frontend/ui_errors.json`, `backend/application_logs.log` y `backend/siem_forwarder_status.json` libres de secretos.
 3. `_dispatch_siem_protocol` y `send_siem_test_event` soportan `GELF_UDP`, `GELF_HTTP`, `LOKI_HTTP`, `SYSLOG_UDP` y `SYSLOG_TCP` con manejo elegante de fallos de red (`success=False` sin lanzar HTTP 500).

@@ -260,11 +260,29 @@
       const icon = createRouterIcon(color, r.display_name);
       const marker = L.marker(pos, { icon });
       marker.bindPopup(createSingleRouterPopup(r));
-      marker.on('click', () => {
+      attachMarkerKeyboardSupport(marker, () => {
         emit('select-router', r.id);
       });
       spiderLayer.addLayer(marker);
     }
+  }
+
+  function attachMarkerKeyboardSupport(marker: L.Marker, onActivate: () => void): void {
+    marker.on('click', onActivate);
+    marker.on('add', () => {
+      const rootEl = typeof marker.getElement === 'function' ? marker.getElement() : undefined;
+      if (!rootEl) return;
+      const targetEl = (rootEl.querySelector('[role="button"]') as HTMLElement | null) || rootEl;
+      if (targetEl.dataset.keyboardBound === 'true') return;
+      targetEl.dataset.keyboardBound = 'true';
+      targetEl.addEventListener('keydown', (ev: KeyboardEvent) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onActivate();
+        }
+      });
+    });
   }
 
   function clearSpiderLayer() {
@@ -323,7 +341,7 @@
       const marker = L.marker([grp.lat, grp.lng], { icon });
 
       marker.bindPopup(createSingleRouterPopup(r));
-      marker.on('click', () => {
+      attachMarkerKeyboardSupport(marker, () => {
         clearSpiderLayer();
         emit('select-router', r.id);
       });
@@ -335,7 +353,7 @@
       const clusterMarker = L.marker([grp.lat, grp.lng], { icon });
 
       clusterMarker.bindPopup(createMultiRouterPopup(grp));
-      clusterMarker.on('click', () => {
+      attachMarkerKeyboardSupport(clusterMarker, () => {
         if (grp.routers.length > 0) {
           emit('select-router', grp.routers[0].id);
         }

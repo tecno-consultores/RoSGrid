@@ -8,6 +8,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import RgCommandPalette from './RgCommandPalette.vue';
 import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
+import { useI18n } from '@/composables/useI18n';
 
 const pushMock = vi.fn();
 vi.mock('vue-router', () => ({
@@ -180,5 +181,23 @@ describe('RgCommandPalette.vue — Accesibilidad (Ctrl+K)', () => {
 
     wrapper = mount(RgCommandPalette);
     expect(wrapper.text()).toContain('Técnico de Campo & Toolkit');
+  });
+
+  it('expone aria-labelledby y traduce comandos al conmutar a inglés', async () => {
+    const { setLocale } = useI18n();
+    const themeStore = useThemeAndLayoutStore();
+    themeStore.isCommandPaletteOpen = true;
+
+    setLocale('en');
+    const cmdWrapper = mount(RgCommandPalette);
+    await cmdWrapper.vm.$nextTick();
+
+    const dialog = cmdWrapper.find('[role="dialog"]');
+    expect(dialog.attributes('aria-labelledby')).toBe('cmd-palette-title');
+    expect(cmdWrapper.find('#cmd-palette-title').text()).toBe('Command palette and quick search');
+    expect(cmdWrapper.text()).toContain('Router Inventory');
+    expect(cmdWrapper.text()).toContain('Toggle Visual Theme');
+
+    setLocale('es');
   });
 });

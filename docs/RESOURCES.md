@@ -8,21 +8,33 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 
 ### Manuales Operativos, de Despliegue y Referencia de API (`docs/`)
 
-- `docs/01_GUIA_DESPLIEGUE_Y_ENTORNO.md` — Variables `.env`, generación de llaves criptográficas, motor **KeyDB Multi-Hilo** predeterminado vs. perfil **DragonflyDB** de alta escala, despliegue Docker Compose, auto-migración con `pg_advisory_lock` y compilación con `./scripts/build.sh`.
-- `docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md` — Configuración paso a paso de RouterOS v7.13+ (`www-ssl`, certificados autofirmados para TOFU, permisos API y funcionamiento del *Safe Mode*).
-- `docs/03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md` — Gestión de empresas (Tenants), los 11 roles RBAC, matriz de permisos por router, Bóveda *Step-Up Auth* (30s) y *Kill-Switch*.
-- `docs/04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md` — Operación de Capa 1 y Capa 2, gráficas efímeras `RingBuffer` sobre `<canvas>` 2D, *Maker-Checker*, comparador Diff `.rsc` estilo Git, importador CSV y Wallboard NOC.
-- `docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md` — Guía del rol `AUDITOR`, verificación criptográfica WORM, ADR sobre la exclusión deliberada de terminal CLI/SSH libre y diagramas de arquitectura AST generados con Graphify.
-- `docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md` — Especificación completa de todos los endpoints `/api/v1/*` (incluyendo `/api/v1/mcp`) y canales `/ws/v1/*` (cabeceras `X-CSRF-Token`, `Idempotency-Key`, payloads JSON y uso de `SERVICE_ACCOUNT`), supliendo a Swagger/ReDoc en producción.
-- `docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md` — Manual técnico del servidor MCP protegido (`POST /api/v1/mcp` JSON-RPC 2.0 Streamable HTTP) para conectar **Hermes Agent** y **Claude**, con catálogo de las 8 Tools semánticas, flujo NOC autónomo 24/7 y gobierno Maker-Checker.
+- [`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md`](./MANUAL_ADMINISTRADOR_E_INSTALADOR.md) — Manual integral para administradores de sistemas, DevOps e instaladores (PDF-ready).
+- [`docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md`](./MANUAL_USUARIO_Y_OPERADOR_NOC.md) — Manual integral para operadores NOC, ingenieros de red y técnicos de campo (PDF-ready).
+- [`docs/01_GUIA_DESPLIEGUE_Y_ENTORNO.md`](./01_GUIA_DESPLIEGUE_Y_ENTORNO.md) — Variables `.env`, generación de llaves criptográficas, motor **KeyDB Multi-Hilo** predeterminado vs. perfil **DragonflyDB** de alta escala, despliegue Docker Compose, auto-migración con `pg_advisory_lock` y compilación con `./scripts/build.sh`.
+- [`docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md`](./02_PREPARACION_MIKROTIK_ROUTEROS_V7.md) — Configuración paso a paso de RouterOS v7.13+ (`www-ssl`, certificados autofirmados para TOFU, permisos API y funcionamiento del *Safe Mode*).
+- [`docs/03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md`](./03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md) — Gestión de empresas (Tenants), **19 Feature Flags**, los 11 roles RBAC, matriz de permisos por router, Bóveda *Step-Up Auth* (30s) y *Kill-Switch*.
+- [`docs/04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md`](./04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md) — Operación de Capa 1 y Capa 2, gráficas efímeras `RingBuffer` sobre `<canvas>` 2D, *Maker-Checker*, comparador Diff `.rsc` estilo Git, importador CSV y Wallboard NOC.
+- [`docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md`](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Guía del rol `AUDITOR`, verificación criptográfica WORM, ADR sobre la exclusión deliberada de terminal CLI/SSH libre y diagramas de arquitectura AST generados con Graphify.
+- [`docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md`](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Especificación completa de todos los endpoints `/api/v1/*` (incluyendo `/api/v1/mcp`) y canales `/ws/v1/*` (cabeceras `X-CSRF-Token`, `Idempotency-Key`, payloads JSON y uso de `SERVICE_ACCOUNT`), supliendo a Swagger/ReDoc en producción.
+- [`docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Manual técnico del servidor MCP protegido (`POST /api/v1/mcp` JSON-RPC 2.0 Streamable HTTP) para conectar **Hermes Agent** y **Claude**, con catálogo de las **23 Tools semánticas**, 8 Playbooks SOP y gobierno Maker-Checker.
+- [`docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md`](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de validación de producción local en 6 fases (`./scripts/probar-prod-local.sh`) y suite de **28 contratos** UI-API.
+- [`docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md`](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan Maestro de Pruebas Manuales UAT 11X (**88 casos UAT**, `UAT-01` a `UAT-88`, sobre hardware RouterOS v7.13+).
+- [`docs/10_REPORTE_INVESTIGACION_PYTHON_3_15.md`](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Reporte técnico de migración a Python 3.15 (`sinfallas/base-python-uv:3.15`).
+- [`docs/11_REPORTE_INVESTIGACION_NODE_26.md`](./11_REPORTE_INVESTIGACION_NODE_26.md) — Reporte técnico de migración a Node.js 26 LTS (`sinfallas/base-node-ionic:26`).
+- [`docs/12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md`](./12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md) — Topología física L2 (MNDP/LLDP/PoE), colector Syslog UDP `5514`, matriz CVE y actualizaciones PoE-Aware.
+- [`docs/13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md`](./13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md) — Operación del mapa bimodal (Corporativo vs. ISP/FTTH), cajas NAP y flujo móvil de técnicos de campo.
 
 ### Enciclopedia de Especificaciones (`docs/specs/`)
 
-- `docs/specs/00` a `docs/specs/08` — Gobernanza 11X, infraestructura Docker inmutable, esquema PostgreSQL 17 RLS/WORM/BRIN, KeyDB/RESP, criptografía, RBAC de 11 roles y cliente RouterOS v7 TOFU/Safe Mode con pool TLS Keep-Alive.
+- [`docs/specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md`](./specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md) — Índice maestro, reglas globales, licencia GPLv3 y gobernanza QA 11X (**116 documentos**, Specs `00` a `115`).
+- `docs/specs/01` a `docs/specs/08` — Infraestructura Docker inmutable, esquema PostgreSQL 17 RLS/WORM/BRIN, KeyDB/RESP, criptografía, RBAC de 11 roles y cliente RouterOS v7 TOFU/Safe Mode con pool TLS Keep-Alive.
 - `docs/specs/09` a `docs/specs/17` — Arquitectura Backend FastAPI (`ORJSONResponse` + `uvloop`), endpoints de Capa 1, motor universal de Capa 2, Maker-Checker, Backups Diff Git, WebSockets de telemetría efímera y Workers asíncronos.
 - `docs/specs/18` a `docs/specs/23` — Arquitectura Frontend Vue 3 Zero-Trust (`shallowRef`), sistema de diseño táctico NOC (`WCAG 2.1 AA` + *Virtual Scrolling*), mapa OpenStreetMap (`Leaflet`), consola WebFig con `<KeepAlive :max="5">` y `TelemetryRingBuffer` sobre `<canvas>` 2D.
-- `docs/specs/24` a `docs/specs/29` — Suites de certificación del Estándar Corporativo **QA 11X**.
-- `docs/specs/30_BACKEND_MCP_PROTECTED_ENDPOINT.md` a `docs/specs/35_FLEET_AUTOMATION_TOPOLOGY_L2_SYSLOG_AND_PROMETHEUS.md` — Especificaciones arquitectónicas de servidor MCP, despliegue distribuido, módulo ISP, suite corporativa, feature flags y automatización de flota.
+- `docs/specs/24` a `docs/specs/29` — Suites de certificación del Estándar Corporativo **QA 11X** y directorio `docs/specs/qa-11x/`.
+- `docs/specs/30` a `docs/specs/55` — Servidor MCP protegido, despliegue distribuido, módulo ISP, suite corporativa, 19 Feature Flags, automatización de flota, grounding oficial MikroTik, WebFig L1/L2 Next-Gen, 28 directivas CIS, ayuda contextual y observabilidad Prometheus/Grafana.
+- `docs/specs/56` a `docs/specs/78` — Remediación CVE + actualización CHR/RouterBOARD, paridad FTTH/NAP/IPAM/BNG, Zero 403 Dead-Ends, endurecimiento DISA ASD STIG V6R5 / OWASP v4.2 (`Spec 68`), conector NIST NVD v2.0 (`Spec 71`), Support Bundle & SIEM (`Spec 72`), Safe Mode en 2 fases (`Spec 74`) y poller híbrido de abonados (`Spec 78`).
+- `docs/specs/79` a `docs/specs/112` — Evolución integral del Hito 30 (`30.1`–`30.35`): unificación visual, notificaciones in-app (`Alt+N`), pruebas Anti-Silo, prevención PPPoE fantasma, importación masiva CSV, coordenadas HQ por tenant, paridad Dual-Stack IPv4/IPv6, Wallboard HUD translúcido y temas `var(--rg-*)`.
+- `docs/specs/113` a `docs/specs/115` — Gobernanza Zero-Trust MCP (`Spec 113`), remediación integral de seguridad/RLS/WORM/WCAG (`Spec 114`) y cierre integral de auditoría de repositorio v1.3.0 / Hito `30.43` ([`Spec 115`](./specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md)).
 
 ### Herramientas y Scripts Canónicos de Automatización (`scripts/`)
 
@@ -50,10 +62,11 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 
 ## 3. Documentación Oficial de MikroTik RouterOS v7+
 
-- **RouterOS v7 REST API Oficial:** [https://help.mikrotik.com/docs/display/ROS/REST+API](https://help.mikrotik.com/docs/display/ROS/REST+API)
-- **RouterOS v7 Routing (BGP / OSPF / Routing Filters):** [https://help.mikrotik.com/docs/display/ROS/Routing](https://help.mikrotik.com/docs/display/ROS/Routing)
-- **Certificados TLS y Servicio `www-ssl`:** [https://help.mikrotik.com/docs/display/ROS/Certificates](https://help.mikrotik.com/docs/display/ROS/Certificates)
-- **Diagnóstico Óptico SFP / SFP+ (DDM):** [https://help.mikrotik.com/docs/display/ROS/SFP](https://help.mikrotik.com/docs/display/ROS/SFP)
+- **Portal Oficial de Documentación RouterOS v7:** [https://manual.mikrotik.com/docs/introduction/](https://manual.mikrotik.com/docs/introduction/)
+- **Índice Semántico Abierto (`llms.txt`):** [https://manual.mikrotik.com/llms.txt](https://manual.mikrotik.com/llms.txt)
+- **Referencia CLI y REST API Oficial (`/rest/*`):** [https://manual.mikrotik.com/docs/cli-reference/](https://manual.mikrotik.com/docs/cli-reference/)
+- **Documentación General RouterOS v7 (Routing, REST API, SFP, Certificados):** [https://manual.mikrotik.com/docs/](https://manual.mikrotik.com/docs/)
+- **Endurecimiento y Certificados TLS (`www-ssl`):** [https://manual.mikrotik.com/docs/getting-started/securing-your-router.md](https://manual.mikrotik.com/docs/getting-started/securing-your-router.md)
 
 ---
 

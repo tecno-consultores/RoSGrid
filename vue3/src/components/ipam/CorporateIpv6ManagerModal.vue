@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
 
   const emit = defineEmits<{
@@ -57,9 +57,27 @@
       emit('close');
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      alert(err?.response?.data?.detail || err?.message || 'Error al asignar prefijo corporativo');
+      alert(err?.detail || err?.response?.data?.detail || err?.message || 'Error al asignar prefijo corporativo');
     }
   }
+
+  function handleEscapeKey(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      emit('close');
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>

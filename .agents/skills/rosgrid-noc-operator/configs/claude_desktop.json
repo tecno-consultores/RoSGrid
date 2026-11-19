@@ -5,11 +5,10 @@
       "args": [
         "-y",
         "mcp-remote",
-        "https://rosgrid.tu-empresa.com/api/v1/mcp"
-      ],
-      "env": {
-        "MCP_HEADERS": "{\"Authorization\": \"Bearer <TU_TOKEN_MCP_AQUI>\"}"
-      }
+        "https://rosgrid.tu-empresa.com/api/v1/mcp",
+        "--header",
+        "Authorization: Bearer <TU_TOKEN_MCP_AQUI>"
+      ]
     }
   }
 }

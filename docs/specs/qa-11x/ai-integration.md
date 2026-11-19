@@ -9,11 +9,12 @@ Para que un agente comprenda las restricciones corporativas en tiempo real, los 
 * **Ejemplo Práctico 1 (Implementación Nivel 11X para Código):** En lugar de dar acceso de lectura a todo el disco, nuestro ecosistema integra el perfil oculto `--profile graphify`. Antes de programar, la IA debe extraer el grafo semántico y levantar el servidor MCP efímero:
 
 ```bash
-  docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify bash -c "uvx graphifyy extract"
+  docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
+  docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
   docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
 ```
-* Luego, el agente se conecta por SSE a `http://localhost:8080/sse` para consultar la topología, ahorrando miles de tokens en OmniRoute.
-* **Ejemplo Práctico 2 (Recursos Custom para Documentación):** Configura un servidor MCP que exponga los archivos `.md` como *Recursos* estáticos (URIs). Cuando el agente detecta que está en un proyecto Python, consulta `blueprints://python/fastapi`. El servidor lee el archivo local y le devuelve el prompt inyectando la regla inquebrantable del 95% de cobertura.
+* Luego, el agente se conecta al servidor MCP (o consulta `graphify-out/GRAPH_REPORT.md`) para inspeccionar la topología AST, ahorrando miles de tokens.
+* **Ejemplo Práctico 2 (Recursos Custom para Documentación):** Configura un servidor MCP que exponga los archivos `.md` como *Recursos* estáticos (URIs). Cuando el agente detecta un cambio en `fastapi/` o `vue3/`, consulta `fastapi/README.md` o `vue3/README.md` e inyecta la regla inquebrantable del 95% de cobertura.
 * **Ejemplo Práctico 3 (Lectura Proactiva de Configuraciones QA):** El servidor MCP (Graphify) no solo debe exponer la topología y las reglas del Blueprint. Debe exponer proactivamente los archivos de configuración de QA (como `pyproject.toml`, `.eslintrc.json`, `tsconfig.json`, `vitest.config.ts`) al Agente IA antes de que este genere código.
   * **Regla Inquebrantable a inyectar al Agente Developer:** "Si el Agente Developer va a escribir código, su primer paso autónomo debe ser leer las reglas de linters y tipado vía MCP, para generar código que cumpla con el estándar estricto (ej. `strict=true` en Mypy) desde el primer intento, ahorrando ciclos de auto-corrección (tokens)."
 
@@ -23,7 +24,7 @@ Las pruebas de alta exigencia (mutación, SAST, BDD) abruman el contexto si un s
 * **El Concepto:** Un Agente Developer escribe el código; un Agente Auditor (QA) vigila que se cumplan las reglas del *blueprint*.
 * **Sugerencia de Implementación (System Prompt para el Agente QA):**
   > *"Eres un auditor de QA implacable. Tu única fuente de la verdad es el archivo de reglas ingerido vía MCP. Si el Agente Developer propone comandos crudos locales como `pip install`, `npm run test` o intenta construir comandos largos de Docker, RECHAZA el código. Exígele estrictamente usar los comandos predefinidos en el `Makefile` (ej. `make qa-unit`, `make qa-all`) para aislar la infraestructura e invocar dependencias en los volúmenes de caché."*
-* **Flujo:** Si el Developer crea un script de Bash destructivo sin usar `bats-mock`, el Agente QA intercepta el paso y obliga a refactorizar la prueba antes de dar el trabajo por terminado.
+* **Flujo:** Si el Developer crea un script o función con efectos secundarios sin aislar dependencias mediante mocks (`pytest-mock` o `vi.mock`), el Agente QA intercepta el paso y obliga a refactorizar la prueba antes de dar el trabajo por terminado.
 
 ## 3. Optimización del Contexto con Proxies de Inferencia (OmniRoute)
 El ciclo de auto-corrección consume masivamente tokens de entrada, especialmente al procesar volcados de error largos o reportes de cobertura en HTML.
@@ -48,4 +49,4 @@ El ecosistema de `qa-testing-blueprints` está diseñado intencionalmente para s
       return resultado.stdout if resultado.returncode == 0 else resultado.stderr
 ```
 
-* **El Bucle Autónomo de Observabilidad:** El agente ejecuta las pruebas y evalúa el `stderr`. Si `kcov` reporta solo un 85% de cobertura, o si la IA levanta el perfil `--profile chaos` y detecta mediante peticiones al endpoint `http://localhost:9090/api/v1/query` (Prometheus) que la latencia (P99) sobrepasa los umbrales corporativos, la IA comprende la falla, reescribe el código de negocio en su propio entorno interno y vuelve a invocar la herramienta de estrés hasta lograr el estándar.
+* **El Bucle Autónomo de Observabilidad:** El agente ejecuta las pruebas y evalúa el `stderr`. Si `pytest-cov` o `Vitest` reporta solo un 85% de cobertura, o si la IA levanta el perfil `--profile chaos` y detecta mediante peticiones al endpoint `http://localhost:9090/api/v1/query` (Prometheus) que la latencia (P99) sobrepasa los umbrales corporativos, la IA comprende la falla, reescribe el código de negocio en su propio entorno interno y vuelve a invocar la herramienta de estrés hasta lograr el estándar.

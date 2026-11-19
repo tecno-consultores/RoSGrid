@@ -10,24 +10,24 @@
 - **Cobertura Objetivo:** `>= 95%` (Backend Pytest + Frontend Vitest + Karate Labs BDD)
 - **Ámbito:**
   - Backend:
-    - [`fastapi/src/mikrotik/safemode.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/safemode.py)
-    - [`fastapi/src/api/v1/webfig_common.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_common.py)
-    - [`fastapi/src/api/v1/webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py)
-    - [`fastapi/src/api/v1/webfig_interfaces.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_interfaces.py)
-    - [`fastapi/src/schemas/webfig_ops.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/webfig_ops.py)
+    - [`fastapi/src/mikrotik/safemode.py`](../../fastapi/src/mikrotik/safemode.py)
+    - [`fastapi/src/api/v1/webfig_common.py`](../../fastapi/src/api/v1/webfig_common.py)
+    - [`fastapi/src/api/v1/webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py)
+    - [`fastapi/src/api/v1/webfig_interfaces.py`](../../fastapi/src/api/v1/webfig_interfaces.py)
+    - [`fastapi/src/schemas/webfig_ops.py`](../../fastapi/src/schemas/webfig_ops.py)
   - Frontend:
-    - [`vue3/src/stores/useWebFigStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useWebFigStore.ts)
-    - [`vue3/src/components/common/RgSafeModeBanner.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgSafeModeBanner.vue)
-    - [`vue3/src/views/InterfacesAndSfpView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/InterfacesAndSfpView.vue)
-    - [`vue3/src/views/FirewallRulesView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/FirewallRulesView.vue)
-    - [`vue3/src/views/DynamicLayer2ResourceView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/DynamicLayer2ResourceView.vue)
-    - [`vue3/src/views/IpAddressesAndDhcpView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/IpAddressesAndDhcpView.vue)
-    - [`vue3/src/views/Ipv6DualStackView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/Ipv6DualStackView.vue)
-    - [`vue3/src/views/RoutingBgpOspfView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RoutingBgpOspfView.vue)
-    - [`vue3/src/views/BridgeView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/BridgeView.vue)
-    - [`vue3/src/views/WireGuardVpnView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/WireGuardVpnView.vue)
-    - [`vue3/src/views/PppAndQueuesView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/PppAndQueuesView.vue)
-- **Referencias Cruzadas:** Especificaciones [08](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/08_MIKROTIK_REST_V7_CLIENT_TOFU_AND_SAFEMODE.md), [12](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/12_BACKEND_ENDPOINTS_WEBFIG_L1_INTERFACES_AND_IP.md), [14](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/14_BACKEND_ENDPOINTS_WEBFIG_L1_PPP_QUEUES_SYSTEM_TOOLS.md) y [22](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/22_FRONTEND_VIEWS_WEBFIG_CONSOLE_RINGBUFFER_AND_LAYERS.md).
+    - [`vue3/src/stores/useWebFigStore.ts`](../../vue3/src/stores/useWebFigStore.ts)
+    - [`vue3/src/components/common/RgSafeModeBanner.vue`](../../vue3/src/components/common/RgSafeModeBanner.vue)
+    - [`vue3/src/views/InterfacesAndSfpView.vue`](../../vue3/src/views/InterfacesAndSfpView.vue)
+    - [`vue3/src/views/FirewallRulesView.vue`](../../vue3/src/views/FirewallRulesView.vue)
+    - [`vue3/src/views/DynamicLayer2ResourceView.vue`](../../vue3/src/views/DynamicLayer2ResourceView.vue)
+    - [`vue3/src/views/IpAddressesAndDhcpView.vue`](../../vue3/src/views/IpAddressesAndDhcpView.vue)
+    - [`vue3/src/views/Ipv6DualStackView.vue`](../../vue3/src/views/Ipv6DualStackView.vue)
+    - [`vue3/src/views/RoutingBgpOspfView.vue`](../../vue3/src/views/RoutingBgpOspfView.vue)
+    - [`vue3/src/views/BridgeView.vue`](../../vue3/src/views/BridgeView.vue)
+    - [`vue3/src/views/WireGuardVpnView.vue`](../../vue3/src/views/WireGuardVpnView.vue)
+    - [`vue3/src/views/PppAndQueuesView.vue`](../../vue3/src/views/PppAndQueuesView.vue)
+- **Referencias Cruzadas:** Especificaciones [08](08_MIKROTIK_REST_V7_CLIENT_TOFU_AND_SAFEMODE.md), [12](12_BACKEND_ENDPOINTS_WEBFIG_L1_INTERFACES_AND_IP.md), [14](14_BACKEND_ENDPOINTS_WEBFIG_L1_PPP_QUEUES_SYSTEM_TOOLS.md) y [22](22_FRONTEND_VIEWS_WEBFIG_CONSOLE_RINGBUFFER_AND_LAYERS.md).
 
 ---
 
@@ -41,7 +41,7 @@ Al realizar un cambio sobre la interfaz `ether1` (`eth1`) del router `r111` en *
 
 La auditoría forense del código fuente identificó **5 causas raíz exactas**:
 
-### 1.1. Causa Raíz 1 (CRÍTICA): Eliminación prematura del scheduler a los 50 milisegundos dentro de `execute_with_safemode` ([`fastapi/src/mikrotik/safemode.py` L156-L179](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/safemode.py#L156-L179))
+### 1.1. Causa Raíz 1 (CRÍTICA): Eliminación prematura del scheduler a los 50 milisegundos dentro de `execute_with_safemode` ([`fastapi/src/mikrotik/safemode.py` L156-L179](../../fastapi/src/mikrotik/safemode.py#L156-L179))
 
 En `fastapi/src/mikrotik/safemode.py`:
 ```python
@@ -71,9 +71,9 @@ async def execute_with_safemode(
 ```
 - **Qué ocurría:** Dentro de la misma petición HTTP (`PATCH /api/v1/routers/{id}/webfig/interfaces/{item_id}`), `execute_with_safemode` creaba el scheduler, aplicaba el cambio, comprobaba `GET /system/identity` 50 milisegundos después y **ejecutaba `await remove_deadmans_switch(client, name)` inmediatamente antes de responder `HTTP 200` al navegador**.
 - Cuando el navegador recibía `HTTP 200` y mostraba el contador de 60 segundos (`RgSafeModeBanner.vue`), **el scheduler ya había sido borrado del router MikroTik**.
-- Además, `inject_deadmans_switch` solo creaba una entrada en `/system/scheduler` (sin crear un `/system/script` dedicado) y cuando el contador del frontend ([`useWebFigStore.ts` L88-L94](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useWebFigStore.ts#L88-L94)) llegaba a `0` o el usuario pulsaba `Confirmar Cambios`, solo ejecutaba `stopSafeMode()` en memoria de JavaScript sin realizar ninguna llamada HTTP al backend.
+- Además, `inject_deadmans_switch` solo creaba una entrada en `/system/scheduler` (sin crear un `/system/script` dedicado) y cuando el contador del frontend ([`useWebFigStore.ts` L88-L94](../../vue3/src/stores/useWebFigStore.ts#L88-L94)) llegaba a `0` o el usuario pulsaba `Confirmar Cambios`, solo ejecutaba `stopSafeMode()` en memoria de JavaScript sin realizar ninguna llamada HTTP al backend.
 
-### 1.2. Causa Raíz 2 (CRÍTICA): Comando CLI `/set` inválido por inclusión de propiedades de solo lectura y contadores en `_build_set_command` ([`fastapi/src/mikrotik/safemode.py` L49-L55](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/safemode.py#L49-L55))
+### 1.2. Causa Raíz 2 (CRÍTICA): Comando CLI `/set` inválido por inclusión de propiedades de solo lectura y contadores en `_build_set_command` ([`fastapi/src/mikrotik/safemode.py` L49-L55](../../fastapi/src/mikrotik/safemode.py#L49-L55))
 
 En `fastapi/src/mikrotik/safemode.py`:
 ```python
@@ -89,7 +89,7 @@ def _build_set_command(clean_menu: str, item_id: str, before_state: dict[str, An
 - Al concatenar todas esas propiedades en `/interface/set [find .id=*1] rx-byte="1234" running="true" ...`, **el intérprete CLI de RouterOS v7 rechaza el comando completo por error de sintaxis** porque `rx-byte`, `running`, `type`, `actual-mtu`, `default-name`, etc., no son parámetros válidos del verbo `set`.
 - Adicionalmente, en RouterOS v7 el identificador `[find .id="*1"]` debe ir entrecomillado y el rollback de una operación `set`/`patch` debe restaurar **exclusivamente los atributos modificados por la petición (`mutated_keys` = `patch_data.keys()`)**.
 
-### 1.3. Causa Raíz 3: Ausencia de verificación en vivo sin WinBox durante la ventana de Safe Mode ([`RgSafeModeBanner.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgSafeModeBanner.vue))
+### 1.3. Causa Raíz 3: Ausencia de verificación en vivo sin WinBox durante la ventana de Safe Mode ([`RgSafeModeBanner.vue`](../../vue3/src/components/common/RgSafeModeBanner.vue))
 
 - Mientras corre el contador de 60 segundos, el banner decía: `"Verificando conectividad con el router. Los cambios se revertirán automáticamente en: 60s [Confirmar Cambios]"`, pero:
   1. No mostraba qué cambio exacto estaba en evaluación (`summary` y comando de reversión `rollback_cli`) ni el nombre del job activo en el router (`rosgrid-safemode-<id>`).
@@ -97,7 +97,7 @@ def _build_set_command(clean_menu: str, item_id: str, before_state: dict[str, An
 
 ### 1.4. Causa Raíz 4: Ausencia de `invalidate_webfig_cache` tras mutaciones en `webfig_interfaces.py` y recarga desde caché obsoleta de KeyDB
 
-- En [`webfig_interfaces.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_interfaces.py#L127-L170), ninguna de las mutaciones (`update_interface`, `create_vlan`, `update_vlan`, `delete_vlan`, `create_bridge`, `update_bridge`, `delete_bridge`, `create_wireguard`, etc.) llamaba a `invalidate_webfig_cache(redis, tenant_id, router_id, ...)`.
+- En [`webfig_interfaces.py`](../../fastapi/src/api/v1/webfig_interfaces.py#L127-L170), ninguna de las mutaciones (`update_interface`, `create_vlan`, `update_vlan`, `delete_vlan`, `create_bridge`, `update_bridge`, `delete_bridge`, `create_wireguard`, etc.) llamaba a `invalidate_webfig_cache(redis, tenant_id, router_id, ...)`.
 - Cuando el frontend llamaba inmediatamente a `loadInterfaces()` tras un `PATCH`, hacía `GET /api/v1/routers/{id}/webfig/interfaces` sin `?refresh=true`, recibiendo el JSON antiguo almacenado en KeyDB (`ttl_seconds=5`) en lugar del estado real del router.
 
 ### 1.5. Causa Raíz 5: Desigualdad y omisión del botón `🔄 Refrescar` en las vistas de WebFig
@@ -168,7 +168,7 @@ sequenceDiagram
 
 ## 2. Instrucciones Exactas de Implementación (Flash-Ready `Target` / `Replacement`)
 
-### 2.1. Backend: Motor Safe Mode de 2 Fases Real con `/system/script` + `/system/scheduler` y Filtrado de `mutated_keys` en [`fastapi/src/mikrotik/safemode.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/safemode.py)
+### 2.1. Backend: Motor Safe Mode de 2 Fases Real con `/system/script` + `/system/scheduler` y Filtrado de `mutated_keys` en [`fastapi/src/mikrotik/safemode.py`](../../fastapi/src/mikrotik/safemode.py)
 
 Reemplazar el contenido de `fastapi/src/mikrotik/safemode.py` para:
 1. Filtrar estrictamente propiedades de solo lectura de RouterOS v7 (`_READONLY_ROS_KEYS`) y restringir `_build_set_command` a las llaves efectivamente modificadas (`mutated_keys`) cuando se proporcionan, entrecomillando `[find .id="{item_id}"]`.
@@ -642,7 +642,7 @@ async def execute_with_safemode(
 
 ---
 
-### 2.2. Backend: Registro de Estado de Safe Mode en KeyDB e Invalidación Automática en `execute_safe_mutation` ([`fastapi/src/api/v1/webfig_common.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_common.py#L308-L336))
+### 2.2. Backend: Registro de Estado de Safe Mode en KeyDB e Invalidación Automática en `execute_safe_mutation` ([`fastapi/src/api/v1/webfig_common.py`](../../fastapi/src/api/v1/webfig_common.py#L308-L336))
 
 Actualizar `execute_safe_mutation` en `fastapi/src/api/v1/webfig_common.py` para:
 1. Aceptar `mutated_keys: list[str] | set[str] | None = None`, `tenant_id: uuid.UUID | None = None`, `router_id: uuid.UUID | None = None` y `summary: str | None = None` (manteniendo 100% de compatibilidad hacia atrás con llamadas existentes que no pasen `tenant_id`/`router_id`, extrayéndolos o registrando por `client.host` + `router_id` si están disponibles).
@@ -798,7 +798,7 @@ async def execute_safe_mutation(
 
 ---
 
-### 2.3. Backend: Invalidación de Caché KeyDB y Paso de `mutated_keys` en `update_interface` ([`fastapi/src/api/v1/webfig_interfaces.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_interfaces.py#L14-L20))
+### 2.3. Backend: Invalidación de Caché KeyDB y Paso de `mutated_keys` en `update_interface` ([`fastapi/src/api/v1/webfig_interfaces.py`](../../fastapi/src/api/v1/webfig_interfaces.py#L14-L20))
 
 1. Importar `invalidate_webfig_cache` en `fastapi/src/api/v1/webfig_interfaces.py`.
 2. En `update_interface` (y demás mutaciones de `webfig_interfaces.py`), pasar `mutated_keys=list(patch_data.keys())`, `router_id=router_id` e invocar `await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")` y `await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/ethernet")`.
@@ -866,7 +866,7 @@ from src.api.v1.webfig_common import (
 
 ---
 
-### 2.4. Backend: Nuevos Endpoints de Control de Safe Mode (`status`, `verify`, `confirm`, `rollback`) en [`fastapi/src/api/v1/webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py)
+### 2.4. Backend: Nuevos Endpoints de Control de Safe Mode (`status`, `verify`, `confirm`, `rollback`) en [`fastapi/src/api/v1/webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py)
 
 Añadir al final de la sección `SYSTEM ENDPOINTS` en `fastapi/src/api/v1/webfig_system_tools.py` los 4 endpoints de ciclo de vida de Safe Mode:
 - `GET /api/v1/routers/{router_id}/webfig/system/safemode/status`
@@ -1050,7 +1050,7 @@ async def rollback_safemode_changes(
 
 ---
 
-### 2.5. Frontend: Orquestación Real de Confirmación, Verificación en Vivo y Rollback Automático a los `0s` en [`vue3/src/stores/useWebFigStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useWebFigStore.ts)
+### 2.5. Frontend: Orquestación Real de Confirmación, Verificación en Vivo y Rollback Automático a los `0s` en [`vue3/src/stores/useWebFigStore.ts`](../../vue3/src/stores/useWebFigStore.ts)
 
 Actualizar `useWebFigStore.ts` para que:
 1. Capture los metadatos `_safemode` (`job_name`, `summary`, `rollback_cli`) devueltos por cualquier mutación WebFig en `handleMutationResponse(res, fallbackSeconds)`.
@@ -1329,7 +1329,7 @@ Actualizar `useWebFigStore.ts` para que:
 
 ---
 
-### 2.6. Frontend: Banner Interactivo de Verificación En Vivo Sin WinBox ([`vue3/src/components/common/RgSafeModeBanner.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/RgSafeModeBanner.vue))
+### 2.6. Frontend: Banner Interactivo de Verificación En Vivo Sin WinBox ([`vue3/src/components/common/RgSafeModeBanner.vue`](../../vue3/src/components/common/RgSafeModeBanner.vue))
 
 Actualizar `RgSafeModeBanner.vue` para mostrar:
 1. El detalle del cambio aplicado (`safeModeSummary`), el nombre del script/scheduler armado en RouterOS (`safeModeJobName`) y el comando CLI de rollback (`safeModeRollbackCli`).
@@ -1343,7 +1343,7 @@ Actualizar `RgSafeModeBanner.vue` para mostrar:
 ### 2.7. Frontend: Homologación Universal del Botón `🔄 Refrescar` con Bypass de Caché (`?refresh=true`) en las 9 Vistas WebFig
 
 En las 9 vistas operativas de la consola WebFig:
-1. **[`vue3/src/views/InterfacesAndSfpView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/InterfacesAndSfpView.vue):**
+1. **[`vue3/src/views/InterfacesAndSfpView.vue`](../../vue3/src/views/InterfacesAndSfpView.vue):**
    - Modificar `loadInterfaces(forceRefresh = false)` para construir la URL con `?refresh=true` cuando `forceRefresh === true`:
      ```ts
      const query = forceRefresh ? '?refresh=true' : '';
@@ -1366,13 +1366,13 @@ En las 9 vistas operativas de la consola WebFig:
        {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
      </button>
      ```
-2. **[`vue3/src/views/FirewallRulesView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/FirewallRulesView.vue):**
+2. **[`vue3/src/views/FirewallRulesView.vue`](../../vue3/src/views/FirewallRulesView.vue):**
    - Añadir el botón `#btn-webfig-refresh` (`🔄 Refrescar` / `🔄 Refrescando...`) en `.header-actions`, pasar `?refresh=true` en `loadFirewallData(true)` y tras cada mutación de regla/NAT/address-list, y suscribirse a `rosgrid:webfig-refresh`.
-3. **[`vue3/src/views/DynamicLayer2ResourceView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/DynamicLayer2ResourceView.vue):**
+3. **[`vue3/src/views/DynamicLayer2ResourceView.vue`](../../vue3/src/views/DynamicLayer2ResourceView.vue):**
    - Añadir el botón `#btn-webfig-refresh` (`🔄 Refrescar` / `🔄 Refrescando...`) en `.view-header__actions`, pasar `refresh=true` en `fetchResource(true)` y suscribirse a `rosgrid:webfig-refresh`.
-4. **[`vue3/src/views/IpAddressesAndDhcpView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/IpAddressesAndDhcpView.vue), [`vue3/src/views/Ipv6DualStackView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/Ipv6DualStackView.vue) y [`vue3/src/views/RoutingBgpOspfView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RoutingBgpOspfView.vue):**
+4. **[`vue3/src/views/IpAddressesAndDhcpView.vue`](../../vue3/src/views/IpAddressesAndDhcpView.vue), [`vue3/src/views/Ipv6DualStackView.vue`](../../vue3/src/views/Ipv6DualStackView.vue) y [`vue3/src/views/RoutingBgpOspfView.vue`](../../vue3/src/views/RoutingBgpOspfView.vue):**
    - Cambiar la etiqueta del botón de **`🔄 Actualizar`** a **`🔄 Refrescar`** (`{{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}`), añadir `id="btn-webfig-refresh"`, enviar `?refresh=true` en todas sus llamadas `GET` al pulsar el botón o tras mutaciones, y suscribirse a `rosgrid:webfig-refresh`.
-5. **[`vue3/src/views/BridgeView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/BridgeView.vue), [`vue3/src/views/WireGuardVpnView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/WireGuardVpnView.vue) y [`vue3/src/views/PppAndQueuesView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/PppAndQueuesView.vue):**
+5. **[`vue3/src/views/BridgeView.vue`](../../vue3/src/views/BridgeView.vue), [`vue3/src/views/WireGuardVpnView.vue`](../../vue3/src/views/WireGuardVpnView.vue) y [`vue3/src/views/PppAndQueuesView.vue`](../../vue3/src/views/PppAndQueuesView.vue):**
    - Conectar sus botones **`🔄 Refrescar`** existentes (`id="btn-webfig-refresh"`) para que pasen `?refresh=true` a los endpoints del backend al pulsarse, tras cada mutación y al recibir el evento `rosgrid:webfig-refresh`.
 
 ---

@@ -388,16 +388,28 @@ async def test_field_ops_verification_and_fiber_cuts(
         )
         mock_db.add(svc)
 
-        # 1. Verificación 1-Click desde Campo
-        resp_verify = await async_client.post(
+        # 1. Verificación 1-Click desde Campo con cliente MikroTik simulado
+        mock_mt_client = AsyncMock()
+        mock_mt_client.get.return_value = [{"address": "100.64.10.155", "caller-id": "48:8F:5A:11:22:33"}]
+        with patch("src.api.v1.field_ops._create_client_from_vault") as mock_factory:
+            mock_factory.return_value.__aenter__.return_value = mock_mt_client
+            resp_verify = await async_client.post(
+                f"/api/v1/field-ops/verify/{svc.id}",
+                headers=make_headers(token),
+                json={"customer_service_id": str(svc.id), "onu_scanned_mac": "48:8F:5A:11:22:33"},
+            )
+            assert resp_verify.status_code == 200
+            ver_data = resp_verify.json()
+            assert ver_data["session_active"] is True
+            assert ver_data["ping_success"] is True
+
+        # 1b. Sin bóveda de credenciales -> HTTP 400 (sin simulación falsa)
+        resp_no_vault = await async_client.post(
             f"/api/v1/field-ops/verify/{svc.id}",
             headers=make_headers(token),
             json={"customer_service_id": str(svc.id), "onu_scanned_mac": "48:8F:5A:11:22:33"},
         )
-        assert resp_verify.status_code == 200
-        ver_data = resp_verify.json()
-        assert ver_data["session_active"] is True
-        assert ver_data["ping_success"] is True
+        assert resp_no_vault.status_code == 400
 
         # 2. Motor de Correlación de Cortes de Fibra
         session_id_sup = "sess-field-002"

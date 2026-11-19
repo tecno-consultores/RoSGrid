@@ -19,7 +19,7 @@
 
   const emit = defineEmits<{
     (e: 'close'): void;
-    (e: 'save', payload: Record<string, WebFigDynamic>): void;
+    (e: 'save', payload: WebFigDynamic): void;
   }>();
 
   const isMakerCheckerRole = computed(() => {
@@ -119,19 +119,24 @@
     return chain.value === 'input' && (action.value === 'drop' || action.value === 'reject');
   });
 
+  function strField(r: WebFigDynamic | undefined, key: string, fallback = ''): string {
+    const val = r?.[key];
+    return typeof val === 'string' && val.length > 0 ? val : val != null && typeof val !== 'object' ? String(val) : fallback;
+  }
+
   function applyRuleDefaults(r?: WebFigDynamic) {
-    chain.value = r?.chain || chainOptions.value[0]?.value || 'forward';
-    action.value = r?.action || actionOptions.value[0]?.value || 'accept';
-    protocol.value = r?.protocol || 'any';
-    srcAddress.value = r?.src_address || '';
-    dstAddress.value = r?.dst_address || '';
-    srcPort.value = r?.src_port || '';
-    dstPort.value = r?.dst_port || '';
-    inInterface.value = r?.in_interface || '';
-    outInterface.value = r?.out_interface || '';
-    toAddresses.value = r?.to_addresses || '';
-    toPorts.value = r?.to_ports || '';
-    comment.value = r?.comment || '';
+    chain.value = strField(r, 'chain', chainOptions.value[0]?.value || 'forward');
+    action.value = strField(r, 'action', actionOptions.value[0]?.value || 'accept');
+    protocol.value = strField(r, 'protocol', 'any');
+    srcAddress.value = strField(r, 'src_address');
+    dstAddress.value = strField(r, 'dst_address');
+    srcPort.value = strField(r, 'src_port');
+    dstPort.value = strField(r, 'dst_port');
+    inInterface.value = strField(r, 'in_interface');
+    outInterface.value = strField(r, 'out_interface');
+    toAddresses.value = strField(r, 'to_addresses');
+    toPorts.value = strField(r, 'to_ports');
+    comment.value = strField(r, 'comment');
     disabled.value = Boolean(r?.disabled);
     placeBefore.value = '';
   }
@@ -140,7 +145,9 @@
     () => props.isOpen,
     (open) => {
       if (open) {
-        applyRuleDefaults(props.isEditing && props.initialRule ? (props.initialRule as WebFigDynamic) : undefined);
+        applyRuleDefaults(
+          props.isEditing && props.initialRule ? (props.initialRule as unknown as WebFigDynamic) : undefined,
+        );
       }
     },
     { immediate: true },
@@ -153,7 +160,7 @@
   }
 
   function handleSubmit() {
-    const payload: Record<string, WebFigDynamic> = {
+    const payload: WebFigDynamic = {
       chain: chain.value,
       action: action.value,
       disabled: disabled.value,

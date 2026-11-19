@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 /* eslint-disable sonarjs/no-duplicate-string, security/detect-object-injection */
 
+import { useI18n, type SupportedLocale } from '@/composables/useI18n';
+
 export interface ContextualHelpStep {
   title: string;
   description: string;
@@ -17,6 +19,8 @@ export interface ContextualHelpEntry {
   mikrotikV7Notes: string[];
   relatedRoles: string[];
 }
+
+type HelpEntryTranslation = Omit<ContextualHelpEntry, 'routeKey' | 'relatedRoles'>;
 
 export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
   dashboard: {
@@ -868,6 +872,817 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
   },
 };
 
+const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
+  dashboard: {
+    title: 'Global Command Center (NOC Dashboard)',
+    moduleBadge: 'GLOBAL CORE • OBSERVABILITY',
+    summary:
+      'Real-time overview of the MikroTik RouterOS v7+ fleet, Syslog UDP 5514 collector, active alerts, and pending Maker-Checker approvals.',
+    keyActions: [
+      {
+        title: 'Inspect Fleet KPIs',
+        description:
+          'Check how many routers are Online, Offline, inside a Maintenance Window, or streaming active Syslog.',
+      },
+      {
+        title: 'Quick Jump to WebFig Console',
+        description:
+          'Click any critical router or press Ctrl+K to jump directly into its WebFig v7 console.',
+      },
+      {
+        title: 'Monitor Live NOC Events',
+        description:
+          'Review the live event stream powered by the ephemeral Syslog collector and Zero-Storage polling.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Strict tenant isolation enforced via PostgreSQL 17 Row-Level Security.',
+      'Zero-Metrics Storage architecture: high-frequency telemetry lives in KeyDB RAM without saturating disk.',
+    ],
+    mikrotikV7Notes: [
+      'Health indicators are computed from /rest/system/resource and /rest/system/health on RouterOS v7.13+.',
+    ],
+  },
+  inventory: {
+    title: 'Router Inventory, SSL TOFU & Zero-Trust Vault',
+    moduleBadge: 'INVENTORY & CRYPTO • LAYER 1',
+    summary:
+      'Manage MikroTik RouterOS v7+ fleet catalog, two-phase CSV bulk import, TLS SHA-256 TOFU fingerprint pinning, and Step-Up Auth (30s) vault reveal.',
+    keyActions: [
+      {
+        title: 'Single Onboarding or CSV Bulk Import (Dry-Run + Commit)',
+        description:
+          'Register routers with IP/FQDN, REST HTTPS port (443), and credentials encrypted with AES-256-GCM.',
+      },
+      {
+        title: 'Discovery & SSL TOFU Pinning',
+        description:
+          'Click Discover (TOFU) to extract and pin the X.509 SHA-256 fingerprint and query model, serial, and RouterOS version.',
+      },
+      {
+        title: 'One-Click 9-Rule Syslog Sync',
+        description:
+          'Configure critical, system,info, account, and firewall,info log forwarding to the UDP 5514 collector.',
+      },
+      {
+        title: 'Step-Up 2FA Vault (30 Seconds)',
+        description:
+          'Temporarily unlock a credential with a valid TOTP code; automatically purged from RAM after 30s.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Strict Anti-SSRF validation on IP/FQDN addresses prior to opening TLS sockets.',
+      'Every vault reveal generates an immutable WORM audit entry (VAULT_CREDENTIAL_REVEALED).',
+    ],
+    mikrotikV7Notes: [
+      'Requires www-ssl enabled under /ip/service and a user with api,rest-api,read,write,ftp,test,reboot,policy,sensitive policies.',
+    ],
+  },
+  wallboard: {
+    title: 'NOC Wallboard 24/7 for Operations Videowalls',
+    moduleBadge: '24/7 MONITORING • VIDEOWALL',
+    summary:
+      'High-contrast interface built for continuous NOC control room displays with mass-outage correlation, GPON fiber-cut detection, and incident mapping.',
+    keyActions: [
+      {
+        title: 'Toggle Fullscreen & NOC High-Contrast Theme',
+        description:
+          'Optimize legibility on pure black (#000000) canvas for long-distance control room monitors.',
+      },
+      {
+        title: 'Mass Outage Correlation',
+        description:
+          'Identify down backbone routers and downstream impacted PPPoE/DHCP subscribers.',
+      },
+    ],
+    safetyAndGovernance: [
+      'The NOC_MONITOR role is strictly confined to this read-only view with zero mutation capabilities.',
+    ],
+    mikrotikV7Notes: [
+      'Integrates SFP+ DDM optical alarms (/rest/interface/ethernet/monitor) and BGP/OSPF session drops.',
+    ],
+  },
+  approvals: {
+    title: 'Maker-Checker Governance Inbox (HTTP 202)',
+    moduleBadge: 'HUMAN GOVERNANCE • MAKER-CHECKER',
+    summary:
+      'Dual-control cryptographic workflow to inspect, approve, or reject sensitive mutations proposed by L1/L2 operators or AI agents via MCP.',
+    keyActions: [
+      {
+        title: 'Inspect Payload and Previous State',
+        description:
+          'Review the REST method, /rest/* endpoint, proposed attributes, and requester justification.',
+      },
+      {
+        title: 'Approve & Execute with Safe Mode (60s)',
+        description:
+          'Authorize execution on the router protected by automatic 60-second rollback.',
+      },
+      {
+        title: 'Reject with Audited Reason',
+        description:
+          'Discard the change request while recording an immutable entry in the WORM audit log.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Strict invariant maker != checker: an operator can never approve their own request.',
+      'Unattended requests expire automatically after 24 hours.',
+    ],
+    mikrotikV7Notes: [
+      'Upon approval, router execution automatically arms the rosgrid-safemode-* scheduler for 60s.',
+    ],
+  },
+  ipam: {
+    title: 'Universal Dual-Stack IPAM (IPv4 / IPv6) & Pools',
+    moduleBadge: 'IPAM MANAGEMENT • DUAL-STACK',
+    summary:
+      'Centralized management of IPv4/IPv6 prefixes, /24 256-address visual grid, DHCPv6-PD delegation, and pool exhaustion alerts.',
+    keyActions: [
+      {
+        title: 'Inspect /24 256-IP Grid',
+        description:
+          'Click any IPv4 prefix to view free, DHCP/PPPoE-leased, or reserved addresses.',
+      },
+      {
+        title: 'Manage Corporate IPv6 & PD Prefixes',
+        description:
+          'Administer /48, /56, and /64 blocks synchronized with MikroTik router pools.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Prevents IP addressing collisions and alerts proactively when pool utilization exceeds 85%.',
+    ],
+    mikrotikV7Notes: [
+      'Synchronizes with /rest/ip/pool, /rest/ip/dhcp-server/lease, and /rest/ipv6/pool on RouterOS v7.',
+    ],
+  },
+  'subscribers-map': {
+    title: 'Geographic Network Map, FTTH NAPs & Subscribers',
+    moduleBadge: 'NOC MAPPING • RCA',
+    summary:
+      'Bimodal interactive map (ISP FTTH/WISP & Corporate Campus) with root-cause analysis (RCA) and fiber-cut alerts.',
+    keyActions: [
+      {
+        title: 'Filter by Subscriber Status or NAP Box',
+        description:
+          'Locate online, isolated, or low-light subscribers across OpenStreetMap tiles.',
+      },
+      {
+        title: 'Run Quick Diagnostics from Map Pin',
+        description:
+          'Select any node to inspect its PPPoE/DHCP session and optical signal levels.',
+      },
+    ],
+    safetyAndGovernance: [
+      'KeyDB operational locking prevents two operators from intervening on the same NAP box simultaneously.',
+    ],
+    mikrotikV7Notes: [
+      'Correlates /rest/ppp/active and /rest/ip/dhcp-server/lease sessions with registered GPS coordinates.',
+    ],
+  },
+  'field-tech': {
+    title: 'Field Operations Console (Field Tech Toolkit)',
+    moduleBadge: 'FIELD & LAST MILE • MOBILE',
+    summary:
+      'Mobile-optimized toolkit for field crews featuring 1-click 360° diagnostics, SFP DDM optical checks, and L1 session reconnects.',
+    keyActions: [
+      {
+        title: 'Run 360° Subscriber Diagnostics',
+        description:
+          'Verify PPPoE session, QoS queue, ARP, Multi-MTU ping, and optical levels without opening a full console.',
+      },
+      {
+        title: 'Capture Installation GPS Coordinates',
+        description:
+          'Record exact CPE or distribution box coordinates directly from the mobile browser.',
+      },
+    ],
+    safetyAndGovernance: [
+      'The FIELD_TECH role is scoped to bounded diagnostics and authorized tasks without core network mutations.',
+    ],
+    mikrotikV7Notes: [
+      'Executes /rest/tool/ping with 64B, 512B, and 1472B (do-not-fragment) packets to detect MTU issues.',
+    ],
+  },
+  'topology-l2': {
+    title: 'Layer 2 Physical Topology (MNDP / LLDP / CDP & PoE)',
+    moduleBadge: 'L2 TOPOLOGY • DISCOVERY',
+    summary:
+      'Interactive adjacency graph automatically discovered across MikroTik routers, CRS switches, and access points.',
+    keyActions: [
+      {
+        title: 'Explore Discovered Neighbors',
+        description:
+          'Inspect physical interfaces, VLANs, RouterOS versions, and MAC addresses linking adjacent devices.',
+      },
+      {
+        title: 'Inspect PoE-Out Telemetry',
+        description:
+          'Verify wattage draw (W) and power status on PoE ports prior to rebooting downstream gear.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Negative invariant: empty neighbor tables never fabricate links and safely tolerate third-party MACs.',
+    ],
+    mikrotikV7Notes: [
+      'Queries /rest/ip/neighbor and /rest/interface/ethernet/poe/monitor on RouterOS v7.',
+    ],
+  },
+  'backups-diff': {
+    title: 'Deduplicated .rsc Backups & Git Diff Comparator',
+    moduleBadge: 'CHANGE CONTROL • GIT DIFF',
+    summary:
+      'Immutable history of .rsc exports with SHA-256 deduplication and line-by-line visual diff against live router state.',
+    keyActions: [
+      {
+        title: 'Capture Manual Backup or Inspect Nightlies',
+        description:
+          'Trigger an on-demand .rsc snapshot or pick two historical revisions to compare.',
+      },
+      {
+        title: 'Diff Against LIVE Configuration',
+        description:
+          'Spot added (+) or removed (-) lines within seconds compared to the approved baseline.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Sensitive secrets are sanitized or encrypted at rest with configurable retention policies.',
+    ],
+    mikrotikV7Notes: [
+      'Uses compact /rest/export output for deterministic, noise-free configuration diffs.',
+    ],
+  },
+  'bulk-ops': {
+    title: 'Bulk Operations (24 Golden Configs) & PoE-Aware Firmware',
+    moduleBadge: 'FLEET AUTOMATION • BULK-OPS',
+    summary:
+      'Parameterized fleet rollout across 24 Golden Config templates and DAG PoE-Aware RouterOS firmware upgrades.',
+    keyActions: [
+      {
+        title: 'Apply Golden Config Template with Safe Mode (60s)',
+        description:
+          'Select a catalog template, fill typed variables, and preview commands before dispatching.',
+      },
+      {
+        title: 'PoE-Aware Firmware Upgrade with 1% Safety Stop',
+        description:
+          'Upgrades PoE-powered CPEs/APs before PoE-Out switches/routers, halting automatically if > 1% fail.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Each bulk execution arms individual Safe Mode schedulers on every target router.',
+      'SUPPORT_L2 operators require Maker-Checker approval to dispatch bulk batches.',
+    ],
+    mikrotikV7Notes: [
+      'Uses /rest/system/package/update/check-for-updates and /rest/system/routerboard/upgrade on RouterOS v7.',
+    ],
+  },
+  maintenance: {
+    title: 'Scheduled Maintenance Windows & WORM Auto-Expiration',
+    moduleBadge: 'NOC OPERATIONS • MAINTENANCE',
+    summary:
+      'Schedule maintenance windows to suppress false-positive outage alerts during planned work, with audited auto-deletion on expiry.',
+    keyActions: [
+      {
+        title: 'Schedule Maintenance Window',
+        description:
+          'Define title, UTC time window, technical reason, and target routers.',
+      },
+      {
+        title: 'Auto-Deletion on Expiry (Hito 27.12.7)',
+        description:
+          'Once ends_at <= now(UTC), RoSGrid automatically purges the expired window and records a WORM entry.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Every creation, cancellation, or auto-expiration writes a signed AuditLog event (MAINTENANCE_WINDOW_EXPIRED_AUTO_DELETED).',
+    ],
+    mikrotikV7Notes: [
+      'During active windows, health monitoring preserves device visibility without triggering alert storms.',
+    ],
+  },
+  'users-rbac': {
+    title: 'Users, 11-Role RBAC Matrix & AI MCP Tokens',
+    moduleBadge: 'ZERO-TRUST IDENTITY • RBAC & MCP',
+    summary:
+      'Manage human operators and AI service accounts (SERVICE_ACCOUNT), approve registrations, configure per-router permissions, and issue MCP tokens.',
+    keyActions: [
+      {
+        title: 'Create User or Approve Pending Signup',
+        description:
+          'Assign one of 11 RBAC roles, optional CIDR allowlists, and global or per-router access policies.',
+      },
+      {
+        title: 'Issue MCP Bearer Token & Copy llms.txt Context',
+        description:
+          'Generate long-lived JWT credentials for Claude Code, Codex, Cursor, Copilot, Claude Desktop, or Hermes Agent.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Argon2id password hashing + mandatory 2FA TOTP for human logins.',
+      'MCP tokens honor user CIDR allowlists and can be revoked in 1 click from Active Sessions.',
+    ],
+    mikrotikV7Notes: [
+      'Operators never see MikroTik router passwords; all traffic flows through RoSGrid authenticated proxy.',
+    ],
+  },
+  sessions: {
+    title: 'Active KeyDB Sessions & Real-Time Kill-Switch',
+    moduleBadge: 'ACTIVE SECURITY • KILL-SWITCH',
+    summary:
+      'Live audit of all active human browser sessions and AI MCP tokens in KeyDB with instant WebSocket revocation.',
+    keyActions: [
+      {
+        title: 'Inspect Human Sessions & MCP Tokens',
+        description:
+          'View username, role, source IP address, User-Agent, and creation/expiration timestamps.',
+      },
+      {
+        title: 'Execute Immediate Kill-Switch',
+        description:
+          'Revoke any suspicious session in milliseconds; the affected browser or agent is logged out immediately.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Automatic Refresh Token Reuse Detection with a 35s BroadcastChannel grace window.',
+    ],
+    mikrotikV7Notes: [
+      'Revoking a session immediately blocks in-flight requests to /api/v1/routers/*/webfig/* with HTTP 401.',
+    ],
+  },
+  tenants: {
+    title: 'Multi-Tenant Enterprise & Organization Management',
+    moduleBadge: 'B2B GOVERNANCE • MULTI-TENANT',
+    summary:
+      'Manage tenants, router/user quotas, cryptographic RLS isolation, and the Feature Modules Studio.',
+    keyActions: [
+      {
+        title: 'Create or Edit Organization (Tenant)',
+        description:
+          'Configure commercial name, unique slug, active status, and contractual router quotas.',
+      },
+      {
+        title: 'Live Tenant Context Switch',
+        description:
+          'SUPERADMIN_GLOBAL can switch active organization from the top bar without logging out.',
+      },
+    ],
+    safetyAndGovernance: [
+      'PostgreSQL 17 Row-Level Security (RLS) policies enforced via app.current_tenant_id on every transaction.',
+    ],
+    mikrotikV7Notes: [
+      'KeyDB caches and telemetry queues are strictly namespaced under rg:{tenant_id}:*.',
+    ],
+  },
+  'tenant-modules': {
+    title: '19 B2B Feature Flags Studio, Cascading DAG & WORM Rollback',
+    moduleBadge: 'B2B LICENSING • 19-FLAG DAG',
+    summary:
+      'Granular configuration of 19 functional modules per tenant with 1-click archetypes (ISP, Enterprise, Minimal, Contingency), DAG locks, and rollback.',
+    keyActions: [
+      {
+        title: 'Apply B2B Archetype or Contingency Mode',
+        description:
+          'Enable prebuilt ISP/WISP or Enterprise profiles, or shed heavy collectors in Contingency Mode.',
+      },
+      {
+        title: 'Restore Version from WORM History',
+        description:
+          'Open the Modification History tab and click Load this version to revert to a prior matrix.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Blast-radius confirmation shield before disabling critical flags (syslog_collector_enabled, enforce_maker_checker, auto_safemode_enforced).',
+      'Only SUPERADMIN_GLOBAL may mutate tenant module licensing (HTTP 403 for lower roles).',
+    ],
+    mikrotikV7Notes: [
+      'The dependency DAG automatically locks child submodules when their parent module is disabled.',
+    ],
+  },
+  enterprise: {
+    title: 'CIS Benchmark (28 Directives), Config Drift & CAPsMAN Wi-Fi v7',
+    moduleBadge: 'CYBERSECURITY & WI-FI V7 • FLEET',
+    summary:
+      'Interactive audit across 28 CIS directives (ISP + Corporate) with 60s Safe Mode auto-remediation, Config Drift, Rogue DHCP, SLA, and CAPsMAN Wi-Fi v7.',
+    keyActions: [
+      {
+        title: 'Audit & Auto-Remediate 28 CIS Directives',
+        description:
+          'Filter by profile (ISP, Enterprise, All), toggle rules, and execute Auto-Remediate under 60s Safe Mode.',
+      },
+      {
+        title: 'Operate CAPsMAN Wi-Fi v7 Console (Hito 27.13)',
+        description:
+          'Create SSIDs with automatic VLAN Datapaths, WPA2/WPA3 security profiles, band provisioning rules, Quick Setup, and Kick Client.',
+      },
+      {
+        title: 'Verify Config Drift & Rogue DHCP',
+        description:
+          'Compare active device configuration against the Golden Baseline and detect unauthorized LAN DHCP servers.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Protected SSID deletion returns HTTP 409 Conflict if referenced by an active provisioning rule.',
+      'All CAPsMAN mutations and CIS remediations are signed in the WORM audit log.',
+    ],
+    mikrotikV7Notes: [
+      'Bimodal support for /rest/interface/wifi/capsman (RouterOS v7.13+ wifi-qcom) and legacy /rest/caps-man/manager.',
+    ],
+  },
+  'fleet-cves': {
+    title: 'CVE Vulnerability Matrix & RouterOS Firmware Posture',
+    moduleBadge: 'VULNERABILITY MANAGEMENT • CVE',
+    summary:
+      'Automated cross-referencing between installed RouterOS v7 versions and security advisories with zero external cloud dependencies.',
+    keyActions: [
+      {
+        title: 'Identify Exposed Routers by Severity',
+        description:
+          'Filter routers impacted by Critical or High CVEs and review minimum patched firmware versions.',
+      },
+      {
+        title: 'Schedule Upgrade via Bulk Operations',
+        description:
+          'Forward vulnerable routers directly to the PoE-Aware upgrade orchestrator.',
+      },
+    ],
+    safetyAndGovernance: [
+      '100% local deterministic evaluation (Zero-External-Cloud) preserving topology confidentiality.',
+    ],
+    mikrotikV7Notes: [
+      'Matches version from /rest/system/resource and current-firmware from /rest/system/routerboard.',
+    ],
+  },
+  'audit-logs': {
+    title: 'Immutable WORM Forensic Console (HMAC-SHA256 Chain)',
+    moduleBadge: 'FORENSIC AUDIT • WORM',
+    summary:
+      'Append-only Write-Once-Read-Many log in PostgreSQL 17 protected by engine-level triggers and BRIN indexes.',
+    keyActions: [
+      {
+        title: 'Filter Actions by Actor, Router, or Category',
+        description:
+          'Inspect WebFig mutations, vault reveals, Feature Flag changes, and maintenance expirations.',
+      },
+      {
+        title: 'Verify Cryptographic Chain Integrity',
+        description:
+          'Confirm every record preserves its chained HMAC-SHA256 signature (previous_hash -> entry_hash).',
+      },
+    ],
+    safetyAndGovernance: [
+      'PostgreSQL triggers reject any UPDATE, DELETE, or TRUNCATE on audit_logs even for superusers.',
+    ],
+    mikrotikV7Notes: [
+      'Correlates exact /rest/* payloads with the authenticated human operator or MCP agent identity.',
+    ],
+  },
+  'webfig-dashboard': {
+    title: 'WebFig v7: Live Dashboard & RingBuffer Telemetry',
+    moduleBadge: 'WEBFIG LAYER 1 • LIVE TELEMETRY',
+    summary:
+      'Real-time router dashboard with 60 FPS charts backed by a circular Float32Array buffer in RAM (useTelemetryRingBuffer).',
+    keyActions: [
+      {
+        title: 'Monitor CPU, Free Memory, Temperature & TX/RX Traffic',
+        description:
+          'Observe instantaneous device metrics streamed over a dedicated WebSocket channel.',
+      },
+      {
+        title: 'Switch Routers or Arm Safe Mode',
+        description:
+          'Use the header selector to switch target routers or inspect Safe Mode 60-second protection.',
+      },
+    ],
+    safetyAndGovernance: [
+      'WebFig tabs use <KeepAlive :max="5"> to preserve in-memory state when switching modules.',
+    ],
+    mikrotikV7Notes: [
+      'Polls /rest/system/resource, /rest/system/health, and /rest/interface at lightweight non-blocking intervals.',
+    ],
+  },
+  'webfig-interfaces': {
+    title: 'WebFig v7: Interfaces, 802.1Q VLANs & SFP+ DDM Optics',
+    moduleBadge: 'WEBFIG LAYER 1 • INTERFACES & SFP+',
+    summary:
+      'Full CRUD management for physical/logical interfaces, 802.1Q VLAN subinterfaces, and SFP/SFP+ Digital Diagnostic Monitoring (DDM).',
+    keyActions: [
+      {
+        title: 'Edit Interface MTU, Comment, or Admin State',
+        description:
+          'Enable, disable, or tune interface parameters with management-port lockout protection.',
+      },
+      {
+        title: 'Create, Edit, or Delete 802.1Q VLANs',
+        description:
+          'Manage /interface/vlan subinterfaces specifying vlan-id (1–4094) and trunk interface.',
+      },
+      {
+        title: 'Diagnose SFP/SFP+ Optical Power (TX/RX dBm)',
+        description:
+          'Inspect fiber transceiver light levels, laser temperature, and attenuation alerts.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Every interface mutation runs under the 60s Dead Man’s Switch (Safe Mode).',
+    ],
+    mikrotikV7Notes: [
+      'Operates on /rest/interface, /rest/interface/vlan, and /rest/interface/ethernet/monitor.',
+    ],
+  },
+  'webfig-bridge': {
+    title: 'WebFig v7: Bridge Manager, Port Release & VLAN Filtering',
+    moduleBadge: 'WEBFIG LAYER 1 • L2 SWITCHING',
+    summary:
+      'Complete L2 bridge administration (/interface/bridge), 1-click port assignment/removal, VLAN table, and MAC host table (FDB).',
+    keyActions: [
+      {
+        title: 'Create, Edit & Delete Bridges',
+        description:
+          'Configure bridges with RSTP/MSTP protocol, vlan-filtering, and dhcp-snooping.',
+      },
+      {
+        title: 'Assign, Edit PVID, or Remove Bridge Ports',
+        description:
+          'Use [ ⏏ Remove from Bridge ] to release any member interface without recreating the bridge.',
+      },
+      {
+        title: 'Manage Bridge VLANs & Inspect MAC Hosts',
+        description:
+          'Configure tagged/untagged ports under /interface/bridge/vlan and inspect the live FDB table.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Removing a management port or enabling vlan-filtering strictly arms the 60-second Safe Mode.',
+    ],
+    mikrotikV7Notes: [
+      'Operates on /rest/interface/bridge, /rest/interface/bridge/port, /rest/interface/bridge/vlan, and /rest/interface/bridge/host.',
+    ],
+  },
+  'webfig-wireguard': {
+    title: 'WebFig v7: WireGuard Cryptographic Tunnels & Peers',
+    moduleBadge: 'WEBFIG LAYER 1 • WIREGUARD VPN',
+    summary:
+      'Full CRUD lifecycle for WireGuard interfaces (/interface/wireguard) and remote peers (/interface/wireguard/peers) with native RouterOS v7 keygen.',
+    keyActions: [
+      {
+        title: 'Create, Edit, or Delete WireGuard Interfaces',
+        description:
+          'Set listen-port and MTU; RouterOS v7 automatically generates Curve25519 keypairs.',
+      },
+      {
+        title: 'Manage Cryptographic Peers',
+        description:
+          'Configure public-key, allowed-address, endpoint-address, persistent-keepalive, and preshared-key.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Private keys are never exposed in plaintext unless explicitly authorized.',
+    ],
+    mikrotikV7Notes: [
+      'Operates directly against /rest/interface/wireguard and /rest/interface/wireguard/peers (native in RouterOS v7.13+).',
+    ],
+  },
+  'webfig-ip': {
+    title: 'WebFig v7: IPv4 Addressing, DHCP Server/Client, Pools, DNS & ARP',
+    moduleBadge: 'WEBFIG LAYER 1 • IP & DHCPV4 STACK',
+    summary:
+      'Seven tactical tabs with full CRUD parity: IP Addresses, DHCP Server (3-step wizard), DHCP Networks, WAN DHCP Client, IP Pools, DNS, and ARP.',
+    keyActions: [
+      {
+        title: '3-Step DHCP Setup Wizard & Lease Control',
+        description:
+          'Provision Pool, Network, and DHCP Server automatically; convert leases to static or block rogue clients.',
+      },
+      {
+        title: 'Edit DHCP Networks, WAN Clients & IP Pools',
+        description:
+          'Update gateway/dns-server on /ip/dhcp-server/network, WAN client options, and /ip/pool ranges.',
+      },
+      {
+        title: 'Configure Global DNS (/ip/dns/set) & Static Records',
+        description:
+          'Edit upstream resolvers, toggle allow-remote-requests, flush DNS cache, and manage A/AAAA/CNAME records.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Anti-lockout guard prevents accidental deletion of the management IP used by RoSGrid.',
+    ],
+    mikrotikV7Notes: [
+      'The singleton /ip/dns menu updates via POST /rest/ip/dns/set per official RouterOS v7 REST docs.',
+    ],
+  },
+  'webfig-ipv6': {
+    title: 'WebFig v7: IPv6 Dual-Stack (SLAAC, EUI-64, DHCPv6-PD, Pools & NDP)',
+    moduleBadge: 'WEBFIG LAYER 1 • DUAL-STACK IPV6',
+    summary:
+      'Full native IPv6 deployment and editing: /ipv6/address, DHCPv6 Client with Prefix Delegation, DHCPv6 Server, IPv6 pools, and NDP neighbor table.',
+    keyActions: [
+      {
+        title: 'Assign IPv6 Addresses with SLAAC & EUI-64',
+        description:
+          'Create or edit IPv6 addresses statically or dynamically from a delegated prefix pool.',
+      },
+      {
+        title: 'Configure DHCPv6 Client (PD) & Server',
+        description:
+          'Request prefixes from upstream WAN carriers into a local pool and delegate to LAN/CPEs.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Preserves essential ICMPv6 rules required by RFC 4890 for Neighbor Discovery and PMTUD.',
+    ],
+    mikrotikV7Notes: [
+      'Operates on /rest/ipv6/address, /rest/ipv6/dhcp-client, /rest/ipv6/dhcp-server, /rest/ipv6/pool, and /rest/ipv6/neighbor.',
+    ],
+  },
+  'webfig-firewall': {
+    title: 'WebFig v7: Firewall (Filter, NAT, Mangle, RAW, Address-Lists) & NAT Wizards',
+    moduleBadge: 'WEBFIG LAYER 1 • FIREWALL & NAT',
+    summary:
+      'IPv4/IPv6 firewall rule control with deterministic ordering (place-before), Address-Lists editing, and 1-click Masquerade/Port Forwarding wizards.',
+    keyActions: [
+      {
+        title: 'Create, Edit, Duplicate & Reorder Rules',
+        description:
+          'Manage Filter, NAT, Mangle, and RAW tables while preserving exact packet evaluation order.',
+      },
+      {
+        title: 'Visual NAT Wizards (Masquerade & Port Forwarding)',
+        description:
+          'Configure outbound WAN NAT or publish internal services (dst-nat + optional forward rule) in seconds.',
+      },
+      {
+        title: 'Manage Address-Lists',
+        description:
+          'Create, edit, or remove entries in /ip/firewall/address-list including dynamic lists and timeouts.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Drop/reject rules on the input chain enforce 60s Safe Mode and Maker-Checker approval (HTTP 202) for L2 operators.',
+    ],
+    mikrotikV7Notes: [
+      'Uses /rest/ip/firewall/filter, /rest/ip/firewall/nat, /rest/ip/firewall/mangle, /rest/ip/firewall/raw, and /rest/ip/firewall/address-list.',
+    ],
+  },
+  'webfig-routing': {
+    title: 'WebFig v7: ECMP Static Routes, BGP v7, OSPF & Policy-Based Routing (PBR)',
+    moduleBadge: 'WEBFIG LAYER 1 • DYNAMIC ROUTING V7',
+    summary:
+      'Manage IPv4/IPv6 routes with check-gateway failover, BGP v7 connections/sessions, OSPF neighbors, and PBR FIB tables/rules.',
+    keyActions: [
+      {
+        title: 'Create & Edit Static Routes and ECMP',
+        description:
+          'Set dst-address, gateway, distance, routing-table, and ping/arp gateway health checks.',
+      },
+      {
+        title: 'Operate BGP v7 Connections & Soft Reset',
+        description:
+          'Manage /routing/bgp/connection, templates, and perform soft prefix refreshes without tearing down sessions.',
+      },
+      {
+        title: 'Configure FIB Tables & PBR Rules',
+        description:
+          'Create tables in /routing/table and policy rules in /routing/rule for multi-WAN steering.',
+      },
+    ],
+    safetyAndGovernance: [
+      'BGP or default-route (0.0.0.0/0) mutations are protected by 60s Safe Mode and Maker-Checker for L2 roles.',
+    ],
+    mikrotikV7Notes: [
+      '100% aligned with the rewritten RouterOS v7 routing engine (/rest/routing/bgp/connection, /rest/routing/ospf/neighbor, /rest/routing/table).',
+    ],
+  },
+  'webfig-ppp': {
+    title: 'WebFig v7: PPPoE Subscribers (Active, Secrets, Profiles, Servers) & QoS Queues',
+    moduleBadge: 'WEBFIG LAYER 1 • PPPOE & QOS',
+    summary:
+      'L1/L2/L3 support for 1-click PPPoE session reconnect (Kick Session), full CRUD for secrets/profiles/servers, and Simple Queues with presets.',
+    keyActions: [
+      {
+        title: '1-Click Subscriber Reconnect (Kick Session)',
+        description:
+          'Under Active Sessions, click [ ⏏ Disconnect ] to force immediate CPE renegotiation.',
+      },
+      {
+        title: 'Create, Edit & Delete PPPoE Secrets, Profiles & Servers',
+        description:
+          'Manage subscriber credentials (/ppp/secret), bandwidth plans (/ppp/profile), and servers (/interface/pppoe-server/server).',
+      },
+      {
+        title: 'Configure Simple Queues with Presets (10M to 1 Gbps)',
+        description:
+          'Apply symmetric or asymmetric rate limits and Parent Queue hierarchies with saturation indicators.',
+      },
+    ],
+    safetyAndGovernance: [
+      'SUPPORT_L1 operators can kick PPPoE sessions without permission to delete secrets or modify firewall rules.',
+    ],
+    mikrotikV7Notes: [
+      'Operates on /rest/ppp/active, /rest/ppp/secret, /rest/ppp/profile, /rest/interface/pppoe-server/server, and /rest/queue/simple.',
+    ],
+  },
+  'webfig-tools': {
+    title: 'WebFig v7: Live Diagnostic Tools (Ping, Traceroute, Torch)',
+    moduleBadge: 'WEBFIG LAYER 1 • LIVE DIAGNOSTICS',
+    summary:
+      'Bounded execution of network troubleshooting tools directly from the selected router without opening SSH or WinBox.',
+    keyActions: [
+      {
+        title: 'Run Bounded Ping & MTU Probe',
+        description:
+          'Launch ICMP bursts toward any IP or host specifying source interface, packet size, and count.',
+      },
+      {
+        title: 'Run Traceroute & Inspect Path Latency',
+        description:
+          'Pinpoint hops exhibiting high latency or packet loss along the path.',
+      },
+    ],
+    safetyAndGovernance: [
+      'All tools enforce strict packet/duration caps to prevent runaway CPU load on the router.',
+    ],
+    mikrotikV7Notes: [
+      'Calls POST /rest/tool/ping and POST /rest/tool/traceroute with injection-validated parameters.',
+    ],
+  },
+  'webfig-syslog': {
+    title: 'WebFig v7: Live Router Syslog Terminal',
+    moduleBadge: 'WEBFIG LAYER 1 • LIVE SYSLOG',
+    summary:
+      'Real-time router event console with severity filtering, topic filter (system, firewall, account, bgp, wireless), and instant search.',
+    keyActions: [
+      {
+        title: 'Filter Events by Topic or Keyword',
+        description:
+          'Quickly isolate login attempts, config changes, or firewall drops.',
+      },
+      {
+        title: 'Pause / Resume Live Stream',
+        description:
+          'Freeze output to copy diagnostic lines without losing incoming buffered events.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Combines local /rest/log buffer with the UDP 5514 stream ingested by RoSGrid’s collector.',
+    ],
+    mikrotikV7Notes: [
+      'Automatically recognizes the 9 topics deployed by the official rosgridsyslog /system/logging template.',
+    ],
+  },
+  'webfig-layer2': {
+    title: 'WebFig v7: Universal Layer 2 Engine (/rest/*) with Responsive Compact View',
+    moduleBadge: 'WEBFIG LAYER 2 • UNIVERSAL /REST/* ENGINE',
+    summary:
+      'Dynamic inspector and editor capable of rendering singleton forms or collection tables for any RouterOS v7 menu (e.g., /certificate, /ip/service, /snmp).',
+    keyActions: [
+      {
+        title: 'Toggle Compact View (8 cols) & Column Picker',
+        description:
+          'On wide menus with 30+ attributes (such as /certificate), use [ 📐 Compact View ] or [ ⚙️ Columns ] to prevent overflow.',
+      },
+      {
+        title: 'Search, Create, Edit, or Delete Dynamic Records',
+        description:
+          'Filter live via the top search box and edit any field inside the responsive 2-column modal.',
+      },
+      {
+        title: 'Update Singleton Menus (POST /set)',
+        description:
+          'On single-instance menus (/ip/cloud, /system/ntp/client), save changes directly under 60s Safe Mode.',
+      },
+    ],
+    safetyAndGovernance: [
+      'Dangerous endpoint denylist enforced in backend and 60s Safe Mode active by default on all writes.',
+    ],
+    mikrotikV7Notes: [
+      'Dynamically infers boolean_ros, integer, ip_cidr, and read-only field types from native /rest/<path> responses.',
+    ],
+  },
+};
+
+export const CONTEXTUAL_HELP_CATALOG_EN: Record<string, ContextualHelpEntry> = Object.fromEntries(
+  Object.entries(CONTEXTUAL_HELP_CATALOG).map(([key, base]) => {
+    const tr = HELP_TRANSLATIONS_EN[key];
+    return [
+      key,
+      tr
+        ? {
+            routeKey: base.routeKey,
+            title: tr.title,
+            moduleBadge: tr.moduleBadge,
+            summary: tr.summary,
+            keyActions: tr.keyActions,
+            safetyAndGovernance: tr.safetyAndGovernance,
+            mikrotikV7Notes: tr.mikrotikV7Notes,
+            relatedRoles: base.relatedRoles,
+          }
+        : base,
+    ];
+  }),
+);
+
 export const CONTEXTUAL_HELP_LIST: ContextualHelpEntry[] = Object.values(CONTEXTUAL_HELP_CATALOG);
 
 const ROUTE_NAME_TO_HELP_KEY: Record<string, string> = {
@@ -942,6 +1757,15 @@ const PATH_SUBSTRING_RULES: ReadonlyArray<readonly [string, string]> = [
 export const HELP_CATALOG = CONTEXTUAL_HELP_CATALOG;
 export const HELP_CATALOG_LIST: ContextualHelpEntry[] = Object.values(CONTEXTUAL_HELP_CATALOG);
 
+export function getHelpCatalog(locale?: SupportedLocale): Record<string, ContextualHelpEntry> {
+  const activeLocale = locale ?? useI18n().currentLocale.value;
+  return activeLocale === 'en' ? CONTEXTUAL_HELP_CATALOG_EN : CONTEXTUAL_HELP_CATALOG;
+}
+
+export function getHelpCatalogList(locale?: SupportedLocale): ContextualHelpEntry[] {
+  return Object.values(getHelpCatalog(locale));
+}
+
 export function resolveHelpKeyFromRoute(
   routePath?: string,
   routeName?: string | symbol | null,
@@ -960,23 +1784,51 @@ export function resolveHelpKeyFromRoute(
   return 'dashboard';
 }
 
-export function getHelpEntryByKey(key: string): ContextualHelpEntry {
-  if (CONTEXTUAL_HELP_CATALOG[key]) {
-    return CONTEXTUAL_HELP_CATALOG[key];
+export function getHelpEntryByKey(key: string, locale?: SupportedLocale): ContextualHelpEntry {
+  const catalog = getHelpCatalog(locale);
+  if (catalog[key]) {
+    return catalog[key];
   }
   const mappedKey = ROUTE_NAME_TO_HELP_KEY[key];
-  if (mappedKey && CONTEXTUAL_HELP_CATALOG[mappedKey]) {
-    return CONTEXTUAL_HELP_CATALOG[mappedKey];
+  if (mappedKey && catalog[mappedKey]) {
+    return catalog[mappedKey];
   }
-  return CONTEXTUAL_HELP_CATALOG.dashboard;
+  return catalog.dashboard;
 }
 
-export function formatHelpEntryAsMarkdown(entry: ContextualHelpEntry): string {
+export function formatHelpEntryAsMarkdown(
+  entry: ContextualHelpEntry,
+  locale?: SupportedLocale,
+): string {
+  const activeLocale = locale ?? useI18n().currentLocale.value;
   const actionsMd = entry.keyActions
     .map((step, idx) => `${idx + 1}. **${step.title}:** ${step.description}`)
     .join('\n');
   const safetyMd = entry.safetyAndGovernance.map((item) => `- ${item}`).join('\n');
   const rosMd = entry.mikrotikV7Notes.map((item) => `- ${item}`).join('\n');
+
+  if (activeLocale === 'en') {
+    return [
+      `# ${entry.title}`,
+      `> **Module:** \`${entry.moduleBadge}\` | **Route Key:** \`${entry.routeKey}\``,
+      '',
+      '## Operational Summary',
+      entry.summary,
+      '',
+      '## Key Actions Step by Step',
+      actionsMd,
+      '',
+      '## Governance, Safe Mode (60s) & Zero-Trust Security',
+      safetyMd,
+      '',
+      '## MikroTik RouterOS v7 (/rest/*) Technical Notes',
+      rosMd,
+      '',
+      '## Authorized RBAC Roles',
+      entry.relatedRoles.map((r) => `\`${r}\``).join(', '),
+      '',
+    ].join('\n');
+  }
 
   return [
     `# ${entry.title}`,

@@ -5,17 +5,17 @@
 **Prioridad:** `CRÍTICA (Bloqueante Operativo en Canales de Alerta y Notificación Multicanal)`  
 **Módulos Afectados:**
 - Backend:
-  - [`fastapi/src/api/v1/notification_channels.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py)
-  - [`fastapi/src/workers/alert_dispatcher_worker.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py)
-  - [`fastapi/src/schemas/notifications.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/notifications.py)
+  - [`fastapi/src/api/v1/notification_channels.py`](../../fastapi/src/api/v1/notification_channels.py)
+  - [`fastapi/src/workers/alert_dispatcher_worker.py`](../../fastapi/src/workers/alert_dispatcher_worker.py)
+  - [`fastapi/src/schemas/notifications.py`](../../fastapi/src/schemas/notifications.py)
 - Frontend:
-  - [`vue3/src/components/operations/NotificationChannelsPanel.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue)
-  - [`vue3/src/types/index.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/types/index.ts)
+  - [`vue3/src/components/operations/NotificationChannelsPanel.vue`](../../vue3/src/components/operations/NotificationChannelsPanel.vue)
+  - [`vue3/src/types/index.ts`](../../vue3/src/types/index.ts)
 - Pruebas 11X:
-  - [`fastapi/tests/api/test_operations_endpoints_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_operations_endpoints_full.unit.py)
-  - [`fastapi/tests/workers/test_workers_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/workers/test_workers_full.unit.py)
-  - [`vue3/src/components/operations/NotificationChannelsPanel.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.unit.ts)
-  - [`fastapi/test/api_test.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/test/api_test.feature) y [`vue3/test/ui_business_flow.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature) (+ réplicas en `docs/examples/`)
+  - [`fastapi/tests/api/test_operations_endpoints_full.unit.py`](../../fastapi/tests/api/test_operations_endpoints_full.unit.py)
+  - [`fastapi/tests/workers/test_workers_full.unit.py`](../../fastapi/tests/workers/test_workers_full.unit.py)
+  - [`vue3/src/components/operations/NotificationChannelsPanel.unit.ts`](../../vue3/src/components/operations/NotificationChannelsPanel.unit.ts)
+  - [`fastapi/test/api_test.feature`](../../fastapi/test/api_test.feature) y [`vue3/test/ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) (+ réplicas en `docs/examples/`)
 
 ---
 
@@ -25,8 +25,8 @@ Durante las pruebas operativas en `/enterprise/compliance?tab=notifications` (**
 
 La auditoría forense del código reveló tres defectos críticos:
 
-### 1.1. Defecto 1: `POST /api/v1/operations/notification-channels/{channel_id}/test` es un Stub que No Envía Nada ([`notification_channels.py#L180-L205`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py#L180-L205))
-- **Causa Raíz:** En [`test_channel`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py#L181-L205):
+### 1.1. Defecto 1: `POST /api/v1/operations/notification-channels/{channel_id}/test` es un Stub que No Envía Nada ([`notification_channels.py#L180-L205`](../../fastapi/src/api/v1/notification_channels.py#L180-L205))
+- **Causa Raíz:** En [`test_channel`](../../fastapi/src/api/v1/notification_channels.py#L181-L205):
   ```python
   conf = _decrypt_channel_config(tenant_id, channel)
   ch_type = channel.channel_type.value
@@ -43,9 +43,9 @@ La auditoría forense del código reveló tres defectos críticos:
   ```
   El endpoint únicamente descifra el JSON y devuelve `status="SUCCESS"` **sin invocar jamás a `smtplib`, ni a la API de Telegram, ni al Webhook HTTP**.
 
-### 1.2. Defecto 2: Desajuste de Claves JSON (`to_emails` vs `to_addresses`) y Manejo SMTP en [`alert_dispatcher_worker.py#L53-L79`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py#L53-L79)
+### 1.2. Defecto 2: Desajuste de Claves JSON (`to_emails` vs `to_addresses`) y Manejo SMTP en [`alert_dispatcher_worker.py#L53-L79`](../../fastapi/src/workers/alert_dispatcher_worker.py#L53-L79)
 - **Causa Raíz:**
-  1. En [`NotificationChannelsPanel.vue#L116-L127`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue#L116-L127), el formulario guarda el payload SMTP con las claves `from_email` y `to_emails`:
+  1. En [`NotificationChannelsPanel.vue#L116-L127`](../../vue3/src/components/operations/NotificationChannelsPanel.vue#L116-L127), el formulario guarda el payload SMTP con las claves `from_email` y `to_emails`:
      ```ts
      return {
        smtp_host: smtpHost.value.trim(),
@@ -56,7 +56,7 @@ La auditoría forense del código reveló tres defectos críticos:
        to_emails: smtpTo.value.split(',').map((s) => s.trim()).filter(Boolean),
      };
      ```
-  2. Sin embargo, en [`_dispatch_smtp_sync`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py#L53-L79), el worker busca `to_addresses` (que no existe en el payload guardado por el frontend) e ignora `from_email`:
+  2. Sin embargo, en [`_dispatch_smtp_sync`](../../fastapi/src/workers/alert_dispatcher_worker.py#L53-L79), el worker busca `to_addresses` (que no existe en el payload guardado por el frontend) e ignora `from_email`:
      ```python
      to_addrs = config.get("to_addresses", [])
      if not to_addrs:
@@ -69,18 +69,18 @@ La auditoría forense del código reveló tres defectos críticos:
      - Las *Contraseñas de Aplicación* de Google (`App Passwords` de 16 caracteres mostradas en bloques de 4 como `abcd efgh ijkl mnop`) suelen pegarse con espacios; para `gmail.com` o `googlemail.com`, se deben eliminar espacios internos de `smtp_password` antes de `server.login(user, pwd)`.
      - Si el usuario dejó `to_emails` vacío pero configuró `smtp_user` o `from_email`, debe usar `smtp_user` / `from_email` como destinatario por defecto para que la prueba de su propia cuenta funcione siempre.
 
-### 1.3. Defecto 3: Ausencia de Botón y Modal de Edición (`✏️ Editar`) en [`NotificationChannelsPanel.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue#L341-L367)
+### 1.3. Defecto 3: Ausencia de Botón y Modal de Edición (`✏️ Editar`) en [`NotificationChannelsPanel.vue`](../../vue3/src/components/operations/NotificationChannelsPanel.vue#L341-L367)
 - **Causa Raíz:**
-  - En [`.card-actions`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue#L341-L367) solo existen los botones `🧪 Probar` (`⚡ Probar Envío`), `Desactivar`/`Activar` y `🗑️` (Eliminar).
-  - Aunque el backend ya expone `PATCH /api/v1/operations/notification-channels/{channel_id}` ([`update_channel`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py#L124-L162)), el frontend no tiene botón `✏️ Editar` ni modo de edición en el modal, y [`NotificationChannelResponse`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/notifications.py#L36-L45) no devuelve un resumen sanitizado (`config_summary`) de los parámetros no sensibles (`smtp_host`, `smtp_port`, `smtp_user`, `from_email`, `to_emails`, `chat_id`, `webhook_url`) para prellenar el formulario al editar.
+  - En [`.card-actions`](../../vue3/src/components/operations/NotificationChannelsPanel.vue#L341-L367) solo existen los botones `🧪 Probar` (`⚡ Probar Envío`), `Desactivar`/`Activar` y `🗑️` (Eliminar).
+  - Aunque el backend ya expone `PATCH /api/v1/operations/notification-channels/{channel_id}` ([`update_channel`](../../fastapi/src/api/v1/notification_channels.py#L124-L162)), el frontend no tiene botón `✏️ Editar` ni modo de edición en el modal, y [`NotificationChannelResponse`](../../fastapi/src/schemas/notifications.py#L36-L45) no devuelve un resumen sanitizado (`config_summary`) de los parámetros no sensibles (`smtp_host`, `smtp_port`, `smtp_user`, `from_email`, `to_emails`, `chat_id`, `webhook_url`) para prellenar el formulario al editar.
 
 ---
 
 ## 2. Diseño Técnico de la Solución (Instrucciones Exactas de Implementación)
 
-### 2.1. Backend: Normalización de `_dispatch_smtp_sync` en [`fastapi/src/workers/alert_dispatcher_worker.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py)
+### 2.1. Backend: Normalización de `_dispatch_smtp_sync` en [`fastapi/src/workers/alert_dispatcher_worker.py`](../../fastapi/src/workers/alert_dispatcher_worker.py)
 
-Actualizar [`_dispatch_smtp_sync`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py#L53-L79) y [`_dispatch_webhook`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/alert_dispatcher_worker.py#L101-L119) para soportar tanto las claves del frontend (`to_emails`, `from_email`, `auth_header`) como las legadas (`to_addresses`, `secret`), puerto `465` (`SMTP_SSL`) vs `587` (`STARTTLS`), y contraseñas de aplicación de Gmail:
+Actualizar [`_dispatch_smtp_sync`](../../fastapi/src/workers/alert_dispatcher_worker.py#L53-L79) y [`_dispatch_webhook`](../../fastapi/src/workers/alert_dispatcher_worker.py#L101-L119) para soportar tanto las claves del frontend (`to_emails`, `from_email`, `auth_header`) como las legadas (`to_addresses`, `secret`), puerto `465` (`SMTP_SSL`) vs `587` (`STARTTLS`), y contraseñas de aplicación de Gmail:
 
 ```python
 def _resolve_smtp_recipients(config: dict[str, Any]) -> list[str]:
@@ -143,9 +143,9 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
         server.send_message(msg)
 ```
 
-### 2.2. Backend: Envío Real en `POST /{channel_id}/test`, `config_summary` y Fusión de Secretos en `PATCH /{channel_id}` ([`fastapi/src/schemas/notifications.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/notifications.py) y [`fastapi/src/api/v1/notification_channels.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py))
+### 2.2. Backend: Envío Real en `POST /{channel_id}/test`, `config_summary` y Fusión de Secretos en `PATCH /{channel_id}` ([`fastapi/src/schemas/notifications.py`](../../fastapi/src/schemas/notifications.py) y [`fastapi/src/api/v1/notification_channels.py`](../../fastapi/src/api/v1/notification_channels.py))
 
-1. **En [`fastapi/src/schemas/notifications.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/notifications.py):**
+1. **En [`fastapi/src/schemas/notifications.py`](../../fastapi/src/schemas/notifications.py):**
    Añadir `config_summary: dict[str, Any] = Field(default_factory=dict)` a `NotificationChannelResponse`:
    ```python
    class NotificationChannelResponse(StrictBaseModel):
@@ -160,7 +160,7 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
        updated_at: datetime
    ```
 
-2. **En [`fastapi/src/api/v1/notification_channels.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/notification_channels.py):**
+2. **En [`fastapi/src/api/v1/notification_channels.py`](../../fastapi/src/api/v1/notification_channels.py):**
    - Implementar `_build_safe_config_summary(tenant_id: uuid.UUID, ch: NotificationChannel) -> dict[str, Any]` que descifra la configuración y devuelve los campos no sensibles para poblar el modal de edición sin exponer contraseñas ni tokens en texto plano:
      - Para `TELEGRAM_BOT`: `{"chat_id": conf.get("chat_id", ""), "has_bot_token": bool(conf.get("bot_token"))}`
      - Para `SMTP_EMAIL`:
@@ -202,11 +202,11 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
        - Para `TELEGRAM_BOT`: ejecutar `await _dispatch_telegram(conf, alert_payload)`.
        - Para `GENERIC_WEBHOOK`: ejecutar `await _dispatch_webhook(conf, alert_payload)`.
 
-### 2.3. Frontend: Botón `✏️ Editar` y Modal Dual Crear/Editar en [`vue3/src/components/operations/NotificationChannelsPanel.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue)
+### 2.3. Frontend: Botón `✏️ Editar` y Modal Dual Crear/Editar en [`vue3/src/components/operations/NotificationChannelsPanel.vue`](../../vue3/src/components/operations/NotificationChannelsPanel.vue)
 
-1. **En [`vue3/src/types/index.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/types/index.ts):**
+1. **En [`vue3/src/types/index.ts`](../../vue3/src/types/index.ts):**
    Añadir `config_summary?: Record<string, unknown>;` a `NotificationChannelItem`.
-2. **En [`NotificationChannelsPanel.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.vue):**
+2. **En [`NotificationChannelsPanel.vue`](../../vue3/src/components/operations/NotificationChannelsPanel.vue):**
    - Añadir estado `const editingChannelId = ref<string | null>(null);`.
    - Añadir función `openEditModal(ch: NotificationChannelItem)`:
      - Asigna `editingChannelId.value = ch.id`, `formName.value = ch.name`, `formType.value = ch.channel_type`, `formIsEnabled.value = ch.is_enabled`, `formSubscribedEvents.value = [...ch.subscribed_events]`.
@@ -240,12 +240,12 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
 ## 3. Criterios de Aceptación y Pirámide de Pruebas 11X
 
 1. **Pruebas Unitarias Backend:**
-   - En [`fastapi/tests/api/test_operations_endpoints_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_operations_endpoints_full.unit.py) y [`fastapi/tests/workers/test_workers_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/workers/test_workers_full.unit.py):
+   - En [`fastapi/tests/api/test_operations_endpoints_full.unit.py`](../../fastapi/tests/api/test_operations_endpoints_full.unit.py) y [`fastapi/tests/workers/test_workers_full.unit.py`](../../fastapi/tests/workers/test_workers_full.unit.py):
      - Verificar que `_dispatch_smtp_sync` procese correctamente `to_emails` (lista o string), `from_email`, puerto `587` (`STARTTLS`) y puerto `465` (`SMTP_SSL`), y normalice contraseñas de aplicación de 16 caracteres con espacios para Gmail.
      - Verificar que `POST /api/v1/operations/notification-channels/{id}/test` invoque realmente el despachador del canal y devuelva `status="FAILED"` si el servidor SMTP rechaza la conexión o las credenciales.
      - Verificar que `GET /api/v1/operations/notification-channels` incluya `config_summary` sin exponer secretos y que `PATCH /api/v1/operations/notification-channels/{id}` conserve la contraseña previa si `smtp_password` se envía vacío.
 2. **Pruebas Unitarias Frontend:**
-   - En [`vue3/src/components/operations/NotificationChannelsPanel.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/operations/NotificationChannelsPanel.unit.ts):
+   - En [`vue3/src/components/operations/NotificationChannelsPanel.unit.ts`](../../vue3/src/components/operations/NotificationChannelsPanel.unit.ts):
      - Verificar la presencia del botón `✏️ Editar` (`#btn-edit-channel-<id>`), la precarga de `config_summary` en el modal y la llamada `PATCH /api/v1/operations/notification-channels/<id>` al guardar cambios.
 3. **Escenarios BDD Karate Labs:**
-   - Añadir validación en [`fastapi/test/api_test.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/test/api_test.feature) y [`vue3/test/ui_business_flow.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature) (y réplicas en `docs/examples/`).
+   - Añadir validación en [`fastapi/test/api_test.feature`](../../fastapi/test/api_test.feature) y [`vue3/test/ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) (y réplicas en `docs/examples/`).

@@ -115,4 +115,38 @@ describe('useTabLifecycleCoordinator.ts — Coordinación Multi-Pestaña y Cierr
 
     expect(sendBeaconMock).not.toHaveBeenCalled();
   });
+
+  it('evita duplicar /session-closing entre beforeunload y pagehide y envía CSRF en fallback fetch', () => {
+    const authStore = useAuthStore();
+    authStore.setAuth(
+      {
+        id: 'usr-43',
+        username: OPERATOR_USER,
+        email: 'tab2@rosgrid.local',
+        role: 'SUPPORT_L2',
+        tenant_id: TENANT_DEMO,
+        tenant_slug: TENANT_DEMO,
+        totp_enabled: false,
+      },
+      'csrf-tab-token',
+    );
+
+    const coordinator = useTabLifecycleCoordinator();
+    coordinator.handlePageClose();
+    coordinator.handlePageClose();
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1);
+
+    // Probar fallback fetch cuando sendBeacon retorna false
+    sendBeaconMock.mockReturnValue(false);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    global.fetch = fetchMock;
+
+    const coordinatorFallback = useTabLifecycleCoordinator();
+    coordinatorFallback.handlePageClose();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(SESSION_CLOSING_ENDPOINT);
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-tab-token');
+  });
 });

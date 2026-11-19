@@ -100,7 +100,7 @@ flowchart TB
 ### 3. Consola Centralizada WebFig de Doble Capa y Alto Rendimiento (RouterOS v7+)
 
 - **Capa 1 — Módulos Nativos Especializados (con Pestañas en Memoria `KeepAlive`, *Virtual Scrolling* y Densidad Dual WinBox/Móvil):**
-  - **Dashboard en Vivo:** Gráficas efímeras estilo WinBox sobre `<canvas>` 2D acelerado con `requestAnimationFrame` (CPU, RAM, Disco, Temperatura, Voltaje y Tráfico bps/pps por interfaz).
+  - **Dashboard en Vivo:** Gráficas efímeras estilo WinBox sobre `<canvas>` 2D dirigido por eventos (`RingBuffer` circular en RAM para CPU, RAM, Disco, Temperatura, Voltaje y Tráfico bps/pps por interfaz).
   - **Interfaces & Óptica SFP:** Ethernet, diagnóstico óptico **SFP/SFP+ DDM** (potencia láser TX/RX en dBm, temperatura y salud óptica), test de cables TDR, VLANs 802.1Q, Bridges, WireGuard y tabla de registro WiFi.
   - **IP & Servicios:** Addresses, Routes (incluyendo balanceo ECMP), ARP, Pools, DHCP Server Leases (conversión a estático en un clic), DNS, IP Neighbors (MNDP/LLDP/CDP) y `/ip/service` (con protección anti-suicidio del puerto `www-ssl`).
   - **Firewall Completo con *Drag & Drop*:** Reglas Filter, NAT, Mangle, RAW, Address-Lists y Connection Tracking, con reordenamiento visual y por teclado protegido por Safe Mode.
@@ -194,23 +194,29 @@ rosgrid/
 ├── TESTING.md                      # Bitácora Viva de certificación QA 11X
 ├── docker-compose.yml              # Orquestador de entorno local / laboratorio EVE-NG (con KeyDB)
 ├── docker-compose.prod.yml         # Orquestador de producción (Imágenes oficiales en Docker Hub)
+├── docker-compose.prod.local.yml   # Orquestador de validación productiva local (puertos 127.0.0.1)
+├── docker-compose.qa.yml           # Orquestador unificado QA 11X (Postgres 17 + KeyDB + Zap + Pumba)
 ├── .env.example                    # Plantilla de configuración de entorno
 ├── lefthook.yml                    # Barrera de seguridad Pre-Commit, Commit-Msg y Pre-Push
 ├── commitlint.config.js            # Convenciones estrictas de mensajes de commit
 ├── scripts/                        # Scripts operativos, compilación y compuertas de seguridad
+│   ├── actualizar-grafos-graphify.sh # Generación e indexado incremental de grafos AST Graphify
 │   ├── auditar-infra.sh            # Auditoría efímera Trivy (IaC + File System CVEs)
 │   ├── build.sh                    # Script multi-arquitectura buildx para publicación en Docker Hub
-│   ├── instalar-hooks.sh           # Instalador local de hooks Lefthook
+│   ├── generar-sbom-cyclonedx.sh   # Generación de SBOM CycloneDX (Backend + Frontend) vía Trivy
+│   ├── instalar-hooks.sh           # Instalador local de hooks Git en contenedores efímeros
 │   ├── instalar-rosgrid.sh         # Asistente de instalación No-Root y aprovisionamiento
 │   ├── limpieza.sh                 # Limpieza y purga unificada de cachés y temporales
 │   ├── probar-prod-local.sh        # Pipeline de validación de producción local en 6 fases
+│   ├── validar-flota-real.py       # Smoke Test de Flota Real e Invariantes Negativos CHR
+│   ├── ver-mapa-arquitectura.sh    # Visor del mapa interactivo AST de Graphify
 │   └── verificar-secretos.sh       # Detección preventiva de credenciales y secretos hardcodeados
 ├── docs/                           # Manuales operativos, especificaciones técnicas y guías
 │   ├── assets/                     # Recursos gráficos e identidad visual (logo-git.jpg)
 │   ├── INSTALL.md                  # Guía paso a paso de instalación, KeyDB vs DragonflyDB y MikroTik
 │   ├── FAQ.md                      # Preguntas frecuentes técnicas y operativas
 │   ├── RESOURCES.md                # Catálogo de recursos, imágenes Docker y RFCs
-│   ├── specs/                      # Enciclopedia de 106 especificaciones arquitectónicas + Blueprints QA 11X
+│   ├── specs/                      # Enciclopedia de 116 especificaciones arquitectónicas (00–115) + Blueprints QA 11X
 │   └── examples/                   # Plantillas de referencia y blueprints canónicos (FastAPI y Vue 3)
 ├── fastapi/                        # Ecosistema Backend (FastAPI + SQLAlchemy 2.0 + KeyDB + QA 11X)
 └── vue3/                           # Ecosistema Frontend (Vue 3 + TypeScript + Pinia + Leaflet + QA 11X)
@@ -218,7 +224,7 @@ rosgrid/
 
 ### 📖 Enciclopedia Documental de Producción (`docs/`)
 
-Para una referencia exhaustiva de operación, seguridad y despliegue, consulta los 12 manuales e informes oficiales del sistema, así como la [Guía de Instalación](./docs/INSTALL.md), las [Preguntas Frecuentes](./docs/FAQ.md) y el [Catálogo de Recursos](./docs/RESOURCES.md):
+Para una referencia exhaustiva de operación, seguridad y despliegue, consulta los 13 manuales e informes oficiales del sistema, así como la [Guía de Instalación](./docs/INSTALL.md), las [Preguntas Frecuentes](./docs/FAQ.md) y el [Catálogo de Recursos](./docs/RESOURCES.md):
 
 | Manual | Descripción Técnica |
 | :--- | :--- |
@@ -228,14 +234,15 @@ Para una referencia exhaustiva de operación, seguridad y despliegue, consulta l
 | **[`docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md`](./docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md)** | Comandos CLI RouterOS v7.13+, política obligatoria `rest-api`, certificados TLS para Pinning TOFU (`SHA-256`), `/ip/service/www-ssl` y Safe Mode. |
 | **[`docs/03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md`](./docs/03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md)** | Aislamiento RLS en PostgreSQL 17, matriz de 11 roles RBAC, permisos por router, Bóveda 2FA (30s), Kill-Switch y Auto-Registro con Maker-Checker. |
 | **[`docs/04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md`](./docs/04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md)** | Consola WebFig L1/L2, pestañas `<KeepAlive :max="5">`, gráficas Canvas 2D, Maker-Checker, comparador Git Diff `.rsc`, Wallboard y Plantillas Golden Configs masivas. |
-| **[`docs/05_AUDITORIA_FORENSE_Y_ARQUITURA.md`](./docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md)** | Perfil Auditor, cadena WORM SHA-256 e índice BRIN, ADR sobre la exclusión de terminal CLI/SSH y diagramas Mermaid AST. |
+| **[`docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md`](./docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md)** | Perfil Auditor, cadena WORM SHA-256 e índice BRIN, ADR sobre la exclusión de terminal CLI/SSH y diagramas Mermaid AST. |
 | **[`docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md`](./docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md)** | Especificación completa de endpoints `/api/v1/*` (incluyendo `/api/v1/operations/templates*`, `/bulk-jobs*`, `/auth/register` y `/api/v1/mcp`) y WebSockets `/ws/v1/*`. |
 | **[`docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`](./docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md)** | Servidor MCP protegido (`POST /api/v1/mcp`), catálogo de 23 tools semánticas, configuración Hermes/Claude y NOC Autónomo 24/7. |
 | **[`docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md`](./docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md)** | Pipeline local `./scripts/probar-prod-local.sh`, verificación sintética en 6 fases y suite de 28 bloques contractuales (77 aserciones HTTP) de integración UI-API (`validar_comunicacion_front_back.py`). |
-| **[`docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md`](./docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md)** | Plan maestro de pruebas de aceptación de usuario (UAT 11X), 28 casos manuales E2E, redescubrimiento TOFU y bitácora de sign-off. |
+| **[`docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md`](./docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md)** | Plan maestro de pruebas de aceptación de usuario (UAT 11X), 88 casos manuales E2E (`UAT-01` a `UAT-88`), redescubrimiento TOFU y bitácora de sign-off. |
 | **[`docs/10_REPORTE_INVESTIGACION_PYTHON_3_15.md`](./docs/10_REPORTE_INVESTIGACION_PYTHON_3_15.md)** | Investigación técnica sobre Python 3.15 (Free-Threading / No-GIL PEP 703, Tier-2 JIT, PEP 649) y migración a `sinfallas/base-python-uv:3.15`. |
 | **[`docs/11_REPORTE_INVESTIGACION_NODE_26.md`](./docs/11_REPORTE_INVESTIGACION_NODE_26.md)** | Investigación técnica sobre Node.js 26 LTS (Native Type Stripping, V8 14.x, Temporal API) y migración a `sinfallas/base-node-ionic:26`. |
 | **[`docs/12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md`](./docs/12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md)** | Topología física L2 (MNDP/LLDP), actualizaciones PoE-Aware con Safety Stop, receptor Syslog efímero (UDP 5514), plantilla Golden Config y métricas Prometheus. |
+| **[`docs/13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md`](./docs/13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md)** | Mapa de red bimodal (Core + FTTH/ONUs), cajas ópticas NAP, detección de cortes de fibra y certificación móvil de técnico de campo. |
 
 ---
 
@@ -245,7 +252,7 @@ RoSGrid está diseñado para desplegarse en **menos de 2 minutos** bajo el princ
 
 ```mermaid
 flowchart LR
-    Step1["1️⃣ Despliegue<br><code>curl ... | bash</code>"] --> Step2["2️⃣ Asistente Web<br><code>http://servidor:8080</code><br>Tenant + Superadmin + 2FA"]
+    Step1["1️⃣ Despliegue<br><code>curl ... | bash</code>"] --> Step2["2️⃣ Asistente Web<br><code>http://servidor:8085</code><br>Tenant + Superadmin + 2FA"]
     Step2 --> Step3["3️⃣ MikroTik v7<br>Activar <code>www-ssl</code><br>Pinning TOFU SHA-256"]
     Step3 --> Ready["🎉 ¡Flota en Control!<br>Consola NOC Operativa"]
 ```
@@ -300,7 +307,7 @@ docker compose -f docker-compose.prod.yml up -d
 
 Una vez que los contenedores estén en ejecución (`docker compose -f docker-compose.prod.yml ps`), abre tu navegador web favorito:
 
-👉 **`http://<IP_DE_TU_SERVIDOR>:8080`** *(o `http://localhost:8080` si estás en local)*
+👉 **`http://<IP_DE_TU_SERVIDOR>:8085`** *(o `http://localhost:8085` si estás en local; configurable mediante `ROSGRID_WEB_PORT`, enrutado internamente al proxy Nginx `:8080`)*
 
 Al ser la primera vez que se inicia el sistema, RoSGrid detectará que la base de datos está virgen y te guiará a través del **Asistente de Bienvenida (Bootstrap Wizard)**:
 
@@ -363,11 +370,8 @@ Toda prueba unitaria, de mutación, análisis estático, accesibilidad WCAG 2.1 
 RoSGrid incorpora de forma nativa el estándar abierto de **Gobernanza para Agentes de Inteligencia Artificial** y asistentes de desarrollo (Google Antigravity, Claude Code, Cursor, Hermes Agent, Windsurf):
 
 - **[`AGENTS.md`](./AGENTS.md):** Manifiesto principal de gobernanza y directivas técnicas para agentes y colaboradores.
-- **[`.agents/rules/`](./.agents/rules/):** Reglas activas innegociables:
-  - [`mandatory_qa_pyramid_and_doc_sync.md`](./.agents/rules/mandatory_qa_pyramid_and_doc_sync.md): Obligación de crear pruebas multi-capa (unitarias, DB real, contratos y Karate Labs) y sincronización documental concisa.
-  - [`secure_development_and_testing_guidelines.md`](./.agents/rules/secure_development_and_testing_guidelines.md): Prevención de mocks ciegos de BD, forzado de RLS en PostgreSQL, protección anti-SSRF, bóveda criptográfica, gobernanza Zero-Trust MCP y control de radio de impacto AST.
-  - [`frontend_parity_and_closure.md`](./.agents/rules/frontend_parity_and_closure.md): Paridad terminal-UI, temas dinámicos y compuerta de cierre de 9 etapas.
-  - [`ground_truth_fixtures_and_negative_invariants.md`](./.agents/rules/ground_truth_fixtures_and_negative_invariants.md): Validación contra fixtures trimodales reales de RouterOS v7 e invariantes negativos.
+- **[`.agents/rules/`](./.agents/rules/):** Reglas activas de dominio innegociables (complementadas por el estándar corporativo global `@sinfallas/mcp-qa-11x` en `AGENTS.md`):
+  - [`domain_rosgrid_rules.md`](./.agents/rules/domain_rosgrid_rules.md): Reglas de dominio RoSGrid — matriz de seguridad Zero-Trust MCP, Safe Mode, paridad terminal-UI `<KeepAlive>`, fixtures trimodales e invariantes negativos, prevención de mocks ciegos WORM, RLS en PostgreSQL 17, protección anti-SSRF y compuerta de certificación de 10 etapas.
 - **[`.agents/skills/`](./.agents/skills/):** Playbooks especializados de dominio (Operador NOC RouterOS v7, Certificador Docker QA 11X, Safe Mode, etc.).
 - **[`.agents/scripts/`](./.agents/scripts/):** Herramientas de automatización como `verify_alembic_orm_parity.py` (auditoría ORM vs Alembic) y `certify_task_completion.sh`.
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import ipaddress
 import uuid
 from datetime import datetime
 from typing import Any
@@ -10,14 +11,36 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 from src.models.core import SystemRoleEnum
 
 
+def _parse_and_validate_cidr_list(v: Any) -> list[str]:
+    """Normaliza y valida sintácticamente cada entrada CIDR IPv4/IPv6."""
+    raw_items: list[str]
+    if v is None:
+        return []
+    if isinstance(v, str):
+        raw_items = [s.strip() for s in v.split(",") if s.strip()]
+    elif isinstance(v, list):
+        raw_items = [str(s).strip() for s in v if str(s).strip()]
+    else:
+        raise ValueError("allowed_cidr_list debe ser una lista o cadena separada por comas")
+
+    validated: list[str] = []
+    for item in raw_items:
+        try:
+            ipaddress.ip_network(item, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"CIDR inválido en allowed_cidr_list: '{item}'") from exc
+        validated.append(item)
+    return validated
+
+
 class CreateUserRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(..., min_length=3, max_length=64)
     email: EmailStr
     full_name: str = Field(default="", max_length=150)
-    temporary_password: str | None = Field(None, min_length=8)
-    password: str | None = Field(None, min_length=8)
+    temporary_password: str | None = Field(None, min_length=8, max_length=256)
+    password: str | None = Field(None, min_length=8, max_length=256)
     role: SystemRoleEnum
     tenant_id: uuid.UUID | None = Field(
         default=None,
@@ -29,13 +52,7 @@ class CreateUserRequest(BaseModel):
     @field_validator("allowed_cidr_list", mode="before")
     @classmethod
     def normalize_cidr_list(cls, v: Any) -> list[str]:
-        if v is None:
-            return []
-        if isinstance(v, str):
-            return [s.strip() for s in v.split(",") if s.strip()]
-        if isinstance(v, list):
-            return [str(s) for s in v]
-        return []
+        return _parse_and_validate_cidr_list(v)
 
     @model_validator(mode="after")
     def validate_password_and_fullname(self) -> "CreateUserRequest":
@@ -60,6 +77,13 @@ class UpdateUserRequest(BaseModel):
     has_all_routers_access: bool | None = None
     allowed_cidr_list: list[str] | None = None
 
+    @field_validator("allowed_cidr_list", mode="before")
+    @classmethod
+    def validate_update_cidr_list(cls, v: Any) -> list[str] | None:
+        if v is None:
+            return None
+        return _parse_and_validate_cidr_list(v)
+
 
 class AssignUserTenantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -72,8 +96,10 @@ class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_id: uuid.UUID | None = Field(default=None, description="ID del usuario objetivo (opcional si es auto-cambio)")
-    current_password: str | None = Field(default=None, description="Contraseña actual (obligatoria para auto-cambio)")
-    new_password: str = Field(..., min_length=8, max_length=128, description="Nueva contraseña")
+    current_password: str | None = Field(
+        default=None, max_length=256, description="Contraseña actual (obligatoria para auto-cambio)"
+    )
+    new_password: str = Field(..., min_length=8, max_length=256, description="Nueva contraseña")
 
 
 class RouterAssignmentItem(BaseModel):
@@ -140,7 +166,7 @@ class UserResponse(BaseModel):
 class GenerateMcpTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expiry_days: int = Field(default=365, ge=1, le=3650, description="Días de validez del token MCP")
+    expiry_days: int = Field(default=90, ge=1, le=365, description="Días de validez del token MCP")
 
 
 class McpTokenResponse(BaseModel):

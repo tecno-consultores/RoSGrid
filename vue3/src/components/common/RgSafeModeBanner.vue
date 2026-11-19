@@ -4,8 +4,10 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
 
   const webFigStore = useWebFigStore();
+  const { t } = useI18n();
 
   const isLowTime = computed(() => webFigStore.safeModeCountdownSeconds <= 15);
 </script>
@@ -17,29 +19,29 @@
     class="rg-maker-checker-banner"
     role="status"
     aria-live="polite"
-    aria-label="Estado de Solicitud en Espera de Aprobación Maker-Checker"
+    :aria-label="t('safemode_banner.mc_aria', 'Estado de Solicitud en Espera de Aprobación Maker-Checker')"
   >
     <div class="banner-content">
       <span class="banner-icon" aria-hidden="true">⏳</span>
       <div class="banner-text">
-        <strong class="banner-title">EN ESPERA DE APROBACIÓN HUMANA (Maker-Checker)</strong>
+        <strong class="banner-title">{{ t('safemode_banner.mc_title', 'EN ESPERA DE APROBACIÓN HUMANA (Maker-Checker)') }}</strong>
         <span class="banner-desc">
           {{
             webFigStore.makerCheckerMessage ||
-            'Esta operación requiere autorización de un Supervisor, Nivel 3 o Administrador antes de aplicarse en el router (sin límite de 60s).'
+            t('safemode_banner.mc_default_desc', 'Esta operación requiere autorización de un Supervisor, Nivel 3 o Administrador antes de aplicarse en el router (sin límite de 60s).')
           }}
         </span>
       </div>
       <div class="banner-badge-pending">
-        <span class="badge-pending-val">PENDIENTE DE REVISIÓN</span>
+        <span class="badge-pending-val">{{ t('safemode_banner.mc_pending_badge', 'PENDIENTE DE REVISIÓN') }}</span>
       </div>
       <button
         type="button"
         class="banner-btn banner-btn--mc"
-        aria-label="Cerrar notificación de espera Maker-Checker"
+        :aria-label="t('safemode_banner.mc_dismiss_aria', 'Cerrar notificación de espera Maker-Checker')"
         @click="webFigStore.dismissMakerCheckerPending()"
       >
-        Entendido
+        {{ t('safemode_banner.understood', 'Entendido') }}
       </button>
     </div>
   </aside>
@@ -51,13 +53,13 @@
     :class="{ 'rg-safemode-banner--warning': isLowTime }"
     role="status"
     aria-live="polite"
-    aria-label="Estado de Safe Mode y Dead Man's Switch"
+    :aria-label="t('safemode_banner.sm_aria', 'Estado de Safe Mode y Dead Man\'s Switch')"
   >
     <div class="banner-content">
       <span class="banner-icon" aria-hidden="true">⚠️</span>
       <div class="banner-text">
         <div class="banner-title-row">
-          <strong class="banner-title">SAFE MODE ACTIVO (Dead Man's Switch)</strong>
+          <strong class="banner-title">{{ t('safemode_banner.sm_title', 'SAFE MODE ACTIVO (Dead Man\'s Switch)') }}</strong>
           <span v-if="webFigStore.safeModeJobName" class="badge-job-name font-mono">
             Job: {{ webFigStore.safeModeJobName }}
           </span>
@@ -66,7 +68,7 @@
             id="badge-safemode-verified"
             class="badge-verified safemode-badge--live font-tabular"
           >
-            ✔ Verificado en RouterOS
+            {{ t('safemode_banner.verified_on_ros', '✔ Verificado en RouterOS') }}
             {{
               webFigStore.safeModeVerifyLatencyMs != null
                 ? `(${webFigStore.safeModeVerifyLatencyMs} ms)`
@@ -77,8 +79,8 @@
         <span class="banner-desc">
           {{
             webFigStore.safeModeSummary
-              ? `Cambio en evaluación: ${webFigStore.safeModeSummary}. Reversión automática si expira el contador.`
-              : 'Verificando conectividad con el router. Los cambios se revertirán automáticamente en:'
+              ? t('safemode_banner.evaluating_summary', { summary: webFigStore.safeModeSummary })
+              : t('safemode_banner.verifying_connectivity', 'Verificando conectividad con el router. Los cambios se revertirán automáticamente en:')
           }}
         </span>
       </div>
@@ -93,30 +95,34 @@
           type="button"
           class="banner-btn banner-btn--verify font-tabular"
           :disabled="webFigStore.isSafeModeBusy"
-          aria-label="Verificar en vivo directamente en el router MikroTik sin usar WinBox"
+          :aria-label="t('safemode_banner.verify_live_aria', 'Verificar en vivo directamente en el router MikroTik sin usar WinBox')"
           @click="webFigStore.verifySafeModeOnRouter()"
         >
-          {{ webFigStore.isSafeModeBusy ? '🔍 Verificando...' : '🔍 Verificar en Equipo' }}
+          {{
+            webFigStore.isSafeModeBusy
+              ? t('safemode_banner.verifying_btn', '🔍 Verificando...')
+              : t('safemode_banner.verify_btn', '🔍 Verificar en Equipo')
+          }}
         </button>
         <button
           id="btn-safemode-rollback"
           type="button"
           class="banner-btn banner-btn--rollback font-tabular"
           :disabled="webFigStore.isSafeModeBusy"
-          aria-label="Revertir el cambio inmediatamente en el router MikroTik"
+          :aria-label="t('safemode_banner.rollback_aria', 'Revertir el cambio inmediatamente en el router MikroTik')"
           @click="webFigStore.rollbackSafeModeChanges(false)"
         >
-          ↩️ Revertir Ahora
+          {{ t('safemode_banner.rollback_btn', '↩️ Revertir Ahora') }}
         </button>
         <button
           id="btn-safemode-confirm"
           type="button"
           class="banner-btn banner-btn--confirm font-tabular"
           :disabled="webFigStore.isSafeModeBusy"
-          aria-label="Confirmar cambios y desactivar Safe Mode en el router"
+          :aria-label="t('safemode_banner.confirm_aria', 'Confirmar cambios y desactivar Safe Mode en el router')"
           @click="webFigStore.confirmSafeModeChanges()"
         >
-          ✅ Confirmar Cambios
+          {{ t('safemode_banner.confirm_btn', '✅ Confirmar Cambios') }}
         </button>
       </div>
     </div>
@@ -128,22 +134,22 @@
     class="rg-safemode-banner rg-safemode-banner--notice rg-safemode-reverted-notice"
     role="status"
     aria-live="polite"
-    aria-label="Aviso de Reversión Safe Mode"
+    :aria-label="t('safemode_banner.reverted_aria', 'Aviso de Reversión Safe Mode')"
   >
     <div class="banner-content">
       <span class="banner-icon" aria-hidden="true">ℹ️</span>
       <div class="banner-text">
-        <strong class="banner-title">REVERSIÓN EJECUTADA EN ROUTEROS</strong>
+        <strong class="banner-title">{{ t('safemode_banner.reverted_title', 'REVERSIÓN EJECUTADA EN ROUTEROS') }}</strong>
         <span class="banner-desc">{{ webFigStore.safeModeRevertedNotice }}</span>
       </div>
       <button
         id="btn-safemode-dismiss-notice"
         type="button"
         class="banner-btn"
-        aria-label="Cerrar notificación de reversión"
+        :aria-label="t('safemode_banner.reverted_dismiss_aria', 'Cerrar notificación de reversión')"
         @click="webFigStore.dismissSafeModeRevertedNotice()"
       >
-        Entendido
+        {{ t('safemode_banner.understood', 'Entendido') }}
       </button>
     </div>
   </aside>

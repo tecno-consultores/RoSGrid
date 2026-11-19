@@ -245,7 +245,7 @@ else
         API_CONTAINER="rosgrid_api_local"
     elif [[ "$option" == "3" ]]; then
         echo "Desplegando con docker-compose.yml (Desarrollo)..."
-        docker compose pull rosgrid-db rosgrid-redis rosgrid-api rosgrid-worker rosgrid-ui
+        docker compose pull rosgrid-db rosgrid-redis rosgrid-api rosgrid-worker rosgrid-ui-builder rosgrid-ui
         docker compose up -d
     else
         echo -e "\e[31m[ERROR] Opción no válida: '$option'. Debe ser 1, 2 o 3.\e[0m"
@@ -254,12 +254,18 @@ else
 fi
 
 echo -e "\nEsperando a que la API complete las migraciones de base de datos..."
+API_READY=false
 for _ in {1..30}; do
     if docker exec "$API_CONTAINER" curl -fsS http://127.0.0.1:8000/health &>/dev/null; then
+        API_READY=true
         break
     fi
     sleep 2
 done
+if [[ "$API_READY" != "true" ]]; then
+    echo -e "\e[31m[ERROR] Tiempo de espera agotado: $API_CONTAINER no respondió en /health tras 60s.\e[0m" >&2
+    exit 1
+fi
 
 echo -e "\nVerificando inicialización de cuenta administrativa..."
 if docker exec "$API_CONTAINER" python3 /app/scripts/crear_admin.py --check-only &>/dev/null; then

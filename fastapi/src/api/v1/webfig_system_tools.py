@@ -227,12 +227,13 @@ async def create_system_user(
         body["address"] = payload.address
     if payload.comment:
         body["comment"] = payload.comment
+    safe_before_state = {**body, "password": "[REDACTED]"}
     async with client:
         return await execute_safe_mutation(
             client=client,
             menu="user",
             action="create",
-            before_state=body,
+            before_state=safe_before_state,
             coro_fn=lambda: client.put("/user", json_data=body),
         )
 
@@ -416,7 +417,7 @@ async def reboot_router(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("sub", ""),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3),
         actor_ip=ip_addr,
         actor_user_agent=request.headers.get("User-Agent") if hasattr(request, "headers") else None,

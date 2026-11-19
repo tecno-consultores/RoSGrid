@@ -1738,9 +1738,21 @@ async def test_auth_governor_and_syslog_collector_missing_branches() -> None:
     # 4. session_closing, switch_tenant, get_bootstrap_status y register_user (líneas 754-1065)
     req_sc = MagicMock()
     req_sc.body = AsyncMock(return_value=b'{"session_id": "abcd1234abcd1234"}')
+    req_sc.cookies = {}
+    req_sc.headers = {}
+    with patch("src.api.v1.auth.extract_token_from_request", return_value=None):
+        with pytest.raises(HTTPException) as exc_sc_unauth:
+            await session_closing(req_sc, payload=None)
+        assert exc_sc_unauth.value.status_code == 401
+
+    from src.api.v1.auth import create_jwt_access_token
+
+    valid_sc_token = create_jwt_access_token(
+        str(uid), str(tid), "acme", "abcd1234abcd1234", SystemRoleEnum.TENANT_ADMIN.value, True
+    )
     mock_redis.keys = AsyncMock(return_value=[b"rg:" + str(tid).encode() + b":sess:abcd1234abcd1234"])
     with (
-        patch("src.api.v1.auth.extract_token_from_request", return_value=None),
+        patch("src.api.v1.auth.extract_token_from_request", return_value=valid_sc_token),
         patch("src.api.v1.auth.get_redis_client", return_value=mock_redis),
         patch("src.api.v1.auth.mark_session_closing", AsyncMock(return_value=True)),
     ):

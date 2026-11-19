@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -124,33 +124,35 @@
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'interfaces') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         ifacesList.value = items.map((i: WebFigDynamic) => ({
           ...i,
-          id: i.id || i['.id'] || i.name,
+          id: String(i.id || i['.id'] || i.name || ''),
+          name: String(i.name || ''),
           listen_port: i.listen_port ? Number(i.listen_port) : Number(i['listen-port'] || 13231),
-          public_key: i.public_key || i['public-key'] || '',
+          public_key: String(i.public_key || i['public-key'] || ''),
           running: i.running !== 'false' && i.running !== false,
           disabled: i.disabled === 'true' || i.disabled === true,
         }));
       } else {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
           `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers${query}`,
         );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         peersList.value = items.map((p: WebFigDynamic) => ({
           ...p,
-          id: p.id || p['.id'] || `${p.interface}-${p.public_key || p['public-key']}`,
-          public_key: p.public_key || p['public-key'] || '',
-          allowed_address: p.allowed_address || p['allowed-address'] || '',
-          endpoint_address: p.endpoint_address || p['endpoint-address'] || '',
+          id: String(p.id || p['.id'] || `${String(p.interface || '')}-${String(p.public_key || p['public-key'] || '')}`),
+          interface: String(p.interface || ''),
+          public_key: String(p.public_key || p['public-key'] || ''),
+          allowed_address: String(p.allowed_address || p['allowed-address'] || ''),
+          endpoint_address: String(p.endpoint_address || p['endpoint-address'] || ''),
           endpoint_port: p.endpoint_port
             ? Number(p.endpoint_port)
             : Number(p['endpoint-port'] || 0),
-          last_handshake: p.last_handshake || p['last-handshake'] || 'Nunca',
+          last_handshake: String(p.last_handshake || p['last-handshake'] || 'Nunca'),
           disabled: p.disabled === 'true' || p.disabled === true,
         }));
       }
@@ -351,18 +353,40 @@
     loadData();
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadData(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 

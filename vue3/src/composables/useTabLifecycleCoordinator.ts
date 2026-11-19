@@ -12,6 +12,7 @@
 
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { readCsrfCookie, resolveUrl } from '@/api/httpClient';
 
 interface TabLifecycleMessage {
   type: 'TAB_PING' | 'TAB_PONG' | 'TAB_CLOSING';
@@ -22,6 +23,24 @@ interface TabLifecycleMessage {
 const BROADCAST_CHANNEL_NAME = 'rosgrid_tab_lifecycle_bus';
 const PING_INTERVAL_MS = 5000;
 const TAB_TIMEOUT_MS = 12000;
+
+function readFallbackCsrfToken(storeToken: unknown): string | null {
+  if (typeof storeToken === 'string' && storeToken.trim()) {
+    return storeToken;
+  }
+  const cookieToken = readCsrfCookie();
+  if (cookieToken) {
+    return cookieToken;
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage?.getItem === 'function') {
+      return window.localStorage.getItem('rosgrid_csrf');
+    }
+  } catch {
+    // Ignorar fallo de storage en contexto restringido
+  }
+  return null;
+}
 
 export function useTabLifecycleCoordinator() {
   const authStore = useAuthStore();
@@ -37,6 +56,7 @@ export function useTabLifecycleCoordinator() {
   let channel: BroadcastChannel | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  let hasDispatchedClosing = false;
 
   function pruneStaleTabs(): void {
     const now = Date.now();
@@ -79,20 +99,23 @@ export function useTabLifecycleCoordinator() {
   }
 
   function dispatchSessionClosingBeacon(): void {
-    // Si no está autenticado o no hay session_id en el store, no se notifica
+    if (hasDispatchedClosing) {
+      return;
+    }
+    hasDispatchedClosing = true;
+
     const storeRecord = authStore as unknown as Record<string, unknown>;
     const tokenPayload = storeRecord.tokenPayload as Record<string, unknown> | undefined;
     const sessionId = authStore.user?.id
       ? String(storeRecord.sessionId || tokenPayload?.sid || '')
       : '';
 
-    // Enviar petición a /api/v1/auth/session-closing
     const payload = JSON.stringify({
       session_id: sessionId || 'current',
       client_timestamp: Date.now(),
     });
 
-    const endpoint = '/api/v1/auth/session-closing';
+    const endpoint = resolveUrl('/api/v1/auth/session-closing');
     let beaconSent = false;
 
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
@@ -106,11 +129,16 @@ export function useTabLifecycleCoordinator() {
 
     if (!beaconSent && typeof fetch === 'function') {
       try {
+        const csrf = readFallbackCsrfToken(storeRecord.csrfToken);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (csrf) {
+          headers['X-CSRF-Token'] = csrf;
+        }
         fetch(endpoint, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers,
           body: payload,
           keepalive: true,
           credentials: 'include',
@@ -122,6 +150,9 @@ export function useTabLifecycleCoordinator() {
   }
 
   function handlePageClose(): void {
+    if (hasDispatchedClosing) {
+      return;
+    }
     pruneStaleTabs();
     activeTabs.value.delete(currentTabId.value);
 
@@ -142,6 +173,7 @@ export function useTabLifecycleCoordinator() {
   }
 
   onMounted(() => {
+    hasDispatchedClosing = false;
     activeTabs.value.set(currentTabId.value, Date.now());
 
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {

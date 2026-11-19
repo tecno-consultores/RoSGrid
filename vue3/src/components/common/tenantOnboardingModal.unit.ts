@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import TenantOnboardingModal from './TenantOnboardingModal.vue';
 import { http } from '@/api/httpClient';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 
 const T_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -76,5 +77,17 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
       }),
     );
     expect(wrapper.emitted('completed')).toBeTruthy();
+  });
+
+  it('traduce arquetipos y cabecera al conmutar el idioma a inglés', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const wrapper = mount(TenantOnboardingModal);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain('Initial Deployment Setup — RoSGrid');
+    expect(wrapper.text()).toContain('Corporate / Enterprise');
+
+    setLocale('es');
   });
 });

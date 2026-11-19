@@ -2,8 +2,58 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+interface IpTestVm {
+  actionMessage: string;
+  activeTab: string;
+  activeDhcpSubtab: string;
+  ipv6Neighbors: Array<Record<string, unknown>>;
+  newAddress: Record<string, unknown>;
+  newLease: Record<string, unknown>;
+  newServer: Record<string, unknown>;
+  newNetwork: Record<string, unknown>;
+  newClient: Record<string, unknown>;
+  newPool: Record<string, unknown>;
+  newDnsStatic: Record<string, unknown>;
+  setTab: (tab: string) => void;
+  setDhcpSubtab: (sub: string) => void;
+  goToFirewall: () => void;
+  handleCreateAddress: () => Promise<void>;
+  handleDeleteAddress: (item: Record<string, unknown>) => Promise<void>;
+  handleMakeLeaseStatic: (item: Record<string, unknown>) => Promise<void>;
+  handleDeleteLease: (item: Record<string, unknown>) => Promise<void>;
+  handleCreateServer: () => Promise<void>;
+  handleDeleteServer: (item: Record<string, unknown>) => Promise<void>;
+  handleCreateDhcpServer: () => Promise<void>;
+  handleDeleteDhcpServer: (item: Record<string, unknown>) => Promise<void>;
+  handleCreateNetwork: () => Promise<void>;
+  handleDeleteNetwork: (item: Record<string, unknown>) => Promise<void>;
+  handleExecuteDhcpWizard: () => Promise<void>;
+  handleCreateClient: () => Promise<void>;
+  handleCreateDhcpClient: () => Promise<void>;
+  handleDeleteClient: (item: Record<string, unknown>) => Promise<void>;
+  handleDeleteDhcpClient: (item: Record<string, unknown>) => Promise<void>;
+  handleRenewClient: (item: Record<string, unknown>) => Promise<void>;
+  handleReleaseClient: (item: Record<string, unknown>) => Promise<void>;
+  handleUpdateClient: () => Promise<void>;
+  handleCreatePool: () => Promise<void>;
+  handleUpdatePool: () => Promise<void>;
+  handleDeletePool: (item: Record<string, unknown>) => Promise<void>;
+  handleCreateDnsStatic: () => Promise<void>;
+  handleUpdateDnsStatic: () => Promise<void>;
+  handleDeleteDnsStatic: (item: Record<string, unknown>) => Promise<void>;
+  handleUpdateDnsSettings: () => Promise<void>;
+  handleFlushDnsCache: () => Promise<void>;
+  handleMakeArpStatic: (item: Record<string, unknown>) => Promise<void>;
+  handleCreateLease: () => Promise<void>;
+  handleUpdateNetwork: () => Promise<void>;
+  openEditPoolModal: (item: Record<string, unknown>) => void;
+  openEditClientModal: (item: Record<string, unknown>) => void;
+  openEditDnsModal: () => void;
+  openEditDnsStaticModal: (item: Record<string, unknown>) => void;
+  openEditNetworkModal: (item: Record<string, unknown>) => void;
+}
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { http } from '@/api/httpClient';
@@ -112,7 +162,7 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
 
     expect(wrapper.text()).toContain('192.168.88.1/24');
 
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as IpTestVm);
 
     // 1. Asignar Dirección IP
     vm.newAddress = { address: '10.0.0.1/24', interface: 'ether2', comment: 'DMZ', disabled: false };
@@ -313,7 +363,7 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
 
     expect(wrapper.text()).toContain('2001:db8:acad::1/64');
 
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as IpTestVm);
 
     // 1. Asignar IPv6
     vm.newAddress = { address: '2001:db8:beef::1/64', interface: 'ether2', advertise: true, eui_64: false, comment: 'DMZ IPv6', disabled: false };
@@ -406,7 +456,7 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     const wrapper = mount(IpAddressesAndDhcpView);
     await flushPromises();
 
-    const vm = (wrapper.vm as unknown as WebFigDynamic);
+    const vm = (wrapper.vm as unknown as IpTestVm);
     vm.setTab('dhcp-server');
     await flushPromises();
 

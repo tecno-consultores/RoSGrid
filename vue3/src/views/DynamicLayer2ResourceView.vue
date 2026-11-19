@@ -294,12 +294,21 @@
   async function handleInspectSchema() {
     isInspectingSchema.value = true;
     try {
-      const res = await http.get<WebFigDynamic>(
-        `/api/v1/routers/${routerId.value}/webfig/layer2/inspect/${rosPath.value}`,
-      );
+      const res = await http.get<{
+        columns_schema?: Array<{
+          key: string;
+          label: string;
+          type: string;
+          read_only?: boolean;
+          required?: boolean;
+          enum_options?: string[];
+          description?: string;
+        }>;
+        source?: 'inspect' | 'inferred' | 'catalog_fallback' | 'package_not_installed';
+      }>(`/api/v1/routers/${routerId.value}/webfig/layer2/inspect/${rosPath.value}`);
       if (res.data?.columns_schema?.length) {
         resourceData.value.columns_schema = res.data.columns_schema;
-        resourceData.value.schema_source = res.data.source || 'console_inspect';
+        resourceData.value.schema_source = res.data.source || 'inferred';
         showSuccessBanner(`Esquema introspeccionado en vivo: ${res.data.columns_schema.length} propiedades descubiertas.`);
       } else {
         showSuccessBanner('Introspección completada.');
@@ -518,6 +527,7 @@
   }
 
   let isViewActive = true;
+  let isRefreshBound = false;
 
   const handleWebFigRefresh = (ev: Event) => {
     if (!isViewActive) return;
@@ -525,27 +535,42 @@
     loadResource(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     isViewActive = true;
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
   });
 
   onActivated(() => {
     isViewActive = true;
+    bindWebFigRefresh();
   });
 
   onDeactivated(() => {
     isViewActive = false;
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
     isViewActive = false;
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 
   watch(
     [routerId, rosPath],
     () => {
+      if (!isViewActive) return;
       if (routerId.value && route.params.rosPath) {
         loadResource();
       }

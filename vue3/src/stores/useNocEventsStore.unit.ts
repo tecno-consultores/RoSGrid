@@ -347,4 +347,28 @@ describe('useNocEventsStore — WebSocket Global & Alertas NOC', () => {
 
     window.removeEventListener('rosgrid:maker-checker-updated', eventSpy);
   });
+
+  it('genera ID fallback sin crypto.randomUUID en contextos no-TLS y limpia todo en resetState', () => {
+    const store = useNocEventsStore();
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) });
+
+    store.handleIncomingEvent(
+      JSON.stringify({
+        event_name: 'APPROVAL_NEEDED',
+        severity: 'WARNING',
+        message: 'Evento HTTP sin TLS',
+      }),
+    );
+    expect(store.recentEvents).toHaveLength(1);
+    expect(store.recentEvents[0].id).toBeTruthy();
+    expect(store.pendingApprovalsCount).toBe(1);
+
+    store.resetState();
+    expect(store.recentEvents).toEqual([]);
+    expect(store.pendingApprovalsCount).toBe(0);
+    expect(store.activeAlertsCount).toBe(0);
+    expect(store.lastDeviceStatusEvent).toBeNull();
+    vi.stubGlobal('crypto', originalCrypto);
+  });
 });

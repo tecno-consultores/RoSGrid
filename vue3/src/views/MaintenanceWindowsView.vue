@@ -5,9 +5,11 @@
   import { ref, computed, onMounted, onUnmounted } from 'vue';
   import { http } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { MaintenanceWindowItem } from '@/types';
 
   const inventoryStore = useInventoryStore();
+  const { t } = useI18n();
 
   const isLoading = ref(false);
   const errorMessage = ref('');
@@ -15,6 +17,16 @@
   const windowsList = ref<MaintenanceWindowItem[]>([]);
   const nowMsRef = ref<number>(Date.now());
   let expirationCheckTimer: ReturnType<typeof setInterval> | null = null;
+
+  const pickerTitleText = computed(() =>
+    t('maintenance.picker_title', 'Abrir selector de fecha y hora'),
+  );
+  const pickerHelperText = computed(() =>
+    t(
+      'maintenance.picker_helper',
+      'Seleccione desde el botón o menú del calendario (escritura manual deshabilitada).',
+    ),
+  );
 
   function isWindowInProgress(w: MaintenanceWindowItem): boolean {
     if (w.is_cancelled) return false;
@@ -25,9 +37,9 @@
   }
 
   function getWindowStatusLabel(w: MaintenanceWindowItem): string {
-    if (w.is_cancelled) return 'Cancelada';
-    if (isWindowInProgress(w)) return '🛠️ En Curso';
-    return '⏳ Programada';
+    if (w.is_cancelled) return t('maintenance.status_cancelled', 'Cancelada');
+    if (isWindowInProgress(w)) return t('maintenance.status_in_progress', '🛠️ En Curso');
+    return t('maintenance.status_scheduled', '⏳ Programada');
   }
 
   // Modal Crear Ventana
@@ -186,14 +198,17 @@
       if (windowsList.value.length === 0) {
         windowsList.value = [];
       }
-      errorMessage.value = 'Error al cargar las ventanas de mantenimiento.';
+      errorMessage.value = t(
+        'maintenance.err_load',
+        'Error al cargar las ventanas de mantenimiento.',
+      );
     } finally {
       isLoading.value = false;
     }
   }
 
   async function cancelMaintenanceWindow(windowItem: MaintenanceWindowItem): Promise<void> {
-    if (!confirm(`¿Deseas cancelar la ventana de mantenimiento "${windowItem.title}"?`)) {
+    if (!confirm(t('maintenance.confirm_cancel', { title: windowItem.title }))) {
       return;
     }
 
@@ -201,14 +216,24 @@
       await http.post(`/api/v1/maintenance/windows/${windowItem.id}/cancel`);
       windowItem.is_cancelled = true;
       await inventoryStore.fetchRouters(true);
-      successMessage.value = 'Ventana de mantenimiento cancelada exitosamente.';
+      successMessage.value = t(
+        'maintenance.msg_cancelled',
+        'Ventana de mantenimiento cancelada exitosamente.',
+      );
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.detail || error.message || 'Error al cancelar la ventana de mantenimiento.';
+        error.detail ||
+        error.response?.data?.detail ||
+        error.message ||
+        t('maintenance.err_cancel', 'Error al cancelar la ventana de mantenimiento.');
     }
   }
 
@@ -218,13 +243,19 @@
 
     try {
       if (!newWindow.value.title.trim()) {
-        errorMessage.value = 'El título de la ventana de mantenimiento es obligatorio.';
+        errorMessage.value = t(
+          'maintenance.err_title_required',
+          'El título de la ventana de mantenimiento es obligatorio.',
+        );
         isCreating.value = false;
         return;
       }
 
       if (!newWindow.value.starts_at || !newWindow.value.ends_at) {
-        errorMessage.value = 'Debe indicar fecha y hora de inicio y fin.';
+        errorMessage.value = t(
+          'maintenance.err_dates_required',
+          'Debe indicar fecha y hora de inicio y fin.',
+        );
         isCreating.value = false;
         return;
       }
@@ -239,7 +270,10 @@
 
       if (scopeType.value === 'routers') {
         if (selectedRouterIds.value.length === 0) {
-          errorMessage.value = 'Debe seleccionar al menos un router de la lista.';
+          errorMessage.value = t(
+            'maintenance.err_router_required',
+            'Debe seleccionar al menos un router de la lista.',
+          );
           isCreating.value = false;
           return;
         }
@@ -247,7 +281,10 @@
         payload.router_id = selectedRouterIds.value[0];
       } else if (scopeType.value === 'tag') {
         if (!newWindow.value.target_tag.trim()) {
-          errorMessage.value = 'Debe ingresar una etiqueta de red para la ventana.';
+          errorMessage.value = t(
+            'maintenance.err_tag_required',
+            'Debe ingresar una etiqueta de red para la ventana.',
+          );
           isCreating.value = false;
           return;
         }
@@ -272,7 +309,10 @@
 
       // Cerrar modal y limpiar
       isCreateModalOpen.value = false;
-      successMessage.value = 'Ventana de mantenimiento programada exitosamente.';
+      successMessage.value = t(
+        'maintenance.msg_created',
+        'Ventana de mantenimiento programada exitosamente.',
+      );
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
@@ -289,14 +329,31 @@
       selectedRouterIds.value = [];
       routerSearch.value = '';
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al programar ventana.';
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
+      errorMessage.value =
+        error.detail ||
+        error.response?.data?.detail ||
+        error.message ||
+        t('maintenance.err_create', 'Error al programar ventana.');
     } finally {
       isCreating.value = false;
     }
   }
 
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && isCreateModalOpen.value) {
+      isCreateModalOpen.value = false;
+    }
+  }
+
   onMounted(async () => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
     initDefaultDates();
     await loadMaintenanceWindows();
     if (inventoryStore.routers.length === 0) {
@@ -324,6 +381,9 @@
   });
 
   onUnmounted(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
     if (expirationCheckTimer !== null) {
       clearInterval(expirationCheckTimer);
       expirationCheckTimer = null;
@@ -335,19 +395,31 @@
   <div class="maintenance-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">Ventanas de Mantenimiento Programadas</h1>
+        <h1 class="view-title">{{ t('maintenance.view_title', 'Ventanas de Mantenimiento Programadas') }}</h1>
         <p class="view-subtitle">
-          Programación de trabajos en caliente, supresión temporal de alertas y auto-eliminación automática al finalizar con registro en AuditLog WORM.
+          {{ t('maintenance.view_subtitle', 'Programación de trabajos en caliente, supresión temporal de alertas y auto-eliminación automática al finalizar con registro en AuditLog WORM.') }}
         </p>
       </div>
-      <button
-        id="btn-open-create-mw-modal"
-        type="button"
-        class="btn-create"
-        @click="openCreateModal"
-      >
-        + Programar Ventana
-      </button>
+      <div class="header-actions">
+        <button
+          id="btn-refresh-maintenance-windows"
+          type="button"
+          class="btn-refresh"
+          :disabled="isLoading"
+          :aria-label="t('maintenance.btn_refresh_aria', 'Actualizar ventanas de mantenimiento')"
+          @click="loadMaintenanceWindows"
+        >
+          🔄 {{ t('maintenance.btn_refresh', 'Refrescar') }}
+        </button>
+        <button
+          id="btn-open-create-mw-modal"
+          type="button"
+          class="btn-create"
+          @click="openCreateModal"
+        >
+          {{ t('maintenance.btn_schedule', '+ Programar Ventana') }}
+        </button>
+      </div>
     </header>
 
     <div v-if="errorMessage" class="banner banner--error" role="alert">
@@ -358,15 +430,15 @@
     </div>
 
     <div class="table-container">
-      <table class="rg-table" aria-label="Listado de ventanas de mantenimiento">
+      <table class="rg-table" :aria-label="t('maintenance.table_aria', 'Listado de ventanas de mantenimiento')">
         <thead>
           <tr>
-            <th scope="col">Título y Motivo</th>
-            <th scope="col">Objetivo (Router / Tag)</th>
-            <th scope="col">Horario (Inicio - Fin)</th>
-            <th scope="col">Supresión Alertas</th>
-            <th scope="col">Estado</th>
-            <th scope="col" class="col-actions">Acciones</th>
+            <th scope="col">{{ t('maintenance.col_title_reason', 'Título y Motivo') }}</th>
+            <th scope="col">{{ t('maintenance.col_target', 'Objetivo (Router / Tag)') }}</th>
+            <th scope="col">{{ t('maintenance.col_schedule', 'Horario (Inicio - Fin)') }}</th>
+            <th scope="col">{{ t('maintenance.col_suppress', 'Supresión Alertas') }}</th>
+            <th scope="col">{{ t('maintenance.col_status', 'Estado') }}</th>
+            <th scope="col" class="col-actions">{{ t('maintenance.col_actions', 'Acciones') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -390,7 +462,7 @@
                 🏷 Tag: {{ w.target_tag }}
               </span>
               <span v-else class="badge-target badge-target--global">
-                🌐 Toda la Red (Global)
+                {{ t('maintenance.scope_global_badge', '🌐 Toda la Red (Global)') }}
               </span>
             </td>
             <td class="cell-dates">
@@ -400,7 +472,7 @@
             </td>
             <td>
               <span class="badge-suppress">
-                {{ w.suppress_alerts ? '🔇 Silenciadas' : '🔔 Activas' }}
+                {{ w.suppress_alerts ? t('maintenance.alerts_silenced', '🔇 Silenciadas') : t('maintenance.alerts_active', '🔔 Activas') }}
               </span>
             </td>
             <td>
@@ -422,13 +494,13 @@
                 class="btn-cancel-window"
                 @click="cancelMaintenanceWindow(w)"
               >
-                Cancelar
+                {{ t('common.cancel', 'Cancelar') }}
               </button>
               <span v-else class="text-cancelled">—</span>
             </td>
           </tr>
           <tr v-if="windowsList.length === 0 && !isLoading">
-            <td colspan="6" class="cell-empty">No hay ventanas de mantenimiento programadas.</td>
+            <td colspan="6" class="cell-empty">{{ t('maintenance.empty_list', 'No hay ventanas de mantenimiento programadas.') }}</td>
           </tr>
         </tbody>
       </table>
@@ -447,11 +519,11 @@
         aria-labelledby="modal-mw-title"
       >
         <header class="modal-header">
-          <h2 id="modal-mw-title" class="modal-title">Programar Ventana de Mantenimiento</h2>
+          <h2 id="modal-mw-title" class="modal-title">{{ t('maintenance.modal_title', 'Programar Ventana de Mantenimiento') }}</h2>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar modal"
+            :aria-label="t('maintenance.modal_close_aria', 'Cerrar modal')"
             @click="isCreateModalOpen = false"
           >
             ✕
@@ -460,33 +532,33 @@
 
         <form class="modal-form" @submit.prevent="handleCreateWindow">
           <div class="form-group">
-            <label for="mw-title" class="form-label">Título del Mantenimiento *</label>
+            <label for="mw-title" class="form-label">{{ t('maintenance.field_title', 'Título del Mantenimiento *') }}</label>
             <input
               id="mw-title"
               v-model="newWindow.title"
               type="text"
               required
-              placeholder="ej. Actualización RouterOS v7.18 y parche BGP"
+              :placeholder="t('maintenance.ph_title', 'ej. Actualización RouterOS v7.18 y parche BGP')"
               class="form-input"
             />
           </div>
 
           <div class="form-group">
-            <label for="mw-reason" class="form-label">Motivo Técnico *</label>
+            <label for="mw-reason" class="form-label">{{ t('maintenance.field_reason', 'Motivo Técnico *') }}</label>
             <textarea
               id="mw-reason"
               v-model="newWindow.reason"
               required
               rows="2"
-              placeholder="Describa la causa operativa, cambio de fibra o ventana programada"
+              :placeholder="t('maintenance.ph_reason', 'Describa la causa operativa, cambio de fibra o ventana programada')"
               class="form-input"
             ></textarea>
           </div>
 
           <!-- Selector de Alcance de Mantenimiento -->
           <div class="form-group">
-            <label class="form-label">Alcance del Mantenimiento *</label>
-            <div class="scope-selector" role="radiogroup" aria-label="Alcance del mantenimiento">
+            <span class="form-label">{{ t('maintenance.field_scope', 'Alcance del Mantenimiento *') }}</span>
+            <div class="scope-selector" role="radiogroup" :aria-label="t('maintenance.scope_group_aria', 'Alcance del mantenimiento')">
               <button
                 type="button"
                 class="scope-btn"
@@ -495,7 +567,7 @@
                 :aria-checked="scopeType === 'routers'"
                 @click="scopeType = 'routers'"
               >
-                📡 Routers Involucrados
+                {{ t('maintenance.scope_routers', '📡 Routers Involucrados') }}
               </button>
               <button
                 type="button"
@@ -505,7 +577,7 @@
                 :aria-checked="scopeType === 'tag'"
                 @click="scopeType = 'tag'"
               >
-                🏷️ Por Etiqueta / Tag
+                {{ t('maintenance.scope_tag', '🏷️ Por Etiqueta / Tag') }}
               </button>
               <button
                 type="button"
@@ -515,7 +587,7 @@
                 :aria-checked="scopeType === 'global'"
                 @click="scopeType = 'global'"
               >
-                🌐 Toda la Red (Global)
+                {{ t('maintenance.scope_global_btn', '🌐 Toda la Red (Global)') }}
               </button>
             </div>
           </div>
@@ -528,9 +600,9 @@
                   id="mw-router-search"
                   v-model="routerSearch"
                   type="text"
-                  placeholder="🔍 Buscar por nombre, IP, modelo o rol..."
+                  :placeholder="t('maintenance.ph_router_search', '🔍 Buscar por nombre, IP, modelo o rol...')"
                   class="form-input form-input--search"
-                  aria-label="Buscar routers para seleccionar"
+                  :aria-label="t('maintenance.aria_router_search', 'Buscar routers para seleccionar')"
                 />
               </div>
               <div class="selector-actions">
@@ -539,22 +611,22 @@
                   class="btn-select-action"
                   @click="selectAllFilteredRouters"
                 >
-                  Seleccionar visibles
+                  {{ t('maintenance.select_visible', 'Seleccionar visibles') }}
                 </button>
                 <button
                   type="button"
                   class="btn-select-action"
                   @click="deselectAllRouters"
                 >
-                  Limpiar
+                  {{ t('maintenance.clear_selection', 'Limpiar') }}
                 </button>
                 <span class="selection-counter badge-target badge-target--router">
-                  {{ selectedRouterIds.length }} seleccionados
+                  {{ t('maintenance.selected_count', { count: selectedRouterIds.length }) }}
                 </span>
               </div>
             </div>
 
-            <div class="router-checklist" role="group" aria-label="Lista de routers para mantenimiento">
+            <div class="router-checklist" role="group" :aria-label="t('maintenance.router_list_aria', 'Lista de routers para mantenimiento')">
               <label
                 v-for="r in filteredInventoryRouters"
                 :key="r.id"
@@ -579,23 +651,23 @@
               </label>
 
               <div v-if="filteredInventoryRouters.length === 0" class="empty-routers-notice">
-                No se encontraron routers en la organización.
+                {{ t('maintenance.empty_routers', 'No se encontraron routers en la organización.') }}
               </div>
             </div>
           </div>
 
           <!-- Panel Por Etiqueta / Tag -->
           <div v-else-if="scopeType === 'tag'" class="form-group">
-            <label for="mw-tag" class="form-label">Etiqueta de Red (Tag) *</label>
+            <label for="mw-tag" class="form-label">{{ t('maintenance.field_tag', 'Etiqueta de Red (Tag) *') }}</label>
             <input
               id="mw-tag"
               v-model="newWindow.target_tag"
               type="text"
-              placeholder="ej. datacenter, backbone, ftth-norte"
+              :placeholder="t('maintenance.ph_tag', 'ej. datacenter, backbone, ftth-norte')"
               class="form-input"
             />
             <span class="helper-text">
-              Silenciará las alertas de todos los equipos que tengan asignada esta etiqueta.
+              {{ t('maintenance.tag_helper', 'Silenciará las alertas de todos los equipos que tengan asignada esta etiqueta.') }}
             </span>
           </div>
 
@@ -603,13 +675,15 @@
           <div v-else class="global-scope-notice">
             <span class="notice-icon" aria-hidden="true">🌐</span>
             <p>
-              Esta ventana de mantenimiento aplicará de forma global para <strong>toda la infraestructura</strong> de la organización.
+              {{ t('maintenance.global_notice_prefix', 'Esta ventana de mantenimiento aplicará de forma global para') }}
+              <strong>{{ t('maintenance.global_notice_bold', 'toda la infraestructura') }}</strong>
+              {{ t('maintenance.global_notice_suffix', 'de la organización.') }}
             </p>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="mw-starts" class="form-label">Fecha y Hora de Inicio *</label>
+              <label for="mw-starts" class="form-label">{{ t('maintenance.field_starts', 'Fecha y Hora de Inicio *') }}</label>
               <div class="date-picker-input-group">
                 <input
                   id="mw-starts"
@@ -618,7 +692,7 @@
                   type="datetime-local"
                   required
                   class="form-input form-input--picker-only"
-                  aria-label="Fecha y hora de inicio"
+                  :aria-label="t('maintenance.aria_starts', 'Fecha y hora de inicio')"
                   @click="openStartsPicker"
                   @keydown="handleDateKeyDown($event, 'starts')"
                   @paste.prevent
@@ -627,19 +701,19 @@
                 <button
                   type="button"
                   class="btn-calendar-trigger"
-                  aria-label="Abrir calendario de fecha de inicio"
-                  title="Abrir selector de fecha y hora"
+                  :aria-label="t('maintenance.aria_starts_cal', 'Abrir calendario de fecha de inicio')"
+                  :title="pickerTitleText"
                   @click="openStartsPicker"
                 >
                   📅
                 </button>
               </div>
               <span class="helper-text helper-text--picker">
-                Seleccione desde el botón o menú del calendario (escritura manual deshabilitada).
+                {{ pickerHelperText }}
               </span>
             </div>
             <div class="form-group">
-              <label for="mw-ends" class="form-label">Fecha y Hora de Fin *</label>
+              <label for="mw-ends" class="form-label">{{ t('maintenance.field_ends', 'Fecha y Hora de Fin *') }}</label>
               <div class="date-picker-input-group">
                 <input
                   id="mw-ends"
@@ -648,7 +722,7 @@
                   type="datetime-local"
                   required
                   class="form-input form-input--picker-only"
-                  aria-label="Fecha y hora de fin"
+                  :aria-label="t('maintenance.aria_ends', 'Fecha y hora de fin')"
                   @click="openEndsPicker"
                   @keydown="handleDateKeyDown($event, 'ends')"
                   @paste.prevent
@@ -657,54 +731,54 @@
                 <button
                   type="button"
                   class="btn-calendar-trigger"
-                  aria-label="Abrir calendario de fecha de fin"
-                  title="Abrir selector de fecha y hora"
+                  :aria-label="t('maintenance.aria_ends_cal', 'Abrir calendario de fecha de fin')"
+                  :title="pickerTitleText"
                   @click="openEndsPicker"
                 >
                   📅
                 </button>
               </div>
               <span class="helper-text helper-text--picker">
-                Seleccione desde el botón o menú del calendario (escritura manual deshabilitada).
+                {{ pickerHelperText }}
               </span>
             </div>
           </div>
 
           <!-- Presets de Duración Rápida -->
           <div class="duration-presets-group">
-            <span class="presets-label">Atajos de Duración:</span>
+            <span class="presets-label">{{ t('maintenance.presets_label', 'Atajos de Duración:') }}</span>
             <div class="presets-buttons">
               <button
                 type="button"
                 class="btn-preset"
-                title="Establecer fin a +1 hora del inicio"
+                :title="t('maintenance.preset_1h_title', 'Establecer fin a +1 hora del inicio')"
                 @click="setDurationPreset(1)"
               >
-                ⏱️ +1 Hora
+                {{ t('maintenance.preset_1h', '⏱️ +1 Hora') }}
               </button>
               <button
                 type="button"
                 class="btn-preset"
-                title="Establecer fin a +2 horas del inicio"
+                :title="t('maintenance.preset_2h_title', 'Establecer fin a +2 horas del inicio')"
                 @click="setDurationPreset(2)"
               >
-                ⏱️ +2 Horas
+                {{ t('maintenance.preset_2h', '⏱️ +2 Horas') }}
               </button>
               <button
                 type="button"
                 class="btn-preset"
-                title="Establecer fin a +4 horas del inicio"
+                :title="t('maintenance.preset_4h_title', 'Establecer fin a +4 horas del inicio')"
                 @click="setDurationPreset(4)"
               >
-                ⏱️ +4 Horas
+                {{ t('maintenance.preset_4h', '⏱️ +4 Horas') }}
               </button>
               <button
                 type="button"
                 class="btn-preset"
-                title="Programar para la próxima madrugada de 01:00 a 05:00"
+                :title="t('maintenance.preset_night_title', 'Programar para la próxima madrugada de 01:00 a 05:00')"
                 @click="setNightWindowPreset"
               >
-                🌙 Madrugada (01:00 - 05:00)
+                {{ t('maintenance.preset_night', '🌙 Madrugada (01:00 - 05:00)') }}
               </button>
             </div>
           </div>
@@ -712,7 +786,7 @@
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="newWindow.suppress_alerts" type="checkbox" />
-              <span>Suprimir alertas hacia Telegram, Correo SMTP y Webhook durante la ventana</span>
+              <span>{{ t('maintenance.suppress_checkbox', 'Suprimir alertas hacia Telegram, Correo SMTP y Webhook durante la ventana') }}</span>
             </label>
           </div>
 
@@ -722,7 +796,7 @@
               class="btn-cancel"
               @click="isCreateModalOpen = false"
             >
-              Cancelar
+              {{ t('common.cancel', 'Cancelar') }}
             </button>
             <button
               id="btn-submit-mw"
@@ -730,7 +804,7 @@
               class="btn-submit"
               :disabled="isCreating"
             >
-              {{ isCreating ? 'Guardando...' : 'Programar Ventana' }}
+              {{ isCreating ? t('maintenance.saving_btn', 'Guardando...') : t('maintenance.submit_btn', 'Programar Ventana') }}
             </button>
           </footer>
         </form>
@@ -766,6 +840,22 @@
     font-size: 0.85rem;
     color: var(--rg-text-muted, #94a3b8);
     margin: 4px 0 0 0;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .btn-refresh {
+    background: var(--rg-bg-elevated, #1e293b);
+    color: var(--rg-text-primary, #f8fafc);
+    border: 1px solid var(--rg-border-panel, #334155);
+    border-radius: 6px;
+    padding: 9px 14px;
+    font-weight: 600;
+    cursor: pointer;
   }
 
   .btn-create {

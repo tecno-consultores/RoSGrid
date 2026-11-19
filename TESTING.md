@@ -272,3 +272,16 @@ make audit
       - **616 pruebas unitarias Frontend Vitest** en **84 suites** (`100% pass` verificado en Docker efímero).
       - **185 escenarios BDD Karate API** + **132 escenarios BDD Karate UI** espejados en `docs/examples/`.
       - **23 herramientas MCP** registradas y verificadas con paridad idéntica byte a byte en `SKILL.md`.
+
+33. **Hito 30.43: Remediación Integral de Auditoría de Repositorio (`docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md`):**
+    - **Backend FastAPI (`core/`, `mikrotik/`, `api/v1/`, `services/`, `workers/`, `migrations/versions/0019_*.py`):**
+      - Eliminación de acoplamientos inversos hacia la capa API mediante `src/mikrotik/vault_client.py`, script Lua `register_script` en `diagnostic_governor.py`, validación SSRF/IPv6/SMTP fail-closed, protección CSWSH y revalidación de sesión en `websockets.py`, consumo atómico 2FA `SEC-16`, Safe Mode anti-`$[...]`, y migración `0019_fk_indexes_and_role_grants.py`.
+      - Permisos legibles `0644` en `fastapi/src/data/cve_catalog_ros.json` y usuario no-root idempotente `10001:10001` en `fastapi/Dockerfile`.
+    - **Frontend Vue 3, Nginx, Empaquetado y Documentación (`vue3/`, `docs/`, `.github/`, `.agents/`):**
+      - Sellado privado (`"private": true`, `pnpm-workspace.yaml`, `Private :: Do Not Upload`), `vue3/README.md` y `fastapi/README.md`, registro `sessionResetRegistry.ts`, preservación de `Idempotency-Key` en refresh `401`, WCAG 2.1 AA en tablas/modales/switchers, canvas bajo demanda y paridad i18n `1867 == 1867` claves sin duplicados.
+      - Reparación de 346 enlaces `file://` locales en `docs/`, sincronización completa de `docs/examples/` y SBOM CycloneDX `v1.3.0`.
+    - **Métricas Vigentes Certificadas (Hito 30.43 / Spec 115):**
+      - **845 pruebas unitarias Backend Pytest** ejecutadas en Docker (`2` pruebas de integración excluidas por marcador `-m "not integration"`), `0` fallos, cobertura **`95.04%`** (`20564` sentencias / `1019` sin cubrir), `ruff check` (`0` issues), `ruff format --check` (`205` archivos), y `mypy --strict src/` (`126` archivos, `0` errores).
+      - **661 pruebas unitarias Frontend Vitest** en **89 suites** (`0` fallos), cobertura **`95.01% lines`** / **`95.01% statements`** / `79.43% branches` / `57.42% functions`, `vue-tsc --noEmit` (`0` errores) y `eslint --max-warnings 0` (`0` warnings).
+      - **190 escenarios BDD Karate API** + **133 escenarios BDD Karate UI** espejados en `docs/examples/`.
+      - **23 herramientas MCP** verificadas y paridad exacta byte a byte entre `.agents/skills/rosgrid-noc-operator/SKILL.md` y `fastapi/src/api/v1/SKILL.md`.

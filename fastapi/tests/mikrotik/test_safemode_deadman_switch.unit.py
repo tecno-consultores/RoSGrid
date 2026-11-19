@@ -56,12 +56,12 @@ def test_build_rollback_command() -> None:
     )
     assert cmd_create_comment == '/interface/vlan/remove [find comment="my-vlan"]'
 
-    # Create/put sin item_id ni comment
+    # Create/put sin item_id ni comment: nunca emitir remove [find] sin selector
     cmd_create_none = build_rollback_command(
         menu_path="/interface/vlan",
         action="create",
     )
-    assert cmd_create_none == "/interface/vlan/remove [find]"
+    assert cmd_create_none == ":nothing"
 
     # Delete
     cmd_delete = build_rollback_command(
@@ -307,3 +307,35 @@ async def test_safemode_three_phase_temporal_lifecycle_and_rollback() -> None:
     assert reverted is True
     client.patch.assert_awaited_once_with("/ip/address/*addr1", json_data={"disabled": False})
     assert client.delete.await_count == 2
+
+
+def test_safemode_anti_injection_escaping_and_single_execution_scheduler() -> None:
+    """Certifica escape contra inyección $[comando] en RouterOS Scripting y ejecución única en scheduler."""
+    cmd_injected = build_rollback_command(
+        menu_path="/ip/address",
+        action="patch",
+        item_id='*1"] ; :put $[/system/identity/print]',
+        before_state={"comment": 'x"$[/user/add]?\r\nline2'},
+        mutated_keys=["comment"],
+    )
+    assert "$[" not in cmd_injected.replace(r"\$[", "")
+    assert r"\$" in cmd_injected
+    assert r"\?" in cmd_injected
+    assert r"\]" in cmd_injected
+    assert "\r" not in cmd_injected and "\n" not in cmd_injected
+
+    cmd_create_injected = build_rollback_command(
+        menu_path="/interface/vlan",
+        action="create",
+        before_state={"name": 'vlan1"]$[/quit]'},
+    )
+    assert r'name="vlan1\"\]\$[/quit\]"' in cmd_create_injected
+
+    sched = build_scheduler_payload(
+        job_name="rosgrid-sm-once",
+        interval_seconds=60,
+        rollback_cli='/ip/address/set [find .id="*1"] disabled=no',
+    )
+    on_event = sched["on-event"]
+    assert on_event.count('/ip/address/set [find .id="*1"] disabled=no') == 1
+    assert ':do { /system/script/run [find name="rosgrid-sm-once"] } on-error={' in on_event

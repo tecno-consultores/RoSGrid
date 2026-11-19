@@ -83,7 +83,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "avg(rosgrid_router_status) * 100",
+          "expr": "avg(rosgrid_router_status{tenant_id=~\"$tenant_id\", identity=~\"$router\"}) * 100",
           "legendFormat": "Disponibilidad",
           "range": true,
           "refId": "A"
@@ -139,7 +139,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "count(rosgrid_router_status == 1)",
+          "expr": "count(rosgrid_router_status{tenant_id=~\"$tenant_id\", identity=~\"$router\"} == 1)",
           "legendFormat": "Routers Online",
           "range": true,
           "refId": "A"
@@ -150,7 +150,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "count(rosgrid_router_status == 0) or vector(0)",
+          "expr": "count(rosgrid_router_status{tenant_id=~\"$tenant_id\", identity=~\"$router\"} == 0) or vector(0)",
           "legendFormat": "Routers Offline",
           "range": true,
           "refId": "B"
@@ -201,7 +201,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_status == 0",
+          "expr": "rosgrid_router_status{tenant_id=~\"$tenant_id\", identity=~\"$router\"} == 0",
           "format": "table",
           "instant": true,
           "range": false,
@@ -262,7 +262,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_cpu_percent{identity=~\"$router\"}",
+          "expr": "rosgrid_router_cpu_percent{tenant_id=~\"$tenant_id\", identity=~\"$router\"}",
           "legendFormat": "{{identity}} ({{model}})",
           "range": true,
           "refId": "A"
@@ -310,7 +310,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_memory_usage_ratio{identity=~\"$router\"} * 100",
+          "expr": "rosgrid_router_memory_usage_ratio{tenant_id=~\"$tenant_id\", identity=~\"$router\"} * 100",
           "legendFormat": "{{identity}} ({{model}})",
           "range": true,
           "refId": "A"
@@ -365,7 +365,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_temperature_celsius{identity=~\"$router\"} > 0",
+          "expr": "rosgrid_router_temperature_celsius{tenant_id=~\"$tenant_id\", identity=~\"$router\"} > 0",
           "legendFormat": "{{identity}}",
           "range": true,
           "refId": "A"
@@ -408,7 +408,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_voltage_volts{identity=~\"$router\"} > 0",
+          "expr": "rosgrid_router_voltage_volts{tenant_id=~\"$tenant_id\", identity=~\"$router\"} > 0",
           "legendFormat": "{{identity}}",
           "range": true,
           "refId": "A"
@@ -462,7 +462,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_uptime_seconds{identity=~\"$router\"}",
+          "expr": "rosgrid_router_uptime_seconds{tenant_id=~\"$tenant_id\", identity=~\"$router\"}",
           "legendFormat": "{{identity}}",
           "range": true,
           "refId": "A"
@@ -523,7 +523,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_active_cves_count{severity=\"critical\", identity=~\"$router\"} > 0",
+          "expr": "rosgrid_router_active_cves_count{severity=\"critical\", tenant_id=~\"$tenant_id\", identity=~\"$router\"} > 0",
           "legendFormat": "{{identity}} — CVEs Críticos",
           "range": true,
           "refId": "A"
@@ -534,7 +534,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_active_cves_count{severity=\"high\", identity=~\"$router\"} > 0",
+          "expr": "rosgrid_router_active_cves_count{severity=\"high\", tenant_id=~\"$tenant_id\", identity=~\"$router\"} > 0",
           "legendFormat": "{{identity}} — CVEs Altos",
           "range": true,
           "refId": "B"
@@ -584,13 +584,13 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "rosgrid_router_syslog_critical_events_total{identity=~\"$router\"}",
+          "expr": "increase(rosgrid_router_syslog_critical_events_total{tenant_id=~\"$tenant_id\", identity=~\"$router\"}[5m])",
           "legendFormat": "{{identity}} ({{model}})",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Eventos Críticos Syslog Acumulados",
+      "title": "Eventos Críticos Syslog (Últimos 5m)",
       "type": "timeseries"
     },
     {
@@ -708,14 +708,38 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(rosgrid_router_status, identity)",
+        "definition": "label_values(rosgrid_router_status, tenant_id)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Tenant ID",
+        "multi": true,
+        "name": "tenant_id",
+        "options": [],
+        "query": "label_values(rosgrid_router_status, tenant_id)",
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "definition": "label_values(rosgrid_router_status{tenant_id=~\"$tenant_id\"}, identity)",
         "hide": 0,
         "includeAll": true,
         "label": "Router MikroTik",
         "multi": true,
         "name": "router",
         "options": [],
-        "query": "label_values(rosgrid_router_status, identity)",
+        "query": "label_values(rosgrid_router_status{tenant_id=~\"$tenant_id\"}, identity)",
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,

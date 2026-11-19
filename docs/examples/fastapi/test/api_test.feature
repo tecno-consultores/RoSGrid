@@ -220,8 +220,8 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
   Scenario: 25. Creación de subred sin cabecera Idempotency-Key devuelve 400
-    Given path '/api/v1/ipam/subnets'
-    And request { cidr: '10.50.0.0/24', name: 'Pool-NOC' }
+    Given path '/api/v1/ipam/prefixes'
+    And request { prefix: '10.50.0.0/24', description: 'Pool-NOC' }
     When method post
     Then status 400
     And match response == { detail: 'Cabecera Idempotency-Key (UUID) obligatoria para operaciones mutables' }
@@ -265,9 +265,9 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
   # Grupo 11: Operaciones de Campo (Field Ops) y Diagnóstico SFP
   # ==============================================================================
 
-  Scenario: 30. Registro de coordenadas GPS de abonado sin Idempotency-Key devuelve 400
-    Given path '/api/v1/field-ops/register-gps'
-    And request { device_id: '00000000-0000-0000-0000-000000000001', latitude: 10.48, longitude: -66.90 }
+  Scenario: 30. Creación de orden de campo sin Idempotency-Key devuelve 400
+    Given path '/api/v1/field-ops/orders'
+    And request { customer_service_id: '00000000-0000-0000-0000-000000000001', notes: 'Instalación FTTH' }
     When method post
     Then status 400
     And match response == { detail: 'Cabecera Idempotency-Key (UUID) obligatoria para operaciones mutables' }
@@ -332,7 +332,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
   Scenario: 38. Disparo manual de generación de respaldo sin Idempotency-Key devuelve 400
-    Given path '/api/v1/routers/00000000-0000-0000-0000-000000000001/backups'
+    Given path '/api/v1/routers/00000000-0000-0000-0000-000000000001/backups/trigger'
     And request { backup_type: 'rsc' }
     When method post
     Then status 400
@@ -343,7 +343,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
   # ==============================================================================
 
   Scenario: 39. Aplicación de plantilla masiva sin Idempotency-Key devuelve 400
-    Given path '/api/v1/operations/bulk/apply-template'
+    Given path '/api/v1/operations/bulk-jobs'
     And request { template_id: '00000000-0000-0000-0000-000000000001', router_ids: [] }
     When method post
     Then status 400
@@ -716,12 +716,12 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
-  Scenario: 89. Notificación de Cierre de Sesión / Ventana (session-closing) sin session_id devuelve 400
+  Scenario: 89. Notificación de Cierre de Sesión / Ventana (session-closing) sin autenticación devuelve 401
     Given path '/api/v1/auth/session-closing'
     And request { session_id: '' }
     When method post
-    Then status 400
-    And match response == { detail: 'Se requiere session_id para registrar el cierre' }
+    Then status 401
+    And match response == { detail: 'Autenticación de sesión requerida para registrar cierre' }
 
   Scenario: 90. Consulta de directivas y políticas CIS personalizadas sin autenticación devuelve 401
     Given path '/api/v1/compliance/cis-policies'
@@ -953,12 +953,12 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
-  Scenario: 122. Notificación de cierre de navegador (session-closing) con comodín session_id 'current' sin cookie activa devuelve 400
+  Scenario: 122. Notificación de cierre de navegador (session-closing) sin cookie ni token activo devuelve 401
     Given path '/api/v1/auth/session-closing'
     And request { session_id: 'current', client_timestamp: 1730240000000 }
     When method post
-    Then status 400
-    And match response.detail contains 'session_id'
+    Then status 401
+    And match response == { detail: 'Autenticación de sesión requerida para registrar cierre' }
 
   Scenario: 123. Liberar puerto miembro de un Bridge (DELETE /bridge/ports/{id}) en WebFig Interfaces sin autenticación devuelve 401
     Given path '/api/v1/routers/00000000-0000-0000-0000-000000000001/webfig/interfaces/bridge/ports/*BP1'
@@ -1755,6 +1755,109 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     When method get
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+  # ============================================================================
+  # HITO 30.43 / SPEC 115: FLUJO AUTENTICADO MULTI-TENANT, SEC-16 Y HARDENING
+  # ============================================================================
+  @ignore @multi_tenant_e2e
+  Scenario: Subflujo autenticado multi-tenant (Bootstrap -> 2FA SEC-16 -> Tenants -> Switch Tenant -> Logout)
+    Given path '/api/v1/auth/bootstrap'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request
+      """
+      {
+        "tenant_name": "ISP Alpha QA",
+        "tenant_slug": "isp-alpha-qa",
+        "admin_username": "qa_superadmin",
+        "admin_email": "qa@rosgrid.local",
+        "admin_password": "Spec115KaratePass!9",
+        "admin_full_name": "QA Super Admin"
+      }
+      """
+    When method post
+    Then status 200
+    * def cid = response.challenge_id
+    * def backupCode = response.backup_codes[0]
+
+    Given path '/api/v1/auth/2fa/verify'
+    And request { challenge_id: '#(cid)', totp_code: '#(backupCode)' }
+    When method post
+    Then status 200
+    And match response.user.tenant_slug == 'isp-alpha-qa'
+    * def csrfToken = response.csrf_token
+
+    # SEC-16: Consumo atómico de challenge_id rechaza reintento con 401
+    Given path '/api/v1/auth/2fa/verify'
+    And request { challenge_id: '#(cid)', totp_code: '#(backupCode)' }
+    When method post
+    Then status 401
+
+    # Crear segundo tenant con sesión autenticada y cabeceras CSRF + Idempotency-Key UUID
+    Given path '/api/v1/tenants'
+    And header X-CSRF-Token = csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request
+      """
+      {
+        "slug": "isp-beta-qa",
+        "name": "ISP Beta QA",
+        "admin_username": "beta_admin",
+        "admin_email": "beta@rosgrid.local",
+        "admin_password": "BetaAdminPassword2026!"
+      }
+      """
+    When method post
+    Then status 201
+    * def betaTenantId = response.id
+
+    Given path '/api/v1/tenants/' + betaTenantId + '/features'
+    And header X-CSRF-Token = csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { isp_module_enabled: true, onboarding_completed: true }
+    When method patch
+    Then status 200
+    And match response.onboarding_completed == true
+
+    Given path '/api/v1/tenants/' + betaTenantId + '/features/audit'
+    When method get
+    Then status 200
+
+    Given path '/api/v1/auth/switch-tenant'
+    And header X-CSRF-Token = csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { target_tenant_slug: 'isp-beta-qa' }
+    When method post
+    Then status 200
+    And match response.user.tenant_slug == 'isp-beta-qa'
+
+    Given path '/api/v1/auth/session-closing'
+    And request { session_id: 'current' }
+    When method post
+    Then status 202
+
+    Given path '/api/v1/auth/logout'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method post
+    Then status 200
+
+  Scenario: 186. Flujo autenticado multi-tenant completo si cluster aun no inicializado (Spec 115)
+    Given path '/api/v1/auth/bootstrap-status'
+    When method get
+    Then status 200
+    * if (!response.is_bootstrapped) karate.call('api_test.feature@multi_tenant_e2e')
+
+  Scenario: 187. Rechazo 422 por DoS de password (>256 chars) en login y 401 anonimo en session-closing (Spec 115)
+    * def longPwd = 'A'.repeat(260)
+    Given path '/api/v1/auth/login'
+    And request { tenant_slug: 'isp-alpha', email: 'qa@rosgrid.local', password: '#(longPwd)' }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/auth/session-closing'
+    And request { session_id: '00000000-0000-0000-0000-000000000001' }
+    When method post
+    Then status 401
+    And match response == { detail: 'Autenticación de sesión requerida para registrar cierre' }
 
 
 

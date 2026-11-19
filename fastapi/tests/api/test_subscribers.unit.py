@@ -22,11 +22,13 @@ from src.models.ipam import (
     OpticalBox,
     SubscriberDevice,
 )
-from tests.conftest import FakeAsyncRedis
+from tests.conftest import FakeAsyncRedis, make_asserting_audit_mock
+
+_audit_validator = make_asserting_audit_mock()
 
 
-async def fake_audit(**kwargs: Any) -> None:
-    pass
+async def fake_audit(**kwargs: Any) -> Any:
+    return await _audit_validator(**kwargs)
 
 
 class MockSubscribersDbScalars:
@@ -433,9 +435,9 @@ async def test_subscribers_feature_flag_disabled_403(
         assert res_bp.status_code == 403
         assert "FEATURE_MODULE_DISABLED" in res_bp.text or "isp_module_enabled" in res_bp.text
 
-        # subscriber-devices es bimodal: accesible para empresas no-ISP para ver clientes DHCP en el mapa
+        # subscriber-devices también requiere el módulo ISP habilitado
         res_devs = await async_client.get("/api/v1/subscriber-devices", headers=headers)
-        assert res_devs.status_code == 200
+        assert res_devs.status_code == 403
     finally:
         app.dependency_overrides.clear()
 
@@ -610,8 +612,9 @@ async def test_field_ops_certify_signature_svg_column_parity_and_defensive_trunc
     """Certifica que POST /api/v1/field-ops/certify persista customer_signature_svg con truncamiento defensivo (Spec 94 / Hito 30.17)."""
     audit_calls: list[dict[str, Any]] = []
 
-    async def fake_audit_capture(**kwargs: Any) -> None:
+    async def fake_audit_capture(**kwargs: Any) -> Any:
         audit_calls.append(kwargs)
+        return await _audit_validator(**kwargs)
 
     monkeypatch.setattr("src.api.v1.field_ops.write_audit_log", fake_audit_capture)
 
@@ -675,8 +678,9 @@ async def test_subscribers_bulk_csv_template_dry_run_and_commit(
     """Spec 100 / Hito 30.23: Verifica descarga de plantilla CSV, validación dry-run y commit transaccional con WORM audit."""
     audit_calls: list[dict[str, Any]] = []
 
-    async def fake_audit_capture(**kwargs: Any) -> None:
+    async def fake_audit_capture(**kwargs: Any) -> Any:
         audit_calls.append(kwargs)
+        return await _audit_validator(**kwargs)
 
     monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit_capture)
 
@@ -810,8 +814,9 @@ async def test_subscribers_csv_auto_create_missing_optical_box(
     """Spec 103 / Hito 30.26: Verifica auto-creación automática de Cajas NAP inexistentes durante importación CSV de clientes."""
     audit_calls: list[dict[str, Any]] = []
 
-    async def fake_audit_capture(**kwargs: Any) -> None:
+    async def fake_audit_capture(**kwargs: Any) -> Any:
         audit_calls.append(kwargs)
+        return await _audit_validator(**kwargs)
 
     monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit_capture)
 
@@ -889,8 +894,9 @@ async def test_optical_boxes_bulk_csv_template_dry_run_and_upsert_commit(
     """Spec 103 / Hito 30.26: Verifica descarga de plantilla CSV de Cajas NAP, validación Dry-Run y Commit con soporte Upsert."""
     audit_calls: list[dict[str, Any]] = []
 
-    async def fake_audit_capture(**kwargs: Any) -> None:
+    async def fake_audit_capture(**kwargs: Any) -> Any:
         audit_calls.append(kwargs)
+        return await _audit_validator(**kwargs)
 
     monkeypatch.setattr("src.api.v1.optical_boxes.write_audit_log", fake_audit_capture)
 

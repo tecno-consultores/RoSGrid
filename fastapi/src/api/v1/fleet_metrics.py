@@ -153,6 +153,8 @@ async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dic
         redis = get_redis_client()
         raw = await redis.hgetall(f"rg:{tenant_id}:router:{router_id}:state")
         if not raw:
+            raw = await redis.hgetall(f"rg:{tenant_id}:mon_state:{router_id}")
+        if not raw:
             return default_data
         return {
             "cpu_percent": _safe_float(raw.get("cpu_percent")),
@@ -182,6 +184,7 @@ def _append_router_metrics(lines: list[str], r: Router, telem: dict[str, Any]) -
         "router_id": labels["router_id"],
         "identity": labels["identity"],
         "model": labels["model"],
+        "ros_version": labels["ros_version"],
     }
     cve_eval = evaluate_router_cves(r.id, r.display_name, r.ros_version)
     crit_labels = {**base_labels, "severity": "critical"}

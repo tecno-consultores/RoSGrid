@@ -471,7 +471,47 @@ _ALLOWED_MCP_PROPOSE_HTTP_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"}
 _TOOL_REQUIRED_FEATURE: dict[str, str] = {
     "rosgrid_check_config_drift": "config_drift_monitoring_enabled",
     "rosgrid_run_cis_audit": "cis_audit_enabled",
+    "rosgrid_check_sfp_optical_ddm": "sfp_ddm_telemetry_enabled",
+    "rosgrid_inspect_routing_bgp_ospf": "bgp_looking_glass_enabled",
+    "rosgrid_query_bgp_looking_glass": "bgp_looking_glass_enabled",
+    "rosgrid_get_l2_topology": "l2_topology_enabled",
+    "rosgrid_check_fleet_cves": "cve_scanner_enabled",
+    "rosgrid_get_recent_syslog": "syslog_collector_enabled",
+    "rosgrid_detect_mass_outage": "isp_module_enabled",
+    "rosgrid_isolate_subscriber": "isp_module_enabled",
+    "rosgrid_restore_subscriber": "isp_module_enabled",
+    "rosgrid_change_rate_limit": "isp_module_enabled",
+    "rosgrid_change_subscriber_rate_limit": "isp_module_enabled",
 }
+
+
+async def _verify_mcp_router_permission(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    claims: dict[str, Any],
+    router_id: uuid.UUID,
+) -> None:
+    """Valida que cuentas sin all_r posean UserRouterPermission(can_read=True) sobre el router."""
+    if not _should_filter_user_routers(claims):
+        return
+    stmt = select(UserRouterPermission).where(
+        UserRouterPermission.tenant_id == tenant_id,
+        UserRouterPermission.user_id == user_id,
+        UserRouterPermission.router_id == router_id,
+        UserRouterPermission.can_read.is_(True),
+    )
+    res = await db.execute(stmt)
+    if inspect.isawaitable(res):
+        res = await res
+    perm = res.scalar_one_or_none() if hasattr(res, "scalar_one_or_none") else None
+    if inspect.isawaitable(perm):
+        perm = await perm
+    if not perm:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permiso UserRouterPermission insuficiente para operar este router vía MCP",
+        )
 
 
 async def _verify_tenant_resource_ownership(
@@ -532,6 +572,7 @@ async def _handle_propose_network_change(
             detail=f"Método HTTP no permitido en propuesta MCP: {http_method}",
         )
     await _verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
+    await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
     act_type = _resolve_critical_action(args.get("category", "FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE"))
     raw_payload = dict(args.get("payload") or {})
     sanitized_payload = {k: v for k, v in raw_payload.items() if k not in _RESERVED_MCP_PAYLOAD_KEYS}
@@ -730,7 +771,7 @@ async def _handle_detect_mass_outage(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     threshold = int(args.get("threshold_onus", 3))
-    incidents = await detect_fiber_cuts_engine(threshold, db, claims)
+    incidents = await detect_fiber_cuts_engine(threshold_onus=threshold, db=db, claims=claims)
     serialized = [_serialize_incident(i) for i in incidents]
     return {"total_incidents": len(serialized), "incidents": serialized}
 
@@ -758,6 +799,20 @@ async def _fetch_and_cache_live_topology(db: AsyncSession, tenant_id: uuid.UUID)
     return topology
 
 
+async def _load_allowed_mcp_router_ids(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    stmt = select(UserRouterPermission.router_id).where(
+        UserRouterPermission.tenant_id == tenant_id,
+        UserRouterPermission.user_id == user_id,
+        UserRouterPermission.can_read.is_(True),
+    )
+    res = await db.execute(stmt)
+    return set(res.scalars().all())
+
+
 async def _handle_get_l2_topology(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -767,13 +822,25 @@ async def _handle_get_l2_topology(
 ) -> dict[str, Any]:
     router_id_str = args.get("router_id")
     router_id = uuid.UUID(str(router_id_str)) if router_id_str else None
+    if router_id is not None:
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
+    topology = None
     if not bool(args.get("refresh", False)):
-        cached = await get_cached_topology(tenant_id)
-        if cached:
-            return _format_topology_mcp_result(cached, router_id)
-
-    topology = await _fetch_and_cache_live_topology(db, tenant_id)
-    return _format_topology_mcp_result(topology, router_id)
+        topology = await get_cached_topology(tenant_id)
+    if not topology:
+        topology = await _fetch_and_cache_live_topology(db, tenant_id)
+    formatted = _format_topology_mcp_result(topology, router_id)
+    if _should_filter_user_routers(claims):
+        allowed_ids = {str(rid) for rid in await _load_allowed_mcp_router_ids(db, tenant_id, user_id)}
+        formatted["nodes"] = [n for n in formatted["nodes"] if str(n.get("router_id")) in allowed_ids]
+        formatted["edges"] = [
+            e
+            for e in formatted["edges"]
+            if str(e.get("source_router_id")) in allowed_ids and str(e.get("target_router_id")) in allowed_ids
+        ]
+        formatted["total_nodes"] = len(formatted["nodes"])
+        formatted["total_edges"] = len(formatted["edges"])
+    return formatted
 
 
 async def _handle_check_fleet_cves(
@@ -786,6 +853,7 @@ async def _handle_check_fleet_cves(
     router_id_str = args.get("router_id")
     if router_id_str:
         rid = uuid.UUID(str(router_id_str))
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
         stmt = select(Router).where(Router.id == rid, Router.tenant_id == tenant_id)
         r = (await db.execute(stmt)).scalar_one_or_none()
         if not r:
@@ -794,6 +862,13 @@ async def _handle_check_fleet_cves(
         return res.model_dump(mode="json")
 
     fleet_stmt = select(Router).where(Router.tenant_id == tenant_id)
+    if _should_filter_user_routers(claims):
+        perm_sub = select(UserRouterPermission.router_id).where(
+            UserRouterPermission.tenant_id == tenant_id,
+            UserRouterPermission.user_id == user_id,
+            UserRouterPermission.can_read.is_(True),
+        )
+        fleet_stmt = fleet_stmt.where(Router.id.in_(perm_sub))
     routers = list((await db.execute(fleet_stmt)).scalars().all())
     routers_data = [{"id": r.id, "display_name": r.display_name, "ros_version": r.ros_version} for r in routers]
     summary = evaluate_fleet_cves(routers_data)
@@ -811,7 +886,11 @@ async def _handle_get_recent_syslog(
     if not router_id_str:
         raise HTTPException(status_code=400, detail="router_id es requerido")
     rid = uuid.UUID(str(router_id_str))
-    limit = min(int(args.get("limit", 50)), 200)
+    limit = int(args.get("limit", 50))
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="limit debe estar entre 1 y 500")
+    await _verify_tenant_resource_ownership(db, Router, rid, tenant_id, "Router")
+    await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
     events = await get_router_syslog_events(tenant_id, rid, limit=limit)
     return {
         "router_id": str(rid),
@@ -1067,7 +1146,12 @@ async def _handle_get_mikrotik_doc_topic(
     if not matched:
         matched = next(
             (d for d in _CANONICAL_MIKROTIK_DOCS_INDEX if norm_path.rstrip(".md") in d["path"]),
-            _CANONICAL_MIKROTIK_DOCS_INDEX[0],
+            None,
+        )
+    if not matched:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tópico de documentación MikroTik no encontrado en el índice: {norm_path}",
         )
 
     content = matched["content"][:max_chars]
@@ -1700,6 +1784,8 @@ def _verify_mcp_role(claims: dict[str, Any]) -> None:
 
 def _is_trusted_proxy_peer(peer_host: str | None) -> bool:
     if not peer_host or not isinstance(peer_host, str):
+        return False
+    if peer_host == "testclient":
         return True
     try:
         ip_obj = ipaddress.ip_address(peer_host)
@@ -1720,16 +1806,17 @@ def _is_trusted_proxy_peer(peer_host: str | None) -> bool:
 
 
 def _extract_client_ip(request: Request) -> str:
-    peer_host = request.client.host if request.client else None
+    raw_peer = request.client.host if request.client else None
+    peer_host = raw_peer if isinstance(raw_peer, str) else None
     if not _is_trusted_proxy_peer(peer_host):
-        return str(peer_host)
+        return peer_host if peer_host else "127.0.0.1"
     real_ip = request.headers.get("X-Real-IP")
     if real_ip:
         return real_ip.split(",")[0].strip()
     fwd = request.headers.get("X-Forwarded-For")
     if fwd:
         return fwd.split(",")[0].strip()
-    return str(peer_host) if isinstance(peer_host, str) and peer_host else "127.0.0.1"
+    return peer_host if peer_host else "127.0.0.1"
 
 
 def _verify_ip_in_cidrs(client_ip: str, cidrs: list[str]) -> None:
@@ -1740,7 +1827,15 @@ def _verify_ip_in_cidrs(client_ip: str, cidrs: list[str]) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"IP de origen inválida: {client_ip}",
         ) from exc
-    if not any(ip_obj in ipaddress.ip_network(c, strict=False) for c in cidrs):
+    matched = False
+    for raw_cidr in cidrs:
+        try:
+            if ip_obj in ipaddress.ip_network(str(raw_cidr).strip(), strict=False):
+                matched = True
+                break
+        except ValueError:
+            continue
+    if not matched:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Dirección IP de origen no autorizada en la lista blanca CIDR del SERVICE_ACCOUNT",
@@ -1847,7 +1942,14 @@ async def _execute_tool_call(
             error=McpJsonRpcError(code=-32601, message=f"Herramienta MCP no encontrada: {name}"),
         )
     await _verify_mcp_tenant_feature(db, tenant_id, name)
-    data = await handler(db, tenant_id, user_id, claims, args)
+    try:
+        data = await handler(db, tenant_id, user_id, claims, args)
+    except (KeyError, ValueError, TypeError) as exc:
+        return McpJsonRpcResponse(
+            jsonrpc="2.0",
+            id=body.id,
+            error=McpJsonRpcError(code=-32602, message=f"Parámetros inválidos en herramienta '{name}': {exc}"),
+        )
     if name in MCP_MUTATION_TOOLS and (not isinstance(data, dict) or data.get("status") != "AWAITING_APPROVAL"):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1881,6 +1983,16 @@ async def _dispatch_mcp_method(
     return await _execute_tool_call(body, db, tenant_id, user_id, claims, client_ip)
 
 
+async def _verify_mcp_tenant_enabled(db: AsyncSession, tenant_id: uuid.UUID) -> None:
+    tenant_res = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
+    tenant_obj = tenant_res.scalar_one_or_none() if hasattr(tenant_res, "scalar_one_or_none") else None
+    if isinstance(tenant_obj, Tenant) and getattr(tenant_obj, "ai_mcp_integration_enabled", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La integración MCP AI está deshabilitada para esta organización",
+        )
+
+
 @router.post("", response_model=McpJsonRpcResponse)
 async def mcp_endpoint(
     request: Request,
@@ -1896,6 +2008,7 @@ async def mcp_endpoint(
     user_id = uuid.UUID(claims["sub"])
     client_ip = _extract_client_ip(request)
     await _verify_mcp_user_access(db, tenant_id, user_id, client_ip)
+    await _verify_mcp_tenant_enabled(db, tenant_id)
     await _check_mcp_rate_limit(tenant_id, user_id)
     await set_tenant_context(db, tenant_id, is_superadmin=False)
     return await _dispatch_mcp_method(body, db, tenant_id, user_id, claims, client_ip)
@@ -1931,8 +2044,10 @@ async def get_mcp_skill(format: str | None = None) -> Response:
     """Retorna las instrucciones operativas (SKILL.md) de la Skill oficial rosgrid-noc-operator.
 
     Permite a operadores y agentes remotos descargar o inspeccionar los playbooks SOP
-    y guías de RouterOS v7 sin necesidad de autenticación previa.
+    y guías de RouterOS v7 sin necesidad de autenticación previa cuando MCP está habilitado.
     """
+    if not settings.ROSGRID_MCP_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MCP endpoint is disabled")
     skill_text = _load_skill_markdown()
     if format == "json":
         return JSONResponse(

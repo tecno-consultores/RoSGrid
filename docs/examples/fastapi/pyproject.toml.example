@@ -1,8 +1,8 @@
 [project]
 name = "fastapi-qa-blueprint"
-version = "0.2.0"
+version = "1.3.0"
 description = "Plantilla base para APIs en FastAPI con auditoría profunda, mocking, profiling y BDD"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.27.0",
@@ -35,8 +35,9 @@ dev = [
     "py-spy>=0.3.14",
     
     # Contracts & Load Testing
-    "schemathesis>=3.25.0",
-    "locust>=2.24.0",
+    "schemathesis>=3.36.0",
+    "locust>=2.31.0",
+    "pip-audit>=2.7.3",
     
     # Observability & Metrics (Nivel 11X)
     "prometheus-fastapi-instrumentator>=7.0.0",

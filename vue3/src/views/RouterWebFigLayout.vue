@@ -150,9 +150,9 @@
     isTelemetryWsConnected.value = false;
   }
 
-  function handleToggleSafeMode() {
+  async function handleToggleSafeMode(): Promise<void> {
     if (webFigStore.isSafeModeActive) {
-      webFigStore.stopSafeMode();
+      await webFigStore.confirmSafeModeChanges();
     } else {
       webFigStore.startSafeModeCountdown(60);
     }

@@ -13,18 +13,19 @@ services:
       - "8080:80"
 
   qa-vue3:
-    image: node:20-bookworm-slim
+    image: sinfallas/base-node-ionic:26
     container_name: vue_qa_frontend
     hostname: vue_qa_frontend
-    pull_policy: if_not_present
+    pull_policy: always
     environment:
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
+      PATH: /pnpm:/usr/local/bin:/usr/bin:/bin
     volumes:
       - .:/app
       - pnpm-store:/pnpm
     working_dir: /app
-    command: bash -c "echo 'Contenedor QA Vue 3 listo para Lint, Type-Check, Unit y Mutación'; sleep infinity"
+    command: bash -c "echo 'Contenedor QA Vue 3 (Node 26) listo para Lint, Type-Check, Unit y Mutación'; sleep infinity"
 
   ui-e2e:
     image: mcr.microsoft.com/playwright:v1.43.0-jammy
@@ -34,6 +35,8 @@ services:
     environment:
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
+      PATH: /pnpm:/usr/local/bin:/usr/bin:/bin
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
     volumes:
       - .:/app
       - pnpm-store:/pnpm
@@ -97,9 +100,9 @@ services:
     profiles:
       - graphify
     restart: always
-    command: uvx --from graphifyy python -m graphify.serve /app/graphify-out/graph.json --transport http --host 0.0.0.0 --port 8080
+    command: graphify-mcp /app/graphify-out/graph.json --transport http --host 0.0.0.0 --port 8080
     ports:
-      - "8080:8080"
+      - "8081:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:

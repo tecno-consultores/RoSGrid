@@ -3,12 +3,13 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import RgResponsiveShell from './RgResponsiveShell.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
 import { useI18n } from '@/composables/useI18n';
+import { http } from '@/api/httpClient';
 
 const pushMock = vi.fn();
 vi.mock('vue-router', () => ({
@@ -795,6 +796,62 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     expect(checkBtn.exists()).toBe(true);
     await checkBtn.trigger('click');
     expect(refreshSpy).toHaveBeenCalled();
+  });
+
+  it('renderiza footer[role="contentinfo"] fuera de <main>, limpia estado local en logout y cumple contraste themes.css', async () => {
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-wcag',
+      username: 'noc_lead',
+      email: 'noc@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+    });
+    const clearAuthSpy = vi.spyOn(authStore, 'clearAuth');
+    vi.spyOn(http, 'post').mockResolvedValue({ status: 200, data: {}, headers: new Headers() });
+
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgMcpTokenModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+
+    const footer = wrapper.find('footer[role="contentinfo"]');
+    expect(footer.exists()).toBe(true);
+    expect(wrapper.find('main footer[role="contentinfo"]').exists()).toBe(false);
+
+    // Abrir menú de usuario y ejecutar logout
+    await wrapper.find('.user-profile-btn').trigger('click');
+    const logoutBtn = wrapper.find('.btn-logout');
+    expect(logoutBtn.exists()).toBe(true);
+    await logoutBtn.trigger('click');
+    await flushPromises();
+
+    expect(clearAuthSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('.btn-logout').exists()).toBe(false);
+
+    // Verificar contrato WCAG 2.1 AA en themes.css para tema claro y alto contraste NOC
+    const fs = await import('fs');
+    const path = await import('path');
+    const themesCss = fs.readFileSync(path.resolve(__dirname, '../../assets/themes.css'), 'utf-8');
+    expect(themesCss).toContain('[data-theme="light"] .rg-btn--primary');
+    expect(themesCss).toContain('background-color: #0E7490;');
+    expect(themesCss).toContain('color: #FFFFFF;');
+    expect(themesCss).toContain('[data-theme="light"] .btn-rg--purple');
+    expect(themesCss).toContain('background: #F3E8FF;');
+    expect(themesCss).toContain('color: #6B21A8;');
+    expect(themesCss).toContain('[data-theme="noc-high-contrast"] .rg-btn');
+    expect(themesCss).toContain('border-width: 2px;');
   });
 });
 

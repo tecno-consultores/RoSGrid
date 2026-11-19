@@ -6,8 +6,13 @@ LC_ALL=C
 set -euo pipefail
 
 if [[ "${ROSGRID_IMAGE_PREBUILT:-0}" != "1" ]]; then
-    echo "[RoSGrid] Sincronizando dependencias con uv.lock (--frozen)..."
-    uv sync --frozen
+    if [[ "${ROSGRID_ENV:-development}" == "production" ]]; then
+        echo "[RoSGrid] Sincronizando dependencias de producción con uv.lock (--frozen --no-dev)..."
+        uv sync --frozen --no-dev
+    else
+        echo "[RoSGrid] Sincronizando dependencias con uv.lock (--frozen)..."
+        uv sync --frozen
+    fi
 else
     echo "[RoSGrid] Imagen de produccion precompilada detectada. Omitiendo uv sync en runtime."
 fi
@@ -31,7 +36,8 @@ for attempt in range(1, 31):
     try:
         with psycopg.connect(DB_DSN, autocommit=True) as conn:
             with conn.cursor() as cur:
-                print("[RoSGrid] Adquiriendo pg_advisory_lock para migraciones Alembic...")
+                print("[RoSGrid] Adquiriendo pg_advisory_lock para migraciones Alembic (lock_timeout=30s)...")
+                cur.execute("SET lock_timeout = '30s';")
                 cur.execute("SELECT pg_advisory_lock(%s);", (ADVISORY_LOCK_ID,))
                 try:
                     result = subprocess.run(["alembic", "upgrade", "head"], check=False)

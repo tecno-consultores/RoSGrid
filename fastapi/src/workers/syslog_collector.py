@@ -7,7 +7,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import cast
+from typing import Any, cast
 
 from src.redis_layer.client import get_redis_client
 from src.schemas.syslog import SyslogEvent
@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 SYSLOG_RINGBUFFER_MAXLEN = 500
 SYSLOG_KEY_TTL_SECONDS = 86400  # 24 horas de auto-limpieza en RAM ante inactividad
+_SYSLOG_MAX_CONCURRENT_TASKS = 64
+_SYSLOG_TASK_SEMAPHORE = asyncio.Semaphore(_SYSLOG_MAX_CONCURRENT_TASKS)
 
 CRITICAL_PATTERNS = [
     re.compile(r"interface,warning.*link down", re.IGNORECASE),
@@ -92,45 +94,60 @@ def parse_syslog_message(raw_text: str) -> SyslogEvent:
     )
 
 
+async def _increment_syslog_critical_counter(redis: Any, tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
+    """Incrementa el contador de eventos críticos Syslog en rg:{tenant_id}:router:{router_id}:state."""
+    state_key = f"rg:{tenant_id}:router:{router_id}:state"
+    if hasattr(redis, "hincrby"):
+        await redis.hincrby(state_key, "syslog_critical_events_total", 1)
+    else:
+        cur_raw = await redis.hget(state_key, "syslog_critical_events_total")
+        cur_val = int(cur_raw) if cur_raw is not None else 0
+        await redis.hset(state_key, "syslog_critical_events_total", str(cur_val + 1))
+    await redis.expire(state_key, SYSLOG_KEY_TTL_SECONDS)
+
+
 async def push_event_to_ringbuffer(
     tenant_id: uuid.UUID,
     router_id: uuid.UUID,
     event: SyslogEvent,
 ) -> None:
     """Inserta el evento en el RingBuffer en memoria de KeyDB con límite estricto de 500 elementos."""
-    try:
-        redis = get_redis_client()
-        key = f"rg:{tenant_id}:router:{router_id}:syslog:ring"
-        active_key = f"rg:{tenant_id}:router:{router_id}:syslog:active"
-        conf_key = f"rg:{tenant_id}:router:{router_id}:syslog:configured"
-        payload = event.model_dump_json()
+    async with _SYSLOG_TASK_SEMAPHORE:
+        try:
+            redis = get_redis_client()
+            key = f"rg:{tenant_id}:router:{router_id}:syslog:ring"
+            active_key = f"rg:{tenant_id}:router:{router_id}:syslog:active"
+            conf_key = f"rg:{tenant_id}:router:{router_id}:syslog:configured"
+            payload = event.model_dump_json()
 
-        pipeline = redis.pipeline()
-        pipeline.lpush(key, payload)
-        pipeline.ltrim(key, 0, SYSLOG_RINGBUFFER_MAXLEN - 1)
-        pipeline.expire(key, SYSLOG_KEY_TTL_SECONDS)
-        pipeline.set(active_key, "1", ex=3600)
-        pipeline.set(conf_key, "1", ex=86400)
-        pipeline.set(f"rg:{tenant_id}:router:{router_id}:syslog:heartbeat", "1", ex=90)
+            pipeline = redis.pipeline()
+            pipeline.lpush(key, payload)
+            pipeline.ltrim(key, 0, SYSLOG_RINGBUFFER_MAXLEN - 1)
+            pipeline.expire(key, SYSLOG_KEY_TTL_SECONDS)
+            pipeline.set(active_key, "1", ex=3600)
+            pipeline.set(conf_key, "1", ex=86400)
+            pipeline.set(f"rg:{tenant_id}:router:{router_id}:syslog:heartbeat", "1", ex=90)
 
-        if event.is_critical:
-            alert_payload = json.dumps(
-                {
-                    "event_name": "SYSLOG_CRITICAL_EVENT",
-                    "tenant_id": str(tenant_id),
-                    "router_id": str(router_id),
-                    "router_display_name": f"Router-{str(router_id)[:8]}",
-                    "severity": event.severity,
-                    "message": event.message,
-                    "operational_status": "DEGRADED",
-                    "timestamp_iso": event.timestamp.isoformat(),
-                }
-            )
-            pipeline.publish(f"rg:pubsub:alerts:{tenant_id}", alert_payload)
+            if event.is_critical:
+                alert_payload = json.dumps(
+                    {
+                        "event_name": "SYSLOG_CRITICAL_EVENT",
+                        "tenant_id": str(tenant_id),
+                        "router_id": str(router_id),
+                        "router_display_name": f"Router-{str(router_id)[:8]}",
+                        "severity": event.severity,
+                        "message": event.message,
+                        "operational_status": "DEGRADED",
+                        "timestamp_iso": event.timestamp.isoformat(),
+                    }
+                )
+                pipeline.publish(f"rg:pubsub:alerts:{tenant_id}", alert_payload)
 
-        await pipeline.execute()
-    except Exception as exc:
-        logger.warning("Fallo al escribir Syslog en RingBuffer KeyDB: %s", exc)
+            await pipeline.execute()
+            if event.is_critical:
+                await _increment_syslog_critical_counter(redis, tenant_id, router_id)
+        except Exception as exc:
+            logger.warning("Fallo al escribir Syslog en RingBuffer KeyDB: %s", exc)
 
 
 async def get_router_syslog_events(
@@ -156,97 +173,148 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
         self,
         ip_router_map: dict[str, tuple[uuid.UUID, uuid.UUID]],
         name_router_map: dict[str, tuple[uuid.UUID, uuid.UUID]] | None = None,
+        ip_tenant_map: dict[tuple[str, uuid.UUID], uuid.UUID] | None = None,
     ) -> None:
         self.ip_router_map = ip_router_map
         self.name_router_map = name_router_map or {}
+        self.ip_tenant_map = ip_tenant_map if ip_tenant_map is not None else self._build_ip_tenant_index(ip_router_map)
         self.transport: asyncio.DatagramTransport | None = None
+        self._bg_tasks: set[asyncio.Task[None]] = set()
+
+    @staticmethod
+    def _build_ip_tenant_index(
+        ip_map: dict[str, tuple[uuid.UUID, uuid.UUID]],
+    ) -> dict[tuple[str, uuid.UUID], uuid.UUID]:
+        return {(ip, tid): rid for ip, (tid, rid) in ip_map.items()}
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.DatagramTransport, transport)
 
+    def _resolve_target(self, src_ip: str, clean: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """Resuelve (tenant_id, router_id) evitando colisiones cross-tenant sobre IPs compartidas."""
+        mapping = self.ip_router_map.get(src_ip)
+        if mapping:
+            return mapping
+        if self.name_router_map:
+            for token in re.findall(r"[a-zA-Z0-9_\-\.]+", clean[:150]):
+                candidate = self.name_router_map.get(token.lower())
+                if candidate is None:
+                    continue
+                t_id, r_id = candidate
+                if (
+                    not self.ip_tenant_map
+                    or (src_ip, t_id) in self.ip_tenant_map
+                    or src_ip in ("127.0.0.1", "::1")
+                    or src_ip.startswith("172.")
+                ):
+                    return (t_id, r_id)
+        for registered_ip, target in self.ip_router_map.items():
+            if registered_ip in clean:
+                return target
+        return None
+
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         src_ip = addr[0]
-        mapping = self.ip_router_map.get(src_ip)
-
-        text = data.decode("utf-8", errors="replace")
-        clean = text.strip()
-
-        # Si el datagrama viene vía Docker NAT/bridge (ej: 172.18.0.1, 127.0.0.1) o VPN/túnel
+        clean = data.decode("utf-8", errors="replace").strip()
+        mapping = self._resolve_target(src_ip, clean)
         if not mapping:
-            # 1. Comprobar si alguna de las IPs registradas aparece en el mensaje Syslog
-            for registered_ip, target in self.ip_router_map.items():
-                if registered_ip in clean:
-                    mapping = target
-                    break
+            logger.debug("Descarte Syslog: no se encontró mapeo único para origen %s: %s", src_ip, clean[:80])
+            return
 
-        # 2. Comprobar si el display_name o ros_identity del router aparece en el encabezado BSD
-        if not mapping and self.name_router_map:
-            tokens = re.findall(r"[a-zA-Z0-9_\-\.]+", clean[:150])
-            for token in tokens:
-                t_lower = token.lower()
-                if t_lower in self.name_router_map:
-                    mapping = self.name_router_map[t_lower]
-                    break
-
-        if not mapping:
-            logger.debug("Descarte Syslog: no se encontró mapeo para origen %s ni en texto: %s", src_ip, clean[:80])
+        if not hasattr(self, "_bg_tasks"):
+            self._bg_tasks = set()
+        if len(self._bg_tasks) >= _SYSLOG_MAX_CONCURRENT_TASKS:
+            logger.warning(
+                "Saturación de cola Syslog UDP (%d tareas activas); descartando paquete", len(self._bg_tasks)
+            )
             return
 
         tenant_id, router_id = mapping
         try:
             event = parse_syslog_message(clean)
             task = asyncio.create_task(push_event_to_ringbuffer(tenant_id, router_id, event))
-            if not hasattr(self, "_bg_tasks"):
-                self._bg_tasks: set[asyncio.Task[None]] = set()
             self._bg_tasks.add(task)
             task.add_done_callback(self._bg_tasks.discard)
         except Exception as exc:
             logger.debug("Error procesando datagrama Syslog de %s: %s", src_ip, exc)
 
 
+def _extract_row_fields(row: Any) -> tuple[uuid.UUID, uuid.UUID, str, str | None, str | None] | None:
+    if len(row) >= 5:
+        return row[0], row[1], str(row[2] or ""), row[3], row[4]
+    if len(row) >= 3:
+        return row[0], row[1], str(row[2] or ""), None, None
+    return None
+
+
+def _index_syslog_row(
+    row_fields: tuple[uuid.UUID, uuid.UUID, str, str | None, str | None],
+    ip_candidates: dict[str, dict[uuid.UUID, uuid.UUID]],
+    name_candidates: dict[str, list[tuple[uuid.UUID, uuid.UUID]]],
+) -> None:
+    r_id, t_id, base_url, d_name, r_ident = row_fields
+    if base_url:
+        clean = base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].strip()
+        if clean:
+            ip_candidates.setdefault(clean, {})[t_id] = r_id
+    for label in (d_name, r_ident):
+        if label:
+            name_candidates.setdefault(label.strip().lower(), []).append((t_id, r_id))
+
+
 async def load_router_syslog_maps() -> tuple[
     dict[str, tuple[uuid.UUID, uuid.UUID]],
     dict[str, tuple[uuid.UUID, uuid.UUID]],
 ]:
-    """Consulta la base de datos para mapear IPs y nombres de routers activos a (tenant_id, router_id)."""
+    """Consulta la BD indexando routers por (ip, tenant_id) y respetando Tenant.syslog_collector_enabled."""
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.db.session import async_session_maker, set_tenant_context
+    from src.models.core import Tenant, TenantStatusEnum
     from src.models.inventory import Router, RouterAdminStateEnum
 
-    ip_map: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
-    name_map: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+    ip_candidates: dict[str, dict[uuid.UUID, uuid.UUID]] = {}
+    name_candidates: dict[str, list[tuple[uuid.UUID, uuid.UUID]]] = {}
     try:
         async with async_session_maker() as session:
             if type(session) is AsyncSession:
                 await set_tenant_context(session, None, is_superadmin=True)
-            stmt = select(
-                Router.id,
-                Router.tenant_id,
-                Router.api_base_url,
-                Router.display_name,
-                Router.ros_identity,
-            ).where(Router.admin_state != RouterAdminStateEnum.RETIRED)
+            stmt = (
+                select(
+                    Router.id,
+                    Router.tenant_id,
+                    Router.api_base_url,
+                    Router.display_name,
+                    Router.ros_identity,
+                )
+                .join(Tenant, Router.tenant_id == Tenant.id)
+                .where(
+                    Router.admin_state != RouterAdminStateEnum.RETIRED,
+                    Tenant.status == TenantStatusEnum.ACTIVE,
+                    Tenant.syslog_collector_enabled.is_(True),
+                )
+            )
             rows = (await session.execute(stmt)).all()
             for row in rows:
-                if len(row) >= 5:
-                    r_id, t_id, base_url, d_name, r_ident = row[0], row[1], row[2], row[3], row[4]
-                elif len(row) >= 3:
-                    r_id, t_id, base_url = row[0], row[1], row[2]
-                    d_name, r_ident = None, None
-                else:
-                    continue
-                if base_url:
-                    clean = base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].strip()
-                    if clean:
-                        ip_map[clean] = (t_id, r_id)
-                if d_name:
-                    name_map[d_name.strip().lower()] = (t_id, r_id)
-                if r_ident:
-                    name_map[r_ident.strip().lower()] = (t_id, r_id)
+                parsed = _extract_row_fields(row)
+                if parsed is not None:
+                    _index_syslog_row(parsed, ip_candidates, name_candidates)
     except Exception as exc:
         logger.warning("Fallo al sincronizar mapas de routers para Syslog: %s", exc)
+
+    ip_map: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+    for ip, tenant_routers in ip_candidates.items():
+        # Solo mapear IP sin ambigüedad cuando pertenece a un único tenant
+        if len(tenant_routers) == 1:
+            t_id, r_id = next(iter(tenant_routers.items()))
+            ip_map[ip] = (t_id, r_id)
+
+    name_map: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+    for name, targets in name_candidates.items():
+        if len({t_id for t_id, _ in targets}) == 1:
+            name_map[name] = targets[0]
+
     return ip_map, name_map
 
 

@@ -108,7 +108,7 @@ async def test_telemetry_fetch_and_resolve() -> None:
         r_obj.vault = RouterCredentialsVault(router_id=r_id, tenant_id=t_id)
         mock_exec.scalar_one_or_none.return_value = r_obj
 
-        with patch("src.services.telemetry_multiplexer._create_client_from_vault") as mock_create:
+        with patch("src.services.telemetry_multiplexer.create_client_from_vault") as mock_create:
             mock_create.return_value = client
             found_client = await telem_mux._resolve_router_client(t_id, r_id)
             assert found_client is client
@@ -225,9 +225,19 @@ async def test_websockets_permissions_and_killswitch() -> None:
     u_id = uuid.uuid4()
     r_id = uuid.uuid4()
 
-    # Admin role -> no permission query needed
+    # Admin role -> DB verifies router tenant membership (fail-closed on DB failure)
     admin_claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.TENANT_ADMIN.value}
-    await ws_api._verify_ws_router_permission(admin_claims, r_id)
+    mock_admin_session = AsyncMock()
+    mock_admin_exec = MagicMock()
+    mock_admin_exec.scalar_one_or_none.return_value = r_id
+    mock_admin_session.execute.return_value = mock_admin_exec
+    with patch("src.api.v1.websockets.async_session_maker") as mock_admin_maker:
+        mock_admin_maker.return_value.__aenter__.return_value = mock_admin_session
+        await ws_api._verify_ws_router_permission(admin_claims, r_id)
+
+    with patch("src.api.v1.websockets.async_session_maker", side_effect=RuntimeError("db down")):
+        with pytest.raises(PermissionError):
+            await ws_api._verify_ws_router_permission(admin_claims, r_id)
 
     # Operator role with permission
     op_claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.SUPPORT_L1.value}

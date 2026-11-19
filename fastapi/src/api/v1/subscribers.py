@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -76,7 +76,26 @@ bandwidth_router = APIRouter(
 subscribers_router = APIRouter(
     prefix="/subscriber-devices",
     tags=["Subscriber Devices"],
+    dependencies=[Depends(require_feature("isp_module_enabled"))],
 )
+
+
+def _validate_target_ip_or_network(target_ip: Optional[str]) -> tuple[str, str]:
+    """Valida estrictamente que target_ip sea una IP o subred CIDR sin caracteres de inyección .rsc."""
+    raw_target = (target_ip or "100.64.0.2").strip()
+    try:
+        ip_obj = ipaddress.ip_address(raw_target)
+        cidr = f"{ip_obj}/32" if ip_obj.version == 4 else f"{ip_obj}/128"
+        return str(ip_obj), cidr
+    except ValueError:
+        try:
+            net_obj = ipaddress.ip_network(raw_target, strict=False)
+            return str(net_obj.network_address), str(net_obj)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="target_ip debe ser una dirección IPv4/IPv6 o subred CIDR válida",
+            ) from exc
 
 
 def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
@@ -112,6 +131,7 @@ async def list_bandwidth_profiles(
 @bandwidth_router.post("", response_model=BandwidthProfileResponse, status_code=status.HTTP_201_CREATED)
 async def create_bandwidth_profile(
     payload: BandwidthProfileCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> BandwidthProfile:
@@ -150,7 +170,7 @@ async def create_bandwidth_profile(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="NETWORK",
         event_action="CREATE_BANDWIDTH_PROFILE",
         after_state={"name": profile.name, "rate_down": profile.rate_down_kbps, "rate_up": profile.rate_up_kbps},
@@ -184,6 +204,7 @@ async def get_bandwidth_profile(
 async def update_bandwidth_profile(
     profile_id: uuid.UUID,
     payload: BandwidthProfileUpdate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> BandwidthProfile:
@@ -206,7 +227,7 @@ async def update_bandwidth_profile(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="NETWORK",
         event_action="UPDATE_BANDWIDTH_PROFILE",
         after_state={"name": profile.name, "updated_fields": list(update_dict.keys())},
@@ -260,6 +281,7 @@ async def generate_mikrotik_bandwidth_script(
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil no encontrado")
 
+    safe_suffix, safe_cidr = _validate_target_ip_or_network(target_ip)
     max_limit = f"{p.rate_up_kbps}k/{p.rate_down_kbps}k"
     burst_limit = f"{p.burst_up_kbps}k/{p.burst_down_kbps}k"
     burst_threshold = f"{p.burst_threshold_up_kbps}k/{p.burst_threshold_down_kbps}k"
@@ -267,7 +289,7 @@ async def generate_mikrotik_bandwidth_script(
     priority = f"{p.priority}/{p.priority}"
 
     simple_queue_cmd = (
-        f'/queue/simple/add name="{p.name}_{target_ip}" target="{target_ip}/32" '
+        f'/queue/simple/add name="{p.name}_{safe_suffix}" target="{safe_cidr}" '
         f'max-limit="{max_limit}" burst-limit="{burst_limit}" '
         f'burst-threshold="{burst_threshold}" burst-time="{burst_time}" '
         f'priority="{priority}" queue="{p.queue_type}/{p.queue_type}"'
@@ -514,6 +536,7 @@ async def sync_dhcp_clients(
 @subscribers_router.post("/simulate-from-dhcp", response_model=SimulateSubscribersResponse)
 async def simulate_subscribers_from_dhcp(
     reset_existing: bool = Query(False, description="Eliminar clientes simulados anteriores antes de crear nuevos"),
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -675,7 +698,7 @@ async def simulate_subscribers_from_dhcp(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("username", "system")),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="NETWORK",
         event_action="SIMULATE_SUBSCRIBERS_FROM_DHCP",
         after_state={
@@ -826,6 +849,7 @@ async def _resolve_or_create_subscriber_ipv4(
 @subscribers_router.post("", response_model=SubscriberDeviceResponse, status_code=status.HTTP_201_CREATED)
 async def create_subscriber_device(
     payload: SubscriberDeviceCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -939,7 +963,7 @@ async def create_subscriber_device(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="NETWORK",
         event_action="CREATE_SUBSCRIBER_DEVICE",
         router_id=device.router_id,
@@ -1462,7 +1486,7 @@ async def import_subscribers_csv_commit(
         actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "admin"),
         actor_role=str(claims.get("rol") or SystemRoleEnum.TENANT_ADMIN.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="SUBSCRIBERS",
         event_action="SUBSCRIBERS_CSV_BULK_IMPORTED",
         after_state={"imported_count": len(created_ids)},
@@ -1610,6 +1634,7 @@ async def get_subscriber_device(
 async def update_subscriber_device(
     device_id: uuid.UUID,
     payload: SubscriberDeviceUpdate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -1721,7 +1746,7 @@ async def update_subscriber_device(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="NETWORK",
         event_action="UPDATE_SUBSCRIBER_DEVICE",
         router_id=device.router_id,
@@ -2149,7 +2174,10 @@ async def generate_subscriber_mikrotik_queue_script(
             "command": f"# Sin perfil QoS asociado para endpoint {device.endpoint_identifier}",
         }
 
-    stmt_p = select(BandwidthProfile).where(BandwidthProfile.id == device.bandwidth_profile_id)
+    stmt_p = select(BandwidthProfile).where(
+        BandwidthProfile.id == device.bandwidth_profile_id,
+        BandwidthProfile.tenant_id == tenant_id,
+    )
     profile = (await db.execute(stmt_p)).scalar_one_or_none()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil de ancho de banda asociado no existe")

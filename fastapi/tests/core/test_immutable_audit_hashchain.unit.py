@@ -1,11 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import uuid
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
 from src.core.audit import (
     GENESIS_AUDIT_HASH,
+    _clear_in_tx_audit_hash_on_rollback,
+    audit_actor_from_claims,
     compute_audit_record_hash,
+    extract_client_ip,
     sanitize_log_string,
     sanitize_sensitive_data,
+    write_audit_log,
 )
 
 
@@ -146,3 +156,67 @@ def test_sanitize_log_string_crlf_and_control_chars() -> None:
     long_str = "A" * 600
     truncated = sanitize_log_string(long_str, max_len=100)
     assert len(truncated) == 100
+
+
+@pytest.mark.asyncio
+async def test_audit_hardening_payload_ip_fallback_and_soft_rollback() -> None:
+    """Valida hash WORM completo, truncado safe_router_name, IP proxy confiable y rollback listener."""
+    # 1. extract_client_ip respetando trusted proxies (127.0.0.1 sí, 8.8.8.8 no)
+    req_trusted = MagicMock()
+    req_trusted.client.host = "127.0.0.1"
+    req_trusted.headers = {"X-Real-IP": "203.0.113.5", "X-Forwarded-For": "198.51.100.7, 127.0.0.1"}
+    assert extract_client_ip(req_trusted) == "203.0.113.5"
+
+    req_untrusted = MagicMock()
+    req_untrusted.client.host = "8.8.8.8"
+    req_untrusted.headers = {"X-Real-IP": "10.0.0.1", "X-Forwarded-For": "127.0.0.1"}
+    assert extract_client_ip(req_untrusted) == "8.8.8.8"
+
+    # 2. audit_actor_from_claims soporta tid=None sin lanzar ValueError
+    actor = audit_actor_from_claims({"sub": "11111111-1111-1111-1111-111111111111", "tid": None}, req_trusted)
+    assert actor["tenant_id"] == uuid.UUID("00000000-0000-0000-0000-000000000000")
+    assert actor["actor_ip"] == "203.0.113.5"
+
+    # 3. Payload WORM incluye campos extendidos y trunca router_name a 120 chars
+    class _FakeScalarResult:
+        def scalar_one_or_none(self) -> None:
+            return None
+
+    class _FakeAuditSession:
+        def __init__(self) -> None:
+            self.info: dict[str, Any] = {}
+            self.added: list[Any] = []
+
+        def add(self, obj: Any) -> None:
+            self.added.append(obj)
+
+        async def execute(self, *_args: Any, **_kwargs: Any) -> _FakeScalarResult:
+            return _FakeScalarResult()
+
+        async def get(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    session = _FakeAuditSession()
+
+    entry = await write_audit_log(
+        session=session,
+        tenant_id=uuid.uuid4(),
+        actor_username="noc-op",
+        actor_role="NOC_OPERATOR",
+        actor_ip="203.0.113.5",
+        event_category="MIKROTIK",
+        event_action="REST_PATCH",
+        router_display_name="R" * 180,
+        ros_rest_method="PATCH",
+        ros_rest_endpoint="/rest/ip/address/*1",
+        idempotency_key="idem-123",
+        error_message="timeout",
+    )
+    assert len(entry.router_display_name or "") == 120
+    assert entry.actor_username == "noc-op"
+    assert "_rg_in_tx_audit_hash" in session.info
+
+    # 4. Rollback listener limpia el hash en transacción
+    session.info["_rg_in_tx_audit_hash"] = "deadbeef"
+    _clear_in_tx_audit_hash_on_rollback(session, MagicMock())
+    assert "_rg_in_tx_audit_hash" not in session.info

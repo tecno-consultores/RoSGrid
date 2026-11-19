@@ -20,6 +20,7 @@ from src.models.ipam import (
     ONUModeEnum,
 )
 from src.schemas.field_ops import FieldCertifyOrderRequest
+from tests.conftest import make_asserting_audit_mock
 
 
 class MockDbResult:
@@ -80,7 +81,7 @@ async def test_certify_installation_associates_gps_coordinates_to_subscriber() -
     )
 
     with (
-        patch("src.api.v1.field_ops.write_audit_log", AsyncMock()) as mock_audit,
+        patch("src.api.v1.field_ops.write_audit_log", make_asserting_audit_mock()) as mock_audit,
         patch("src.api.v1.field_ops.publish_network_service_event", AsyncMock()) as mock_pub,
     ):
         result = await certify_installation(payload, db=db, claims=claims)
@@ -117,7 +118,7 @@ async def test_detect_fiber_cuts_triggers_mass_outage_when_threshold_exceeded() 
 
     mock_redis = AsyncMock()
     with (
-        patch("src.api.v1.field_ops.write_audit_log", AsyncMock()) as mock_audit,
+        patch("src.api.v1.field_ops.write_audit_log", make_asserting_audit_mock()) as mock_audit,
         patch("src.api.v1.field_ops.publish_network_service_event", AsyncMock()) as mock_net_pub,
         patch("src.api.v1.field_ops.get_redis_client", return_value=mock_redis),
     ):
@@ -164,7 +165,7 @@ async def test_detect_fiber_cuts_does_not_trigger_mass_outage_when_below_thresho
     ]
 
     with (
-        patch("src.api.v1.field_ops.write_audit_log", AsyncMock()) as mock_audit,
+        patch("src.api.v1.field_ops.write_audit_log", make_asserting_audit_mock()) as mock_audit,
         patch("src.api.v1.field_ops.publish_network_service_event", AsyncMock()) as mock_net_pub,
     ):
         incidents = await detect_fiber_cuts_engine(threshold_onus=3, db=db, claims=claims)

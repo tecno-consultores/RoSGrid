@@ -84,7 +84,7 @@ def generate_direct_token() -> str:
 
 def validate_fleet_syslog(routers: list[dict[str, Any]]) -> tuple[bool, dict[str, str]]:
     print(f"\n=======================================================")
-    print(f"🔍 [SMOKE TEST 1/4] Syslog Telemetría & Alcanzabilidad ({len(routers)} routers)")
+    print(f"🔍 [SMOKE TEST 1/5] Syslog Telemetría & Alcanzabilidad ({len(routers)} routers)")
     print(f"=======================================================")
 
     expected_syslog_active = {"r1", "r2", "r3"}
@@ -160,13 +160,13 @@ def validate_fleet_syslog(routers: list[dict[str, Any]]) -> tuple[bool, dict[str
 
 def validate_capsman_negative_invariant(client: httpx.Client, headers: dict[str, str], router_id_map: dict[str, str]) -> bool:
     print(f"\n=======================================================")
-    print(f"🔍 [SMOKE TEST 2/4] CAPsMAN & WiFi (Invariante Negativa en Fábrica)")
+    print(f"🔍 [SMOKE TEST 2/5] CAPsMAN & WiFi (Invariante Negativa en Fábrica)")
     print(f"=======================================================")
 
     r4_id = router_id_map.get("r4")
     if not r4_id:
-        print("⚠️ r4 no encontrado en el mapa de routers. Omitiendo validación.")
-        return True
+        print("❌ Error FAIL-CLOSED: r4 no encontrado en el mapa de routers para invariante negativa CAPsMAN.")
+        return False
 
     url = f"{API_BASE_URL}/api/v1/wifi/capsman/{r4_id}/overview"
     resp = client.get(url, headers=headers)
@@ -179,18 +179,22 @@ def validate_capsman_negative_invariant(client: httpx.Client, headers: dict[str,
         managed_aps = data.get("managed_aps_count", 0)
         clients = data.get("connected_clients_count", 0)
         print(f"📡 r4 CAPsMAN: running={capsman_running}, APs={managed_aps}, Clientes={clients}")
-        if capsman_running is True and managed_aps == 0 and clients == 0:
-            print("🚨 Advertencia: capsman_running es True sin APs.")
-        print("🎉 CAPsMAN: Validación completada sin excepciones.")
+        if capsman_running is True or managed_aps > 0 or clients > 0:
+            print(
+                f"🚨 FALSO POSITIVO CRÍTICO (FAIL-CLOSED): r4 de fábrica reportó CAPsMAN activo "
+                f"(running={capsman_running}, APs={managed_aps}, clientes={clients})."
+            )
+            return False
+        print("🎉 CAPsMAN: Invariante negativa en equipo de fábrica verificada (0 falsos positivos).")
         return True
     else:
-        print(f"ℹ️ Respuesta CAPsMAN HTTP {resp.status_code}")
-        return True
+        print(f"❌ Error FAIL-CLOSED consultando CAPsMAN en r4: HTTP {resp.status_code} - {resp.text}")
+        return False
 
 
 def validate_topology_l2(client: httpx.Client, headers: dict[str, str]) -> bool:
     print(f"\n=======================================================")
-    print(f"🔍 [SMOKE TEST 3/4] Topología Física L2 (MNDP / LLDP)")
+    print(f"🔍 [SMOKE TEST 3/5] Topología Física L2 (MNDP / LLDP)")
     print(f"=======================================================")
 
     url = f"{API_BASE_URL}/api/v1/topology/l2"
@@ -216,7 +220,7 @@ def validate_topology_l2(client: httpx.Client, headers: dict[str, str]) -> bool:
 
 def validate_ipam_prefixes(client: httpx.Client, headers: dict[str, str]) -> bool:
     print(f"\n=======================================================")
-    print(f"🔍 [SMOKE TEST 4/4] IPAM Dual-Stack Universal & Prefijos")
+    print(f"🔍 [SMOKE TEST 4/5] IPAM Dual-Stack Universal & Prefijos")
     print(f"=======================================================")
 
     url = f"{API_BASE_URL}/api/v1/ipam/prefixes"

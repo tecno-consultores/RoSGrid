@@ -25,6 +25,8 @@ from typing import Any
 import httpx
 
 from src.core.config import settings
+from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
+from src.core.ssrf import is_safe_outbound_url_async
 from src.redis_layer.client import get_redis_client
 from src.schemas.diagnostics_siem import (
     DiagnosticBundleRequest,
@@ -171,14 +173,47 @@ def _to_siem_config_response(raw_cfg: dict[str, Any]) -> SiemForwarderConfigResp
     )
 
 
+def _encrypt_siem_token(tenant_id: str, token: str) -> dict[str, str] | None:
+    if not token:
+        return None
+    aad = f"siem:{tenant_id}".encode("utf-8")
+    ct, iv, tag = encrypt_aes_gcm(token.encode("utf-8"), aad)
+    return {
+        "ct": base64.b64encode(ct).decode("ascii"),
+        "iv": base64.b64encode(iv).decode("ascii"),
+        "tag": base64.b64encode(tag).decode("ascii"),
+    }
+
+
+def _decrypt_siem_token(tenant_id: str, raw_cfg: dict[str, Any]) -> str:
+    enc = raw_cfg.get("auth_token_enc")
+    if isinstance(enc, dict) and all(k in enc for k in ("ct", "iv", "tag")):
+        try:
+            aad = f"siem:{tenant_id}".encode("utf-8")
+            plain = decrypt_aes_gcm(
+                base64.b64decode(str(enc["ct"])),
+                base64.b64decode(str(enc["iv"])),
+                base64.b64decode(str(enc["tag"])),
+                aad,
+            )
+            return plain.decode("utf-8")
+        except Exception as exc:
+            logger.warning("No se pudo descifrar auth_token SIEM para tenant %s: %s", tenant_id, exc)
+            return ""
+    return str(raw_cfg.get("auth_token") or "")
+
+
 async def _load_raw_siem_config(tenant_id: str) -> dict[str, Any]:
-    """Lee desde KeyDB la configuración SIEM del tenant con fallback seguro (CC = 3)."""
+    """Lee desde KeyDB la configuración SIEM del tenant con descifrado AES-GCM y fallback seguro (CC = 3)."""
     base = _default_siem_config_dict()
     try:
         r = get_redis_client()
         raw_json = await r.get(_siem_config_redis_key(tenant_id))
         if raw_json:
-            base.update(json.loads(raw_json))
+            loaded = json.loads(raw_json)
+            if isinstance(loaded, dict):
+                base.update(loaded)
+                base["auth_token"] = _decrypt_siem_token(tenant_id, loaded)
     except Exception as exc:
         logger.debug("Fallback a configuración SIEM por defecto: %s", exc)
     return base
@@ -222,9 +257,13 @@ async def update_siem_forwarder_config(
     """Persiste en KeyDB la configuración del conector SIEM del ISP preservando el token si no cambia (CC = 2)."""
     current = await _load_raw_siem_config(tenant_id)
     updated = _build_updated_siem_dict(current, payload)
+    persisted = {**updated, "auth_token": ""}
+    enc_token = _encrypt_siem_token(tenant_id, str(updated.get("auth_token") or ""))
+    if enc_token is not None:
+        persisted["auth_token_enc"] = enc_token
     try:
         r = get_redis_client()
-        await r.set(_siem_config_redis_key(tenant_id), json.dumps(updated))
+        await r.set(_siem_config_redis_key(tenant_id), json.dumps(persisted))
     except Exception as exc:
         logger.warning("No se pudo persistir configuración SIEM en KeyDB: %s", exc)
     append_diagnostic_log_line(
@@ -321,7 +360,7 @@ def _collect_sanitized_Artifacts(
 ) -> tuple[dict[str, str], int]:
     """Construye y sanitiza los 4 artefactos del paquete de soporte (CC = 3)."""
     now_iso = datetime.now(UTC).isoformat()
-    recent_logs = list(_BACKEND_LOG_RING_BUFFER)[-request.log_lines_limit :]
+    recent_logs, _, _ = _filter_tenant_backend_logs(tenant_id, min_weight=0, max_events=request.log_lines_limit)
     if not recent_logs:
         recent_logs = [f"{now_iso} [INFO] rosgrid.diagnostics: Ring buffer inicializado sin errores críticos."]
 
@@ -423,6 +462,14 @@ async def _send_http_siem_payload(
         resp.raise_for_status()
 
 
+async def _validate_siem_socket_ssrf(host: str, port: int) -> None:
+    """Valida destino TCP/UDP SIEM contra SSRF antes de abrir sockets salientes."""
+    clean_host = (host or "").strip()
+    fmt_host = f"[{clean_host}]" if ":" in clean_host and not clean_host.startswith("[") else clean_host
+    if not await is_safe_outbound_url_async(f"http://{fmt_host}:{port}"):
+        raise ValueError(f"Destino SIEM bloqueado por política Anti-SSRF: {host}:{port}")
+
+
 async def _dispatch_gelf(
     proto: str,
     host: str,
@@ -452,6 +499,7 @@ async def _dispatch_gelf(
         for k, v in extra_fields.items():
             gelf_body[f"_{k}"] = v
     if proto == "GELF_UDP":
+        await _validate_siem_socket_ssrf(host, port)
         await asyncio.to_thread(_send_udp_datagram, host, port, json.dumps(gelf_body).encode("utf-8"))
         return f"udp://{host}:{port}"
     target_url = f"{scheme}://{host}:{port}{path}"
@@ -502,7 +550,12 @@ async def _dispatch_syslog(
     clean_message: str,
 ) -> str:
     """Despacha un mensaje RFC 5424 hacia el Syslog central del ISP sobre UDP o TCP (CC = 2)."""
-    syslog_line = f"<134>1 {datetime.now(UTC).isoformat()} {stream_label} rosgrid - - - [{level}] [{source_layer}] {clean_message}"
+    safe_stream = stream_label.replace("\r", " ").replace("\n", " ").replace("\x00", "")
+    safe_msg = clean_message.replace("\r", " ").replace("\n", " ").replace("\x00", "")
+    syslog_line = (
+        f"<134>1 {datetime.now(UTC).isoformat()} {safe_stream} rosgrid - - - [{level}] [{source_layer}] {safe_msg}"
+    )
+    await _validate_siem_socket_ssrf(host, port)
     if proto == "SYSLOG_TCP":
         await asyncio.to_thread(_send_tcp_syslog_frame, host, port, syslog_line.encode("utf-8"))
         return f"tcp://{host}:{port}"

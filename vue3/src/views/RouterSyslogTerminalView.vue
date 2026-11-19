@@ -39,8 +39,16 @@ async function loadSyslogEvents(): Promise<void> {
       scrollToBottom();
     }
   } catch (err: unknown) {
-    const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-    errorMessage.value = errorObj.response?.data?.detail || errorObj.message || 'Error al obtener eventos syslog.';
+    const errorObj = err as {
+      detail?: string;
+      response?: { data?: { detail?: string } };
+      message?: string;
+    };
+    errorMessage.value =
+      errorObj.detail ||
+      errorObj.response?.data?.detail ||
+      errorObj.message ||
+      'Error al obtener eventos syslog.';
   } finally {
     loading.value = false;
   }
@@ -54,8 +62,17 @@ async function openTemplateModal(): Promise<void> {
     const res = await http.get<SyslogTemplateResponse>('/api/v1/routers/syslog/template');
     syslogTemplate.value = res.data;
   } catch (err: unknown) {
-    const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-    alert(errorObj.response?.data?.detail || 'Error al cargar plantilla syslog.');
+    const errorObj = err as {
+      detail?: string;
+      response?: { data?: { detail?: string } };
+      message?: string;
+    };
+    errorMessage.value =
+      errorObj.detail ||
+      errorObj.response?.data?.detail ||
+      errorObj.message ||
+      'Error al cargar plantilla syslog.';
+    isTemplateModalOpen.value = false;
   } finally {
     templateLoading.value = false;
   }

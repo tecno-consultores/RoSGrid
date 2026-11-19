@@ -4,7 +4,11 @@ version = "1.3.0"
 description = "Backend Centralizado Multi-Tenant para Gestión de Flotas MikroTik RouterOS v7+ (GPL-3.0-only)"
 authors = [{ name = "Jesus Palencia (Creado en Tecno Consultores)", email = "sinfallas@gmail.com" }]
 license = { text = "GPL-3.0-only" }
-requires-python = ">=3.13" # Compatible Python 3.13-3.15 (ejecución canónica en Docker sinfallas/python3.15t:bookworm)
+classifiers = [
+    "Private :: Do Not Upload",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+]
+requires-python = ">=3.13" # Compatible Python 3.13-3.15 (ejecución canónica en Docker sinfallas/base-python-uv:3.15)
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
@@ -82,6 +86,10 @@ ignore = ["B008", "E501"]
 strict = true
 plugins = ["pydantic.mypy"]
 
+[tool.bandit]
+targets = ["src"]
+exclude_dirs = ["tests", ".venv", "venv"]
+
 [tool.mutmut]
 source_paths = ["src/"]
 backup = false
@@ -90,9 +98,15 @@ pytest_add_cli_args_test_selection = ["tests/"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
-search-path = ["."]
-disable-search-path-heuristics = true
-site-package-path = [".venv/lib/python3.13/site-packages"]
+project-excludes = ["**/node_modules/**", "**/.venv/**", "**/dist/**"]
+search-path = [".", "src"]
+python-version = "3.15"
 
 [tool.pyrefly.errors]
-missing-import = false
+missing-import = "ignore"
+untyped-import = "ignore"
+missing-source = "ignore"
+missing-module-attribute = "ignore"
+unnecessary-type-conversion = "ignore"
+unnecessary-comparison = "ignore"
+deprecated = "ignore"

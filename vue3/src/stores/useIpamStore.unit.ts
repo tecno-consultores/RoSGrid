@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useIpamStore } from './useIpamStore';
-import type { IPAMPrefix, IPAMVrf } from '@/types';
+import { http } from '@/api/httpClient';
+import type { CustomerService, IPAMPrefix, IPAMVrf } from '@/types';
 
 vi.mock('@/api/httpClient', () => ({
   http: {
     get: vi.fn(),
     post: vi.fn(),
+    patch: vi.fn(),
     delete: vi.fn(),
   },
 }));
@@ -103,23 +104,19 @@ describe('useIpamStore — Gestor IPAM Dual-Stack Universal', () => {
     const store = useIpamStore();
     store.prefixes = samplePrefixes;
 
-    // Filtro por Familia IPv6
     store.filterFamily = 'IPv6';
     expect(store.filteredPrefixes).toHaveLength(2);
 
-    // Filtro por Rol Corporativo
     store.filterRole = 'CUSTOMER_CORPORATE';
     expect(store.filteredPrefixes).toHaveLength(1);
     expect(store.filteredPrefixes[0].prefix).toBe('2803:cafe:b000::/48');
 
-    // Filtro por VRF
     store.filterRole = null;
     store.filterFamily = null;
     store.selectedVrfId = 'vrf-1';
     expect(store.filteredPrefixes).toHaveLength(1);
     expect(store.filteredPrefixes[0].prefix).toBe('100.64.0.0/16');
 
-    // Búsqueda por texto libre
     store.selectedVrfId = null;
     store.searchQuery = 'Mercantil';
     expect(store.filteredPrefixes).toHaveLength(1);
@@ -136,9 +133,16 @@ describe('useIpamStore — Gestor IPAM Dual-Stack Universal', () => {
   });
 
   it('fetchVrfs y fetchPrefixes obtienen datos del backend', async () => {
-    const { http } = await import('@/api/httpClient');
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: sampleVrfs } as never);
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: samplePrefixes } as never);
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: sampleVrfs,
+    });
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: samplePrefixes,
+    });
 
     const store = useIpamStore();
     await store.fetchVrfs();
@@ -149,17 +153,26 @@ describe('useIpamStore — Gestor IPAM Dual-Stack Universal', () => {
   });
 
   it('syncAllMikrotikIpam envía petición POST /api/v1/ipam/sync-all y recarga colecciones', async () => {
-    const { http } = await import('@/api/httpClient');
-    (http.post as WebFigDynamic).mockResolvedValueOnce({
+    vi.mocked(http.post).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
       data: {
         synced_prefixes: 3,
         synced_ips: 13,
         routers_processed: 6,
         message: 'Descubrimiento IPAM completado en 6 routers',
       },
-    } as never);
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: samplePrefixes } as never);
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: [] } as never);
+    });
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: samplePrefixes,
+    });
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: [],
+    });
 
     const store = useIpamStore();
     const result = await store.syncAllMikrotikIpam();
@@ -201,7 +214,7 @@ describe('useIpamStore — Gestor IPAM Dual-Stack Universal', () => {
         last_seen_at: '2026-11-04T12:00:00Z',
         status: 'ACTIVE',
         created_at: '2026-11-04T10:00:00Z',
-        updated_at: '2026-11-04T12:00:00Z',
+        updated_at: new Date().toISOString(),
       },
     ];
 
@@ -217,17 +230,90 @@ describe('useIpamStore — Gestor IPAM Dual-Stack Universal', () => {
 
     expect(store.customerServices[0].last_reachability_status).toBe('ONLINE');
     expect(store.customerServices[0].last_seen_at).toBe('2026-11-04T21:00:00Z');
-    // dev-43 permanece inalterado
     expect(store.customerServices[1].last_reachability_status).toBe('OFFLINE');
 
-    // Evento sin deviceId no altera el estado
-    window.dispatchEvent(
-      new CustomEvent('rosgrid:device-status-changed', {
-        detail: {},
-      }),
-    );
+    window.dispatchEvent(new CustomEvent('rosgrid:device-status-changed', { detail: {} }));
     expect(store.customerServices[0].last_reachability_status).toBe('ONLINE');
   });
+
+  it('no muta colecciones ante HTTP 202 Maker-Checker y mantiene isLoading con llamadas concurrentes', async () => {
+    const store = useIpamStore();
+    vi.mocked(http.post).mockResolvedValue({
+      status: 202,
+      headers: new Headers(),
+      isMakerCheckerIntercepted: true,
+      data: { status: 'INTERCEPTED_FOR_APPROVAL' },
+    });
+    vi.mocked(http.patch).mockResolvedValue({
+      status: 202,
+      headers: new Headers(),
+      isMakerCheckerIntercepted: true,
+      data: { status: 'INTERCEPTED_FOR_APPROVAL' },
+    });
+
+    await store.createVrf({ name: 'vrf-mc' });
+    await store.createPrefix({ vrf_id: 'vrf-1', prefix: '10.1.0.0/24', ip_family: 'IPv4' });
+    await store.createCustomerService({ customer_name: 'MC' });
+    await store.pairSubscriberNetwork('dev-1', { service_type: 'DHCP' });
+
+    expect(store.vrfs).toEqual([]);
+    expect(store.prefixes).toEqual([]);
+    expect(store.customerServices).toEqual([]);
+
+    let resolveFirst!: (val: { status: number; headers: Headers; data: IPAMVrf[] }) => void;
+    let resolveSecond!: (val: { status: number; headers: Headers; data: IPAMPrefix[] }) => void;
+    vi.mocked(http.get)
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveFirst = res as typeof resolveFirst;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveSecond = res as typeof resolveSecond;
+        }),
+      );
+
+    const p1 = store.fetchVrfs();
+    const p2 = store.fetchPrefixes();
+    expect(store.isLoading).toBe(true);
+
+    resolveFirst({ status: 200, headers: new Headers(), data: sampleVrfs });
+    await p1;
+    expect(store.isLoading).toBe(true);
+
+    resolveSecond({ status: 200, headers: new Headers(), data: samplePrefixes });
+    await p2;
+    expect(store.isLoading).toBe(false);
+
+    store.resetState();
+    expect(store.vrfs).toEqual([]);
+    expect(store.prefixes).toEqual([]);
+    expect(store.customerServices).toEqual([]);
+  });
+
+  it('inserta correctamente createCustomerService cuando no está interceptado', async () => {
+    const store = useIpamStore();
+    const svc = {
+      id: 'svc-99',
+      tenant_id: 't-1',
+      router_id: 'r-1',
+      customer_name: 'Cliente OK',
+      service_type: 'PPPOE',
+      auth_backend: 'LOCAL_SECRET',
+      endpoint_identifier: 'CLI-099',
+      onu_mode: 'ROUTER',
+      status: 'ACTIVE',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    } as CustomerService;
+    vi.mocked(http.post).mockResolvedValueOnce({
+      status: 201,
+      headers: new Headers(),
+      isMakerCheckerIntercepted: false,
+      data: svc,
+    });
+    await store.createCustomerService({ customer_name: 'Cliente OK' });
+    expect(store.customerServices).toHaveLength(1);
+  });
 });
-
-

@@ -2,7 +2,11 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useDiagnosticsCollector } from './useDiagnosticsCollector';
+import {
+  captureVueAppError,
+  clearDiagnosticsBuffer,
+  useDiagnosticsCollector,
+} from './useDiagnosticsCollector';
 
 const mockPost = vi.fn();
 
@@ -96,5 +100,33 @@ describe('useDiagnosticsCollector — Ring Buffer de Diagnóstico UI (Spec 72)',
     expect(uiDiagnosticBuffer.value.length).toBe(1);
     expect(uiDiagnosticBuffer.value[0]?.category).toBe('VUE_EXCEPTION');
     expect(uiDiagnosticBuffer.value[0]?.message).toContain('Cannot read property');
+  });
+
+  it('captura errores de app.config.errorHandler y unhandledrejection y omite POST cuando status === 0 u offline', () => {
+    const { uiDiagnosticBuffer } = useDiagnosticsCollector();
+
+    // Error con status === 0 en api-health-event no dispara telemetry POST
+    window.dispatchEvent(
+      new CustomEvent(API_HEALTH_EVENT, {
+        detail: { ok: false, status: 0, latencyMs: null, url: '/api/v1/routers' },
+      }),
+    );
+    expect(uiDiagnosticBuffer.value).toHaveLength(1);
+    expect(mockPost).not.toHaveBeenCalled();
+
+    // captureVueAppError registra VUE_EXCEPTION y reporta si está online
+    captureVueAppError(new Error('Render error'), 'DashboardHomeView');
+    expect(uiDiagnosticBuffer.value).toHaveLength(2);
+    expect(uiDiagnosticBuffer.value[0]?.message).toContain('Render error [DashboardHomeView]');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+
+    // unhandledrejection captura rechazo de promesa
+    const rejEvt = new Event('unhandledrejection') as PromiseRejectionEvent;
+    Object.defineProperty(rejEvt, 'reason', { value: new Error('Async failure') });
+    window.dispatchEvent(rejEvt);
+    expect(uiDiagnosticBuffer.value[0]?.category).toBe('UNHANDLED_REJECTION');
+
+    clearDiagnosticsBuffer();
+    expect(uiDiagnosticBuffer.value).toEqual([]);
   });
 });

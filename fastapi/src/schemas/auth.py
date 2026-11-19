@@ -16,7 +16,7 @@ class LoginStep1Request(BaseModel):
     tenant_slug: str = Field(..., min_length=2, max_length=64)
     email: str | None = None
     username_or_email: str | None = None
-    password: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1, max_length=256)
 
     @field_validator("tenant_slug", "username_or_email", "email", mode="before")
     @classmethod
@@ -88,7 +88,7 @@ class BootstrapInitRequest(BaseModel):
     tenant_slug: str = Field(..., min_length=2, max_length=64, pattern=r"^[a-z0-9-]+$")
     admin_username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     admin_email: EmailStr
-    admin_password: str = Field(..., min_length=15)
+    admin_password: str = Field(..., min_length=15, max_length=256)
     admin_full_name: str = Field(..., min_length=3, max_length=128)
 
     @field_validator("tenant_name", "tenant_slug", "admin_username", "admin_full_name", mode="before")
@@ -117,7 +117,7 @@ class RegisterUserRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     email: EmailStr
     full_name: str = Field(..., min_length=3, max_length=128)
-    password: str = Field(..., min_length=8)
+    password: str = Field(..., min_length=8, max_length=256)
 
     @field_validator("tenant_slug", "username", "full_name", mode="before")
     @classmethod
@@ -134,7 +134,7 @@ class RegisterUserResponse(BaseModel):
 
 
 class SessionClosingRequest(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     session_id: str = Field(..., description="ID de sesión que entra en cierre de ventana/pestaña")
     client_timestamp: int | None = Field(None, description="Timestamp local en milisegundos")

@@ -1,8 +1,21 @@
 {
   "mcpServers": {
     "rosgrid-graphify-ast": {
-      "url": "http://localhost:8080/mcp",
-      "transport": "http"
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--network",
+        "none",
+        "-v",
+        "/ruta/a/RoSGrid:/app:ro",
+        "sinfallas/remote-graphify:latest",
+        "graphify-mcp",
+        "/app/graphify-out/graph.json",
+        "--transport",
+        "stdio"
+      ]
     }
   }
 }

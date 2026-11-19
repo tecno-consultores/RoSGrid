@@ -26,7 +26,8 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims, require_roles
+import src.redis_layer.client as redis_client_mod
+from src.api.deps import get_client_ip, get_current_user_claims, require_roles
 from src.api.v1.inventory_helpers import (
     apply_router_scalar_updates,
     build_router_from_csv,
@@ -216,9 +217,9 @@ async def create_custom_network_role(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("preferred_username", claims.get("sub", "")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="CUSTOM_NETWORK_ROLE_CREATED",
         after_state={"role_name": role_normalized, "description": payload.description},
@@ -262,9 +263,9 @@ async def delete_custom_network_role(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("preferred_username", claims.get("sub", "")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="CUSTOM_NETWORK_ROLE_DELETED",
         before_state={"role_name": role_normalized},
@@ -535,13 +536,13 @@ async def create_router(
     await db.commit()
     await db.refresh(new_router, ["tags"])
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("sub", ""),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
         actor_ip=ip_addr,
         actor_user_agent=ua,
@@ -763,8 +764,31 @@ async def repin_ssl(
         aad_user,
     ).decode("utf-8")
 
-    if not pyotp.TOTP(secret).verify(payload.totp_code, valid_window=1):
+    clean_totp = str(payload.totp_code).strip()
+    if not pyotp.TOTP(secret).verify(clean_totp, valid_window=1):
         raise HTTPException(status_code=401, detail="Código 2FA TOTP inválido o expirado")
+
+    was_initialized = (
+        redis_client_mod._redis_client is not None or get_redis_client is not redis_client_mod.get_redis_client
+    )
+    redis = get_redis_client()
+    if hasattr(redis, "set"):
+        try:
+            replay_key = f"rg:{tenant_id}:totp_used:{user.id}:{clean_totp}"
+            was_unused = await redis.set(replay_key, "1", nx=True, ex=90)
+            if was_unused is False:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Código 2FA TOTP ya utilizado recientemente (anti-replay)",
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if was_initialized:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Servicio de validación anti-replay TOTP temporalmente no disponible",
+                ) from exc
 
     r = await db.get(Router, router_id)
     if not r or r.tenant_id != tenant_id:
@@ -774,7 +798,7 @@ async def repin_ssl(
     r.ssl_trust_status = SSLTrustStatusEnum.TRUSTED_PINNED
     r.ssl_pinned_at = datetime.now(UTC)
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(
         session=db,
@@ -985,13 +1009,13 @@ async def import_csv_commit(
         except Exception as exc:
             logger.debug("Discovery en import_csv para %s: %s", r.display_name, exc)
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("sub", ""),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
         actor_ip=ip_addr,
         actor_user_agent=ua,

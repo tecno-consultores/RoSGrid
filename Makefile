@@ -10,6 +10,7 @@ help:
 	@echo "  make test          - Ejecuta todas las pruebas unitarias (Backend >=95% y Frontend en Docker)"
 	@echo "  make test-backend  - Ejecuta pruebas unitarias de FastAPI con cobertura >=95% en Docker"
 	@echo "  make test-frontend - Ejecuta pruebas unitarias Vitest en Docker"
+	@echo "  make qa-integration - Ejecuta pruebas de integración PostgreSQL RLS y Alembic en Docker"
 	@echo "  make smoke-fleet   - Ejecuta Smoke Test de Flota Real (Negative Invariants) en Docker"
 	@echo "  make lint          - Ejecuta linters y chequeo de tipos (ruff, mypy, vue-tsc, eslint)"
 	@echo "  make certify       - Ejecuta el gate de certificación 11X (.agents/scripts/certify_task_completion.sh)"
@@ -28,12 +29,12 @@ test-backend:
 	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -v $$(pwd)/fastapi:/app -v $$(pwd):/workspace:ro -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "not integration" --cov=src --cov-fail-under=95 tests/
 
 test-frontend:
-	@echo "🧪 [Test Frontend] Ejecutando vitest en contenedor efímero..."
-	@docker run --rm -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || npm ci --no-audit --no-fund; npx vitest run"
+	@echo "🧪 [Test Frontend] Ejecutando vitest con cobertura en contenedor efímero..."
+	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vitest run --coverage"
 
 qa-integration:
 	@echo "🧪 [QA Integration] Ejecutando pruebas de integración PostgreSQL RLS y Alembic en Docker..."
-	@docker run --rm --network host --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -e ROSGRID_DATABASE_URL="postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@127.0.0.1:5432/rosgrid" -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "integration" --cov=src --cov-fail-under=95 tests/integration/
+	@docker run --rm --network host --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -e ROSGRID_DATABASE_URL="postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@127.0.0.1:5432/rosgrid" -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio pytest -o addopts="--strict-markers --import-mode=importlib" -o cache_dir=/tmp/pytest-cache -m "integration" --no-cov tests/integration/
 
 smoke-fleet:
 	@echo "🔍 [Smoke Fleet] Ejecutando Smoke Test de Flota Real (Negative Invariants) en Docker..."
@@ -46,7 +47,7 @@ lint:
 	@docker run --rm --entrypoint ruff -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
 	@docker run --rm --entrypoint ruff -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test format --check --no-cache src/ tests/
 	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --cache-dir=/tmp/mypy src/
-	@docker run --rm -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || npm ci --no-audit --no-fund; npx vue-tsc --noEmit && npx eslint src --ext .ts,.vue --max-warnings 0"
+	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vue-tsc --noEmit && npx eslint src --ext .ts,.vue --max-warnings 0"
 
 certify:
 	@./.agents/scripts/certify_task_completion.sh

@@ -14,7 +14,7 @@
     host: string;
     size?: number;
     ttl?: number;
-    time_ms: number;
+    time_ms: number | string;
     status: string;
   }
 
@@ -54,7 +54,7 @@
     isRunning.value = true;
     pingResults.value = [];
     try {
-      const payload: Record<string, WebFigDynamic> = {};
+      const payload: WebFigDynamic = {};
       if (activeTab.value === 'ping') {
         payload.address = targetHost.value.trim();
         payload.count = Number(pingCount.value) || 4;
@@ -67,42 +67,42 @@
         payload.duration_seconds = 3;
       }
 
-      const res = await http.post<WebFigDynamic>(
+      const res = await http.post<WebFigDynamic[] | { results?: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/tools/${activeTab.value}`,
         payload,
       );
+      const resultItems: WebFigDynamic[] = Array.isArray(res.data)
+        ? res.data
+        : res.data?.results || [];
 
       if (activeTab.value === 'ping') {
-        const items = res.data?.results || (Array.isArray(res.data) ? res.data : []);
-        pingResults.value = items.map((r: WebFigDynamic, idx: number) => ({
+        pingResults.value = resultItems.map((r: WebFigDynamic, idx: number) => ({
           seq: r.seq !== undefined ? Number(r.seq) + 1 : idx + 1,
-          host: r.host || r.address || targetHost.value,
+          host: String(r.host || r.address || targetHost.value),
           size: r.size ? Number(r.size) : 56,
           ttl: r.ttl ? Number(r.ttl) : 64,
-          time_ms: r.time || r['avg-rtt'] || `${r.time_ms ?? 0} ms`,
-          status: r.status || (r.loss === '100' ? 'timeout' : 'ok'),
+          time_ms: String(r.time || r['avg-rtt'] || `${r.time_ms ?? 0} ms`),
+          status: String(r.status || (r.loss === '100' ? 'timeout' : 'ok')),
         }));
       } else if (activeTab.value === 'traceroute') {
-        const items = Array.isArray(res.data) ? res.data : res.data?.results || [];
-        pingResults.value = items
-          .filter((r: WebFigDynamic) => r.address || r.last)
+        pingResults.value = resultItems
+          .filter((r: WebFigDynamic) => Boolean(r.address || r.last))
           .map((r: WebFigDynamic, idx: number) => ({
             seq: r['.section'] ? Number(r['.section']) : idx + 1,
-            host: r.address || '(sin respuesta)',
+            host: String(r.address || '(sin respuesta)'),
             size: 56,
             ttl: idx + 1,
-            time_ms: r.avg ? `${r.avg} ms` : r.last || '*',
+            time_ms: r.avg ? `${r.avg} ms` : String(r.last || '*'),
             status: r.loss === '100' ? 'timeout' : 'ok',
           }));
       } else if (activeTab.value === 'torch') {
-        const items = Array.isArray(res.data) ? res.data : res.data?.results || [];
-        pingResults.value = items.map((r: WebFigDynamic, idx: number) => ({
+        pingResults.value = resultItems.map((r: WebFigDynamic, idx: number) => ({
           seq: idx + 1,
-          host: `${r['src-address'] || '*'}:${r['src-port'] || '*'} -> ${r['dst-address'] || '*'}:${r['dst-port'] || '*'}`,
+          host: `${String(r['src-address'] || '*')}:${String(r['src-port'] || '*')} -> ${String(r['dst-address'] || '*')}:${String(r['dst-port'] || '*')}`,
           size: Number(r.rx || 0) + Number(r.tx || 0),
           ttl: Number(r['rx-packets'] || 0) + Number(r['tx-packets'] || 0),
-          time_ms: r['ip-protocol'] || r['mac-protocol'] || 'ip',
-          status: `${r.tx || 0} TX / ${r.rx || 0} RX`,
+          time_ms: String(r['ip-protocol'] || r['mac-protocol'] || 'ip'),
+          status: `${Number(r.tx || 0)} TX / ${Number(r.rx || 0)} RX`,
         }));
       }
     } catch {
@@ -114,15 +114,15 @@
 
   async function loadLogs() {
     try {
-      const res = await http.get<DiagnosticLogItem[] | { items: DiagnosticLogItem[] }>(
+      const res = await http.get<WebFigDynamic[] | { items: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/tools/logs`,
       );
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       logEntries.value = raw.map((l: WebFigDynamic, idx: number) => ({
-        id: l.id || l['.id'] || String(idx),
-        time: l.time || '',
-        topics: l.topics || 'system',
-        message: l.message || '',
+        id: String(l.id || l['.id'] || idx),
+        time: String(l.time || ''),
+        topics: String(l.topics || 'system'),
+        message: String(l.message || ''),
         severity: String(l.topics || '').includes('error')
           ? 'error'
           : String(l.topics || '').includes('warning')

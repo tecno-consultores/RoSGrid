@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
   import type { UserManagementItem } from '@/types';
 
@@ -179,6 +179,24 @@
         return 'badge-deny';
     }
   }
+
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && props.isOpen) {
+      emit('close');
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>

@@ -68,7 +68,7 @@ class CreateTenantRequest(BaseModel):
     admin_username: str = Field(..., min_length=3, max_length=64)
     admin_email: EmailStr
     admin_full_name: str | None = Field(None, max_length=150)
-    admin_password: str = Field(..., min_length=8)
+    admin_password: str = Field(..., min_length=8, max_length=256)
 
     @field_validator("slug", "name", "tax_id", "admin_username", "admin_full_name", mode="before")
     @classmethod

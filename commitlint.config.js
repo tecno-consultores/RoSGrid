@@ -17,6 +17,7 @@ module.exports = {
         'ci',       // Cambios en los pipelines (.github/workflows)
         'test',     // Adición o corrección de pruebas faltantes
         'perf',     // Mejoras de rendimiento comprobables
+        'security', // Endurecimiento criptográfico, RLS, RBAC, SSRF o parches de seguridad
         'revert'    // Revertir un commit previo
       ]
     ],
@@ -37,6 +38,7 @@ module.exports = {
         'ci',         // Integración continua (.github/workflows/)
         'global',     // Cambios transversales en el repositorio
         'webfig',     // Motor WebFig v7 (L1/L2)
+        'webfig-l1',  // Módulos WebFig Capa 1 dedicados
         'governance', // Gobernanza y scripts .agents/
         'ui',         // Interfaz táctica y temas CSS
         'security',   // Endurecimiento, RLS, SSRF y bóveda AES-GCM

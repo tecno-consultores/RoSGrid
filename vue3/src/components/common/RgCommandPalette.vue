@@ -7,11 +7,13 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
+  import { useI18n } from '@/composables/useI18n';
 
   const router = useRouter();
   const authStore = useAuthStore();
   const themeStore = useThemeAndLayoutStore();
   const inventoryStore = useInventoryStore();
+  const { t } = useI18n();
 
   const query = ref<string>('');
   const selectedIndex = ref<number>(0);
@@ -27,60 +29,60 @@
     action: () => void;
   }
 
-  const staticCommands: CommandItem[] = [
+  const staticCommands = computed<CommandItem[]>(() => [
     {
       id: 'nav-inventory',
       category: 'NAVIGATION',
-      title: 'Inventario de Routers',
-      subtitle: 'Ver lista general y mapa OpenStreetMap',
+      title: t('command_palette.cmd_inventory_title', 'Inventario de Routers'),
+      subtitle: t('command_palette.cmd_inventory_sub', 'Ver lista general y mapa OpenStreetMap'),
       icon: '🖥️',
       action: () => router.push('/inventory'),
     },
     {
       id: 'nav-wallboard',
       category: 'NAVIGATION',
-      title: 'Wallboard NOC 24/7',
-      subtitle: 'Pantalla de monitoreo en tiempo real',
+      title: t('command_palette.cmd_wallboard_title', 'Wallboard NOC 24/7'),
+      subtitle: t('command_palette.cmd_wallboard_sub', 'Pantalla de monitoreo en tiempo real'),
       icon: '📊',
       action: () => router.push('/noc-wallboard'),
     },
     {
       id: 'nav-approvals',
       category: 'NAVIGATION',
-      title: 'Bandeja Maker-Checker',
-      subtitle: 'Aprobar o rechazar cambios críticos',
+      title: t('command_palette.cmd_approvals_title', 'Bandeja Maker-Checker'),
+      subtitle: t('command_palette.cmd_approvals_sub', 'Aprobar o rechazar cambios críticos'),
       icon: '🛡️',
       action: () => router.push('/approvals'),
     },
     {
       id: 'nav-backups',
       category: 'NAVIGATION',
-      title: 'Respaldos y Diff Git',
-      subtitle: 'Historial y comparador de configuraciones .rsc',
+      title: t('command_palette.cmd_backups_title', 'Respaldos y Diff Git'),
+      subtitle: t('command_palette.cmd_backups_sub', 'Historial y comparador de configuraciones .rsc'),
       icon: '📦',
       action: () => router.push('/backups'),
     },
     {
       id: 'nav-ipam',
       category: 'NAVIGATION',
-      title: 'IPAM Dual-Stack & FTTH',
-      subtitle: 'Gestor universal de prefijos, pools y abonados',
+      title: t('command_palette.cmd_ipam_title', 'IPAM Dual-Stack & FTTH'),
+      subtitle: t('command_palette.cmd_ipam_sub', 'Gestor universal de prefijos, pools y abonados'),
       icon: '🌐',
       action: () => router.push('/ipam'),
     },
     {
       id: 'nav-subscribers-map',
       category: 'NAVIGATION',
-      title: 'Mapa de Red & Clientes',
-      subtitle: 'Geolocalización de cajas NAP, terminales FTTH o clientes DHCP',
+      title: t('command_palette.cmd_sub_map_title', 'Mapa de Red & Clientes'),
+      subtitle: t('command_palette.cmd_sub_map_sub', 'Geolocalización de cajas NAP, terminales FTTH o clientes DHCP'),
       icon: '📍',
       action: () => router.push('/subscribers/map'),
     },
     {
       id: 'nav-field-ops',
       category: 'NAVIGATION',
-      title: 'Técnico de Campo & Toolkit',
-      subtitle: 'Aprovisionamiento NAP, altas de clientes y diagnósticos',
+      title: t('command_palette.cmd_field_ops_title', 'Técnico de Campo & Toolkit'),
+      subtitle: t('command_palette.cmd_field_ops_sub', 'Aprovisionamiento NAP, altas de clientes y diagnósticos'),
       icon: '🛠️',
       requiredFeature: 'isp_module_enabled',
       action: () => router.push('/field-ops'),
@@ -88,8 +90,8 @@
     {
       id: 'action-theme-toggle',
       category: 'ACTION',
-      title: 'Alternar Tema Visual',
-      subtitle: 'Cambiar entre Dark, Light y NOC Alto Contraste',
+      title: t('command_palette.cmd_theme_title', 'Alternar Tema Visual'),
+      subtitle: t('command_palette.cmd_theme_sub', 'Cambiar entre Dark, Light y NOC Alto Contraste'),
       icon: '🎨',
       action: () => {
         const next =
@@ -101,7 +103,7 @@
         themeStore.setTheme(next);
       },
     },
-  ];
+  ]);
 
   const filteredCommands = computed<CommandItem[]>(() => {
     const q = query.value.trim().toLowerCase();
@@ -126,7 +128,7 @@
     }
 
     // Comandos de navegación
-    for (const cmd of staticCommands) {
+    for (const cmd of staticCommands.value) {
       if (cmd.requiredFeature && !authStore.isFeatureEnabled(cmd.requiredFeature)) {
         continue;
       }
@@ -205,8 +207,13 @@
     @click.self="themeStore.closeCommandPalette()"
   >
     <div class="rg-palette" role="dialog" aria-modal="true" aria-labelledby="cmd-palette-title">
+      <h2 id="cmd-palette-title" class="sr-only">
+        {{ t('command_palette.dialog_title', 'Paleta de comandos y búsqueda rápida') }}
+      </h2>
       <header class="rg-palette__header">
-        <label for="cmd-palette-input" class="sr-only">Buscar comandos o routers</label>
+        <label for="cmd-palette-input" class="sr-only">
+          {{ t('command_palette.search_label', 'Buscar comandos o routers') }}
+        </label>
         <span class="rg-palette__icon" aria-hidden="true">🔍</span>
         <input
           id="cmd-palette-input"
@@ -214,7 +221,7 @@
           v-model="query"
           type="search"
           autocomplete="off"
-          placeholder="Escribe un router, IP o comando (ej. RB4011, firewall, noc)..."
+          :placeholder="t('command_palette.placeholder', 'Escribe un router, IP o comando (ej. RB4011, firewall, noc)...')"
           aria-autocomplete="list"
           aria-controls="cmd-palette-results"
         />
@@ -225,7 +232,7 @@
         id="cmd-palette-results"
         class="rg-palette__list"
         role="listbox"
-        aria-label="Resultados de búsqueda"
+        :aria-label="t('command_palette.results_aria', 'Resultados de búsqueda')"
       >
         <li
           v-for="(item, idx) in filteredCommands"
@@ -246,7 +253,7 @@
         </li>
 
         <li v-if="filteredCommands.length === 0" class="rg-palette__empty">
-          No se encontraron resultados para "{{ query }}"
+          {{ t('command_palette.empty', { query }) }}
         </li>
       </ul>
     </div>

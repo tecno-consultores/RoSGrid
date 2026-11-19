@@ -2,12 +2,18 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import hashlib
+import ipaddress
 import json
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any
+
+from sqlalchemy import event
+from sqlalchemy.orm import Session as _SyncSession
+
+from src.core.config import settings
 
 GENESIS_AUDIT_HASH = "0" * 64
 
@@ -64,19 +70,81 @@ def sanitize_sensitive_data(data: Any) -> Any:
 
 
 _LOOPBACK_ACTOR_IP = "127.0.0.1"
+_ZERO_TENANT_UUID = uuid.UUID(int=0)
+
+
+@event.listens_for(_SyncSession, "after_soft_rollback")
+def _clear_in_tx_audit_hash_on_rollback(session: Any, _previous_transaction: Any) -> None:
+    """Limpia el estado en-transacción de la cadena hash WORM tras un rollback de sesión."""
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        info.pop("_rg_in_tx_audit_hash", None)
+    session.__dict__.pop("_rg_in_tx_audit_hash", None)
+
+
+def _is_trusted_proxy_ip(peer_host: str | None) -> bool:
+    if not peer_host or not isinstance(peer_host, str):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    for cidr in getattr(settings, "ROSGRID_TRUSTED_PROXIES", []):
+        try:
+            if ip_obj in ipaddress.ip_network(str(cidr).strip(), strict=False):
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+def _parse_valid_ip_header(raw_header: str | None) -> str | None:
+    if not raw_header or not isinstance(raw_header, str):
+        return None
+    candidate = raw_header.split(",")[0].strip()
+    try:
+        ipaddress.ip_address(candidate)
+        return candidate
+    except ValueError:
+        return None
+
+
+def extract_client_ip(request: Any) -> str:
+    """Extrae la IP real del cliente respetando ROSGRID_TRUSTED_PROXIES (X-Real-IP / X-Forwarded-For)."""
+    if request is None:
+        return _LOOPBACK_ACTOR_IP
+    client = getattr(request, "client", None)
+    peer_host = getattr(client, "host", None) if client else None
+    if not isinstance(peer_host, str) or not peer_host:
+        return _LOOPBACK_ACTOR_IP
+    if not _is_trusted_proxy_ip(peer_host):
+        return peer_host
+    headers = getattr(request, "headers", {})
+    forwarded = _parse_valid_ip_header(headers.get("X-Real-IP")) or _parse_valid_ip_header(
+        headers.get("X-Forwarded-For")
+    )
+    return forwarded or peer_host
+
+
+def _safe_parse_uuid(raw_val: Any, default: uuid.UUID | None = None) -> uuid.UUID | None:
+    if not raw_val:
+        return default
+    try:
+        return uuid.UUID(str(raw_val))
+    except (ValueError, TypeError):
+        return default
 
 
 def audit_actor_from_claims(claims: dict[str, Any], request: Any = None) -> dict[str, Any]:
     """Deriva los campos de actor WORM (tenant, usuario, rol, IP y User-Agent) desde los claims JWT."""
-    client = getattr(request, "client", None)
-    headers = getattr(request, "headers", {})
+    headers = getattr(request, "headers", {}) if request is not None else {}
     sub = claims.get("sub")
     return {
-        "tenant_id": uuid.UUID(str(claims.get("tid"))),
-        "actor_user_id": uuid.UUID(str(sub)) if sub else None,
+        "tenant_id": _safe_parse_uuid(claims.get("tid"), default=_ZERO_TENANT_UUID),
+        "actor_user_id": _safe_parse_uuid(sub, default=None),
         "actor_username": str(claims.get("username") or sub or "system"),
         "actor_role": claims.get("rol"),
-        "actor_ip": getattr(client, "host", None) or _LOOPBACK_ACTOR_IP,
+        "actor_ip": extract_client_ip(request),
         "actor_user_agent": headers.get("user-agent"),
     }
 
@@ -85,6 +153,70 @@ def compute_audit_record_hash(prev_hash: str, record_data: dict[str, Any]) -> st
     serialized = json.dumps(record_data, sort_keys=True, default=str)
     raw = f"{prev_hash}:{serialized}".encode()
     return hashlib.sha256(raw).hexdigest()
+
+
+def _get_tx_audit_store(session: Any) -> dict[str, Any] | None:
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        return info
+    return getattr(session, "__dict__", None)
+
+
+def _get_in_tx_hashes(session: Any) -> dict[str, tuple[str | None, str]]:
+    store = _get_tx_audit_store(session)
+    raw = store.get("_rg_in_tx_audit_hash") if isinstance(store, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def _save_in_tx_hash(session: Any, tid_key: str, db_prev_hash: str | None, rec_hash: str) -> None:
+    store = _get_tx_audit_store(session)
+    if not isinstance(store, dict):
+        return
+    hashes = _get_in_tx_hashes(session)
+    hashes[tid_key] = (db_prev_hash, rec_hash)
+    store["_rg_in_tx_audit_hash"] = hashes
+
+
+async def _allocate_audit_seq_num(session: Any, is_async_session: bool) -> int | None:
+    if not is_async_session:
+        return 0
+    try:
+        from sqlalchemy import text
+
+        seq_res = await session.execute(text("SELECT nextval('audit_logs_seq_num_seq')"))
+        return int(seq_res.scalar_one())
+    except Exception:
+        return 0
+
+
+async def _resolve_actor_username(session: Any, actor_username: str, actor_user_id: Any) -> str:
+    if not actor_user_id or (actor_username and str(actor_username).strip() != str(actor_user_id).strip()):
+        return actor_username
+    try:
+        from src.models.core import User
+
+        user_obj = await session.get(User, actor_user_id)
+        uname = getattr(user_obj, "username", None)
+        if isinstance(uname, str) and uname.strip():
+            return uname.strip()
+    except Exception:
+        pass
+    return actor_username
+
+
+async def _resolve_router_display_name(session: Any, router_id: Any, router_display_name: str | None) -> str | None:
+    if not router_id or router_display_name:
+        return router_display_name
+    try:
+        from src.models.inventory import Router
+
+        router_obj = await session.get(Router, router_id)
+        rname = getattr(router_obj, "display_name", None)
+        if isinstance(rname, str) and rname.strip():
+            return rname.strip()
+    except Exception:
+        pass
+    return router_display_name
 
 
 async def write_audit_log(
@@ -113,7 +245,8 @@ async def write_audit_log(
 
     from src.models.operations import AuditLog
 
-    if type(session) is AsyncSession:
+    is_async_session = type(session) is AsyncSession
+    if is_async_session:
         await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:tid))"), {"tid": str(tenant_id)})
 
     stmt = (
@@ -126,85 +259,71 @@ async def write_audit_log(
     raw_prev_hash = res.scalar_one_or_none()
     db_prev_hash = raw_prev_hash if isinstance(raw_prev_hash, str) else None
     tid_key = str(tenant_id)
-    raw_in_tx = session.__dict__.get("_rg_in_tx_audit_hash")
-    in_tx_hashes: dict[str, tuple[str | None, str]] = raw_in_tx if isinstance(raw_in_tx, dict) else {}
-    prev_tuple = in_tx_hashes.get(tid_key)
-    if isinstance(prev_tuple, tuple) and len(prev_tuple) == 2 and prev_tuple[0] == db_prev_hash:
-        prev_hash = prev_tuple[1]
-    else:
-        prev_hash = db_prev_hash or GENESIS_AUDIT_HASH
+    prev_tuple = _get_in_tx_hashes(session).get(tid_key)
+    prev_hash = (
+        prev_tuple[1]
+        if isinstance(prev_tuple, tuple) and len(prev_tuple) == 2 and prev_tuple[0] == db_prev_hash
+        else (db_prev_hash or GENESIS_AUDIT_HASH)
+    )
 
-    resolved_username = actor_username
-    if actor_user_id and (not resolved_username or str(resolved_username).strip() == str(actor_user_id).strip()):
-        try:
-            from src.models.core import User
-
-            user_obj = await session.get(User, actor_user_id)
-            uname = getattr(user_obj, "username", None)
-            if isinstance(uname, str) and uname.strip():
-                resolved_username = uname.strip()
-        except Exception:
-            pass
-
-    resolved_router_name = router_display_name
-    if router_id and not resolved_router_name:
-        try:
-            from src.models.inventory import Router
-
-            router_obj = await session.get(Router, router_id)
-            rname = getattr(router_obj, "display_name", None)
-            if isinstance(rname, str) and rname.strip():
-                resolved_router_name = rname.strip()
-        except Exception:
-            pass
+    resolved_username = await _resolve_actor_username(session, actor_username, actor_user_id)
+    resolved_router_name = await _resolve_router_display_name(session, router_id, router_display_name)
+    seq_num = await _allocate_audit_seq_num(session, is_async_session)
 
     safe_username = sanitize_log_string(resolved_username, max_len=64) or "system"
     safe_ua = sanitize_log_string(actor_user_agent, max_len=256)
     safe_err = sanitize_log_string(error_message, max_len=512)
-    safe_router_name = sanitize_log_string(resolved_router_name, max_len=128)
+    safe_router_name = sanitize_log_string(resolved_router_name, max_len=120)
     clean_before = sanitize_sensitive_data(before_state) if before_state else None
     clean_after = sanitize_sensitive_data(after_state) if after_state else None
+    role_str = actor_role.value if hasattr(actor_role, "value") else (str(actor_role) if actor_role else None)
 
     record_payload = {
         "tenant_id": str(tenant_id),
         "actor_user_id": str(actor_user_id) if actor_user_id else None,
         "actor_username": safe_username,
+        "actor_role": role_str,
+        "actor_ip": str(actor_ip) if actor_ip else None,
         "event_category": event_category,
         "event_action": event_action,
         "router_id": str(router_id) if router_id else None,
+        "ros_rest_method": ros_rest_method,
+        "ros_rest_endpoint": ros_rest_endpoint,
+        "idempotency_key": idempotency_key,
         "status_code": status_code,
+        "error_message": safe_err,
         "before_state": clean_before,
         "after_state": clean_after,
+        "seq_num": seq_num,
     }
     rec_hash = compute_audit_record_hash(prev_hash, record_payload)
 
-    log_entry = AuditLog(
-        tenant_id=tenant_id,
-        actor_user_id=actor_user_id,
-        actor_username=safe_username,
-        actor_role=actor_role,
-        actor_ip=actor_ip,
-        actor_user_agent=safe_ua,
-        event_category=event_category,
-        event_action=event_action,
-        router_id=router_id,
-        router_display_name=safe_router_name,
-        ros_rest_method=ros_rest_method,
-        ros_rest_endpoint=ros_rest_endpoint,
-        idempotency_key=idempotency_key,
-        before_state=clean_before,
-        after_state=clean_after,
-        status_code=status_code,
-        error_message=safe_err,
-        prev_record_hash=prev_hash,
-        record_sha256_hash=rec_hash,
-    )
+    entry_kwargs: dict[str, Any] = {
+        "tenant_id": tenant_id,
+        "actor_user_id": actor_user_id,
+        "actor_username": safe_username,
+        "actor_role": actor_role,
+        "actor_ip": actor_ip,
+        "actor_user_agent": safe_ua,
+        "event_category": event_category,
+        "event_action": event_action,
+        "router_id": router_id,
+        "router_display_name": safe_router_name,
+        "ros_rest_method": ros_rest_method,
+        "ros_rest_endpoint": ros_rest_endpoint,
+        "idempotency_key": idempotency_key,
+        "before_state": clean_before,
+        "after_state": clean_after,
+        "status_code": status_code,
+        "error_message": safe_err,
+        "prev_record_hash": prev_hash,
+        "record_sha256_hash": rec_hash,
+    }
+    if seq_num is not None and seq_num > 0:
+        entry_kwargs["seq_num"] = seq_num
+    log_entry = AuditLog(**entry_kwargs)
     session.add(log_entry)
-    try:
-        in_tx_hashes[tid_key] = (db_prev_hash, rec_hash)
-        session.__dict__["_rg_in_tx_audit_hash"] = in_tx_hashes
-    except Exception:
-        pass
-    if type(session) is AsyncSession:
+    _save_in_tx_hash(session, tid_key, db_prev_hash, rec_hash)
+    if is_async_session:
         await session.flush()
     return log_entry

@@ -508,6 +508,7 @@
                   type="checkbox"
                   :checked="isEnabled(feat.key)"
                   :disabled="Boolean(feat.requires && !isEnabled(feat.requires))"
+                  :aria-label="feat.label"
                   @change="toggleFeature(feat)"
                 />
                 <span class="slider"></span>

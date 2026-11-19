@@ -17,22 +17,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Crear usuario y grupo sin privilegios (Cumplimiento Trivy DS002)
-RUN groupadd -g 10001 rosgrid && \
-    useradd -u 10001 -g rosgrid -m -s /usr/sbin/nologin rosgrid && \
+USER root
+RUN if ! getent group 10001 >/dev/null; then groupadd -g 10001 rosgrid; fi && \
+    if ! id -u 10001 >/dev/null 2>&1; then useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin rosgrid; fi && \
     mkdir -p /var/lib/rosgrid/backups && \
-    chown -R rosgrid:rosgrid /app /var/lib/rosgrid
+    chown -R 10001:10001 /app /var/lib/rosgrid
 
 # Copiar archivos de configuración y código fuente
-COPY --chown=rosgrid:rosgrid pyproject.toml uv.lock alembic.ini ./
-COPY --chown=rosgrid:rosgrid migrations ./migrations
-COPY --chown=rosgrid:rosgrid scripts ./scripts
-COPY --chown=rosgrid:rosgrid src ./src
+COPY --chown=10001:10001 pyproject.toml uv.lock alembic.ini ./
+COPY --chown=10001:10001 migrations ./migrations
+COPY --chown=10001:10001 scripts ./scripts
+COPY --chown=10001:10001 src ./src
 
 # Sincronizar e instalar todas las dependencias de producción con uv respetando uv.lock
+USER 10001:10001
 RUN chmod +x /app/scripts/*.sh /app/scripts/*.py && \
     uv sync --frozen --no-dev --compile-bytecode
-
-USER 10001:10001
 
 EXPOSE 8000
 

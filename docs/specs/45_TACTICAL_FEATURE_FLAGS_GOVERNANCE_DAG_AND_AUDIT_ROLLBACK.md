@@ -102,7 +102,7 @@ En RoSGrid, las Feature Flags definen el **catálogo de herramientas contratadas
 ## 4. Dimensión 3: Botón Táctico de "Modo Contingencia / Emergencia"
 
 ### 4.1 Ubicación e Identidad Visual
-En la barra de presets rápidos de [`TenantModulesStudioView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantModulesStudioView.vue), se integra el botón destacado:
+En la barra de presets rápidos de [`TenantModulesStudioView.vue`](../../vue3/src/views/admin/TenantModulesStudioView.vue), se integra el botón destacado:
 `[ ⚡ Modo Contingencia / Bajo Consumo ]` con borde de alerta táctica (`#EF4444`).
 
 ### 4.2 Matriz de Apagado de Emergencia en 1 Clic

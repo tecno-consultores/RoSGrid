@@ -40,7 +40,7 @@ flowchart TB
     subgraph "1. Acceso y Perímetro"
         Admin["👨‍💼 Administrador / Operador NOC"]
         AgentIA["🤖 Agente IA (Hermes / Claude)"]
-        Proxy["🛡️ Nginx Alpine (:8080)<br>Cabeceras CSP + Anti-CSWSH"]
+        Proxy["🛡️ Nginx Alpine (:8085 → :8080)<br>Cabeceras CSP + Anti-CSWSH"]
     end
 
     subgraph "2. Plano de Control RoSGrid"
@@ -100,7 +100,7 @@ flowchart TB
 
 | Puerto | Protocolo | Dirección | Propósito Técnico |
 | :--- | :--- | :--- | :--- |
-| **`8080` (o `443`)** | TCP (HTTP/HTTPS) | Entrante al Servidor | Acceso de navegadores web a la consola RoSGrid y endpoint `/api/v1/mcp`. |
+| **`8085` (`ROSGRID_WEB_PORT`, o `443` vía TLS)** | TCP (HTTP/HTTPS) | Entrante al Servidor | Acceso de navegadores web a la consola RoSGrid (mapeado al `:8080` interno de Nginx) y endpoint `/api/v1/mcp`. |
 | **`5514` (o `514`)** | UDP | Entrante al Servidor | Recepción de eventos Syslog en tiempo real desde los routers MikroTik. |
 | **`443`** | TCP (HTTPS) | Saliente hacia MikroTik | Conexión del backend FastAPI hacia la API REST (`/rest/*`) de cada router. |
 | **`5432` y `6379`** | TCP | Interno Docker (Cerrado) | PostgreSQL 17 y KeyDB. **Nunca** se exponen al exterior del host. |
@@ -116,7 +116,7 @@ flowchart LR
     S1["1. Ejecutar Script<br>instalar-rosgrid.sh"] --> S2["2. Generación de .env<br>Llaves 256-bit (chmod 600)"]
     S2 --> S3["3. Descarga de Imágenes<br>sinfallas/rosgrid-*"]
     S3 --> S4["4. Auto-Migración DB<br>Alembic + RLS + WORM"]
-    S4 --> S5["5. Consola Lista<br>http://IP:8080"]
+    S4 --> S5["5. Consola Lista<br>http://IP:8085"]
 ```
 
 ### 3.2 Opción A (Recomendada): Instalación Turnkey en 1 Comando
@@ -129,7 +129,7 @@ curl -fsSL https://raw.githubusercontent.com/tecno-consultores/RoSGrid/main/scri
 
 El instalador realiza automáticamente las siguientes tareas:
 1. Crea el directorio `/opt/rosgrid` asignado a su usuario sin privilegios (`non-root`).
-2. Genera el archivo `/opt/rosgrid/.env` con llaves criptográficas aleatorias de 256 bits (`ROSGRID_VAULT_MASTER_KEY`, `ROSGRID_JWT_SECRET`, `ROSGRID_CSRF_SECRET` y `POSTGRES_PASSWORD`) protegiéndolo con permisos `chmod 600`.
+2. Genera el archivo `/opt/rosgrid/.env` con llaves criptográficas aleatorias de 256 bits (`ROSGRID_MASTER_VAULT_KEY`, `ROSGRID_JWT_SECRET_KEY`, `ROSGRID_CSRF_HMAC_SECRET`, `POSTGRES_PASSWORD` y `REDIS_PASSWORD`) protegiéndolo con permisos `chmod 600`.
 3. Descarga las imágenes firmadas de producción (`sinfallas/rosgrid-backend:latest` y `sinfallas/rosgrid-frontend:latest`) y levanta el stack completo.
 
 ### 3.3 Opción B: Instalación desde el Repositorio Clonado
@@ -145,6 +145,8 @@ cd RoSGrid
 | Variable | Descripción | Requisito de Seguridad |
 | :--- | :--- | :--- |
 | `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras. |
+| `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root. |
+| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`5514/UDP` y `514:5514/UDP`). |
 | `ROSGRID_MASTER_VAULT_KEY` | Llave maestra AES-256-GCM (Base64 de 32 bytes) | **Crítica:** Respaldar fuera del servidor. Si se pierde, no podrá desencriptar claves guardadas. |
 | `ROSGRID_JWT_SECRET_KEY` | Secreto de firma para tokens de sesión | Cadena de alta entropía para firma de tokens JWT HS256. |
 | `ROSGRID_CSRF_HMAC_SECRET` | Secreto HMAC-SHA256 para tokens anti-CSRF | Cadena de alta entropía para validación de tokens anti-CSRF. |
@@ -160,7 +162,7 @@ cd RoSGrid
 
 ## 4. Asistente de Arranque Inicial (Bootstrap Wizard y 2FA TOTP)
 
-Al abrir por primera vez `http://<IP_DEL_SERVIDOR>:8080` en el navegador, RoSGrid detecta que la base de datos no tiene organizaciones registradas y muestra automáticamente el **Asistente de Inicialización (Bootstrap Wizard)**:
+Al abrir por primera vez `http://<IP_DEL_SERVIDOR>:8085` en el navegador, RoSGrid detecta que la base de datos no tiene organizaciones registradas y muestra automáticamente el **Asistente de Inicialización (Bootstrap Wizard)**:
 
 ```mermaid
 sequenceDiagram
@@ -169,15 +171,15 @@ sequenceDiagram
     participant API as FastAPI Backend
     participant DB as PostgreSQL 17 (RLS)
 
-    Admin->>UI: Abre http://servidor:8080
+    Admin->>UI: Abre http://servidor:8085
     UI->>API: GET /api/v1/auth/bootstrap-status
-    API-->>UI: { needs_bootstrap: true }
+    API-->>UI: { is_bootstrapped: false }
     Admin->>UI: 1. Define Organización (Tenant) y Usuario SuperAdmin
     UI->>API: POST /api/v1/auth/bootstrap
     API->>DB: Crea Tenant + SuperAdmin + Secreto TOTP
     API-->>UI: Retorna URI QR 2FA TOTP
     Admin->>UI: 2. Escanea QR con App Authenticator e ingresa código de 6 dígitos
-    UI->>API: POST /api/v1/auth/2fa/verify
+    UI->>API: POST /api/v1/auth/2fa/confirm-enrollment
     API-->>UI: Emite cookies __Host-rg_at y __Host-rg_rt + X-CSRF-Token
 ```
 
@@ -222,7 +224,7 @@ Copie y pegue el siguiente bloque en la terminal de su MikroTik (vía WinBox):
 ### 5.2 Cómo Funciona el Pinning SSL TOFU (*Trust On First Use*) y Auto-Syslog
 
 - **Pinning SHA-256 Automático:** No necesita comprar certificados públicos para cada router. Al registrar el router en RoSGrid, el conector captura la huella `SHA-256` del certificado autofirmado en la primera conexión (`TRUSTED_PINNED`). Si posteriormente un atacante intenta interceptar el tráfico con otro certificado, RoSGrid bloquea la conexión con alerta crítica `FINGERPRINT_MISMATCH` y permite al Administrador verificar y ejecutar un **Re-Pin TOFU** con 2FA.
-- **Auto-Aprovisionamiento de Syslog (9 Reglas Canónicas):** Al sincronizar Syslog desde el inventario, RoSGrid configura de forma idempotente la acción remota UDP `5514` (`rosgridsyslog`) en `/system/logging` para recibir eventos críticos, inicios de sesión (`account`), cambios de configuración (`system,info`) y alertas de firewall (`firewall,info`).
+- **Auto-Aprovisionamiento de Syslog (10 Reglas Canónicas):** Al sincronizar Syslog desde el inventario, RoSGrid configura de forma idempotente la acción remota UDP `5514` (`rosgridsyslog`) en `/system/logging` para recibir los 10 tópicos canónicos (`interface,warning,critical`, `route,bgp,warning`, `route,ospf,warning`, `system,error,critical`, `dhcp,critical`, `firewall,warning`, `system,info`, `account`, `firewall,info`, `pppoe,ppp,info,warning,error`).
 
 <div style="page-break-after: always;"></div>
 

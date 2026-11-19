@@ -3,8 +3,11 @@
 
 import json
 import logging
+import os
 import re
+import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +15,7 @@ from typing import Any
 import httpx
 
 from src.core.config import settings
+from src.core.ssrf import is_safe_outbound_url_async
 from src.schemas.cve import CveItem, CveSeverity, CveSyncResponse, FleetCveSummary, RouterCveEvaluation
 
 logger = logging.getLogger(__name__)
@@ -20,39 +24,55 @@ _CATALOG_PATH = Path(__file__).parent.parent / "data" / "cve_catalog_ros.json"
 _CACHED_CATALOG: list[CveItem] | None = None
 
 
-def parse_ros_version(version_str: str | None) -> tuple[int, int, int] | None:
-    """Parsea una cadena de versión de RouterOS a una tupla (major, minor, patch)."""
+_PRERELEASE_STAGE_RANK = {"alpha": 0, "beta": 1, "rc": 2}
+_STABLE_STAGE_RANK = 3
+_VERSION_COMPARATORS: dict[str, Callable[[tuple[int, ...], tuple[int, ...]], bool]] = {
+    ">=": lambda a, b: a >= b,
+    "<=": lambda a, b: a <= b,
+    ">": lambda a, b: a > b,
+    "<": lambda a, b: a < b,
+    "==": lambda a, b: a == b,
+}
+
+
+def parse_ros_version(version_str: str | None) -> tuple[int, int, int, int, int] | None:
+    """Parsea una cadena de versión RouterOS a (major, minor, patch, stage_rank, stage_num)."""
     if not version_str:
         return None
     clean = version_str.strip().lower().lstrip("v")
-    match = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?", clean)
+    match = re.match(
+        r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[\s._-]*(alpha|beta|rc)\s*(\d*))?",
+        clean,
+    )
     if not match:
         return None
     major = int(match.group(1))
     minor = int(match.group(2) or 0)
     patch = int(match.group(3) or 0)
-    return (major, minor, patch)
+    raw_stage = match.group(4)
+    if raw_stage:
+        stage_rank = _PRERELEASE_STAGE_RANK[raw_stage]
+        stage_num = int(match.group(5) or 0)
+    else:
+        stage_rank = _STABLE_STAGE_RANK
+        stage_num = 0
+    return (major, minor, patch, stage_rank, stage_num)
 
 
-def compare_ros_versions(v1: tuple[int, int, int], op: str, v2: tuple[int, int, int]) -> bool:
+def compare_ros_versions(v1: tuple[int, ...], op: str, v2: tuple[int, ...]) -> bool:
     """Evalúa un operador de comparación entre dos versiones de RouterOS."""
-    if op == ">=":
-        return v1 >= v2
-    if op == "<=":
-        return v1 <= v2
-    if op == ">":
-        return v1 > v2
-    if op == "<":
-        return v1 < v2
-    if op == "==":
-        return v1 == v2
-    return False
+    fn = _VERSION_COMPARATORS.get(op)
+    if fn is None:
+        return False
+    n1 = v1 + (_STABLE_STAGE_RANK, 0) if len(v1) == 3 else v1
+    n2 = v2 + (_STABLE_STAGE_RANK, 0) if len(v2) == 3 else v2
+    return fn(n1, n2)
 
 
-def _check_single_clause(target: tuple[int, int, int], clause: str) -> bool:
+def _check_single_clause(target: tuple[int, ...], clause: str) -> bool:
     """Verifica una única cláusula de versión como '>=7.0.0' o '<7.9.2'."""
     clause = clause.strip()
-    match = re.match(r"^(>=|<=|>|<|==)?\s*(\d+(?:\.\d+)*)$", clause)
+    match = re.match(r"^(>=|<=|>|<|==)?\s*v?(\d+(?:\.\d+)*(?:(?:alpha|beta|rc)\d*)?)$", clause, re.IGNORECASE)
     if not match:
         return False
     op = match.group(1) or "=="
@@ -95,7 +115,7 @@ def _calculate_highest_fixed_version(vulnerabilities: list[CveItem]) -> str | No
     """Encuentra la versión mínima requerida para solventar todas las vulnerabilidades."""
     if not vulnerabilities:
         return None
-    highest_tuple: tuple[int, int, int] = (0, 0, 0)
+    highest_tuple: tuple[int, int, int, int, int] = (0, 0, 0, 0, 0)
     highest_str: str | None = None
     for item in vulnerabilities:
         parsed = parse_ros_version(item.fixed_in_version)
@@ -210,7 +230,7 @@ def _is_exclusively_legacy_ros(text: str, cve_id: str = "") -> bool:
 def _extract_fixed_version_from_text(text: str) -> str | None:
     """Extrae la versión de RouterOS v7 donde se corrige el boletín a partir del texto descriptivo."""
     matches: list[str] = re.findall(
-        r"(?:fixed in|since|version|prior to|before|corregid[oa] en)\s*(?:mikrotik\s+)?(?:routeros\s*)?:?\s*v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)",
+        r"(?:fixed in|since|version|prior to|before|corregid[oa] en)\s*(?:mikrotik\s+)?(?:routeros\s*)?:?\s*v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:(?:alpha|beta|rc)[0-9]*)?)",
         text,
         re.IGNORECASE,
     )
@@ -224,9 +244,9 @@ def _resolve_rss_fixed_version(clean_desc: str, cve_id: str) -> str | None:
     if _is_exclusively_legacy_ros(clean_desc, cve_id):
         return None
     extracted = _extract_fixed_version_from_text(clean_desc)
-    if extracted and not extracted.startswith("7."):
+    if not extracted or not extracted.startswith("7."):
         return None
-    return extracted or "7.24.2"
+    return extracted
 
 
 def _resolve_rss_severity_and_score(clean_desc: str) -> tuple[CveSeverity, float]:
@@ -340,33 +360,40 @@ def _extract_nvd_cvss(metrics: dict[str, Any]) -> tuple[float, CveSeverity]:
     return score, _score_to_severity(score, raw_sev)
 
 
-def _extract_cpe_version(match: dict[str, Any]) -> tuple[str | None, str | None, bool]:
-    s_inc = match.get("versionStartIncluding") or match.get("versionStartExcluding")
+def _extract_cpe_version(match: dict[str, Any]) -> tuple[str | None, bool, str | None, bool]:
+    s_inc = match.get("versionStartIncluding")
+    s_exc = match.get("versionStartExcluding")
+    start_v = s_inc or s_exc
+    start_exc = bool(s_exc and not s_inc)
     e_exc = match.get("versionEndExcluding")
     e_inc = match.get("versionEndIncluding")
     parts = str(match.get("criteria", "")).split(":")
     spec_ver = parts[5] if len(parts) > 5 and parts[5] not in ("*", "-", "") else None
     end_v = e_exc or e_inc or spec_ver
-    return s_inc, end_v, bool(e_exc)
+    return start_v, start_exc, end_v, bool(e_exc)
 
 
 def _is_cpe_criteria_relevant(criteria: str) -> bool:
     return any(k in criteria for k in ("routeros", "mikrotik", "microtik"))
 
 
-def _check_cpe_match_v7(match: dict[str, Any]) -> tuple[tuple[str | None, str | None, bool] | None, bool]:
+def _check_cpe_match_v7(
+    match: dict[str, Any],
+) -> tuple[tuple[str | None, bool, str | None, bool] | None, bool]:
     crit = str(match.get("criteria", "")).lower()
     if not _is_cpe_criteria_relevant(crit):
         return None, False
-    s_inc, end_v, is_exc = _extract_cpe_version(match)
-    if (end_v and str(end_v).startswith("7.")) or (s_inc and str(s_inc).startswith("7.")):
-        return (s_inc, end_v, is_exc), True
+    start_v, start_exc, end_v, end_exc = _extract_cpe_version(match)
+    if (end_v and str(end_v).startswith("7.")) or (start_v and str(start_v).startswith("7.")):
+        return (start_v, start_exc, end_v, end_exc), True
     return None, True
 
 
-def _extract_nvd_v7_ranges(configs: list[dict[str, Any]]) -> tuple[list[tuple[str | None, str | None, bool]], bool]:
+def _extract_nvd_v7_ranges(
+    configs: list[dict[str, Any]],
+) -> tuple[list[tuple[str | None, bool, str | None, bool]], bool]:
     """Extrae rangos de versiones RouterOS v7 desde nodos CPE de NIST NVD e indica si existen CPEs legacy."""
-    v7_ranges: list[tuple[str | None, str | None, bool]] = []
+    v7_ranges: list[tuple[str | None, bool, str | None, bool]] = []
     has_any_cpe = False
     for cfg in configs:
         for node in cfg.get("nodes", []):
@@ -389,22 +416,25 @@ def _extract_nvd_descriptions(cve_data: dict[str, Any]) -> tuple[str, str]:
     return desc_es, desc_en
 
 
-def _cpe_range_sort_key(r: tuple[str | None, str | None, bool]) -> tuple[int, int, int]:
-    target = r[1] if r[1] is not None else r[0]
+def _cpe_range_sort_key(r: tuple[str | None, bool, str | None, bool]) -> tuple[int, int, int, int, int]:
+    target = r[2] if r[2] is not None else r[0]
     parsed = parse_ros_version(target)
-    return parsed if parsed is not None else (0, 0, 0)
+    return parsed if parsed is not None else (0, 0, 0, 0, 0)
 
 
 def _resolve_nvd_version_bounds(
-    v7_ranges: list[tuple[str | None, str | None, bool]], full_text: str
-) -> tuple[str, str, bool] | None:
+    v7_ranges: list[tuple[str | None, bool, str | None, bool]], full_text: str
+) -> tuple[str, bool, str, bool] | None:
     if v7_ranges:
-        start_v, end_v, is_exc = max(v7_ranges, key=_cpe_range_sort_key)
-        return str(start_v or "7.0.0"), str(end_v or "7.24.2"), is_exc
+        start_v, start_exc, end_v, end_exc = max(v7_ranges, key=_cpe_range_sort_key)
+        resolved_end = str(end_v) if end_v else _extract_fixed_version_from_text(full_text)
+        if not resolved_end or not resolved_end.startswith("7."):
+            return None
+        return str(start_v or "7.0.0"), (start_exc if start_v else False), resolved_end, end_exc
     extracted = _extract_fixed_version_from_text(full_text)
-    if extracted and not extracted.startswith("7."):
+    if not extracted or not extracted.startswith("7."):
         return None
-    return "7.0.0", (extracted or "7.24.2"), True
+    return "7.0.0", False, extracted, True
 
 
 def _extract_nvd_title(cve_data: dict[str, Any], cve_id: str) -> str:
@@ -423,7 +453,7 @@ def _format_nvd_published_date(pub_str: str) -> str:
 
 def _validate_nvd_applicability(
     cve_data: dict[str, Any], cve_id: str, full_text: str
-) -> list[tuple[str | None, str | None, bool]] | None:
+) -> list[tuple[str | None, bool, str | None, bool]] | None:
     if _is_exclusively_legacy_ros(full_text, cve_id):
         return None
     v7_ranges, has_any_cpe = _extract_nvd_v7_ranges(cve_data.get("configurations") or [])
@@ -437,21 +467,22 @@ def _build_nvd_cve_item(
     cve_data: dict[str, Any],
     desc_es: str,
     desc_en: str,
-    bounds: tuple[str, str, bool],
+    bounds: tuple[str, bool, str, bool],
 ) -> CveItem:
-    start_str, fixed_ver, is_exc = bounds
+    start_str, start_exc, fixed_ver, end_exc = bounds
     score, severity = _extract_nvd_cvss(cve_data.get("metrics") or {})
     clean_desc = _truncate_desc(desc_es or desc_en or f"Boletín oficial NIST NVD ({cve_id}).", 320)
     title = _extract_nvd_title(cve_data, cve_id)
     pub_date = _format_nvd_published_date(str(cve_data.get("published", "")))
-    op = "<" if is_exc else "<="
+    op_start = ">" if start_exc else ">="
+    op_end = "<" if end_exc else "<="
 
     return CveItem(
         cve_id=cve_id,
         title=title,
         cvss_score=score,
         severity=severity,
-        affected_versions_expr=f">={start_str},{op}{fixed_ver}",
+        affected_versions_expr=f"{op_start}{start_str},{op_end}{fixed_ver}",
         fixed_in_version=fixed_ver,
         description_es=clean_desc,
         remediation=f"Actualizar a RouterOS v{fixed_ver} o superior según registro oficial NIST NVD ({cve_id}).",
@@ -480,7 +511,11 @@ def _parse_nvd_item(cve_data: dict[str, Any]) -> CveItem | None:
 
 def _merge_single_nvd_cve(existing: CveItem, parsed: CveItem) -> CveItem:
     use_nvd_desc = existing.title.startswith("Aviso de seguridad MikroTik") and bool(parsed.description_es)
-    use_nvd_ver = (existing.fixed_in_version == "7.24.2") and (parsed.fixed_in_version != "7.24.2")
+    existing_ver = parse_ros_version(existing.fixed_in_version)
+    parsed_ver = parse_ros_version(parsed.fixed_in_version)
+    use_nvd_ver = (
+        existing.source == "MIKROTIK" and parsed_ver is not None and (existing_ver is None or parsed_ver < existing_ver)
+    )
     return CveItem(
         cve_id=existing.cve_id,
         title=parsed.title if existing.title.startswith("Aviso de seguridad MikroTik") else existing.title,
@@ -536,6 +571,9 @@ async def fetch_nvd_cves(
 ) -> dict[str, Any] | None:
     """Consulta la API REST v2.0 oficial de NIST NVD para vulnerabilidades de MikroTik RouterOS."""
     target_url, headers, params = _build_nvd_request_params(api_url, api_key, results_per_page)
+    if not await is_safe_outbound_url_async(target_url, allow_private_cidrs=[]):
+        logger.warning("URL de NVD bloqueada por validación Anti-SSRF: %s", target_url)
+        return None
     try:
         resp = await client.get(target_url, headers=headers, params=params)
         if resp.status_code == 200:
@@ -548,13 +586,29 @@ async def fetch_nvd_cves(
 
 
 def _persist_catalog_safe(items: list[CveItem]) -> None:
-    """Persiste de forma atómica y tolerante a fallos el catálogo CVE en disco y memoria."""
+    """Persiste de forma atómica (NamedTemporaryFile + fsync + replace) el catálogo CVE en disco y memoria."""
     global _CACHED_CATALOG
     _CACHED_CATALOG = items
+    payload = json.dumps([i.model_dump() for i in items], indent=2)
+    tmp_path: Path | None = None
     try:
-        _CATALOG_PATH.write_text(json.dumps([i.model_dump() for i in items], indent=2), encoding="utf-8")
+        _CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=_CATALOG_PATH.parent,
+            prefix=".cve_catalog_",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(payload)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, _CATALOG_PATH)
     except OSError:
-        pass
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 _PersistCatalogSafe = _persist_catalog_safe
@@ -571,7 +625,10 @@ def _parse_custom_json(raw_data: Any, catalog: list[CveItem]) -> list[CveItem]:
 async def _sync_custom_feed_url(
     client: httpx.AsyncClient, feed_url: str, headers: dict[str, str], catalog: list[CveItem]
 ) -> list[CveItem]:
-    """Descarga y parsea una URL de feed personalizada (JSON directo, NVD JSON o XML RSS)."""
+    """Descarga y parsea una URL de feed personalizada validando Anti-SSRF."""
+    if not await is_safe_outbound_url_async(str(feed_url), allow_private_cidrs=[]):
+        logger.warning("Feed CVE personalizado bloqueado por política Anti-SSRF: %s", feed_url)
+        return []
     resp = await client.get(str(feed_url), headers=headers)
     if resp.status_code != 200:
         return []
@@ -589,6 +646,9 @@ async def _sync_custom_feed_url(
 async def _download_mikrotik_rss_safe(
     client: httpx.AsyncClient, rss_source: str, headers: dict[str, str], items: list[CveItem]
 ) -> tuple[list[CveItem], bool]:
+    if not await is_safe_outbound_url_async(str(rss_source), allow_private_cidrs=[]):
+        logger.warning("Fuente RSS de CVEs bloqueada por política Anti-SSRF: %s", rss_source)
+        return items, False
     try:
         resp = await client.get(rss_source, headers=headers)
         if resp.status_code == 200 and any(k in resp.text for k in ("<rss", "<channel", "<item")):
@@ -655,7 +715,7 @@ async def sync_cve_catalog(feed_url: str | None = None, sync_nvd: bool = True) -
 
     try:
         timeout_cfg = httpx.Timeout(6.0, connect=3.0)
-        async with httpx.AsyncClient(timeout=timeout_cfg, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=timeout_cfg, follow_redirects=False) as client:
             headers = {"User-Agent": "RoSGrid-NOC-CVE-Scanner/2.0 (+https://mikrotik.com/supportsec)"}
             if feed_url:
                 items = await _sync_custom_feed_url(client, feed_url, headers, catalog)

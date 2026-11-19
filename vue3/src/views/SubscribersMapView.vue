@@ -842,12 +842,12 @@
 
             <div class="coords-inputs-row">
               <div class="coord-field">
-                <label>Lat:</label>
-                <input v-model.number="editLat" type="number" step="0.000001" class="rg-coord-input font-mono" />
+                <label for="sub-edit-lat">Lat:</label>
+                <input id="sub-edit-lat" v-model.number="editLat" type="number" step="0.000001" class="rg-coord-input font-mono" />
               </div>
               <div class="coord-field">
-                <label>Lng:</label>
-                <input v-model.number="editLng" type="number" step="0.000001" class="rg-coord-input font-mono" />
+                <label for="sub-edit-lng">Lng:</label>
+                <input id="sub-edit-lng" v-model.number="editLng" type="number" step="0.000001" class="rg-coord-input font-mono" />
               </div>
             </div>
 
@@ -920,7 +920,7 @@
 
           <!-- Matriz de Puertos 1 a Capacidad -->
           <div class="nap-ports-matrix-section">
-            <h4 class="matrix-title">Matriz de Puertos</h4>
+            <h3 class="matrix-title">Matriz de Puertos</h3>
             <div class="ports-matrix-grid">
               <div
                 v-for="port in selectedBoxDetail.ports"
@@ -937,7 +937,7 @@
 
           <!-- Lista de Clientes Conectados a esta Caja -->
           <div class="nap-subscribers-list">
-            <h4 class="matrix-title">Clientes Conectados ({{ selectedBoxDetail.subscribers.length }})</h4>
+            <h3 class="matrix-title">Clientes Conectados ({{ selectedBoxDetail.subscribers.length }})</h3>
             <div v-if="selectedBoxDetail.subscribers.length === 0" class="empty-connected">
               No hay clientes asociados a esta caja aún.
             </div>
@@ -995,10 +995,12 @@
               {{ t('subscribers_map.btn_download_template', '⬇️ Descargar Plantilla CSV') }}
             </button>
             <div class="file-picker-wrapper">
+              <label for="input-subscribers-csv-file" class="sr-only">Archivo CSV de clientes</label>
               <input
                 id="input-subscribers-csv-file"
                 type="file"
                 accept=".csv,text/csv"
+                aria-label="Seleccionar archivo CSV de clientes"
                 @change="handleCsvFileSelected"
               />
             </div>
@@ -1128,10 +1130,12 @@
               {{ t('subscribers_map.btn_download_boxes_template', '⬇️ Descargar Plantilla Cajas NAP CSV') }}
             </button>
             <div class="file-picker-wrapper">
+              <label for="input-optical-boxes-csv-file" class="sr-only">Archivo CSV de cajas NAP</label>
               <input
                 id="input-optical-boxes-csv-file"
                 type="file"
                 accept=".csv,text/csv"
+                aria-label="Seleccionar archivo CSV de cajas NAP"
                 @change="handleBoxesCsvFileSelected"
               />
             </div>

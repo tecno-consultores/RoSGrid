@@ -1,6 +1,6 @@
 # 00 — ÍNDICE MAESTRO, GOBERNANZA ARQUITECTÓNICA Y ESTÁNDAR 11X (RoSGrid)
 
-> **[DIRECTIVA DE SISTEMA PARA AGENTES DE IA / ANTIGRAVITY]:** Actúa como un Principal Systems Architect, Staff Backend/Frontend Engineer y Staff QA Automation Engineer. Lee, analiza y aplica de forma estricta e innegociable todas las especificaciones contenidas en esta enciclopedia documental de 56 archivos ubicada en `docs/specs/` (specs 00 a 55) para construir **RoSGrid**: Plataforma Centralizada Multi-Tenant de Gestión Técnica y Operativa para Flotas MikroTik RouterOS v7+. Procesa la lógica al máximo nivel de razonamiento técnico y genera todo el código, comentarios, commits y documentación en **Español**.
+> **[DIRECTIVA DE SISTEMA PARA AGENTES DE IA / ANTIGRAVITY]:** Actúa como un Principal Systems Architect, Staff Backend/Frontend Engineer y Staff QA Automation Engineer. Lee, analiza y aplica de forma estricta e innegociable todas las especificaciones contenidas en esta enciclopedia documental de 116 archivos ubicada en `docs/specs/` (specs 00 a 115) para construir **RoSGrid**: Plataforma Centralizada Multi-Tenant de Gestión Técnica y Operativa para Flotas MikroTik RouterOS v7+. Procesa la lógica al máximo nivel de razonamiento técnico y genera todo el código, comentarios, commits y documentación en **Español**.
 
 ---
 
@@ -26,7 +26,7 @@ Antigravity tiene **estrictamente prohibido** violar cualquiera de los siguiente
 
 1. **Imágenes Oficiales Inmutables en QA y Empaquetado Multi-Stage de Producción:**
    * Queda prohibido usar la directiva `build:` dentro de `fastapi/docker-compose.qa.yml` y `vue3/docker-compose.qa.yml`.
-   * Toda ejecución de desarrollo y pruebas QA DEBE consumir las imágenes oficiales inmutables `sinfallas/base-python-uv:3.15` (Backend FastAPI) y `sinfallas/base-node-ionic:26` + `nginx:alpine` (Frontend Vue 3), junto con los sidecars oficiales (`postgres:17-alpine`, `eqalpha/keydb:alpine` Multi-Hilo por defecto o `DragonflyDB` en alta escala, `sinfallas/karatelabs:latest`, `owasp/zap2docker-stable:latest`, `gaiaadm/pumba:latest`, `prom/prometheus:latest`, `sinfallas/remote-graphify:latest`).
+   * Toda ejecución de desarrollo y pruebas QA DEBE consumir las imágenes oficiales inmutables `sinfallas/base-python-uv:3.15` (Backend FastAPI) y `sinfallas/base-node-ionic:26` + `nginx:alpine` (Frontend Vue 3), junto con los sidecars oficiales (`postgres:17-alpine`, `eqalpha/keydb:alpine` Multi-Hilo por defecto o `DragonflyDB` en alta escala, `sinfallas/karatelabs:latest`, `zaproxy/zap-stable:latest`, `gaiaadm/pumba:latest`, `prom/prometheus:latest`, `sinfallas/remote-graphify:latest`).
    * Para distribución en producción hacia Docker Hub, se utilizan `fastapi/Dockerfile`, `vue3/Dockerfile`, `docker-compose.prod.yml` y `build.sh` generando `sinfallas/rosgrid-backend:latest` y `sinfallas/rosgrid-frontend:latest` con usuario sin privilegios (`non-root`).
 2. **Cero Instalaciones en el Host:**
    * Prohibido ejecutar `pip install`, `uv sync`, `npm install` o `pnpm install` directamente en el sistema operativo anfitrión. Todo se ejecuta de manera efímera dentro de contenedores usando las metas de los `Makefile` (`make qa-lint`, `make qa-unit`, `make qa-mutation`, `make qa-all`) y volúmenes nombrados de caché (`uv-cache` y `pnpm-store`).
@@ -71,7 +71,7 @@ rosgrid/
 ├── CONTRIBUTING.md                          # Guía de contribución y umbrales del estándar QA 11X
 ├── CODE_OF_CONDUCT.md                       # Código de conducta (Contributor Covenant v2.1)
 ├── CHANGELOG.md                             # Historial de versiones (Keep a Changelog / SemVer)
-├── ROADMAP.md                               # Hoja de ruta granular de los Hitos 0 al 16
+├── ROADMAP.md                               # Hoja de ruta granular de los Hitos 0 al 30 (archivo histórico en docs/archive/)
 ├── TESTING.md                               # Bitácora Viva 11X global (flujos cubiertos y comandos)
 ├── docker-compose.yml                       # Orquestador local / laboratorio EVE-NG (con KeyDB Multi-Hilo)
 ├── docker-compose.prod.yml                  # Orquestador de producción (Imágenes oficiales en Docker Hub)
@@ -85,7 +85,7 @@ rosgrid/
 │   ├── build.sh                             # Script multi-arquitectura buildx para publicación en Docker Hub
 │   ├── instalar-hooks.sh                    # Instalador de Lefthook
 │   ├── instalar-rosgrid.sh                  # Asistente de instalación No-Root
-│   ├── limpieza.sh                          # Limpieza y purga unificada de cachés y temporales
+│   ├── limpieza.sh                          # Limpieza y purga unificada de cachés, temporales y contenedores
 │   ├── probar-prod-local.sh                 # Pipeline de validación de producción local en 6 fases
 │   └── verificar-secretos.sh                # Detección preventiva de credenciales y secretos hardcodeados
 │
@@ -95,10 +95,13 @@ rosgrid/
 │   ├── INSTALL.md                           # Guía paso a paso de instalación, KeyDB vs DragonflyDB y MikroTik
 │   ├── FAQ.md                               # Preguntas frecuentes técnicas y operativas
 │   ├── RESOURCES.md                         # Catálogo de recursos, imágenes Docker y RFCs
-│   ├── specs/                               # PLANOS ARQUITECTÓNICOS Y REGLAS PARA ANTIGRAVITY (00..35 y qa-11x/)
-│   ├── examples/                            # PLANTILLAS BASE 11X (SOLO LECTURA — NO MODIFICAR)
+│   ├── archive/                             # Archivo histórico de hitos cerrados (ROADMAP_HITOS_00-29.md, TESTING_HISTORICO.md)
+│   ├── specs/                               # PLANOS ARQUITECTÓNICOS Y REGLAS PARA ANTIGRAVITY (00..115 y qa-11x/)
+│   ├── examples/                            # PLANTILLAS BASE 11X Y RÉPLICAS DE REFERENCIA
 │   │   ├── fastapi/                         # Archivos .example, README.md y compose base de FastAPI
-│   │   └── vue3/                            # Archivos .example, README.md y compose base de Vue 3
+│   │   ├── vue3/                            # Archivos .example, README.md y compose base de Vue 3
+│   │   ├── prometheus/                      # Plantillas prometheus.yml y alertas Alertmanager
+│   │   └── grafana/                         # Tablero JSON de flota MikroTik para Grafana
 │   ├── 01_GUIA_DESPLIEGUE_Y_ENTORNO.md
 │   ├── 02_PREPARACION_MIKROTIK_ROUTEROS_V7.md
 │   ├── 03_MANUAL_ADMIN_MULTITENANT_Y_SEGURIDAD.md
@@ -117,7 +120,6 @@ rosgrid/
 │   ├── Dockerfile                           # Imagen multi-stage no-root para sinfallas/rosgrid-backend
 │   ├── docker-compose.qa.yml                # Orquestador efímero 11X para Backend (con KeyDB)
 │   ├── Makefile                             # Comandos: qa-lint, qa-unit, qa-mutation, qa-all, clean-cache
-│   ├── limpieza.sh                          # Purga profunda de artefactos y cachés Backend
 │   ├── pyproject.toml                       # Dependencias de producción (orjson, uvloop) + QA 11X
 │   ├── tox.ini                              # Matriz de validación y Radon (CC < C, MI >= B)
 │   ├── alembic.ini                          # Configuración de migraciones PostgreSQL
@@ -143,9 +145,8 @@ rosgrid/
     ├── Dockerfile                           # Imagen multi-stage no-root para sinfallas/rosgrid-frontend
     ├── docker-compose.qa.yml                # Orquestador efímero 11X para Frontend (sinfallas/base-node-ionic:26)
     ├── Makefile                             # Comandos: build-ui, qa-lint, qa-unit, qa-mutation, qa-perf, qa-e2e, qa-bdd
-    ├── limpieza.sh                          # Purga profunda de artefactos y cachés Frontend
-    ├── .npmrc                               # Zero-Trust (ignore-scripts=true, engine-strict=true)
-    ├── package.json                         # Dependencias Vue 3, Leaflet, Pinia + Stack QA 11X
+    ├── .npmrc                               # Zero-Trust (ignore-scripts=true, engine-strict=false para Node 26)
+    ├── package.json                         # Dependencias Vue 3, Leaflet, Pinia + Stack QA 11X (pnpm)
     ├── tsconfig.json                        # Tipado estricto TypeScript
     ├── vite.config.ts                       # Configuración de compilación Vite, chunks y PWA
     ├── vitest.config.ts                     # Frontera *.unit.ts / *.spec.ts y umbral 95% en las 4 métricas
@@ -153,7 +154,7 @@ rosgrid/
     ├── playwright.config.ts                 # Frontera *.e2e.ts, snapshots pixel-perfect y timezone America/Caracas
     ├── lighthouserc.js                      # Umbrales obligatorios Lighthouse CI (>= 0.90 / >= 0.95 a11y)
     ├── nginx/
-    │   └── default.conf                     # Configuración Nginx con soporte SPA, cabeceras seguras y /stub_status
+    │   └── default.conf                     # Proxy inverso Nginx non-root (:8080 interno / :8085 host), CSP y /stub_status
     ├── src/                                 # Código fuente Vue 3 (shallowRef, Virtual Scroll, Canvas 2D, KeepAlive)
     ├── e2e/                                 # Pruebas Playwright + @axe-core (*.e2e.ts)
     └── test/                                # Escenarios BDD Karate UI (*.feature)
@@ -161,7 +162,7 @@ rosgrid/
 
 ---
 
-## 4. Índice Maestro de los 84 Archivos de Especificación (00 a 83) (Carpeta `docs/specs/`)
+## 4. Índice Maestro de los 116 Archivos de Especificación (00 a 115) (Carpeta `docs/specs/`)
 
 Antigravity DEBE leer y ejecutar los documentos de especificación ubicados en `docs/specs/` siguiendo rigurosamente el orden de los 5 Bloques listados a continuación:
 
@@ -270,36 +271,37 @@ Antigravity DEBE leer y ejecutar los documentos de especificación ubicados en `
 * `docs/specs/82_TACTICAL_IN_APP_NOTIFICATION_CENTER_BELL_INLINE_TRIAGE_AND_ALERT_DEDUPLICATION.md` — Centro Táctico de Notificaciones In-App en Barra Superior (`RgNotificationCenterBell.vue` en `RgResponsiveShell.vue`): Separación entre Estado de Lectura (*Seen*) y Resolución de Tarea (*Action Required*), Triaje en Línea en 1 Clic (`✓ Aprobar 1-Clic` para Maker-Checker y `👁️ Reconocer (Ack)` para caídas de red), Deduplicación Anti-Fatiga (`[×N]`) y Filtrado de Ruido de Sesión (`SESSION_REFRESHED`), Semáforo de Prioridades (`P1`/`P2`/`P3`), Indicador en Pestaña (`document.title`), Audio Sintetizado `Web Audio API` + Modo `🔕 30m` (*Snooze*), Sincronización Multi-Pestaña (`BroadcastChannel`) y Accesibilidad WCAG 2.1 AA (`Alt+N`, `aria-live="polite"` — Hito 30.4).
 * `docs/specs/83_ANTI_SILO_EXISTING_TEST_SUITES_REFACTORING_3_PHASE_TEMPORAL_AND_AUDIT_GUARDRAIL.md` — Refactorización Integral de las Suites de Pruebas Existentes bajo el Criterio Anti-Silo: Helper Canónico `make_asserting_audit_mock` en `conftest.py`, Erradicación de los 49 Mocks Ciegos de `write_audit_log` en 12 Archivos de `fastapi/tests/`, Pruebas de Propagación Transversal sin Mocks Intermedios y Ciclo de Vida de 3 Fases Temporales en Ventanas de Mantenimiento, Safe Mode (60s) y Bóveda Step-Up (30s), y Guardrail Estático `.agents/scripts/verify_anti_silo_test_quality.py` Integrado en `certify_task_completion.sh` (Hito 30.5).
 * `docs/specs/84_PPPOE_SESSION_SECURITY_PHANTOM_PREVENTION_KEEPALIVE_CALLERID_AND_SYSLOG.md` — Seguridad de Sesiones PPPoE y Prevención de Sesiones Fantasma en MikroTik RouterOS v7: Soporte Integral de `keepalive-timeout=10` y `one-session-per-host=yes` en Servidores PPPoE (`/interface/pppoe-server/server`), `only-one=yes` Predeterminado en Perfiles PPP (`/ppp/profile`), Candado MAC (`caller-id`) en Secretos PPP (`/ppp/secret`) y `PppAndQueuesView.vue`, Auto-Aprovisionamiento del Tópico Syslog `pppoe,ppp,info,warning,error` (`SYSLOG_CENTRALIZADO_ROSGRID` e `inventory_helpers.py`), y Purga de `pppoe_username` ante Sesiones Fantasma sin Respuesta ICMP en `subscriber_status_poller.py` (Hito 30.6).
-* `docs/specs/85_ROUTEROS_CHR_UPDATE_RESILIENCE_EXTENDED_TIMEOUT_AND_FETCH_NPK_FALLBACK.md` — Resiliencia en Actualización de RouterOS/CHR con Timeout Extendido y Fallback de Descarga `.npk` (Hito 30.7).
-* `docs/specs/86_BULK_TEMPLATE_SYSTEM_CLOCK_TIMEZONE_CONFIGURATION.md` — Plantilla Masiva de Configuración de Reloj del Sistema, Zona Horaria y Cliente NTP (Hito 30.8).
-* `docs/specs/87_ROUTER_BACKUP_PRE_UPGRADE_RSC_EXPORT_BINARY_PCAP_FILE_FILTER_AND_CORRUPT_CLEANUP.md` — Exportación `.rsc` Pre-Actualización, Filtrado de Archivos Binarios/PCAP y Limpieza de Respaldos Corruptos (Hito 30.9).
-* `docs/specs/88_TENANT_ADMIN_INITIAL_ONBOARDING_RBAC_USER_TENANT_ASSIGNMENT_AND_WS_DISCONNECT_GUARD.md` — Onboarding Inicial de `TENANT_ADMIN`, Reasignación Multi-Tenant de Usuarios y Guardián de Desconexión WebSocket (Hito 30.10).
-* `docs/specs/89_BATCH_MULTI_ROUTER_BACKUPS_AND_IPAM_SUBSCRIBER_IPV4_PAIRING_PERSISTENCE.md` — Respaldos por Lote Multi-Router y Persistencia de Emparejamiento IPv4 de Abonados en IPAM (Hito 30.11).
-* `docs/specs/90_FIELD_TECH_SIGNATURE_WORM_AUDIT_PERSISTENCE_AND_DHCP_SNOOPING_ROS7_MUTATION.md` — Persistencia Forense WORM de Firma de Conformidad en Campo y Mutación Real de DHCP Snooping en RouterOS v7 (Hito 30.12).
-* `docs/specs/91_TRAFFIC_ANOMALY_FALSE_POSITIVE_0000_FILTER_AND_SLA_PING_REALTIME_PROBING.md` — Filtrado de Falsos Positivos `0.0.0.0` en Anomalías de Tráfico y Sondeo ICMP SLA en Tiempo Real (Hito 30.13).
-* `docs/specs/92_NOTIFICATION_CHANNELS_REAL_SMTP_TELEGRAM_WEBHOOK_DISPATCH_AND_EDIT_MODAL.md` — Despacho Real Multicanal (SMTP, Telegram, Webhooks Firmados) y Modal de Edición de Canales (Hito 30.14).
-* `docs/specs/93_ENTERPRISE_COMPLIANCE_FULL_ENGLISH_I18N_PARITY_CIS_SWITCHING_SLA_NOTIFICATIONS_SIEM.md` — Paridad Integral i18n ES/EN en Cumplimiento Corporativo (CIS, Switching, SLA, Notificaciones y SIEM — Hito 30.15).
-* `docs/specs/94_FIELD_OPS_CERTIFY_SIGNATURE_SVG_ALEMBIC_MIGRATION_COLUMN_PARITY_AND_FULL_I18N.md` — Migración Alembic de Firma SVG de Certificación en Campo (`signature_svg`) y Paridad i18n (Hito 30.16).
-* `docs/specs/95_NOTIFICATION_CENTER_MARK_ALL_AS_READ_BUTTON_NEXT_TO_SOUND_AND_UNREAD_STATE.md` — Botón de Marcar Todo como Leído junto al Control de Audio y Estado No Leído en el Centro de Notificaciones (Hito 30.17).
-* `docs/specs/96_WEBFIG_INTERFACES_WIREGUARD_TYPE_WG_PARITY_AND_CACHE_INVALIDATION.md` — Paridad de Tipo `wg`/`wireguard` en Interfaces WebFig e Invalidación de Caché KeyDB (Hito 30.18).
-* `docs/specs/97_WEBFIG_IP_DHCP_SERVERS_DEFAULT_SUBTAB_PARALLEL_LOAD_AND_STATIC_LEASE_CREATE.md` — Subpestaña Predeterminada de Servidores DHCP, Carga Paralela y Creación de Leases Estáticos en WebFig IP (Hito 30.19).
-* `docs/specs/98_WEBFIG_FIREWALL_DUAL_STACK_IPV4_IPV6_SELECTOR_AND_CRUD_PARITY.md` — Selector Dual-Stack IPv4/IPv6 y Paridad CRUD en Firewall WebFig (Hito 30.20).
-* `docs/specs/99_WEBFIG_LAYER2_CATALOG_ACTIVE_PACKAGE_FILTER_AND_MISSING_PACKAGE_GRACEFUL_DEGRADATION.md` — Filtrado por Paquetes Activos en el Catálogo WebFig Capa 2 y Degradación Elegante ante Paquetes No Instalados (Hito 30.21).
-* `docs/specs/100_SUBSCRIBERS_BULK_CSV_IMPORT_DRY_RUN_TEMPLATE_AND_ADMIN_RBAC.md` — Importación Masiva CSV de Clientes/ONUs con Simulación *Dry-Run*, Plantilla Descargable y RBAC (Hito 30.22).
-* `docs/specs/101_NOC_WALLBOARD_AND_UNIFIED_MAP_L2_TOPOLOGY_LAYER_INTEGRATION.md` — Integración de la Capa de Topología Física L2 (MNDP/LLDP/PoE) en el Mapa Unificado y NOC Wallboard (Hito 30.23).
-* `docs/specs/102_MAPS_AUTO_FIT_BOUNDS_DYNAMIC_CENTER_ON_FLEET_COORDINATES_AND_ROUTER_FALLBACK.md` — Auto-Encuadre Cartográfico (*Auto-Fit Bounds*) y Centrado Dinámico sobre Coordenadas de la Flota (Hito 30.24).
-* `docs/specs/103_OPTICAL_BOXES_BULK_CSV_IMPORT_UPSERT_AND_SUBSCRIBER_CSV_AUTO_CREATE_MISSING_BOXES.md` — Importación Masiva CSV (*Upsert*) de Cajas NAP FTTH y Auto-Creación de Cajas Faltantes al Importar Abonados (Hito 30.25).
-* `docs/specs/104_TENANT_HEADQUARTERS_GPS_COORDINATES_ON_CREATE_EDIT_AND_MAP_DEFAULT_CENTER.md` — Coordenadas GPS de Sede Principal (*HQ Coordinates*) por Empresa en Alta/Edición y Centro Predeterminado de Mapas (Hito 30.26).
-* `docs/specs/105_TENANT_UPDATE_DECIMAL_JSONB_AUDIT_SERIALIZATION_FIX_AND_HQ_MAP_FALLBACK.md` — Serialización Segura de `Decimal` en Columnas `JSONB` de Auditoría WORM y Fallback de Coordenadas HQ (Hito 30.27).
-* `docs/specs/106_OPTICAL_BOXES_CSV_BUTTON_VISIBILITY_PARITY_AND_AUTH_HQ_COORDINATES_SYNC.md` — Visibilidad del Importador CSV de Cajas NAP y Sincronización de Coordenadas HQ en Autenticación (Hito 30.28).
-* `docs/specs/107_WEBFIG_FIREWALL_HEADER_ZERO_CLS_FIXED_SUBTABS_LAYOUT_AND_PROTO_QUERY_SYNC.md` — Cabecera Zero-CLS en Firewall WebFig, Subpestañas Fijas y Sincronización de `proto` en Query (Hito 30.29).
-* `docs/specs/108_NOC_WALLBOARD_FULL_WIDTH_MAP_AND_FLOATING_TRANSLUCENT_EVENTS_HUD_OVERLAY.md` — Mapa de Ancho Completo en NOC Wallboard y Superposición Flotante Translúcida (`.wallboard-events-overlay`) de Eventos (Hito 30.30).
-* `docs/specs/109_LOGIN_VIEW_SAFE_VERTICAL_SCROLL_ZERO_LOGO_CLIPPING_AND_2COL_BOOTSTRAP_REGISTER_GRID.md` — Scroll Vertical Seguro sin Recorte de Logo y Cuadrícula de 2 Columnas en Bootstrap/Registro de `LoginView.vue` (Hito 30.31).
-* `docs/specs/110_SHELL_HEADER_DROPDOWN_STACKING_CONTEXT_ISOLATION_AND_WALLBOARD_HUD_ZERO_OVERLAP.md` — Aislamiento de Contexto de Apilamiento (`.rg-header` `z-index: 3000` sobre `.rg-main` `z-index: 1`) sin Solapamiento con el HUD del Wallboard (Hito 30.32).
-* `docs/specs/111_NOC_WALLBOARD_AND_UNIFIED_MAP_DYNAMIC_THEME_TOKENS_PARITY.md` — Paridad de Tokens Dinámicos de Tema (`dark`, `light`, `noc-high-contrast`) en NOC Wallboard y Mapa Unificado (Hito 30.33).
-* `docs/specs/112_LOGIN_VIEW_2COL_PASSWORD_FIELDS_BASELINE_ALIGNMENT_AND_SINGLE_LINE_LABELS.md` — Alineación de Línea Base y Etiquetas de Una Línea en Campos de Contraseña de 2 Columnas en `LoginView.vue` (Hito 30.34).
-* `docs/specs/113_MCP_ZERO_TRUST_MAKER_CHECKER_28_CIS_FIELD_MAP_AND_DOC_UNIFICATION.md` — Gobernanza Zero-Trust MCP (6 Tools de Mutación bajo Maker-Checker), 28 Directivas CIS en Vivo, RBAC en Capa de Servicio y Unificación Documental (Hitos 30.35–30.37).
-* `docs/specs/114_COMPREHENSIVE_SECURITY_WORM_RLS_WCAG_AND_INFRA_REMEDIATION.md` — Remediación Integral de los 65 Hallazgos de Auditoría: Validación Fail-Fast de Secretos en Producción, Listener `after_begin` para Persistencia PostgreSQL RLS Multi-Transacción, Secuencia Monótona `seq_num` y Lock Transaccional en Cadena WORM, Aislamiento `mcp_only`, Cierre Garantizado de Pools HTTPX, Endurecimiento Anti-SSRF/XSS/CSRF, Accesibilidad WCAG 2.1 AA, Paridad i18n, Nginx Non-Root, Defaults STIG y Pipelines CI/CD 11X (Hitos 30.38 al 30.41).
+* `docs/specs/85_ROUTEROS_CHR_UPDATE_RESILIENCE_EXTENDED_TIMEOUT_AND_FETCH_NPK_FALLBACK.md` — Resiliencia en Actualización de RouterOS/CHR con Timeout Extendido y Fallback de Descarga `.npk` (Hito 30.8).
+* `docs/specs/86_BULK_TEMPLATE_SYSTEM_CLOCK_TIMEZONE_CONFIGURATION.md` — Plantilla Masiva de Configuración de Reloj del Sistema, Zona Horaria y Cliente NTP (Hito 30.9).
+* `docs/specs/87_ROUTER_BACKUP_PRE_UPGRADE_RSC_EXPORT_BINARY_PCAP_FILE_FILTER_AND_CORRUPT_CLEANUP.md` — Exportación `.rsc` Pre-Actualización, Filtrado de Archivos Binarios/PCAP y Limpieza de Respaldos Corruptos (Hito 30.10).
+* `docs/specs/88_TENANT_ADMIN_INITIAL_ONBOARDING_RBAC_USER_TENANT_ASSIGNMENT_AND_WS_DISCONNECT_GUARD.md` — Onboarding Inicial de `TENANT_ADMIN`, Reasignación Multi-Tenant de Usuarios y Guardián de Desconexión WebSocket (Hito 30.11).
+* `docs/specs/89_BATCH_MULTI_ROUTER_BACKUPS_AND_IPAM_SUBSCRIBER_IPV4_PAIRING_PERSISTENCE.md` — Respaldos por Lote Multi-Router y Persistencia de Emparejamiento IPv4 de Abonados en IPAM (Hito 30.12).
+* `docs/specs/90_FIELD_TECH_SIGNATURE_WORM_AUDIT_PERSISTENCE_AND_DHCP_SNOOPING_ROS7_MUTATION.md` — Persistencia Forense WORM de Firma de Conformidad en Campo y Mutación Real de DHCP Snooping en RouterOS v7 (Hito 30.13).
+* `docs/specs/91_TRAFFIC_ANOMALY_FALSE_POSITIVE_0000_FILTER_AND_SLA_PING_REALTIME_PROBING.md` — Filtrado de Falsos Positivos `0.0.0.0` en Anomalías de Tráfico y Sondeo ICMP SLA en Tiempo Real (Hito 30.14).
+* `docs/specs/92_NOTIFICATION_CHANNELS_REAL_SMTP_TELEGRAM_WEBHOOK_DISPATCH_AND_EDIT_MODAL.md` — Despacho Real Multicanal (SMTP, Telegram, Webhooks Firmados) y Modal de Edición de Canales (Hito 30.15).
+* `docs/specs/93_ENTERPRISE_COMPLIANCE_FULL_ENGLISH_I18N_PARITY_CIS_SWITCHING_SLA_NOTIFICATIONS_SIEM.md` — Paridad Integral i18n ES/EN en Cumplimiento Corporativo (CIS, Switching, SLA, Notificaciones y SIEM — Hito 30.16).
+* `docs/specs/94_FIELD_OPS_CERTIFY_SIGNATURE_SVG_ALEMBIC_MIGRATION_COLUMN_PARITY_AND_FULL_I18N.md` — Migración Alembic de Firma SVG de Certificación en Campo (`signature_svg`) y Paridad i18n (Hito 30.17).
+* `docs/specs/95_NOTIFICATION_CENTER_MARK_ALL_AS_READ_BUTTON_NEXT_TO_SOUND_AND_UNREAD_STATE.md` — Botón de Marcar Todo como Leído junto al Control de Audio y Estado No Leído en el Centro de Notificaciones (Hito 30.18).
+* `docs/specs/96_WEBFIG_INTERFACES_WIREGUARD_TYPE_WG_PARITY_AND_CACHE_INVALIDATION.md` — Paridad de Tipo `wg`/`wireguard` en Interfaces WebFig e Invalidación de Caché KeyDB (Hito 30.19).
+* `docs/specs/97_WEBFIG_IP_DHCP_SERVERS_DEFAULT_SUBTAB_PARALLEL_LOAD_AND_STATIC_LEASE_CREATE.md` — Subpestaña Predeterminada de Servidores DHCP, Carga Paralela y Creación de Leases Estáticos en WebFig IP (Hito 30.20).
+* `docs/specs/98_WEBFIG_FIREWALL_DUAL_STACK_IPV4_IPV6_SELECTOR_AND_CRUD_PARITY.md` — Selector Dual-Stack IPv4/IPv6 y Paridad CRUD en Firewall WebFig (Hito 30.21).
+* `docs/specs/99_WEBFIG_LAYER2_CATALOG_ACTIVE_PACKAGE_FILTER_AND_MISSING_PACKAGE_GRACEFUL_DEGRADATION.md` — Filtrado por Paquetes Activos en el Catálogo WebFig Capa 2 y Degradación Elegante ante Paquetes No Instalados (Hito 30.22).
+* `docs/specs/100_SUBSCRIBERS_BULK_CSV_IMPORT_DRY_RUN_TEMPLATE_AND_ADMIN_RBAC.md` — Importación Masiva CSV de Clientes/ONUs con Simulación *Dry-Run*, Plantilla Descargable y RBAC (Hito 30.23).
+* `docs/specs/101_NOC_WALLBOARD_AND_UNIFIED_MAP_L2_TOPOLOGY_LAYER_INTEGRATION.md` — Integración de la Capa de Topología Física L2 (MNDP/LLDP/PoE) en el Mapa Unificado y NOC Wallboard (Hito 30.24).
+* `docs/specs/102_MAPS_AUTO_FIT_BOUNDS_DYNAMIC_CENTER_ON_FLEET_COORDINATES_AND_ROUTER_FALLBACK.md` — Auto-Encuadre Cartográfico (*Auto-Fit Bounds*) y Centrado Dinámico sobre Coordenadas de la Flota (Hito 30.25).
+* `docs/specs/103_OPTICAL_BOXES_BULK_CSV_IMPORT_UPSERT_AND_SUBSCRIBER_CSV_AUTO_CREATE_MISSING_BOXES.md` — Importación Masiva CSV (*Upsert*) de Cajas NAP FTTH y Auto-Creación de Cajas Faltantes al Importar Abonados (Hito 30.26).
+* `docs/specs/104_TENANT_HEADQUARTERS_GPS_COORDINATES_ON_CREATE_EDIT_AND_MAP_DEFAULT_CENTER.md` — Coordenadas GPS de Sede Principal (*HQ Coordinates*) por Empresa en Alta/Edición y Centro Predeterminado de Mapas (Hito 30.27).
+* `docs/specs/105_TENANT_UPDATE_DECIMAL_JSONB_AUDIT_SERIALIZATION_FIX_AND_HQ_MAP_FALLBACK.md` — Serialización Segura de `Decimal` en Columnas `JSONB` de Auditoría WORM y Fallback de Coordenadas HQ (Hito 30.28).
+* `docs/specs/106_OPTICAL_BOXES_CSV_BUTTON_VISIBILITY_PARITY_AND_AUTH_HQ_COORDINATES_SYNC.md` — Visibilidad del Importador CSV de Cajas NAP y Sincronización de Coordenadas HQ en Autenticación (Hito 30.29).
+* `docs/specs/107_WEBFIG_FIREWALL_HEADER_ZERO_CLS_FIXED_SUBTABS_LAYOUT_AND_PROTO_QUERY_SYNC.md` — Cabecera Zero-CLS en Firewall WebFig, Subpestañas Fijas y Sincronización de `proto` en Query (Hito 30.30).
+* `docs/specs/108_NOC_WALLBOARD_FULL_WIDTH_MAP_AND_FLOATING_TRANSLUCENT_EVENTS_HUD_OVERLAY.md` — Mapa de Ancho Completo en NOC Wallboard y Superposición Flotante Translúcida (`.wallboard-events-overlay`) de Eventos (Hito 30.31).
+* `docs/specs/109_LOGIN_VIEW_SAFE_VERTICAL_SCROLL_ZERO_LOGO_CLIPPING_AND_2COL_BOOTSTRAP_REGISTER_GRID.md` — Scroll Vertical Seguro sin Recorte de Logo y Cuadrícula de 2 Columnas en Bootstrap/Registro de `LoginView.vue` (Hito 30.32).
+* `docs/specs/110_SHELL_HEADER_DROPDOWN_STACKING_CONTEXT_ISOLATION_AND_WALLBOARD_HUD_ZERO_OVERLAP.md` — Aislamiento de Contexto de Apilamiento (`.rg-header` `z-index: 3000` sobre `.rg-main` `z-index: 1`) sin Solapamiento con el HUD del Wallboard (Hito 30.33).
+* `docs/specs/111_NOC_WALLBOARD_AND_UNIFIED_MAP_DYNAMIC_THEME_TOKENS_PARITY.md` — Paridad de Tokens Dinámicos de Tema (`dark`, `light`, `noc-high-contrast`) en NOC Wallboard y Mapa Unificado (Hito 30.34).
+* `docs/specs/112_LOGIN_VIEW_2COL_PASSWORD_FIELDS_BASELINE_ALIGNMENT_AND_SINGLE_LINE_LABELS.md` — Alineación de Línea Base y Etiquetas de Una Línea en Campos de Contraseña de 2 Columnas en `LoginView.vue` (Hito 30.35).
+* `docs/specs/113_MCP_ZERO_TRUST_MAKER_CHECKER_28_CIS_FIELD_MAP_AND_DOC_UNIFICATION.md` — Gobernanza Zero-Trust MCP (6 Tools de Mutación bajo Maker-Checker), 28 Directivas CIS en Vivo, RBAC en Capa de Servicio y Unificación Documental (Hito 30.37; el cierre integral `v1.0.0` corresponde a `30.36`).
+* `docs/specs/114_COMPREHENSIVE_SECURITY_WORM_RLS_WCAG_AND_INFRA_REMEDIATION.md` — Remediación Integral de los 65 Hallazgos de Auditoría: Validación Fail-Fast de Secretos en Producción, Listener `after_begin` para Persistencia PostgreSQL RLS Multi-Transacción, Secuencia Monótona `seq_num` y Lock Transaccional en Cadena WORM, Aislamiento `mcp_only`, Cierre Garantizado de Pools HTTPX, Endurecimiento Anti-SSRF/XSS/CSRF, Accesibilidad WCAG 2.1 AA, Paridad i18n, Nginx Non-Root, Defaults STIG y Pipelines CI/CD 11X (Hitos 30.38 y 30.41; complementado en `ROADMAP.md`/`TESTING.md` por `30.39` v1.2.0, `30.40` Bootstrap/2FA y `30.42` v1.3.0 con Tool MCP #23).
+* `docs/specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md` — Remediación Integral de Auditoría de Repositorio: Endurecimiento Safe Mode Anti-Inyección, Anti-SSRF/WORM/Workers/RLS (`0019`), Seguridad API/MCP/WebSockets/Schemathesis, Aislamiento Multi-Tenant RAM en Vue 3 + WCAG 2.1 AA + Nginx/PWA, Gobernanza QA 11X (`pnpm`, Trivy, CI/CD) y Unificación Documental (Hito 30.43).
 
 
 ---
@@ -318,8 +320,8 @@ Antigravity DEBE leer y ejecutar los documentos de especificación ubicados en `
    * El contenedor de producción instala estrictamente mediante `uv sync --frozen --no-dev --compile-bytecode` en `/app/.venv`.
    * Se prohíbe terminantemente la presencia de paquetes de prueba o desarrollo (`pytest`, `radon`, `freezegun`, `unittest.mock`) en el código fuente de `src/`.
    * **Compuertas de Verificación:**
-     * Test unitario AST [test_production_no_dev_cleanliness.unit.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/core/test_production_no_dev_cleanliness.unit.py) ejecutado en la suite de `pytest`.
-     * Smoke test inmutable [test_production_boot_smoke.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/scripts/test_production_boot_smoke.py) ejecutado dentro del contenedor de producción verificando 80 submódulos sin paquetes dev.
+     * Test unitario AST [test_production_no_dev_cleanliness.unit.py](../../fastapi/tests/core/test_production_no_dev_cleanliness.unit.py) ejecutado en la suite de `pytest`.
+     * Smoke test inmutable [test_production_boot_smoke.py](../../fastapi/scripts/test_production_boot_smoke.py) ejecutado dentro del contenedor de producción verificando los submódulos de `src/` sin paquetes dev.
 
 3. **Plan Maestro de Pruebas Manuales y Aceptación de Usuario (UAT 11X):**
-   * Antes de cada pase a producción o liberación de release con `./scripts/build.sh`, es requisito mandatorio ejecutar y registrar la bitácora de aceptación formal definida en [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md), evaluando el comportamiento en hardware MikroTik v7+ físico o CHR.
+   * Antes de cada pase a producción o liberación de release con `./scripts/build.sh`, es requisito mandatorio ejecutar y registrar la bitácora de aceptación formal definida en [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](../09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md), evaluando el comportamiento en hardware MikroTik v7+ físico o CHR.

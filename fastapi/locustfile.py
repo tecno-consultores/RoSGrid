@@ -41,7 +41,7 @@ class RoSGridStressUser(HttpUser):
         """Estresa el parser Pydantic v2 y el control de intentos fallidos."""
         payload = {
             "tenant_slug": "isp-chaos-test",
-            "email": f"bot-{uuid.uuid4().hex[:6]}@isp.net",
+            "username_or_email": f"bot-{uuid.uuid4().hex[:6]}@isp.net",
             "password": "invalid_password_123",
         }
         with self.client.post(
@@ -50,5 +50,7 @@ class RoSGridStressUser(HttpUser):
             headers=self.headers,
             catch_response=True,
         ) as response:
-            if response.status_code in (401, 422, 423, 429):
+            if response.status_code in (200, 401, 423, 429):
                 response.success()
+            else:
+                response.failure(f"Estado inesperado en login: HTTP {response.status_code}")

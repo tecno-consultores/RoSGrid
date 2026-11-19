@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -840,7 +839,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
     await wrapper.vm.$nextTick();
 
-    (wrapper.vm as unknown as WebFigDynamic).fitMapToActiveNodes(true);
+    (wrapper.vm as unknown as { fitMapToActiveNodes: (force?: boolean) => void }).fitMapToActiveNodes(true);
     expect(mockMapInstance.setView).toHaveBeenCalledWith(
       [10.25, -67.6],
       expect.any(Number),
@@ -878,7 +877,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     expect(wrapper.find('.unified-detail-drawer').exists()).toBe(false);
 
     // Activamos un enlace L2 para abrir el drawer
-    (wrapper.vm as unknown as WebFigDynamic).activeL2Edge = {
+    (wrapper.vm as unknown as { activeL2Edge: Record<string, unknown> | null }).activeL2Edge = {
       source_router_id: 'r1',
       source_interface: 'ether1',
       target_router_id: 'r2',
@@ -890,6 +889,88 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     const drawer = wrapper.find('.unified-detail-drawer');
     expect(drawer.exists()).toBe(true);
     expect(drawer.classes()).toContain('unified-detail-drawer--wallboard');
+  });
+
+  it('soporta activación por teclado (Enter y Space con preventDefault) en marcadores interactivos', async () => {
+    const authStore = useAuthStore();
+    authStore.user = {
+      id: 'u-kbd',
+      email: 'kbd@rosgrid.local',
+      username: 'kbd_ops',
+      tenant_id: 't-1',
+      tenant_slug: 'kbd-isp',
+      role: 'TENANT_ADMIN',
+      totp_enabled: false,
+      features: { isp_module_enabled: false },
+    };
+
+    const mockMapInstance = {
+      setView: vi.fn().mockReturnThis(),
+      fitBounds: vi.fn().mockReturnThis(),
+      invalidateSize: vi.fn(),
+      flyTo: vi.fn(),
+      remove: vi.fn(),
+      on: vi.fn(),
+    };
+    vi.spyOn(L, 'map').mockReturnValue(mockMapInstance as unknown as L.Map);
+
+    const createdMarkers: L.Marker[] = [];
+    const origMarker = L.marker;
+    const hostEl = document.createElement('div');
+    const roleBtn = document.createElement('div');
+    roleBtn.setAttribute('role', 'button');
+    roleBtn.setAttribute('tabindex', '0');
+    hostEl.appendChild(roleBtn);
+
+    vi.spyOn(L, 'marker').mockImplementation((coords, opts) => {
+      const m = origMarker(coords, opts);
+      (m as unknown as { getElement: () => HTMLElement }).getElement = () => hostEl;
+      createdMarkers.push(m);
+      return m;
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const wrapper = mount(UnifiedNetworkMap, {
+      props: {
+        mode: 'inventory',
+        routers: [
+          {
+            id: 'r-kbd-1',
+            tenant_id: 't-1',
+            display_name: 'MK-Keyboard-01',
+            ros_identity: 'MK-KBD',
+            ip_address: '10.99.0.1',
+            api_port: 8728,
+            ros_version: '7.18',
+            admin_state: 'PRODUCTION',
+            is_reachable: true,
+            latitude: 10.23,
+            longitude: -67.87,
+          },
+        ],
+        opticalBoxes: [],
+        subscribers: [],
+      },
+      global: { plugins: [pinia], stubs: { RouterLink: true } },
+    });
+
+    await wrapper.vm.$nextTick();
+    expect(createdMarkers.length).toBeGreaterThan(0);
+
+    createdMarkers[0].fire('add');
+    roleBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(wrapper.emitted('select-router')).toEqual([['r-kbd-1']]);
+
+    const spaceEvent = new KeyboardEvent('keydown', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    });
+    roleBtn.dispatchEvent(spaceEvent);
+    expect(spaceEvent.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('select-router')).toHaveLength(2);
+    wrapper.unmount();
   });
 });
 

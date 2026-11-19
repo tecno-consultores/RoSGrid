@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
+import type { Mock } from 'vitest';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import TenantModulesAuditTab from './TenantModulesAuditTab.vue';
@@ -20,7 +20,7 @@ describe('TenantModulesAuditTab.vue — Historial Forense WORM de Módulos (Hito
   });
 
   it('renderiza estado de carga inicial y consulta el endpoint de auditoría del tenant', async () => {
-    (http.get as WebFigDynamic).mockImplementation(() => new Promise(() => {})); // Suspended promise
+    (http.get as unknown as Mock).mockImplementation(() => new Promise(() => {})); // Suspended promise
 
     const wrapper = mount(TenantModulesAuditTab, {
       props: {
@@ -58,7 +58,7 @@ describe('TenantModulesAuditTab.vue — Historial Forense WORM de Módulos (Hito
       },
     ];
 
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: mockRecords } as never);
+    (http.get as unknown as Mock).mockResolvedValueOnce({ data: mockRecords } as never);
 
     const wrapper = mount(TenantModulesAuditTab, {
       props: {
@@ -100,7 +100,7 @@ describe('TenantModulesAuditTab.vue — Historial Forense WORM de Módulos (Hito
       },
     ];
 
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: mockRecords } as never);
+    (http.get as unknown as Mock).mockResolvedValueOnce({ data: mockRecords } as never);
 
     const wrapper = mount(TenantModulesAuditTab, {
       props: {
@@ -123,7 +123,7 @@ describe('TenantModulesAuditTab.vue — Historial Forense WORM de Módulos (Hito
   });
 
   it('renderiza estado vacío cuando la API devuelve 0 modificaciones', async () => {
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: [] } as never);
+    (http.get as unknown as Mock).mockResolvedValueOnce({ data: [] } as never);
 
     const wrapper = mount(TenantModulesAuditTab, {
       props: {
@@ -138,7 +138,7 @@ describe('TenantModulesAuditTab.vue — Historial Forense WORM de Módulos (Hito
   });
 
   it('despliega caja de error si la petición falla', async () => {
-    (http.get as WebFigDynamic).mockRejectedValueOnce(new Error('Network error'));
+    (http.get as unknown as Mock).mockRejectedValueOnce(new Error('Network error'));
 
     const wrapper = mount(TenantModulesAuditTab, {
       props: {

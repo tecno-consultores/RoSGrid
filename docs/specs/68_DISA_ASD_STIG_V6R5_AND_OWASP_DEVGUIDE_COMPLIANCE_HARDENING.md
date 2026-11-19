@@ -42,14 +42,14 @@ Esta especificación documenta el análisis de brechas (*Gap Analysis*), la matr
 
 | ID Brecha | Regla DISA ASD STIG V6R5 / OWASP DevGuide | Severidad | Diagnóstico Técnico en el Código Actual de RoSGrid | Solución Arquitectónica (Hito 28.13) |
 | :---: | :--- | :---: | :--- | :--- |
-| **GAP-01** | **`V-222432` (`APSC-DV-000530`)** / **OWASP 4.3.7 A-15, A-16** — Bloqueo de cuenta tras **3 intentos fallidos consecutivos en 15 minutos** (incluyendo fallos de 2FA) | **CAT I (HIGH)** | En [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L225), `_verify_user_credentials` bloquea la cuenta recién en `user.failed_login_attempts >= 5` (en lugar de `3`), y los fallos de código TOTP en `/api/v1/auth/2fa/verify` no incrementan `failed_login_attempts`. | Parametrizar `ROSGRID_MAX_LOGIN_ATTEMPTS: int = 3` y `ROSGRID_LOGIN_LOCKOUT_SECONDS: int = 900` (15 min) en [`config.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/config.py). Bloquear al 3.er intento fallido tanto en etapa 1 (`password`) como en etapa 2 (`2fa/verify`). |
-| **GAP-02** | **`V-222536` (`APSC-DV-001680`)** + **`V-222537`..`V-222541`, `V-222543`, `V-222545`** / **OWASP 4.3.7 P-4, P-7, P-11, SM-8** — Longitud mínima de 15 caracteres en Bootstrap/STIG, complejidad, no-reúso de contraseña y revocación de sesiones al cambiar clave | **CAT I (HIGH) & CAT II** | 1) `BootstrapInitRequest.admin_password` en [`schemas/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/auth.py#L83) y `LoginView.vue` exigen `12` caracteres en lugar de `15` (`V-222536`).<br>2) `change_password` en [`api/v1/users.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/users.py#L375) permite reutilizar la misma contraseña actual (`V-222545`), no actualiza `user.password_changed_at` (`V-222543`) y no revoca las sesiones activas al cambiar la clave (`OWASP 4.3.7 SM-8`). | 1) Elevar `BootstrapInitRequest.admin_password` y la validación de bootstrap en `LoginView.vue` a **15 caracteres** (`V-222536`).<br>2) Añadir `validate_stig_password_complexity()` en `crypto.py` y verificar no-reúso de la clave actual + historial de 5 generaciones en KeyDB (`rg:{tid}:pwd_history:{uid}`), actualizar `password_changed_at` y revocar sesiones activas en `change_password`. |
-| **GAP-03** | **OWASP DevGuide 4.3.7 A-20** & **`V-222551` (`APSC-DV-001850`)** — Mitigación de enumeración de usuarios por canal lateral de tiempo (*Timing Attack*) | **CAT II (MEDIUM)** | En [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L324-L336), cuando `user` es `None`, `login_step1` retorna HTTP 401 inmediatamente sin ejecutar Argon2id (~80 ms de diferencia medible frente a un usuario existente). | Añadir `verify_dummy_password(password: str)` en [`crypto.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/crypto.py) con un hash Argon2id precalculado al inicio del proceso e invocarlo cuando `user is None` en `login_step1`. |
-| **GAP-04** | **`V-222389` (`APSC-DV-000070`) & `V-222390` (`APSC-DV-000080`)** / **OWASP 4.3.7 SM-7** — Expiración de sesión por inactividad diferenciada (**10 min Admin / 15 min Operador**) | **CAT II (MEDIUM)** | [`sessions.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/redis_layer/sessions.py#L14) aplica un único `SESSION_TTL_SECONDS = 28800` (8h) sin distinguir el límite de inactividad de 10 minutos (`600s`) para roles privilegiados (`V-222390`) y 15 minutos (`900s`) para roles no privilegiados (`V-222389`). | Configurar `ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS = 600` y `ROSGRID_USER_IDLE_TIMEOUT_SECONDS = 900` en `config.py` y exponer `get_role_idle_timeout_seconds(role)` + `touch_session_activity(tenant_id, session_id)` en `sessions.py`. |
+| **GAP-01** | **`V-222432` (`APSC-DV-000530`)** / **OWASP 4.3.7 A-15, A-16** — Bloqueo de cuenta tras **3 intentos fallidos consecutivos en 15 minutos** (incluyendo fallos de 2FA) | **CAT I (HIGH)** | En [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L225), `_verify_user_credentials` bloquea la cuenta recién en `user.failed_login_attempts >= 5` (en lugar de `3`), y los fallos de código TOTP en `/api/v1/auth/2fa/verify` no incrementan `failed_login_attempts`. | Parametrizar `ROSGRID_MAX_LOGIN_ATTEMPTS: int = 3` y `ROSGRID_LOGIN_LOCKOUT_SECONDS: int = 900` (15 min) en [`config.py`](../../fastapi/src/core/config.py). Bloquear al 3.er intento fallido tanto en etapa 1 (`password`) como en etapa 2 (`2fa/verify`). |
+| **GAP-02** | **`V-222536` (`APSC-DV-001680`)** + **`V-222537`..`V-222541`, `V-222543`, `V-222545`** / **OWASP 4.3.7 P-4, P-7, P-11, SM-8** — Longitud mínima de 15 caracteres en Bootstrap/STIG, complejidad, no-reúso de contraseña y revocación de sesiones al cambiar clave | **CAT I (HIGH) & CAT II** | 1) `BootstrapInitRequest.admin_password` en [`schemas/auth.py`](../../fastapi/src/schemas/auth.py#L83) y `LoginView.vue` exigen `12` caracteres en lugar de `15` (`V-222536`).<br>2) `change_password` en [`api/v1/users.py`](../../fastapi/src/api/v1/users.py#L375) permite reutilizar la misma contraseña actual (`V-222545`), no actualiza `user.password_changed_at` (`V-222543`) y no revoca las sesiones activas al cambiar la clave (`OWASP 4.3.7 SM-8`). | 1) Elevar `BootstrapInitRequest.admin_password` y la validación de bootstrap en `LoginView.vue` a **15 caracteres** (`V-222536`).<br>2) Añadir `validate_stig_password_complexity()` en `crypto.py` y verificar no-reúso de la clave actual + historial de 5 generaciones en KeyDB (`rg:{tid}:pwd_history:{uid}`), actualizar `password_changed_at` y revocar sesiones activas en `change_password`. |
+| **GAP-03** | **OWASP DevGuide 4.3.7 A-20** & **`V-222551` (`APSC-DV-001850`)** — Mitigación de enumeración de usuarios por canal lateral de tiempo (*Timing Attack*) | **CAT II (MEDIUM)** | En [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L324-L336), cuando `user` es `None`, `login_step1` retorna HTTP 401 inmediatamente sin ejecutar Argon2id (~80 ms de diferencia medible frente a un usuario existente). | Añadir `verify_dummy_password(password: str)` en [`crypto.py`](../../fastapi/src/core/crypto.py) con un hash Argon2id precalculado al inicio del proceso e invocarlo cuando `user is None` en `login_step1`. |
+| **GAP-04** | **`V-222389` (`APSC-DV-000070`) & `V-222390` (`APSC-DV-000080`)** / **OWASP 4.3.7 SM-7** — Expiración de sesión por inactividad diferenciada (**10 min Admin / 15 min Operador**) | **CAT II (MEDIUM)** | [`sessions.py`](../../fastapi/src/redis_layer/sessions.py#L14) aplica un único `SESSION_TTL_SECONDS = 28800` (8h) sin distinguir el límite de inactividad de 10 minutos (`600s`) para roles privilegiados (`V-222390`) y 15 minutos (`900s`) para roles no privilegiados (`V-222389`). | Configurar `ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS = 600` y `ROSGRID_USER_IDLE_TIMEOUT_SECONDS = 900` en `config.py` y exponer `get_role_idle_timeout_seconds(role)` + `touch_session_activity(tenant_id, session_id)` en `sessions.py`. |
 | **GAP-05** | **`V-222442` (`APSC-DV-000630`), `V-222443` (`APSC-DV-000640`), `V-222388` (`APSC-DV-000060`) & `V-222392` (`APSC-DV-000100`)** — Auditoría WORM de cierre y renovación de sesión, limpieza `Clear-Site-Data` y mensaje explícito de cierre de sesión | **CAT II / CAT III** | 1) `/api/v1/auth/logout` no genera registro WORM en `audit_logs` (`V-222442`) ni emite `Clear-Site-Data` (`V-222388`).<br>2) `/api/v1/auth/refresh` no genera registro WORM al rotar el token (`V-222443`).<br>3) `LoginView.vue` no muestra confirmación explícita cuando `reason=logged_out` (`V-222392`). | 1) Registrar `USER_LOGOUT` en `logout()` y `SESSION_TOKEN_RENEWED` en `refresh_access_token()`, y enviar `Clear-Site-Data: "cache", "cookies", "storage"` en `logout()`.<br>2) Soportar `reason === 'logged_out'` y banner de aviso de uso autorizado (`V-222434`) en `LoginView.vue`. |
 | **GAP-06** | **`V-222437` (`APSC-DV-000580`)** / **OWASP 4.3.7 P-12** — Registro y notificación de fecha/hora e IP del último inicio de sesión | **CAT III (LOW)** | Aunque `User` posee las columnas `last_login_at` y `last_login_ip` en `models/core.py`, `_build_auth_session_response` en `auth.py` nunca las actualiza ni las devuelve en `UserProfileResponse`. | Capturar `previous_login_at` y `previous_login_ip`, actualizar `user.last_login_at = datetime.now(UTC)` y `user.last_login_ip = ip_addr` en `_build_auth_session_response`, y exponerlos en `UserProfileResponse`. |
-| **GAP-07** | **`V-222444` (`APSC-DV-000650`)** / **OWASP 4.3.10 SL-4** — Sanitización contra *Log Injection / CRLF Forgery* en auditoría WORM | **CAT II (MEDIUM)** | `sanitize_sensitive_data` en [`fastapi/src/core/audit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/audit.py#L27) redacta claves sensibles pero no limpia caracteres de control (`\r`, `\n`, `\x00`, `\x1b`) en cadenas ni en `actor_username` / `error_message`. | Añadir `sanitize_log_string()` en `fastapi/src/core/audit.py` y aplicarlo a todos los campos de texto y valores de diccionarios antes de persistir `AuditLog`. |
-| **GAP-08** | **`V-222658` (`APSC-DV-003215`)** / **OWASP DevGuide 5.3.4 (CycloneDX SBOM) & 5.4.4 (OSHP Headers)** — Cabeceras `X-Permitted-Cross-Domain-Policies` / `Cross-Origin-Resource-Policy` y generación automatizada de SBOM CycloneDX | **CAT II (MEDIUM)** | 1) `SecurityHeadersMiddleware` carece de `X-Permitted-Cross-Domain-Policies: none` y `Cross-Origin-Opener-Policy: same-origin` recomendados por OWASP OSHP.<br>2) No existe script automatizado de generación de SBOM en formato CycloneDX en `scripts/`. | 1) Añadir cabeceras OSHP en [`security_headers.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/security_headers.py).<br>2) Crear `scripts/generar-sbom-cyclonedx.sh` ejecutado en contenedor efímero `aquasec/trivy:latest fs --format cyclonedx`. |
+| **GAP-07** | **`V-222444` (`APSC-DV-000650`)** / **OWASP 4.3.10 SL-4** — Sanitización contra *Log Injection / CRLF Forgery* en auditoría WORM | **CAT II (MEDIUM)** | `sanitize_sensitive_data` en [`fastapi/src/core/audit.py`](../../fastapi/src/core/audit.py#L27) redacta claves sensibles pero no limpia caracteres de control (`\r`, `\n`, `\x00`, `\x1b`) en cadenas ni en `actor_username` / `error_message`. | Añadir `sanitize_log_string()` en `fastapi/src/core/audit.py` y aplicarlo a todos los campos de texto y valores de diccionarios antes de persistir `AuditLog`. |
+| **GAP-08** | **`V-222658` (`APSC-DV-003215`)** / **OWASP DevGuide 5.3.4 (CycloneDX SBOM) & 5.4.4 (OSHP Headers)** — Cabeceras `X-Permitted-Cross-Domain-Policies` / `Cross-Origin-Resource-Policy` y generación automatizada de SBOM CycloneDX | **CAT II (MEDIUM)** | 1) `SecurityHeadersMiddleware` carece de `X-Permitted-Cross-Domain-Policies: none` y `Cross-Origin-Opener-Policy: same-origin` recomendados por OWASP OSHP.<br>2) No existe script automatizado de generación de SBOM en formato CycloneDX en `scripts/`. | 1) Añadir cabeceras OSHP en [`security_headers.py`](../../fastapi/src/core/security_headers.py).<br>2) Crear `scripts/generar-sbom-cyclonedx.sh` ejecutado en contenedor efímero `aquasec/trivy:latest fs --format cyclonedx`. |
 
 ---
 
@@ -63,7 +63,7 @@ Esta especificación documenta el análisis de brechas (*Gap Analysis*), la matr
 
 ### Paso 1: Configuración de Políticas DISA STIG V6R5 en `fastapi/src/core/config.py`
 
-Editar [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/config.py#L56-L61):
+Editar [`fastapi/src/core/config.py`](../../fastapi/src/core/config.py#L56-L61):
 
 **`Target`:**
 ```python
@@ -92,7 +92,7 @@ Editar [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-c
 
 ### Paso 2: Defensa Anti-Timing Attack (`OWASP 4.3.7 A-20`) y Validador de Complejidad STIG (`V-222536..V-222541`) en `fastapi/src/core/crypto.py`
 
-Editar [`fastapi/src/core/crypto.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/crypto.py#L58-L70):
+Editar [`fastapi/src/core/crypto.py`](../../fastapi/src/core/crypto.py#L58-L70):
 
 **`Target`:**
 ```python
@@ -157,7 +157,7 @@ def validate_stig_password_complexity(password: str, min_length: int = 15) -> tu
 
 ### Paso 3: Sanitización Anti-Log Injection (`V-222444` / `OWASP 4.3.10 SL-4`) en `fastapi/src/core/audit.py`
 
-Editar [`fastapi/src/core/audit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/audit.py#L22-L40):
+Editar [`fastapi/src/core/audit.py`](../../fastapi/src/core/audit.py#L22-L40):
 
 **`Target`:**
 ```python
@@ -211,7 +211,7 @@ def sanitize_sensitive_data(data: Any) -> Any:
     return data
 ```
 
-Y en `write_audit_log` de [`fastapi/src/core/audit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/audit.py#L99-L135), sanitizar las cadenas de entrada:
+Y en `write_audit_log` de [`fastapi/src/core/audit.py`](../../fastapi/src/core/audit.py#L99-L135), sanitizar las cadenas de entrada:
 
 **`Target`:**
 ```python
@@ -303,7 +303,7 @@ Y en `write_audit_log` de [`fastapi/src/core/audit.py`](file:///home/sinfallas/D
 
 ### Paso 4: Cabeceras OWASP Secure Headers Project (OSHP 5.4.4) en `fastapi/src/core/security_headers.py`
 
-Editar [`fastapi/src/core/security_headers.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/security_headers.py#L12-L25):
+Editar [`fastapi/src/core/security_headers.py`](../../fastapi/src/core/security_headers.py#L12-L25):
 
 **`Target`:**
 ```python
@@ -345,7 +345,7 @@ Editar [`fastapi/src/core/security_headers.py`](file:///home/sinfallas/Dropbox/g
 
 ### Paso 5: Timeout de Inactividad por Rol (`V-222389` / `V-222390`) en `fastapi/src/redis_layer/sessions.py`
 
-Editar [`fastapi/src/redis_layer/sessions.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/redis_layer/sessions.py#L14-L55):
+Editar [`fastapi/src/redis_layer/sessions.py`](../../fastapi/src/redis_layer/sessions.py#L14-L55):
 
 **`Target`:**
 ```python
@@ -373,7 +373,7 @@ def compute_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 ```
 
-Y en `session_mapping` dentro de `create_session` en [`fastapi/src/redis_layer/sessions.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/redis_layer/sessions.py#L50-L54):
+Y en `session_mapping` dentro de `create_session` en [`fastapi/src/redis_layer/sessions.py`](../../fastapi/src/redis_layer/sessions.py#L50-L54):
 
 **`Target`:**
 ```python
@@ -396,7 +396,7 @@ Y en `session_mapping` dentro de `create_session` en [`fastapi/src/redis_layer/s
 
 ### Paso 6: Longitud Mínima de 15 Caracteres en Bootstrap (`V-222536`) y Campos de Último Acceso (`V-222437`) en `fastapi/src/schemas/auth.py`
 
-Editar [`fastapi/src/schemas/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/auth.py#L46-L86):
+Editar [`fastapi/src/schemas/auth.py`](../../fastapi/src/schemas/auth.py#L46-L86):
 
 **`Target`:**
 ```python
@@ -490,7 +490,7 @@ class BootstrapInitRequest(BaseModel):
 
 ### Paso 7: Bloqueo a los 3 Intentos (`V-222432`), Anti-Timing (`OWASP 4.3.7 A-20`), Último Acceso (`V-222437`) y Auditoría de Logout/Refresh (`V-222442`, `V-222443`, `V-222388`) en `fastapi/src/api/v1/auth.py`
 
-1. En las importaciones de [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L22-L27):
+1. En las importaciones de [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L22-L27):
 
 **`Target`:**
 ```python
@@ -513,7 +513,7 @@ from src.core.crypto import (
 )
 ```
 
-2. En `_verify_user_credentials` de [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L223-L230):
+2. En `_verify_user_credentials` de [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L223-L230):
 
 **`Target`:**
 ```python
@@ -537,7 +537,7 @@ from src.core.crypto import (
         await db.commit()
 ```
 
-3. En `login_step1` de [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L324-L337):
+3. En `login_step1` de [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L324-L337):
 
 **`Target`:**
 ```python
@@ -574,7 +574,7 @@ from src.core.crypto import (
         raise HTTPException(status_code=401, detail="Credenciales inválidas o empresa no encontrada")
 ```
 
-4. En `_build_auth_session_response` de [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L475-L504):
+4. En `_build_auth_session_response` de [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L475-L504):
 
 **`Target`:**
 ```python
@@ -653,7 +653,7 @@ from src.core.crypto import (
     )
 ```
 
-5. En `refresh_access_token` y `logout` de [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L616-L636):
+5. En `refresh_access_token` y `logout` de [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L616-L636):
 
 **`Target`:**
 ```python
@@ -740,7 +740,7 @@ async def logout(
 
 ### Paso 8: Prohibición de Reúso de Contraseña (`V-222545`), Actualización de `password_changed_at` (`V-222543`) y Revocación de Sesiones (`OWASP 4.3.7 SM-8`) en `fastapi/src/api/v1/users.py`
 
-Editar `change_password` en [`fastapi/src/api/v1/users.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/users.py#L375-L385):
+Editar `change_password` en [`fastapi/src/api/v1/users.py`](../../fastapi/src/api/v1/users.py#L375-L385):
 
 **`Target`:**
 ```python
@@ -790,7 +790,7 @@ Editar `change_password` en [`fastapi/src/api/v1/users.py`](file:///home/sinfall
 
 ### Paso 9: Validación de 15 Caracteres en Bootstrap (`V-222536`) y Mensaje Explícito de Cierre de Sesión (`V-222392`) en `vue3/src/views/LoginView.vue`
 
-1. Editar `redirectReason` en [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L66-L77):
+1. Editar `redirectReason` en [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue#L66-L77):
 
 **`Target`:**
 ```typescript
@@ -825,7 +825,7 @@ Editar `change_password` en [`fastapi/src/api/v1/users.py`](file:///home/sinfall
     return '';
 ```
 
-2. Editar `handleBootstrapSubmit` en [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L312-L315):
+2. Editar `handleBootstrapSubmit` en [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue#L312-L315):
 
 **`Target`:**
 ```typescript
@@ -874,7 +874,7 @@ echo "[OK] SBOM CycloneDX generado en docs/sbom/rosgrid-sbom.cdx.json"
 
 ### Paso 11: Actualización de Suites Unitarias y BDD (Pirámide QA 11X)
 
-1. En [`fastapi/tests/api/test_auth_and_2fa_endpoints.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_auth_and_2fa_endpoints.unit.py#L185-L213), actualizar `test_login_failed_attempts_boundary_4_and_5` al umbral DISA STIG V6R5 (`ROSGRID_MAX_LOGIN_ATTEMPTS = 3`, `V-222432`):
+1. En [`fastapi/tests/api/test_auth_and_2fa_endpoints.unit.py`](../../fastapi/tests/api/test_auth_and_2fa_endpoints.unit.py#L185-L213), actualizar `test_login_failed_attempts_boundary_4_and_5` al umbral DISA STIG V6R5 (`ROSGRID_MAX_LOGIN_ATTEMPTS = 3`, `V-222432`):
 
 **`Target`:**
 ```python
@@ -940,7 +940,7 @@ async def test_login_failed_attempts_boundary_4_and_5(
         app.dependency_overrides.pop(get_db_session, None)
 ```
 
-2. En [`vue3/src/views/auth/loginView.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/auth/loginView.unit.ts#L466-L468), actualizar la aserción de longitud mínima en bootstrap de 12 a 15 caracteres:
+2. En [`vue3/src/views/auth/loginView.unit.ts`](../../vue3/src/views/auth/loginView.unit.ts#L466-L468), actualizar la aserción de longitud mínima en bootstrap de 12 a 15 caracteres:
 
 **`Target`:**
 ```typescript

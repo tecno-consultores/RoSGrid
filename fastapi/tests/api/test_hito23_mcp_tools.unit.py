@@ -163,19 +163,26 @@ async def test_handle_execute_poe_aware_upgrade(mcp_context):
 
 @pytest.mark.asyncio
 async def test_mcp_skill_public_endpoint():
+    from src.core.config import settings
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        resp = await client.get("/api/v1/mcp/skill")
-        assert resp.status_code == 200
-        assert "rosgrid-noc-operator" in resp.text
-        assert "rosgrid_get_l2_topology" in resp.text
+        with patch.object(settings, "ROSGRID_MCP_ENABLED", True):
+            resp = await client.get("/api/v1/mcp/skill")
+            assert resp.status_code == 200
+            assert "rosgrid-noc-operator" in resp.text
+            assert "rosgrid_get_l2_topology" in resp.text
 
-        # Test format=json
-        resp_json = await client.get("/api/v1/mcp/skill?format=json")
-        assert resp_json.status_code == 200
-        data = resp_json.json()
-        assert data["name"] == "rosgrid-noc-operator"
-        assert "content" in data
+            # Test format=json
+            resp_json = await client.get("/api/v1/mcp/skill?format=json")
+            assert resp_json.status_code == 200
+            data = resp_json.json()
+            assert data["name"] == "rosgrid-noc-operator"
+            assert "content" in data
+
+        with patch.object(settings, "ROSGRID_MCP_ENABLED", False):
+            resp_off = await client.get("/api/v1/mcp/skill")
+            assert resp_off.status_code == 404
 
 
 @pytest.mark.asyncio

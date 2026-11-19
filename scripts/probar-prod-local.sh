@@ -15,7 +15,7 @@ KEEP_ALIVE=false
 SKIP_BUILD=false
 RUN_AUDIT=false
 CLEAN_WIZARD=false
-UI_PORT="${ROSGRID_HTTP_PORT:-8085}"
+UI_PORT="${ROSGRID_WEB_PORT:-${ROSGRID_HTTP_PORT:-8085}}"
 COMPOSE_FILE="docker-compose.prod.local.yml"
 
 # Mostrar Ayuda de Uso
@@ -39,7 +39,7 @@ Opciones disponibles:
                        (./scripts/auditar-infra.sh: Trivy IaC, CVEs y secretos) antes del despliegue.
   -d, --down, --stop   Apaga y desmantela el entorno local de pruebas (contenedores, redes y volúmenes).
   -p, --port PUERTO    Especifica el puerto del host para acceder al Frontend Nginx
-                       (Predeterminado: 8085 o variable ROSGRID_HTTP_PORT).
+                       (Predeterminado: 8085 o variable ROSGRID_WEB_PORT / ROSGRID_HTTP_PORT).
 
 Fases del Pipeline de Validación:
   [1/6] Auditoría y Preparación de Imágenes de Producción (Trivy / Docker build)
@@ -105,6 +105,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+export ROSGRID_WEB_PORT="$UI_PORT"
 export ROSGRID_HTTP_PORT="$UI_PORT"
 export ROSGRID_ENV="${ROSGRID_ENV:-production}"
 export ROSGRID_MCP_ENABLED="${ROSGRID_MCP_ENABLED:-true}"
@@ -322,7 +323,7 @@ echo -e "\n[6/6] Finalización del Pipeline..."
 
 # Verificación de Aislamiento de Red Interna (Puertos 5432 y 6379 no expuestos al host)
 echo "Verificando aislamiento de red interna (puertos 5432 y 6379 no expuestos al host)..."
-if curl -s --connect-timeout 1 http://127.0.0.1:5432 >/dev/null 2>&1 || curl -s --connect-timeout 1 http://127.0.0.1:6379 >/dev/null 2>&1; then
+if timeout 1 bash -c '</dev/tcp/127.0.0.1/5432' 2>/dev/null || timeout 1 bash -c '</dev/tcp/127.0.0.1/6379' 2>/dev/null; then
     echo -e "\e[31m[ERROR] Brecha de seguridad detectada: Puerto de base de datos o KeyDB accesible directamente en el host.\e[0m" >&2
     exit 1
 fi

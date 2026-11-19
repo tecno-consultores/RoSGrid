@@ -3,6 +3,7 @@
 
 import json
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -244,3 +245,50 @@ async def test_idempotency_middleware_deletes_key_on_server_error(fake_redis: Fa
         redis_key = f"rg:tenant-1:idemp:user-1:{key_val}"
         data = await fake_redis.hgetall(redis_key)
         assert data == {}
+
+
+@pytest.mark.asyncio
+async def test_idempotency_binary_body_atomic_lock_and_preauth_cap(fake_redis: FakeAsyncRedis) -> None:
+    """Valida hash SHA-256 binario directo, bloqueo atómico SET NX EX y tope pre-auth."""
+    import hashlib
+
+    from src.redis_layer.idempotency import _MAX_PREAUTH_CACHE_BYTES, check_idempotency_state
+
+    raw_bytes = b"\xff\xfe\x00\x01binary-payload"
+    expected_hash = hashlib.sha256(b"POST:/api/v1/upload:" + raw_bytes).hexdigest()
+    assert compute_request_hash("POST", "/api/v1/upload", raw_bytes) == expected_hash
+
+    lock_key = "rg:tenant-1:idemp:user-1:atomic-1"
+    resp1, proceed1 = await check_idempotency_state(fake_redis, lock_key, expected_hash)
+    assert proceed1 is True and resp1 is None
+
+    # Segunda petición concurrente encuentra lock activo -> 409 Conflict
+    resp2, proceed2 = await check_idempotency_state(fake_redis, lock_key, expected_hash)
+    assert proceed2 is False and resp2 is not None and resp2.status_code == 409
+
+    # Lock atómico SET NX EX sin hash HSET todavía -> 409 Conflict inmediato
+    race_key = "rg:tenant-1:idemp:user-1:race-1"
+    await fake_redis.set(f"{race_key}:lock", expected_hash, ex=60, nx=True)
+    resp_race, proceed_race = await check_idempotency_state(fake_redis, race_key, expected_hash)
+    assert proceed_race is False and resp_race is not None and resp_race.status_code == 409
+
+    # Cuerpo mayor al tope pre-auth no guarda _cached_body completo
+    oversized = b"A" * (_MAX_PREAUTH_CACHE_BYTES + 64)
+
+    async def recv_big() -> dict[str, Any]:
+        return {"type": "http.request", "body": oversized, "more_body": False}
+
+    req_big = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/routers",
+            "headers": Headers({"idempotency-key": str(uuid.uuid4())}).raw,
+        },
+        receive=recv_big,
+    )
+    middleware = IdempotencyMiddleware(app=None)  # type: ignore[arg-type]
+    with patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis):
+        res_big = await middleware.dispatch(req_big, AsyncMock(return_value=Response(content="OK", status_code=200)))
+    assert res_big.status_code == 200
+    assert "_body" not in req_big.scope

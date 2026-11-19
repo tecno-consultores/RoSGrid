@@ -10,11 +10,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_roles
+from src.api.deps import get_client_ip, require_feature, require_roles
+from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -35,7 +36,41 @@ from src.workers.alert_dispatcher_worker import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/operations/notification-channels", tags=["Notification Channels"])
+router = APIRouter(
+    prefix="/operations/notification-channels",
+    tags=["Notification Channels"],
+    dependencies=[Depends(require_feature("outbound_webhooks_enabled"))],
+)
+
+
+async def _validate_webhook_url_ssrf(webhook_url: str) -> None:
+    from src.core import ssrf as ssrf_mod
+
+    if webhook_url and not await ssrf_mod.is_safe_outbound_url_async(webhook_url, allow_private_cidrs=[]):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="URL webhook bloqueada por política Anti-SSRF",
+        )
+
+
+async def _validate_smtp_target_ssrf(smtp_host: str, smtp_port: int) -> None:
+    from src.core import ssrf as ssrf_mod
+
+    if smtp_host and not await ssrf_mod.is_safe_smtp_target_async(smtp_host, smtp_port, allow_localhost_fallback=False):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Servidor o puerto SMTP bloqueado por política Anti-SSRF",
+        )
+
+
+async def _validate_channel_config_ssrf(channel_type: AlertChannelTypeEnum, conf: dict[str, Any]) -> None:
+    """Valida Anti-SSRF sobre destinos webhook o SMTP antes de cifrar y almacenar el canal."""
+    if channel_type == AlertChannelTypeEnum.GENERIC_WEBHOOK:
+        await _validate_webhook_url_ssrf(str(conf.get("webhook_url") or "").strip())
+        return
+    if channel_type == AlertChannelTypeEnum.SMTP_EMAIL:
+        await _validate_smtp_target_ssrf(str(conf.get("smtp_host") or "").strip(), int(conf.get("smtp_port") or 587))
+
 
 _ADMIN_NOTIFICATION_ROLES = (
     SystemRoleEnum.SUPERADMIN_GLOBAL,
@@ -131,11 +166,14 @@ async def list_channels(
 @router.post("", response_model=NotificationChannelResponse, status_code=status.HTTP_201_CREATED)
 async def create_channel(
     payload: NotificationChannelCreateRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_NOTIFICATION_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> NotificationChannelResponse:
     """Crea un nuevo canal de notificación con credenciales cifradas en AES-256-GCM."""
     tenant_id = uuid.UUID(claims["tid"])
+    channel_enum = AlertChannelTypeEnum(payload.channel_type)
+    await _validate_channel_config_ssrf(channel_enum, payload.config)
     ch_id = uuid.uuid4()
     ct, iv, tag = _encrypt_channel_config(tenant_id, ch_id, payload.config)
 
@@ -143,7 +181,7 @@ async def create_channel(
         id=ch_id,
         tenant_id=tenant_id,
         name=payload.name,
-        channel_type=AlertChannelTypeEnum(payload.channel_type),
+        channel_type=channel_enum,
         is_enabled=payload.is_enabled,
         config_ciphertext=ct,
         config_iv=iv,
@@ -151,6 +189,20 @@ async def create_channel(
         subscribed_events=payload.subscribed_events,
     )
     db.add(channel)
+    actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
+    sub_val = claims.get("sub")
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(sub_val)) if sub_val else None,
+        actor_username=actor_username,
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="OPERATIONS",
+        event_action="NOTIFICATION_CHANNEL_CREATED",
+        after_state={"channel_id": str(ch_id), "name": payload.name, "channel_type": channel_enum.value},
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(channel)
 
@@ -171,6 +223,7 @@ async def create_channel(
 async def update_channel(
     channel_id: uuid.UUID,
     payload: NotificationChannelUpdateRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_NOTIFICATION_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> NotificationChannelResponse:
@@ -204,11 +257,26 @@ async def update_channel(
             new_conf["secret"] = existing_conf["secret"]
 
         merged_conf = {**existing_conf, **new_conf}
+        await _validate_channel_config_ssrf(channel.channel_type, merged_conf)
         ct, iv, tag = _encrypt_channel_config(tenant_id, channel.id, merged_conf)
         channel.config_ciphertext = ct
         channel.config_iv = iv
         channel.config_tag = tag
 
+    actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
+    sub_val = claims.get("sub")
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(sub_val)) if sub_val else None,
+        actor_username=actor_username,
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="OPERATIONS",
+        event_action="NOTIFICATION_CHANNEL_UPDATED",
+        after_state={"channel_id": str(channel.id), "name": channel.name, "is_enabled": channel.is_enabled},
+        status_code=200,
+    )
     await db.commit()
     await db.refresh(channel)
 
@@ -228,6 +296,7 @@ async def update_channel(
 @router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_channel(
     channel_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_NOTIFICATION_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> None:
@@ -237,7 +306,22 @@ async def delete_channel(
     if not channel or channel.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Canal de notificación no encontrado")
 
+    ch_name = channel.name
     await db.delete(channel)
+    actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
+    sub_val = claims.get("sub")
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(sub_val)) if sub_val else None,
+        actor_username=actor_username,
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="OPERATIONS",
+        event_action="NOTIFICATION_CHANNEL_DELETED",
+        before_state={"channel_id": str(channel_id), "name": ch_name},
+        status_code=204,
+    )
     await db.commit()
 
 

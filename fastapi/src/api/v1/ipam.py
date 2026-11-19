@@ -10,12 +10,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -47,7 +47,11 @@ from src.schemas.ipam import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/ipam", tags=["IPAM & Customer Services"])
+router = APIRouter(
+    prefix="/ipam",
+    tags=["IPAM & Customer Services"],
+    dependencies=[Depends(require_feature("isp_module_enabled"))],
+)
 
 
 def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
@@ -75,6 +79,7 @@ async def list_vrfs(
 @router.post("/vrfs", response_model=IPAMVrfResponse, status_code=status.HTTP_201_CREATED)
 async def create_vrf(
     payload: IPAMVrfCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN, SystemRoleEnum.INVENTORY_MANAGER)
@@ -104,7 +109,7 @@ async def create_vrf(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="IPAM_VRF_CREATED",
         status_code=201,
@@ -157,6 +162,7 @@ async def list_prefixes(
 @router.post("/prefixes", response_model=IPAMPrefixResponse, status_code=status.HTTP_201_CREATED)
 async def create_prefix(
     payload: IPAMPrefixCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN, SystemRoleEnum.INVENTORY_MANAGER)
@@ -216,7 +222,7 @@ async def create_prefix(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="IPAM_PREFIX_CREATED",
         status_code=201,
@@ -411,6 +417,7 @@ async def list_customer_services(
 @router.post("/customer-services", response_model=CustomerServiceResponse, status_code=status.HTTP_201_CREATED)
 async def create_customer_service(
     payload: CustomerServiceCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN, SystemRoleEnum.INVENTORY_MANAGER)
@@ -488,7 +495,7 @@ async def create_customer_service(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="CUSTOMER_SERVICE_CREATED",
         router_id=svc.router_id,

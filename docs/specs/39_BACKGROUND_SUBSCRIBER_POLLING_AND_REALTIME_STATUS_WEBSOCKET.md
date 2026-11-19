@@ -93,7 +93,7 @@ Para garantizar que el mapa de red y el Wallboard NOC reflejen el estado de salu
     "last_seen_at": "2026-10-24T20:40:15.123Z"
   }
   ```
-* **Mutación Reactiva en Frontend ([UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue)):**
+* **Mutación Reactiva en Frontend ([UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue)):**
   - El componente mantiene la referencia de los dispositivos en un array reactivo (`subscribers`).
   - Al recibir el evento `DEVICE_STATUS_CHANGED`:
     1. Localiza el dispositivo en memoria en $O(1)$ o $O(N)$ mediante `id`.

@@ -90,7 +90,7 @@
 - **Test Unitario Estático contra Inclusión de Paquetes Dev (`test_production_no_dev_cleanliness.unit.py`):**
   - Inspección por AST de cada archivo en `src/` asegurando 0 importaciones hacia librerías de prueba.
 - **Plan Maestro de Pruebas Manuales y Aceptación de Usuario (UAT 11X):**
-  - Especificado formalmente en [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) con 25 casos de prueba de extremo a extremo cubriendo hardware MikroTik v7+ físico/CHR, Safe Mode 60s, Step-Up Auth 30s, Maker-Checker y Wallboard NOC.
+  - Especificado formalmente en [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](../09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) con 25 casos de prueba de extremo a extremo cubriendo hardware MikroTik v7+ físico/CHR, Safe Mode 60s, Step-Up Auth 30s, Maker-Checker y Wallboard NOC.
 
 ---
 
@@ -525,7 +525,7 @@ Certificación integral ejecutada bajo la **Regla Cero** dentro del contenedor D
 
 ## 19. Certificación QA 11X — Cobertura BDD Integral Karate Labs (100% de la Interfaz Web)
 
-Certificación ejecutada bajo la **Regla Cero** dentro de los contenedores efímeros Docker `qa-vue3` (`sinfallas/base-node-ionic:26`) y `karatelabs/karate:latest` conforme a `docs/specs/28_FRONTEND_E2E_AND_KARATE_UI.md`.
+Certificación ejecutada bajo la **Regla Cero** dentro de los contenedores efímeros Docker `qa-vue3` (`sinfallas/base-node-ionic:26`) y `sinfallas/karatelabs:latest` conforme a `docs/specs/28_QA_11X_VUE3_PLAYWRIGHT_AXE_LIGHTHOUSE_AND_KARATE.md`.
 
 ### A. Catálogo de los 16 Escenarios BDD Certificados (`vue3/test/ui_business_flow.feature`)
 
@@ -559,7 +559,7 @@ Certificación ejecutada bajo la **Regla Cero** dentro de los contenedores efím
 
 ## 20. Certificación QA 11X — Cobertura BDD Integral Karate Labs (100% de la API REST FastAPI)
 
-Certificación ejecutada bajo la **Regla Cero** dentro de los contenedores efímeros Docker `sinfallas/base-python-uv:3.15` y `sinfallas/karatelabs:latest` conforme a `docs/specs/26_BACKEND_CONTRACTS_AND_BDD.md`.
+Certificación ejecutada bajo la **Regla Cero** dentro de los contenedores efímeros Docker `sinfallas/base-python-uv:3.15` y `sinfallas/karatelabs:latest` conforme a `docs/specs/26_QA_11X_FASTAPI_CONTRACTS_BDD_DAST_AND_CHAOS.md`.
 
 ### A. Catálogo de los 54 Escenarios BDD Certificados (`fastapi/test/api_test.feature`)
 
@@ -746,7 +746,7 @@ Certificación integral ejecutada de extremo a extremo bajo la **Regla Cero** (c
 ### A. Diagnóstico y Remediación de Esquema en PostgreSQL 17
 - **Fallo Detectado en UAT:** Error `HTTP 500: Internal Server Error` al confirmar importación CSV con roles personalizados (ej. `L1`). La tabla `tenant_custom_roles` no había sido creada mediante migración de Alembic y la columna `routers.network_role` estaba restringida por el tipo estático `router_network_role_enum`.
 - **Acción Correctiva:**
-  - Migración [fastapi/migrations/versions/0008_tenant_custom_roles.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/migrations/versions/0008_tenant_custom_roles.py) creada y aplicada en PostgreSQL, estableciendo la tabla `tenant_custom_roles` con Row Level Security (RLS) forzado y política de aislamiento multi-tenant.
+  - Migración [fastapi/migrations/versions/0008_tenant_custom_roles.py](../../fastapi/migrations/versions/0008_tenant_custom_roles.py) creada y aplicada en PostgreSQL, estableciendo la tabla `tenant_custom_roles` con Row Level Security (RLS) forzado y política de aislamiento multi-tenant.
   - Modificación del tipo de columna de `routers.network_role` a `VARCHAR(64)` en PostgreSQL real para aceptar roles dinámicos registrados por cada organización.
 
 ### B. Corrección de Geometría Visual en Pantalla de Login (`LoginView.vue`)

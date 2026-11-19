@@ -27,6 +27,7 @@ from src.schemas.enterprise import (
     CisPolicyRule,
 )
 from src.schemas.tenants import UpdateTenantFeaturesRequest
+from tests.conftest import make_asserting_audit_mock
 
 
 class MockDbResult:
@@ -79,7 +80,7 @@ async def test_get_and_update_cis_policies(
 
     with (
         patch("src.api.v1.compliance.get_redis_client", return_value=mock_redis),
-        patch("src.api.v1.compliance.write_audit_log", AsyncMock()) as mock_audit,
+        patch("src.api.v1.compliance.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         # 1. GET inicial: perfil CORPORATE
         policies = await get_cis_policies(claims=sample_claims)

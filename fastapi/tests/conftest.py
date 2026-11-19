@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import fnmatch
+import time
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -84,6 +85,8 @@ class FakePipeline:
                 res = await self.fake_redis.hset(name, key=key, value=val, mapping=mapping)
                 results.append(res)
             elif cmd == "expire":
+                name, time_sec = args
+                await self.fake_redis.expire(name, time_sec)
                 results.append(True)
             elif cmd == "delete":
                 for n in args:
@@ -144,6 +147,17 @@ class FakeAsyncRedis:
         self.sets: dict[str, set[str]] = {}
         self.zsets: dict[str, dict[str, float]] = {}
         self.lists: dict[str, list[str]] = {}
+        self.expirations: dict[str, float] = {}
+
+    def _purge_if_expired(self, name: str) -> None:
+        exp = self.expirations.get(name)
+        if exp is not None and time.monotonic() >= exp:
+            self.strings.pop(name, None)
+            self.hashes.pop(name, None)
+            self.sets.pop(name, None)
+            self.zsets.pop(name, None)
+            self.lists.pop(name, None)
+            self.expirations.pop(name, None)
 
     async def lpush(self, name: str, *values: Any) -> int:
         if name not in self.lists:
@@ -170,7 +184,14 @@ class FakeAsyncRedis:
         return lst[start : stop + 1]
 
     async def get(self, name: str) -> str | None:
+        self._purge_if_expired(name)
         return self.strings.get(name)
+
+    async def getdel(self, name: str) -> str | None:
+        self._purge_if_expired(name)
+        val = self.strings.pop(name, None)
+        self.expirations.pop(name, None)
+        return val
 
     async def set(
         self,
@@ -181,27 +202,39 @@ class FakeAsyncRedis:
         nx: bool = False,
         xx: bool = False,
     ) -> bool:
+        self._purge_if_expired(name)
         if nx and name in self.strings:
             return False
         if xx and name not in self.strings:
             return False
         self.strings[name] = str(value)
+        if ex is not None:
+            self.expirations[name] = time.monotonic() + float(ex)
+        elif px is not None:
+            self.expirations[name] = time.monotonic() + (float(px) / 1000.0)
         return True
 
     async def incr(self, name: str, amount: int = 1) -> int:
+        self._purge_if_expired(name)
         val = int(self.strings.get(name, 0)) + amount
         self.strings[name] = str(val)
         return val
 
     async def decr(self, name: str, amount: int = 1) -> int:
+        self._purge_if_expired(name)
         val = int(self.strings.get(name, 0)) - amount
         self.strings[name] = str(val)
         return val
 
     async def ttl(self, name: str) -> int:
-        if name in self.strings or name in self.hashes:
-            return 15
-        return -2
+        self._purge_if_expired(name)
+        if name not in self.strings and name not in self.hashes:
+            return -2
+        exp = self.expirations.get(name)
+        if exp is None:
+            return -1
+        rem = int(exp - time.monotonic())
+        return max(rem, 0)
 
     async def hset(
         self,
@@ -210,6 +243,7 @@ class FakeAsyncRedis:
         value: str | None = None,
         mapping: dict[str, Any] | None = None,
     ) -> int:
+        self._purge_if_expired(name)
         if name not in self.hashes:
             self.hashes[name] = {}
         count = 0
@@ -222,15 +256,26 @@ class FakeAsyncRedis:
             count += 1
         return count
 
+    async def hincrby(self, name: str, key: str, amount: int = 1) -> int:
+        self._purge_if_expired(name)
+        if name not in self.hashes:
+            self.hashes[name] = {}
+        cur = int(self.hashes[name].get(str(key), 0)) + amount
+        self.hashes[name][str(key)] = str(cur)
+        return cur
+
     async def hget(self, name: str, key: str) -> str | None:
+        self._purge_if_expired(name)
         return self.hashes.get(name, {}).get(str(key))
 
     async def hgetall(self, name: str) -> dict[str, str]:
+        self._purge_if_expired(name)
         return dict(self.hashes.get(name, {}))
 
     async def delete(self, *names: str) -> int:
         count = 0
         for n in names:
+            self.expirations.pop(n, None)
             if n in self.strings:
                 del self.strings[n]
                 count += 1
@@ -243,17 +288,41 @@ class FakeAsyncRedis:
             if n in self.zsets:
                 del self.zsets[n]
                 count += 1
+            if n in self.lists:
+                del self.lists[n]
+                count += 1
         return count
 
     async def expire(self, name: str, time_sec: int) -> bool:
-        return True
+        self._purge_if_expired(name)
+        if name in self.strings or name in self.hashes or name in self.sets or name in self.zsets or name in self.lists:
+            self.expirations[name] = time.monotonic() + float(time_sec)
+            return True
+        return False
 
     async def exists(self, *names: str) -> int:
         count = 0
         for n in names:
+            self._purge_if_expired(n)
             if n in self.strings or n in self.hashes or n in self.sets or n in self.zsets or n in self.lists:
                 count += 1
         return count
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
+        keys = [str(k) for k in keys_and_args[:numkeys]]
+        if not keys:
+            return 0
+        primary = keys[0]
+        self._purge_if_expired(primary)
+        existed = (
+            primary in self.strings
+            or primary in self.hashes
+            or primary in self.sets
+            or primary in self.zsets
+            or primary in self.lists
+        )
+        await self.delete(*keys)
+        return 1 if existed else 0
 
     async def llen(self, name: str) -> int:
         return len(self.lists.get(name, []))
@@ -382,6 +451,7 @@ def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeAsyncRedis:
     monkeypatch.setattr("src.api.v1.auth.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.sessions.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.inventory.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.api.v1.vault.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.users.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.tenants.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.websockets.get_redis_client", lambda: fake)
@@ -389,6 +459,7 @@ def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeAsyncRedis:
     monkeypatch.setattr("src.workers.syslog_collector.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.services.topology_l2.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.api.v1.fleet_metrics.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.api.v1.webfig_queues.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.services.diagnostic_governor.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.workers.session_lifecycle_worker.get_redis_client", lambda: fake)
     return fake
@@ -413,18 +484,13 @@ def make_asserting_audit_mock(return_value: Any = None) -> Any:
         event_category = kwargs.get("event_category") or (args[5] if len(args) > 5 else None)
         event_action = kwargs.get("event_action") or (args[6] if len(args) > 6 else None)
         actor_username = kwargs.get("actor_username") or (args[2] if len(args) > 2 else None)
-        actor_user_id = kwargs.get("actor_user_id")
 
         assert event_category and str(event_category).strip(), "write_audit_log invocado sin event_category"
         assert event_action and str(event_action).strip(), "write_audit_log invocado sin event_action"
         assert actor_username and str(actor_username).strip(), "write_audit_log invocado sin actor_username"
-
-        # Si actor_username parece un UUID crudo, exigir que se haya provisto session o actor_user_id para resolución
-        if uuid_re.match(str(actor_username).strip()):
-            session_arg = kwargs.get("session") or (args[0] if len(args) > 0 else None)
-            assert session_arg is not None or actor_user_id is not None, (
-                f"UUID crudo en actor_username ({actor_username}) sin session ni actor_user_id para resolución"
-            )
+        assert not uuid_re.match(str(actor_username).strip()), (
+            f"UUID crudo prohibido en actor_username ({actor_username}); debe pasarse username real"
+        )
 
         import json
 
@@ -443,9 +509,7 @@ def make_asserting_audit_mock(return_value: Any = None) -> Any:
         entry.id = uuid.uuid4()
         entry.event_category = str(event_category)
         entry.event_action = str(event_action)
-        entry.actor_username = (
-            "resolved_operator" if uuid_re.match(str(actor_username).strip()) else str(actor_username)
-        )
+        entry.actor_username = str(actor_username)
         return entry
 
     return AsyncMock(side_effect=_side_effect)

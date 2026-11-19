@@ -12,11 +12,23 @@ if [[ "${1:-}" == "--strict" ]]; then
   STRICT_MODE=true
 fi
 
+PYTHON_QA_IMAGE="sinfallas/base-python-uv:3.15"
+if command -v docker >/dev/null 2>&1 && docker image inspect sinfallas/rosgrid-backend:local-test >/dev/null 2>&1; then
+  PYTHON_QA_IMAGE="sinfallas/rosgrid-backend:local-test"
+fi
+
 run_py_in_docker() {
-  docker run --rm --entrypoint python3 \
+  if [ -f "/.dockerenv" ]; then
+    python3 "$@"
+    return $?
+  fi
+  docker run --rm --network none --entrypoint python3 \
+    -u "$(id -u):$(id -g)" \
+    -e HOME=/tmp \
+    -e PYTHONDONTWRITEBYTECODE=1 \
     -v "${REPO_ROOT}:/workspace:ro" \
     -w /workspace \
-    sinfallas/rosgrid-backend:local-test "$@"
+    "${PYTHON_QA_IMAGE}" "$@"
 }
 
 echo "══════════════════════════════════════════════════════════════════════"
@@ -24,43 +36,43 @@ echo "   🤖 RoSGrid Agent Certification Gate (Regla Cero & QA 11X)        "
 echo "══════════════════════════════════════════════════════════════════════"
 
 # 1. Auditoría de Secretos
-echo -e "\n🔒 [1/9] Verificando que no existan secretos expuestos en Git..."
+echo -e "\n🔒 [1/10] Verificando que no existan secretos expuestos en Git..."
 "${REPO_ROOT}/scripts/verificar-secretos.sh"
 echo "✔ Cero secretos detectados."
 
 # 2. Auditoría Preventiva de Vulnerabilidades y Misconfiguraciones IaC (Trivy)
-echo -e "\n🛡️ [2/9] Ejecutando escaneo preventivo de vulnerabilidades y seguridad (Trivy)..."
+echo -e "\n🛡️ [2/10] Ejecutando escaneo preventivo de vulnerabilidades y seguridad (Trivy)..."
 "${REPO_ROOT}/scripts/auditar-infra.sh"
 echo "✔ Cero vulnerabilidades críticas o de alto impacto detectadas."
 
 # 3. Integridad de Diccionarios i18n (Anti-Colisión de Claves JSON)
-echo -e "\n🌐 [3/9] Verificando integridad de diccionarios i18n (anti-colisión de claves)..."
+echo -e "\n🌐 [3/10] Verificando integridad de diccionarios i18n (anti-colisión de claves)..."
 run_py_in_docker .agents/scripts/verify_json_no_duplicate_keys.py
 echo "✔ Diccionarios i18n validados sin claves duplicadas."
 
 # 4. Invariante de Cero Componentes Vue Huérfanos y Calidad Anti-Silo (3 Fases + 0 Mocks Ciegos)
-echo -e "\n🧩 [4/9] Verificando cobertura de componentes Vue y calidad Anti-Silo de pruebas..."
+echo -e "\n🧩 [4/10] Verificando cobertura de componentes Vue y calidad Anti-Silo de pruebas..."
 run_py_in_docker .agents/scripts/verify_zero_orphan_vue_components.py
 run_py_in_docker .agents/scripts/verify_anti_silo_test_quality.py
 echo "✔ Todos los componentes Vue y suites Anti-Silo (0 mocks ciegos / 3 fases temporales) verificados."
 
 # 5. Salud Topológica y Límites de Capas (Graphify AST)
-echo -e "\n🧠 [5/9] Auditando salud topológica y límites de capas arquitectónicas (Graphify AST)..."
+echo -e "\n🧠 [5/10] Auditando salud topológica y límites de capas arquitectónicas (Graphify AST)..."
 run_py_in_docker .agents/scripts/verify_topological_health.py
 echo "✔ Salud topológica y límites de capas certificados (0 acoplamientos indebidos)."
 
 # 6. Invariante de Cero Endpoints de API Huérfanos
-echo -e "\n🔗 [6/9] Verificando paridad de endpoints API e invariante cero huérfanos..."
+echo -e "\n🔗 [6/10] Verificando paridad de endpoints API e invariante cero huérfanos..."
 run_py_in_docker .agents/scripts/verify_no_orphan_api_endpoints.py
 echo "✔ Paridad bidireccional API certificada (0 llamadas 404/405)."
 
 # 7. Paridad ORM vs Alembic en Docker
-echo -e "\n🗄️ [7/9] Verificando paridad entre modelos ORM y migraciones Alembic..."
+echo -e "\n🗄️ [7/10] Verificando paridad entre modelos ORM y migraciones Alembic..."
 run_py_in_docker .agents/scripts/verify_alembic_orm_parity.py
 echo "✔ Paridad ORM vs Alembic certificada."
 
 # 8. Contratos de Integración Front-Back
-echo -e "\n🧪 [8/9] Ejecutando suite de Contratos Front-Back (28 contratos)..."
+echo -e "\n🧪 [8/10] Ejecutando suite de Contratos Front-Back (28 contratos)..."
 if docker ps --format '{{.Names}}' | grep -q "^rosgrid_api_local$"; then
     if curl -fsS http://127.0.0.1:8000/api/v1/auth/bootstrap-status 2>/dev/null | grep -q '"is_bootstrapped":false'; then
         echo "ℹ️ Contenedor rosgrid_api_local en modo Wizard limpio (is_bootstrapped: false); omitiendo validación autenticada para preservar estado virgen."
@@ -72,10 +84,14 @@ else
     echo "ℹ️ Contenedor rosgrid_api_local inactivo (stack apagado); omitiendo validación en vivo de contratos front-back."
 fi
 
-# 9. Verificación de Sincronización Documental
-echo -e "\n📚 [9/9] Verificando sincronización de documentación y pruebas obligatorias..."
+# 9. Consistencia entre ROADMAP.md y .agents/ACTIVE_TASK.md
+echo -e "\n🗺️  [9/10] Verificando consistencia entre ROADMAP.md y .agents/ACTIVE_TASK.md..."
+run_py_in_docker .agents/scripts/verify_roadmap_consistency.py
+
+# 10. Verificación de Sincronización Documental y Pruebas Obligatorias
+echo -e "\n📚 [10/10] Verificando sincronización de documentación y pruebas obligatorias..."
 DIFF_BASE="HEAD"
-CODE_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only HEAD 2>/dev/null | grep -E '^(fastapi/src|vue3/src)' || true)
+CODE_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only HEAD 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(fastapi/src|vue3/src)' | sort -u || true)
 if [ -z "${CODE_CHANGES}" ]; then
   DIFF_BASE="HEAD~1"
   CODE_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only HEAD~1..HEAD 2>/dev/null | grep -E '^(fastapi/src|vue3/src)' || true)
@@ -87,7 +103,7 @@ if [ -n "${CODE_CHANGES}" ]; then
     [ -n "${line}" ] && echo "  - ${line}"
   done <<< "${CODE_CHANGES}"
 
-  TEST_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null; git -C "${REPO_ROOT}" ls-files --others --exclude-standard; } | grep -E '^(fastapi/tests/|vue3/src/.*\.unit\.ts)' | sort -u || true)
+  TEST_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(fastapi/tests/|vue3/src/.*\.unit\.ts)' | sort -u || true)
   if [ -z "${TEST_CHANGES}" ]; then
     echo "⚠️ ADVERTENCIA: Se modificó código fuente pero NO se detectan pruebas unitarias nuevas o modificadas (fastapi/tests/ o vue3/src/)."
     [ "${STRICT_MODE}" = true ] && exit 1
@@ -98,7 +114,7 @@ if [ -n "${CODE_CHANGES}" ]; then
     done <<< "${TEST_CHANGES}"
   fi
 
-  KARATE_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null | grep -E '^(fastapi/test/.*\.feature|vue3/test/.*\.feature|docs/examples/fastapi/test/|docs/examples/vue3/test/)' || true)
+  KARATE_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(fastapi/test/.*\.feature|vue3/test/.*\.feature|docs/examples/fastapi/test/|docs/examples/vue3/test/)' | sort -u || true)
   if [ -z "${KARATE_CHANGES}" ]; then
     echo "⚠️ ADVERTENCIA: Se modificó código fuente pero NO se detectan escenarios BDD Karate Labs (fastapi/test/ o vue3/test/)."
     echo "Recuerda la Invariante Karate Labs: cada cambio de API o UI DEBE incluir sus escenarios BDD correspondientes."
@@ -110,7 +126,7 @@ if [ -n "${CODE_CHANGES}" ]; then
     done <<< "${KARATE_CHANGES}"
   fi
 
-  DOC_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null | grep -E '^(docs/|CHANGELOG\.md|ROADMAP\.md|TESTING\.md|README\.md)' || true)
+  DOC_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(docs/|CHANGELOG\.md|ROADMAP\.md|TESTING\.md|README\.md)' | sort -u || true)
   if [ -z "${DOC_CHANGES}" ]; then
     echo "⚠️ ADVERTENCIA: Se modificó código pero NO se han actualizado docs/, CHANGELOG.md, ROADMAP.md, TESTING.md o README.md."
     echo "Recuerda la Directiva Suprema: la documentación debe sincronizarse con cada cambio."
@@ -125,9 +141,6 @@ else
   echo "✔ No hay cambios pendientes sin commitear en src/."
 fi
 
-echo -e "\n🗺️  Verificando consistencia entre ROADMAP.md y .agents/ACTIVE_TASK.md..."
-run_py_in_docker .agents/scripts/verify_roadmap_consistency.py
-
 echo -e "\n══════════════════════════════════════════════════════════════════════"
-echo "   ✅ CERTIFICACIÓN EXITOSA: La tarea cumple con el estándar 11X     "
+echo "   ✅ CERTIFICACIÓN EXITOSA (10/10): La tarea cumple con el estándar 11X"
 echo "══════════════════════════════════════════════════════════════════════"

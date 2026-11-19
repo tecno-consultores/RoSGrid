@@ -14,9 +14,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.api.v1.webfig_common import _create_client_from_vault
 from src.db.session import async_session_maker
 from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.vault_client import create_client_from_vault
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
 
@@ -42,7 +42,33 @@ async def _resolve_router_client(tenant_id: uuid.UUID, router_id: uuid.UUID) -> 
         router_obj = (await session.execute(stmt)).scalar_one_or_none()
         if not router_obj or not router_obj.vault:
             return None
-        return _create_client_from_vault(router_obj, tenant_id)
+        return create_client_from_vault(router_obj, tenant_id)
+
+
+def _extract_sensor_entry(item: dict[str, Any], out: dict[str, Any]) -> None:
+    name = str(item.get("name") or "").strip().lower()
+    val = item.get("value")
+    if val is not None:
+        if "temperature" in name and ("temperature" not in out or name == "cpu-temperature"):
+            out["temperature"] = val
+        elif "voltage" in name and ("voltage" not in out or name == "voltage"):
+            out["voltage"] = val
+    for direct_key in ("temperature", "voltage"):
+        if direct_key in item and direct_key not in out:
+            out[direct_key] = item[direct_key]
+
+
+def normalize_health_payload(health_raw: Any) -> dict[str, Any]:
+    """Normaliza /system/health desde dict plano o lista de sensores de RouterOS v7."""
+    if isinstance(health_raw, dict):
+        return health_raw
+    if not isinstance(health_raw, list):
+        return {}
+    normalized: dict[str, Any] = {}
+    for entry in health_raw:
+        if isinstance(entry, dict):
+            _extract_sensor_entry(entry, normalized)
+    return normalized
 
 
 async def _fetch_raw_telemetry(
@@ -57,7 +83,7 @@ async def _fetch_raw_telemetry(
     iface_raw: Any = results[2]
 
     res_dict = res_raw if isinstance(res_raw, dict) else {}
-    health_dict = health_raw if isinstance(health_raw, dict) else {}
+    health_dict = normalize_health_payload(health_raw)
     iface_list = iface_raw if isinstance(iface_raw, list) else []
     return res_dict, health_dict, iface_list
 

@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { defineStore } from 'pinia';
-import { ref, shallowRef, triggerRef } from 'vue';
+import { computed, ref, shallowRef, triggerRef } from 'vue';
 import type {
   FiberCutIncident,
   FieldOrder,
@@ -14,7 +14,7 @@ import type {
   SubscriberDeviceItem,
   SubscriberDevicePingResponse,
 } from '@/types';
-
+import { registerTenantResetHandler } from './sessionResetRegistry';
 
 export const useFieldOpsStore = defineStore('fieldOps', () => {
   const orders = shallowRef<FieldOrder[]>([]);
@@ -24,12 +24,31 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   const selectedOpticalBox = ref<OpticalBoxDetailItem | null>(null);
   const activeVerification = ref<FieldVerifyResult | null>(null);
   const isVerifying = ref<boolean>(false);
-  const isLoading = ref<boolean>(false);
+  const pendingRequests = ref<number>(0);
+  const isLoading = computed<boolean>(() => pendingRequests.value > 0);
   const error = ref<string | null>(null);
 
+  function resetState(): void {
+    orders.value = [];
+    incidents.value = [];
+    opticalBoxes.value = [];
+    recentInstallations.value = [];
+    triggerRef(orders);
+    triggerRef(incidents);
+    triggerRef(opticalBoxes);
+    triggerRef(recentInstallations);
+    selectedOpticalBox.value = null;
+    activeVerification.value = null;
+    isVerifying.value = false;
+    pendingRequests.value = 0;
+    error.value = null;
+  }
+
+  registerTenantResetHandler(resetState);
+
   async function fetchOrders(myOrdersOnly: boolean = false): Promise<void> {
+    pendingRequests.value += 1;
     try {
-      isLoading.value = true;
       const { http } = await import('@/api/httpClient');
       const res = await http.get<FieldOrder[]>(
         `/api/v1/field-ops/orders?my_orders_only=${myOrdersOnly}`,
@@ -39,13 +58,13 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
     } catch (e: unknown) {
       error.value = (e as Error)?.message || 'Error al cargar órdenes de campo';
     } finally {
-      isLoading.value = false;
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
   async function fetchOpticalBoxes(routerId?: string): Promise<OpticalBoxItem[]> {
+    pendingRequests.value += 1;
     try {
-      isLoading.value = true;
       const { http } = await import('@/api/httpClient');
       const url = routerId
         ? `/api/v1/optical-boxes?router_id=${routerId}`
@@ -58,7 +77,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
       error.value = (e as Error)?.message || 'Error al listar cajas NAP';
       return [];
     } finally {
-      isLoading.value = false;
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
@@ -78,6 +97,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   }): Promise<OpticalBoxItem> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<OpticalBoxItem>('/api/v1/optical-boxes', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     opticalBoxes.value = [res.data, ...opticalBoxes.value];
     triggerRef(opticalBoxes);
     return res.data;
@@ -108,17 +128,22 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   }): Promise<SubscriberDeviceItem> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<SubscriberDeviceItem>('/api/v1/subscriber-devices', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     recentInstallations.value = [res.data, ...recentInstallations.value];
     triggerRef(recentInstallations);
     return res.data;
   }
 
-  async function pingSubscriberLive(deviceId: string, force = false, extended = false): Promise<SubscriberDevicePingResponse> {
+  async function pingSubscriberLive(
+    deviceId: string,
+    force = false,
+    extended = false,
+  ): Promise<SubscriberDevicePingResponse> {
     isVerifying.value = true;
     try {
       const { http } = await import('@/api/httpClient');
       const res = await http.post<SubscriberDevicePingResponse>(
-        `/api/v1/subscriber-devices/${deviceId}/ping?force=${force}&extended=${extended}`
+        `/api/v1/subscriber-devices/${deviceId}/ping?force=${force}&extended=${extended}`,
       );
       return res.data;
     } finally {
@@ -127,6 +152,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   }
 
   async function fetchRecentInstallations(): Promise<SubscriberDeviceItem[]> {
+    pendingRequests.value += 1;
     try {
       const { http } = await import('@/api/httpClient');
       const res = await http.get<SubscriberDeviceItem[]>('/api/v1/subscriber-devices');
@@ -136,6 +162,8 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
       return recentInstallations.value;
     } catch {
       return [];
+    } finally {
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
@@ -146,6 +174,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   }): Promise<FieldOrder> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<FieldOrder>('/api/v1/field-ops/orders', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     orders.value = [res.data, ...orders.value];
     triggerRef(orders);
     return res.data;
@@ -187,6 +216,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
   }): Promise<FieldOrder> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<FieldOrder>('/api/v1/field-ops/certify', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     const idx = orders.value.findIndex(
       (o) =>
         (payload.order_id && o.id === payload.order_id) ||
@@ -208,6 +238,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
       const res = await http.post<FiberCutIncident[]>(
         `/api/v1/field-ops/detect-fiber-cuts?threshold_onus=${thresholdOnus}`,
       );
+      if (res.isMakerCheckerIntercepted) return incidents.value;
       incidents.value = Array.isArray(res.data) ? res.data : [];
       triggerRef(incidents);
       return incidents.value;
@@ -217,10 +248,14 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
     }
   }
 
-  async function fetchOperationalStatus(deviceId: string): Promise<OperationalStatusResponse | null> {
+  async function fetchOperationalStatus(
+    deviceId: string,
+  ): Promise<OperationalStatusResponse | null> {
     try {
       const { http } = await import('@/api/httpClient');
-      const res = await http.get<OperationalStatusResponse>(`/api/v1/subscriber-devices/${deviceId}/operational-status`);
+      const res = await http.get<OperationalStatusResponse>(
+        `/api/v1/subscriber-devices/${deviceId}/operational-status`,
+      );
       return res.data;
     } catch {
       return null;
@@ -237,6 +272,7 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
     isVerifying,
     isLoading,
     error,
+    resetState,
     fetchOrders,
     fetchOpticalBoxes,
     createOpticalBox,
@@ -251,4 +287,3 @@ export const useFieldOpsStore = defineStore('fieldOps', () => {
     detectFiberCuts,
   };
 });
-

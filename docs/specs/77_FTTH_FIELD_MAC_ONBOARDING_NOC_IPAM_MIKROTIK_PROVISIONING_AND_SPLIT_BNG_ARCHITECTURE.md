@@ -21,7 +21,7 @@
 ## 1. Diagnóstico Arquitectónico y Operativo (3 Ejes de Diseño)
 
 ### 1.1. Eje 1 — Simplificación del Alta en Técnico de Campo (`/field-ops`): Solo Planta Física + MAC WAN de la ONU
-- **Situación Actual:** En [`vue3/src/components/field/FieldTechMobileView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/field/FieldTechMobileView.vue) (líneas 250–283 y 748–879), el formulario de registro de cliente FTTH obliga al instalador de calle a capturar obligatoriamente el Serial GPON (`device_serial`), elegir el protocolo L3 (`service_type`: DHCP/PPPoE/Estático), el modo de la ONU (`ROUTER`/`BRIDGE`) y la IPv4 asignada (`assigned_ipv4`), mientras que deja la **Dirección MAC WAN / ONU (`onu_mac_address`)** como opcional.
+- **Situación Actual:** En [`vue3/src/components/field/FieldTechMobileView.vue`](../../vue3/src/components/field/FieldTechMobileView.vue) (líneas 250–283 y 748–879), el formulario de registro de cliente FTTH obliga al instalador de calle a capturar obligatoriamente el Serial GPON (`device_serial`), elegir el protocolo L3 (`service_type`: DHCP/PPPoE/Estático), el modo de la ONU (`ROUTER`/`BRIDGE`) y la IPv4 asignada (`assigned_ipv4`), mientras que deja la **Dirección MAC WAN / ONU (`onu_mac_address`)** como opcional.
 - **Problema Operativo:**
   1. En redes FTTH con **DHCP** o **PPPoE**, el dato que realmente ve el router MikroTik en Capa 2/3 es la **Dirección MAC WAN de la ONU (`onu_mac_address`)** (en `/ip/dhcp-server/lease` como `mac-address` y en `/ppp/active` o `/ppp/secret` como `caller-id`).
   2. El instalador de campo no administra pools IPAM ni secretos PPPoE; su responsabilidad es conectar la acometida óptica al puerto de la Caja NAP, certificar la potencia óptica Rx (`dBm`) y escaneando/anotando la **MAC WAN de la ONU**.
@@ -33,7 +33,7 @@
 ---
 
 ### 1.2. Eje 2 — Aprovisionamiento Automático en MikroTik desde IPAM (`🔗 Emparejar Red`) para DHCP y PPPoE (ONUs Pre-Configuradas en Almacén)
-- **Situación Actual:** Cuando el operador NOC abre `#modal-pair-subscriber` en [`vue3/src/views/IpamManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/IpamManagementView.vue) y pulsa `🔗 Guardar Emparejamiento`, `PATCH /api/v1/subscriber-devices/{device_id}` solo actualiza PostgreSQL (`SubscriberDevice` e `IPAMAddress`), pero **no escribe la reserva DHCP ni el secreto PPPoE en el router MikroTik**.
+- **Situación Actual:** Cuando el operador NOC abre `#modal-pair-subscriber` en [`vue3/src/views/IpamManagementView.vue`](../../vue3/src/views/IpamManagementView.vue) y pulsa `🔗 Guardar Emparejamiento`, `PATCH /api/v1/subscriber-devices/{device_id}` solo actualiza PostgreSQL (`SubscriberDevice` e `IPAMAddress`), pero **no escribe la reserva DHCP ni el secreto PPPoE en el router MikroTik**.
 - **Flujo Estándar ISP FTTH sin SSH a la ONU (Staging en Almacén + Aprovisionamiento NOC en MikroTik):**
   1. **Caso DHCP (`service_type == 'DHCP'`):**
      - La ONU sale de almacén en modo DHCP WAN (estándar de fábrica) y el técnico de campo registra su `onu_mac_address`.
@@ -83,7 +83,7 @@
 
 ### Paso 1: Ampliar Esquemas Pydantic en `fastapi/src/schemas/ipam.py`
 
-En [`fastapi/src/schemas/ipam.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/ipam.py) (líneas 260–336), añadir `router_id` y `provision_on_router` en `SubscriberDeviceUpdate`, añadir metadatos de nodo físico vs. cabecera BNG en `SubscriberLiveCandidatesResponse` y exponer `mikrotik_provision_status` en `SubscriberDeviceResponse`:
+En [`fastapi/src/schemas/ipam.py`](../../fastapi/src/schemas/ipam.py) (líneas 260–336), añadir `router_id` y `provision_on_router` en `SubscriberDeviceUpdate`, añadir metadatos de nodo físico vs. cabecera BNG en `SubscriberLiveCandidatesResponse` y exponer `mikrotik_provision_status` en `SubscriberDeviceResponse`:
 
 #### `Target` en `fastapi/src/schemas/ipam.py`:
 ```python
@@ -239,7 +239,7 @@ class SubscriberLiveCandidatesResponse(BaseModel):
 
 ### Paso 2: Auto-Descubrimiento de Cabecera BNG (`r111`) y Aprovisionamiento Automático MikroTik (`/ip/dhcp-server/lease` y `/ppp/secret`) en `fastapi/src/api/v1/subscribers.py`
 
-En [`fastapi/src/api/v1/subscribers.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/subscribers.py):
+En [`fastapi/src/api/v1/subscribers.py`](../../fastapi/src/api/v1/subscribers.py):
 1. Crear los helpers modulares (Grado A Radon `CC <= 4`):
    - `_normalize_mac_address(raw_mac: Optional[str]) -> Optional[str]`: normaliza cualquier formato (`aabb.ccdd.eeff`, `AA-BB-CC-DD-EE-FF`, `aabbccddeeff`) a `AA:BB:CC:DD:EE:FF`.
    - `_collect_router_live_candidates(r: Router, tenant_id: uuid.UUID)`: extrae los leases DHCP (`/ip/dhcp-server/lease`) y sesiones/secretos PPPoE (`/ppp/active`, `/ppp/secret`) de un router.
@@ -807,7 +807,7 @@ Además, en `_discover_and_pair_live_ip_from_router` (`fastapi/src/api/v1/subscr
 
 ### Paso 3: Actualizar Tipos TypeScript y Store Pinia (`vue3/src/types/index.ts` y `vue3/src/stores/useIpamStore.ts`)
 
-1. En [`vue3/src/types/index.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/types/index.ts) (líneas 567–575):
+1. En [`vue3/src/types/index.ts`](../../vue3/src/types/index.ts) (líneas 567–575):
 
 #### `Target` en `vue3/src/types/index.ts`:
 ```typescript
@@ -838,7 +838,7 @@ export interface SubscriberLiveCandidatesResponse {
 }
 ```
 
-2. En [`vue3/src/stores/useIpamStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useIpamStore.ts) (líneas 158–190), permitir pasar `bngRouterId` opcional a `fetchSubscriberLiveCandidates` y `bng_router_id`, `pppoe_password` y `provision_on_router` a `pairSubscriberNetwork`:
+2. En [`vue3/src/stores/useIpamStore.ts`](../../vue3/src/stores/useIpamStore.ts) (líneas 158–190), permitir pasar `bngRouterId` opcional a `fetchSubscriberLiveCandidates` y `bng_router_id`, `pppoe_password` y `provision_on_router` a `pairSubscriberNetwork`:
 
 #### `Target` en `vue3/src/stores/useIpamStore.ts`:
 ```typescript
@@ -901,7 +901,7 @@ export interface SubscriberLiveCandidatesResponse {
 
 ### Paso 4: Simplificar el Alta del Técnico de Campo (`/field-ops`) Centrada en MAC WAN en `vue3/src/components/field/FieldTechMobileView.vue`
 
-En [`vue3/src/components/field/FieldTechMobileView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/field/FieldTechMobileView.vue):
+En [`vue3/src/components/field/FieldTechMobileView.vue`](../../vue3/src/components/field/FieldTechMobileView.vue):
 1. Añadir `handleNormalizeMac()` para normalizar en 1 clic cualquier formato de MAC al estándar `AA:BB:CC:DD:EE:FF`.
 2. En `handleRegisterCustomer()` (líneas 250–283), validar `onu_mac_address` como campo principal requerido (con respaldo de `device_serial` para retrocompatibilidad con tests existentes si solo llenan `device_serial`), normalizando la MAC antes de enviarla y dejando la configuración L3 al NOC en IPAM.
 3. En el template de la Pestaña 2 (`activeTab === 'customer'`, líneas 802–879), colocar **`MAC WAN de la ONU (`#cust-onu-mac`) *`** como campo primario junto al puerto NAP, dejando el Serial GPON (`#cust-onu-serial`) como opcional y retirando los campos L3 de red (`#cust-service-proto`, `#cust-onu-mode`, `#cust-assigned-ipv4`).
@@ -1162,7 +1162,7 @@ En [`vue3/src/components/field/FieldTechMobileView.vue`](file:///home/sinfallas/
 
 ### Paso 5: Potenciar el Modal `#modal-pair-subscriber` en `vue3/src/views/IpamManagementView.vue` (Selector de Router Cabecera BNG `r111`, Auto-Match por MAC y Aprovisionamiento DHCP/PPPoE)
 
-En [`vue3/src/views/IpamManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/IpamManagementView.vue):
+En [`vue3/src/views/IpamManagementView.vue`](../../vue3/src/views/IpamManagementView.vue):
 1. En `pairForm` (líneas 107–190), añadir `bng_router_id`, `pppoe_password` y `provision_on_router: true`.
 2. Cuando `openPairSubscriberModal` recibe `liveCandidates`, actualizar `pairForm.value.bng_router_id = liveCandidates.value.router_id` y, si `liveCandidates.value.matched_ipv4` existe y el abonado aún no tenía IP asignada, autocompletar `pairForm.value.assigned_ipv4 = liveCandidates.value.matched_ipv4` y `selectedDhcpLeaseIp.value = liveCandidates.value.matched_ipv4`.
 3. Añadir `handleChangeBngRouter()` para que si el operador NOC cambia manualmente el `Router Cabecera BNG / Servidor DHCP-PPPoE` en el modal, recargue en vivo los leases DHCP y sesiones PPPoE de ese router cabecera.

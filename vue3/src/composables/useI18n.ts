@@ -31,6 +31,11 @@ function getStoredLocale(): SupportedLocale {
 }
 
 const activeLocale = ref<SupportedLocale>(getStoredLocale());
+const currentLocale = computed<SupportedLocale>(() => activeLocale.value);
+
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = currentLocale.value;
+}
 
 export function useI18n() {
   function getNestedValue(obj: TranslationDict, path: string): string | undefined {
@@ -65,7 +70,7 @@ export function useI18n() {
     let result = val !== undefined ? val : fallback !== undefined ? fallback : key;
     if (interpolationParams) {
       for (const [k, v] of Object.entries(interpolationParams)) {
-        result = result.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+        result = result.replace(new RegExp(`\\{${k}\\}`, 'g'), () => String(v));
       }
     }
     return result;
@@ -84,6 +89,9 @@ export function useI18n() {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = locale;
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rosgrid:locale-changed', { detail: { locale } }));
+    }
   }
 
   function toggleLocale(): void {
@@ -92,7 +100,8 @@ export function useI18n() {
   }
 
   return {
-    locale: computed(() => activeLocale.value),
+    locale: currentLocale,
+    currentLocale,
     t,
     setLocale,
     toggleLocale,

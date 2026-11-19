@@ -23,7 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import require_roles
+import src.redis_layer.client as redis_client_mod
+from src.api.deps import get_client_ip, require_roles
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -81,6 +82,9 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Código 2FA TOTP inválido o expirado",
         )
+    was_initialized = (
+        redis_client_mod._redis_client is not None or get_redis_client is not redis_client_mod.get_redis_client
+    )
     redis = get_redis_client()
     if hasattr(redis, "set"):
         try:
@@ -93,8 +97,12 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
                 )
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            if was_initialized:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Servicio de validación anti-replay TOTP temporalmente no disponible",
+                ) from exc
     return user
 
 
@@ -155,7 +163,7 @@ async def reveal_credentials(
 
     cur_pass, prev_pass = _decrypt_vault_passwords(r.vault, tenant_id, r.id)
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(
         session=db,
@@ -264,13 +272,14 @@ async def rotate_now(
     r.vault.last_rotation_status = "SUCCESS"
     r.vault.updated_by = user_id
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
+    actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=claims.get("sub", ""),
+        actor_username=actor_username,
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
         actor_ip=ip_addr,
         actor_user_agent=ua,

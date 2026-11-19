@@ -2,7 +2,7 @@
 
 > **Nota de Seguridad de Producción y Certificación QA:**  
 > En cumplimiento del estándar de endurecimiento de RoSGrid, la documentación interactiva Swagger UI (`/docs`), ReDoc (`/redoc`) y la especificación abierta OpenAPI (`/openapi.json`) están **deshabilitadas de forma estricta e inmutable en entornos productivos** (`ROSGRID_ENV=production`). Este documento constituye la especificación formal y exhaustiva de todas las interfaces REST y WebSockets del sistema.  
-> El 100% de los endpoints y contratos aquí descritos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, 184 escenarios BDD integrales).
+> El 100% de los endpoints y contratos aquí descritos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, 185 escenarios BDD integrales).
 
 ---
 
@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart TD
-    Client["Cliente HTTP (Navegador / Agente IA / M2M)"] --> Nginx["Nginx Reverse Proxy :8080"]
+    Client["Cliente HTTP (Navegador / Agente IA / M2M)"] --> Nginx["Nginx Reverse Proxy (:8085 -> :8080)"]
     Nginx --> RateLimit{"KeyDB Rate Limiter<br>(Ej. 30 req/min MCP)"}
     RateLimit -->|Excedido| HTTP429["HTTP 429 Too Many Requests"]
     RateLimit -->|Aprobado| AuthCheck{"Middleware de Autenticación"}
@@ -163,9 +163,17 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/auth/2fa/verify`
 
-- **Roles:** Público (con `challenge_id` válido).
+- **Roles:** Público (con `challenge_id` válido emitido tras `/login` o `/bootstrap`).
 - **Entrada:** `{"challenge_id": "uuid", "totp_code": "123456"}`
-- **Salida (200):** Establece cookie `__Host-rg_at` y devuelve `{"status": "AUTHENTICATED", "user": {...}}`.
+- **Salida (200):** Establece cookies de sesión (`__Host-rg_at`, `__Secure-rg_rt` o `rg_at` en desarrollo) y devuelve `AuthSessionResponse` (`{"access_token": "...", "user": {...}, "features": {...}}`).
+
+#### `POST /api/v1/auth/2fa/confirm-enrollment`
+
+- **Roles:** Público (con `challenge_id` válido en estado `ENROLL_2FA_REQUIRED`).
+- **Propósito:** Confirma el enrolamiento inicial del segundo factor TOTP (tras escanear el código QR en `/bootstrap` o en el primer acceso del operador), activa `totp_enabled = true` en PostgreSQL y emite la sesión autenticada completa.
+- **Exclusiones de Middleware:** Exento de `Idempotency-Key` y `X-CSRF-Token` al operar sobre un desafío pre-autenticado.
+- **Entrada (`Verify2FARequest`):** `{"challenge_id": "uuid", "totp_code": "123456"}`
+- **Salida (200 OK — `AuthSessionResponse`):** Emite las cookies seguras de sesión y retorna el perfil del usuario autenticado junto con los Feature Flags del tenant.
 
 #### `POST /api/v1/auth/logout`
 
@@ -228,7 +236,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
   - Emite un nuevo JWT firmado con los nuevos claims de tenant y actualiza las cookies seguras `__Host-rg_at`.
   - Registra inmediatamente una entrada inmutable WORM en `audit_logs` con acción `SUPERADMIN_TENANT_SWITCHED`, capturando `from_tenant_id`, `to_tenant_id`, IP de origen y agente de usuario.
 
-#### `GET /api/v1/sessions`
+#### `GET /api/v1/sessions/active`
 
 - **Roles:** `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Salida (200):** Lista de sesiones activas en KeyDB con IP, navegador, último acceso y `session_id`.
@@ -349,39 +357,36 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 ---
 
-### 2.3 Gestión de Inventario y Bóveda (`/api/v1/inventory`, `/api/v1/routers`)
+### 2.3 Gestión de Inventario y Bóveda (`/api/v1/inventory`)
 
 #### `POST /api/v1/inventory/routers/{router_id}/discover`
 
 - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3`.
-- **Propósito:** Ejecutar autodescubrimiento y captura criptográfica de huella SSL (TOFU) del router MikroTik. Consumido por el botón TOFU de la UI.
+- **Propósito:** Ejecutar autodescubrimiento y captura criptográfica de huella SSL (TOFU) del router MikroTik. Consumido por el botón TOFU de la UI (alias equivalente: `POST /api/v1/inventory/routers/{router_id}/sync-discovery`).
 - **Salida (200):** Objeto del router con `model_name`, `ros_version`, `cpu_count`, `total_memory`, `is_reachable: true`.
 
-#### `GET /api/v1/routers`
+#### `GET /api/v1/inventory/routers`
 
 - **Roles:** Todos los roles (filtrado automáticamente por RLS y matriz de permisos por router).
 - **Parámetros Query:** `status_filter` (`ONLINE`, `OFFLINE`), `role_filter`.
 - **Salida (200):**
 
 ```json
-{
-  "total": 1,
-  "items": [
-    {
-      "id": "c7a8b9c0-1234-4567-89ab-cdef01234567",
-      "display_name": "Edge-Core-01",
-      "api_base_url": "https://10.0.0.1:443",
-      "model_name": "CCR2004-16G-2S+",
-      "ros_version": "7.16",
-      "is_reachable": true,
-      "ssl_trust_status": "TRUSTED_PINNED",
-      "network_role": "CORE"
-    }
-  ]
-}
+[
+  {
+    "id": "c7a8b9c0-1234-4567-89ab-cdef01234567",
+    "display_name": "Edge-Core-01",
+    "api_base_url": "https://10.0.0.1:443",
+    "model_name": "CCR2004-16G-2S+",
+    "ros_version": "7.16",
+    "is_reachable": true,
+    "ssl_trust_status": "TRUSTED_PINNED",
+    "network_role": "CORE"
+  }
+]
 ```
 
-#### `POST /api/v1/routers`
+#### `POST /api/v1/inventory/routers`
 
 - **Roles:** `TENANT_ADMIN`, `INVENTORY_MANAGER`.
 - **Entrada:**
@@ -400,7 +405,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 - **Salida (201):** Crea el router y almacena la contraseña cifrada con `AES-256-GCM` en la Bóveda.
 
-#### `POST /api/v1/routers/{id}/vault/reveal` *(Step-Up Auth 2FA)*
+#### `POST /api/v1/inventory/routers/{router_id}/vault/reveal` *(Step-Up Auth 2FA)*
 
 - **Roles:** `TENANT_ADMIN`, `SUPERVISOR`.
 - **Entrada:** `{"totp_code": "654321"}`
@@ -434,14 +439,14 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 ---
 
-### 2.4 Consola WebFig Capa 1 y Capa 2 (`/api/v1/routers/{id}/...`)
+### 2.4 Consola WebFig Capa 1 y Capa 2 (`/api/v1/routers/{router_id}/webfig/*`)
 
-#### `GET /api/v1/routers/{id}/interfaces`
+#### `GET /api/v1/routers/{router_id}/webfig/interfaces`
 
 - **Roles:** Lectura concedida en matriz de permisos.
 - **Salida (200):** Lista de interfaces físicas con estadísticas en vivo de bytes, paquetes y estado SFP DDM (`tx-power`, `rx-power`, temperatura láser).
 
-#### `POST /api/v1/routers/{id}/firewall/filter`
+#### `POST /api/v1/routers/{router_id}/webfig/firewall/{proto}/{table_type}` *(ej. `ipv4/filter`)*
 
 - **Roles:** `SUPPORT_L3`, `SUPPORT_L2`, `TENANT_ADMIN`.
 - **Entrada:**
@@ -575,10 +580,25 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 - **Entrada (`Ipv6DhcpClientCreateRequest`):** `{"interface": "ether1", "request": "prefix", "pool_name": "ipv6-lan-pool", "pool_prefix_length": 64}`
 - **Propósito:** Habilita la delegación de prefijos DHCPv6 (PD) desde el proveedor WAN hacia un pool local para subdelegación a la LAN.
 
-#### `GET /api/v1/routers/{id}/webfig/ipv6/neighbors`
+#### `GET /api/v1/routers/{router_id}/webfig/ipv6/neighbors`
 
 - **Roles:** Lectura concedida.
 - **Salida (200):** Lista de vecinos descubiertos mediante protocolo NDP (`/ipv6/neighbor`) con dirección IPv6, MAC, interfaz y estado de alcanzabilidad (`reachable`, `stale`).
+
+#### Control Transaccional Safe Mode en 2 Fases (`/api/v1/routers/{router_id}/webfig/system/safemode/*`)
+
+- **`GET /api/v1/routers/{router_id}/webfig/system/safemode/status`:**
+  - **Roles:** Cualquier usuario autenticado con acceso al router.
+  - **Propósito:** Consulta en KeyDB si existe una sesión Safe Mode activa para el router y devuelve sus metadatos (`active`, `job_name`, `menu`, `action`, `item_id`, `summary`, `rollback_cli`, `expires_at`). Si no hay ventana activa retorna `{"active": false, "job_name": null, "remaining_seconds": 0}`.
+- **`POST /api/v1/routers/{router_id}/webfig/system/safemode/verify`:**
+  - **Roles:** Cualquier usuario autenticado con acceso al router.
+  - **Propósito:** Sondea en vivo el MikroTik (sin caché) verificando `/system/identity`, la latencia (`latency_ms`), si el scheduler/script de reversión está armado (`scheduler_armed`), invalida la caché WebFig del menú mutado y retorna el elemento real actual (`live_item`).
+- **`POST /api/v1/routers/{router_id}/webfig/system/safemode/confirm`:**
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `INVENTORY_MANAGER`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`.
+  - **Propósito:** Confirma definitivamente los cambios en curso eliminando los schedulers y scripts temporales `rosgrid-safemode-*` del router, limpiando el estado en KeyDB e invalidando cachés asociadas. Retorna `{"status": "CONFIRMED", "job_name": "..."}`.
+- **`POST /api/v1/routers/{router_id}/webfig/system/safemode/rollback`:**
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `INVENTORY_MANAGER`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`.
+  - **Propósito:** Ejecuta el rollback inmediato del cambio activo en el MikroTik (al expirar el temporizador de 60s o al pulsar *Revertir Ahora* en `RgSafeModeBanner.vue`), limpia el scheduler y la sesión en KeyDB e invalida la caché WebFig afectada.
 
 ---
 
@@ -1209,7 +1229,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `GET /api/v1/compliance/cis-catalog`
 
-- **Propósito:** Catálogo canónico canónicamente indexado de las 28 directivas de endurecimiento CIS Benchmark (12 Base + 8 ISP + 8 Empresa) con trazabilidad normativa y enlaces oficiales.
+- **Propósito:** Catálogo canónico indexado de las 28 directivas de endurecimiento CIS Benchmark (12 Base + 8 ISP + 8 Empresa) con trazabilidad normativa y enlaces oficiales.
 - **Rol Mínimo:** `OPERATOR`.
 - **Respuesta (200 OK):** Lista de 28 directivas con `code`, `title`, `category`, `weight`, `severity`, `enabled`, `profile_target`, `standard_ref`, `standard_url`, `reference_url`, `rationale` y `remediation_cmd`.
 
@@ -1640,9 +1660,9 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ---
 
-## 8. Sondas de Salud, Diagnóstico y Observabilidad
+## 5. Sondas de Salud, Diagnóstico y Observabilidad
 
-### 8.1 Sonda de Salud y Disponibilidad del Backend (`GET /health` y `GET /api/v1/health`)
+### 5.1 Sonda de Salud y Disponibilidad del Backend (`GET /health` y `GET /api/v1/health`)
 
 - **Propósito:** Endpoint de sonda de liveness y readiness para balanceadores de carga, Kubernetes/Docker, reverse proxies Nginx y el indicador táctico de presencia en el frontend (`RgApiHealthBadge.vue`). Disponible tanto en la raíz `/health` como bajo el prefijo canónico `/api/v1/health`.
 - **Autenticación:** No requerida (público, exento de CSRF y de verificaciones de sesión).
@@ -1669,7 +1689,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   }
   ```
 
-### 8.2 Arquitectura Dual de Métricas Prometheus (`GET /metrics` Plataforma y `GET /api/v1/metrics/fleet` Flota MikroTik)
+### 5.2 Arquitectura Dual de Métricas Prometheus (`GET /metrics` Plataforma y `GET /api/v1/metrics/fleet` Flota MikroTik)
 
 - **Endpoint 1 — Plataforma RoSGrid (`GET /metrics`):**
   - **Propósito:** Exportación de métricas internas del motor FastAPI/Python (`http_requests_total`, `http_request_duration_seconds`, `http_requests_inprogress`, `process_resident_memory_bytes`, `process_cpu_seconds_total`) vía `prometheus_fastapi_instrumentator`.
@@ -1691,7 +1711,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
     - Reglas Alertmanager: [`docs/examples/prometheus/rosgrid-alerts.rules.yml`](./examples/prometheus/rosgrid-alerts.rules.yml)
   - **Especificación Completa:** Consulta [`docs/specs/55_GRANULAR_USER_PROFILE_FLAGS_TELEMETRY_BEACON_AND_PROMETHEUS_GRAFANA_OBSERVABILITY.md`](./specs/55_GRANULAR_USER_PROFILE_FLAGS_TELEMETRY_BEACON_AND_PROMETHEUS_GRAFANA_OBSERVABILITY.md).
 
-### 8.3 Diagnóstico de Telemetría Anónima de Instancias Activas (Privacy-Preserving Heartbeat Beacon)
+### 5.3 Diagnóstico de Telemetría Anónima de Instancias Activas (Privacy-Preserving Heartbeat Beacon)
 
 - **`GET /api/v1/system/telemetry-beacon/status`:**
   - **Propósito:** Permite a los administradores (`SUPERADMIN_GLOBAL` y `TENANT_ADMIN`) auditar el estado del worker de telemetría anónima hacia `rosgrid-web` (`https://rosgrid.net/api/telemetry/heartbeat`), verificando si está habilitado (`ROSGRID_TELEMETRY_BEACON_ENABLED`), el identificador irreversible `instance_id` (`HMAC-SHA256`), el intervalo de despacho (6 horas) y la marca temporal del último envío.
@@ -1713,7 +1733,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   - **Autenticación:** Requiere sesión activa de `SUPERADMIN_GLOBAL` o `TENANT_ADMIN`, cabecera `Idempotency-Key` y `X-CSRF-Token`.
   - **Respuesta (200 OK):** Detalle del latido despachado con `fleet_bucket` y estado devuelto por el receptor en el borde.
 
-### 8.4 Paquete de Soporte y Diagnóstico 1-Click y Conector SIEM Multi-Protocolo del ISP (`Spec 72`)
+### 5.4 Paquete de Soporte y Diagnóstico 1-Click y Conector SIEM Multi-Protocolo del ISP (`Spec 72`)
 
 - **`POST /api/v1/system/diagnostics/ui-error`:**
   - **Propósito:** Registra un evento del Ring Buffer de diagnóstico del navegador (`HTTP_ERROR`, `VUE_EXCEPTION`, `UNHANDLED_REJECTION`, `API_LATENCY`, `MANUAL_NOTE`) en la cola compartida del tenant en KeyDB (`rg:diagnostics:ui_errors:{tenant_id}`) adjuntando `reported_by_username` y `reported_by_role`, y lo reenvía de forma fail-silent al SIEM del ISP si está habilitado.
@@ -1728,7 +1748,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 - **`POST /api/v1/system/siem-config/test`:**
   - **Propósito:** Dispara un evento de prueba hacia el colector Graylog, Grafana Loki o Syslog configurado por el ISP y retorna el estado de entrega y la latencia medida en milisegundos (`latency_ms`).
 
-### 8.5 Comprobador Pasivo de Nuevas Versiones contra GitHub Releases (Zero Auto-Update)
+### 5.5 Comprobador Pasivo de Nuevas Versiones contra GitHub Releases (Zero Auto-Update)
 
 - **`GET /api/v1/system/version-check`:**
   - **Propósito:** Retorna el estado en caché de la versión instalada frente a la última release de GitHub (`rg:system:version_check` en KeyDB).
@@ -1740,34 +1760,37 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ---
 
-## 9. Catálogo de Módulos Especializados ISP, Cumplimiento Corporativo y MCP Zero-Trust
+## 6. Catálogo de Módulos Especializados ISP, Cumplimiento Corporativo y MCP Zero-Trust
 
 | Prefijo / Router | Módulo (`fastapi/src/api/v1/`) | Endpoints Principales |
 | :--- | :--- | :--- |
 | `/api/v1/ipam` | `ipam.py` | `GET/POST /vrfs`, `GET/POST /prefixes`, `GET /prefixes/{prefix_id}/next-available`, `GET/POST /addresses`, `GET/POST /customer-services`, `POST /sync-all`, `POST /sync-mikrotik/{router_id}` |
-| `/api/v1/subscriber-devices` | `subscribers.py` | `GET/POST/PATCH/DELETE /subscriber-devices`, `POST /{id}/ping`, `GET /{id}/live-candidates`, `POST /sync-dhcp`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
-| `/api/v1/optical-boxes` | `optical_boxes.py` | `GET/POST/PATCH/DELETE /optical-boxes`, `GET /{id}`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
+| `/api/v1/bandwidth-profiles` | `subscribers.py` | `GET/POST ""`, `GET/PATCH/DELETE /{profile_id}`, `GET /{profile_id}/mikrotik-script` |
+| `/api/v1/subscriber-devices` | `subscribers.py` | `GET/POST ""`, `GET/PATCH/DELETE /{device_id}`, `POST /{device_id}/ping`, `GET /{device_id}/live-candidates`, `GET /{device_id}/operational-status`, `GET /{device_id}/mikrotik-queue-script`, `POST /sync-dhcp`, `POST /simulate-from-dhcp`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
+| `/api/v1/optical-boxes` | `optical_boxes.py` | `GET/POST ""`, `GET/PATCH/DELETE /{box_id}`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
 | `/api/v1/field-ops` | `field_ops.py` | `GET/POST /orders`, `POST /verify/{customer_service_id}`, `POST /certify`, `POST /detect-fiber-cuts` |
-| `/api/v1/network-services` | `network_services.py` | `GET/POST/DELETE /bandwidth-profiles`, `POST /{id}/isolate`, `POST /{id}/restore`, `POST /{id}/change-profile` |
-| `/api/v1/diagnostics-360` | `diagnostics_360.py` | `POST /run`, `POST /torch-sample`, `GET /routers/{router_id}/sfp-ddm` |
-| `/api/v1/bgp-looking-glass` | `bgp_looking_glass.py` | `POST /query`, `GET /routers/{router_id}/peers` |
-| `/api/v1/traffic-flow` | `traffic_flow.py` | `GET /routers/{router_id}/config`, `PUT /routers/{router_id}/config`, `GET /routers/{router_id}/top-talkers`, `GET /anomalies` |
-| `/api/v1/topology` | `topology_l2.py` | `GET /l2`, `GET /routers/{router_id}/poe` |
-| `/api/v1/cves` | `cve.py` | `GET /fleet-matrix`, `POST /sync-catalog`, `GET /catalog` |
-| `/api/v1/routers/{id}/syslog` | `syslog.py` | `GET /recent`, `GET /enrollment-script` |
-| `/api/v1/compliance` | `compliance.py` | `GET/POST/DELETE /golden-templates`, `POST /drift/check/{router_id}`, `POST /drift/remediate/{router_id}`, `POST /cis/audit/{router_id}`, `POST /cis/harden/{router_id}`, `GET /cis/policies`, `PUT /cis/policies` |
-| `/api/v1/sdwan` | `sdwan.py` | `GET /topology`, `POST /provision-spoke`, `POST /multi-wan-failover`, `DELETE /tunnels/{tunnel_id}` |
-| `/api/v1/switching` | `switching.py` | `GET /routers/{router_id}/vlans`, `GET /rogue-dhcp-alerts`, `POST /dhcp-snooping/enable` |
-| `/api/v1/sla` | `sla.py` | `GET /metrics/{router_id}`, `GET/PUT /targets/{router_id}`, `POST /probes/run`, `GET /reports/export` |
-| `/api/v1/wifi` | `wifi.py` | `GET /capsman/{router_id}/overview`, `POST /capsman/{router_id}/manager/toggle`, `GET/POST/PATCH/DELETE /capsman/{router_id}/security-profiles`, `GET/POST/PATCH/DELETE /capsman/{router_id}/configurations`, `GET/POST/DELETE /capsman/{router_id}/provisioning`, `POST /capsman/{router_id}/reprovision`, `POST /capsman/{router_id}/clients/kick`, `POST /capsman/{router_id}/quick-setup` |
-| `/api/v1/notification-channels` | `notification_channels.py` | `GET/POST/PATCH/DELETE /notification-channels`, `POST /{id}/test` |
-| `/api/v1/routers/{id}/webfig/ipv6` | `webfig_ipv6.py` | `GET/POST/PATCH/DELETE /addresses`, `GET/POST/PATCH/DELETE /routes`, `GET /neighbors` |
+| `/api/v1/network-services` | `network_services.py` | `GET /{service_id}`, `POST /{service_id}/isolate`, `POST /{service_id}/restore`, `POST /{service_id}/change-rate-limit` |
+| `/api/v1/diagnostics` | `diagnostics_360.py` | `POST /endpoint-360` |
+| `/api/v1/bgp/looking-glass` | `bgp_looking_glass.py` | `GET /route`, `GET /advertised` |
+| `/api/v1/traffic-flow` | `traffic_flow.py` | `GET /anomalies`, `POST /mitigate` |
+| `/api/v1/topology/l2` | `topology_l2.py` | `GET ""` |
+| `/api/v1/inventory/cves` | `cve.py` | `GET ""`, `POST /sync`, `GET /routers/{router_id}` |
+| `/api/v1/routers` | `syslog.py` | `GET /syslog/template`, `GET /{router_id}/syslog` |
+| `/api/v1/compliance` | `compliance.py` | `GET/POST /golden-templates`, `GET /config-drift/{router_id}`, `POST /config-drift/revert`, `GET /cis-catalog`, `GET/PUT /cis-policies`, `GET/POST /cis-audit/{router_id}`, `POST /cis-audit/{router_id}/auto-harden` |
+| `/api/v1/sdwan` | `sdwan.py` | `POST /spokes` (alias `/provision-spoke`), `GET /topology/{tenant_id}`, `POST /multi-wan/failover` (alias `/multi-wan-failover`) |
+| `/api/v1/switching` | `switching.py` | `GET /dhcp-snooping/{router_id}`, `POST /dhcp-snooping/enable`, `GET /rogue-dhcp/alerts/{router_id}`, `POST /rogue-dhcp/isolate-port` |
+| `/api/v1/sla` | `sla.py` | `GET /targets/{router_id}`, `GET /metrics/{router_id}`, `POST /probes/run`, `GET /reports/export` |
+| `/api/v1/wifi` | `wifi.py` | `GET /capsman/{router_id}/overview`, `POST /capsman/{router_id}/manager/toggle`, `GET/POST /capsman/{router_id}/ssids`, `POST/PATCH/DELETE /capsman/{router_id}/configurations/{cfg_id}`, `GET/POST/DELETE /capsman/{router_id}/security-profiles`, `GET/POST/DELETE /capsman/{router_id}/provisioning`, `POST /capsman/{router_id}/reprovision`, `GET/DELETE /clients/{router_id}`, `POST /capsman/{router_id}/quick-setup` |
+| `/api/v1/operations/notification-channels` | `notification_channels.py` | `GET/POST ""`, `PATCH/DELETE /{channel_id}`, `POST /{channel_id}/test` |
+| `/api/v1/routers/{router_id}/webfig/system` y `.../tools` | `webfig_system_tools.py` | `GET /live-status`, `PATCH /identity`, `GET/POST/PATCH /users`, `GET/POST /scripts`, `GET /scheduler`, `GET /packages`, `POST /reboot`, `GET /safemode/status`, `POST /safemode/{verify,confirm,rollback}`, `POST /tools/{ping,traceroute,torch}`, `GET /tools/logs` |
+| `/api/v1/routers/{router_id}/webfig/ipv6` | `webfig_ipv6.py` | `GET/POST/PATCH/DELETE /addresses`, `/dhcp-clients`, `/dhcp-servers`, `/pools`, `GET /neighbors`, `GET /nd` |
 | `/api/v1/maintenance` | `maintenance.py` | `GET/POST /windows` (canónico; alias raíz `GET/POST ""`), `DELETE /windows/{window_id}` (alias `DELETE /{window_id}`), `POST /windows/{window_id}/cancel` |
 | `/api/v1/rbac` | `rbac.py` | `GET /roles`, `GET /actions`, `PUT /roles/{role_name}/permissions`, `POST /roles/{role_name}/reset` |
-| `/api/v1/audit` | `audit.py` | `GET /logs`, `GET /logs/export`, `POST /logs/verify-integrity` |
+| `/api/v1/audit/logs` | `audit.py` | `GET ""`, `GET /export`, `POST /verify-integrity` |
 | `/api/v1/sessions` | `sessions.py` | `GET /active`, `DELETE /{session_id}`, `DELETE /user/{user_id}/all` |
-| `/api/v1/operations/approvals` | `approvals.py` | `GET /pending`, `POST /{approval_id}/approve`, `POST /{approval_id}/reject` |
-| `/api/v1/tenants` | `tenants.py` | `GET/POST/PATCH /tenants`, `GET/PUT /{id}/features`, `GET /{id}/features/audit`, `POST /{id}/onboarding-complete`, `POST /switch-context` |
+| `/api/v1/operations/approvals` | `approvals.py` | `GET ""`, `POST /{approval_id}/approve`, `POST /{approval_id}/reject` |
+| `/api/v1/tenants` | `tenants.py` | `GET/POST ""`, `GET/PATCH /{tenant_id}`, `GET/PATCH/PUT /{tenant_id}/features`, `GET /{tenant_id}/features/audit`, `POST /{tenant_id}/onboarding-complete` |
+| `/api/v1/auth` | `auth.py` | `GET /bootstrap-status`, `POST /bootstrap`, `POST /register`, `POST /login`, `POST /2fa/verify`, `POST /2fa/confirm-enrollment`, `POST /refresh`, `POST /logout`, `POST /session-closing`, `POST /switch-tenant`, `GET /me` |
 | `/api/v1/system` | `system.py` | `POST /diagnostics/ui-error`, `POST /diagnostics/bundle`, `GET/PUT /siem-config`, `POST /siem-config/test`, `GET /telemetry-beacon/status`, `POST /telemetry-beacon/trigger`, `GET /version-check`, `POST /version-check/refresh` |
 | `/api/v1/mcp` | `mcp.py` | `POST /api/v1/mcp` (Exclusivo `SERVICE_ACCOUNT` con `scope: "mcp_only"` y `allowed_cidr_list` no vacío; 23 tools semánticas, 6 tools de mutación bajo Maker-Checker `AWAITING_APPROVAL`), `GET /api/v1/mcp/skill` (`SKILL.md` con 8 SOP Playbooks) |
 

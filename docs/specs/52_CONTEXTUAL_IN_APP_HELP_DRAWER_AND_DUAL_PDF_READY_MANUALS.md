@@ -27,8 +27,8 @@ Esta especificación define la arquitectura integral de asistencia operativa y d
 
 1. **Ayuda Contextual Interactiva en Consola (`RoSGrid`):** Un botón táctico `[ ❓ Ayuda ]` (accesible también mediante el atajo `F1` o `Alt + H`) presente en cada pantalla de la plataforma que despliega un cajón lateral (*Drawer*) con la guía específica de la vista y pestaña activa.
 2. **Manuales Duales Canónicos en Markdown (`docs/`):** Dos manuales maestros alojados en el repositorio Git de `RoSGrid`, redactados bajo un estándar editorial optimizado para paginación PDF A4/Carta y con diagramas vectoriales **Mermaid**:
-   - [`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md): Dirigido a administradores de infraestructura, DevSecOps, instaladores y SuperAdmins.
-   - [`docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md): Dirigido a ingenieros de red (N1/N2/N3), operadores NOC, supervisores, técnicos de campo y auditores.
+   - [`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md`](../MANUAL_ADMINISTRADOR_E_INSTALADOR.md): Dirigido a administradores de infraestructura, DevSecOps, instaladores y SuperAdmins.
+   - [`docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md`](../MANUAL_USUARIO_Y_OPERADOR_NOC.md): Dirigido a ingenieros de red (N1/N2/N3), operadores NOC, supervisores, técnicos de campo y auditores.
 3. **Exportación a PDF Bajo Demanda en el Portal Oficial (`rosgrid-web`):** Botones de descarga en el sitio web de presentación (`https://rosgrid.net`) que obtienen en tiempo real el archivo Markdown desde el repositorio oficial de GitHub (`raw.githubusercontent.com`), renderizan tanto el contenido estructurado como los diagramas **Mermaid** a SVG vectorial y generan el documento PDF listo para distribuir o imprimir.
 
 > **[!IMPORTANT] INVARIANTE ARQUITECTÓNICO DE FRONTERA (SEPARACIÓN DE RESPONSABILIDADES):**

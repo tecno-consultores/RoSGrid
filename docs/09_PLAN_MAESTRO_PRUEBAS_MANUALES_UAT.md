@@ -14,14 +14,14 @@ Las pruebas automatizadas de RoSGrid (cobertura unitaria `>= 95%`, mutación, ac
 1. **Ergonomía Táctica NOC:** Legibilidad, alta densidad visual, respuesta del Canvas 2D en telemetría en tiempo real y navegación sin recargas.
 2. **Resiliencia Operativa en Vivo:** Verificación visual del Safe Mode (60s), prevención de auto-desconexión y reversión de cambios en enlace físico.
 3. **Flujos de Gobernanza y Segregación:** Mecanismo Maker-Checker con aprobación humana, rotación de claves y Step-Up Auth (30s) en Bóveda.
-4. **Interacción con Hardware y Firmware Real:** Validación sobre MikroTik RouterOS v7.12+ (Cloud Hosted Router CHR o RouterBOARD físico).
+4. **Interacción con Hardware y Firmware Real:** Validación sobre MikroTik RouterOS v7.13+ (Cloud Hosted Router CHR o RouterBOARD físico).
 
 ```mermaid
 flowchart TD
     subgraph "Fase Previa: Certificación Automatizada"
         Unit["Unit Tests & Mutación (>=95%)"]
         Lint["Linters & Typecheck (Grado A)"]
-        Contract["Contratos UI-API (26/26)"]
+        Contract["Contratos UI-API (28/28)"]
         A11y["Axe-Core / WCAG 2.1 AA (0 errores)"]
         Unit --> Gate1{"Gate Automatizado"}
         Lint --> Gate1
@@ -31,7 +31,7 @@ flowchart TD
 
     subgraph "Fase UAT 11X: Aceptación Humana"
         Gate1 -->|Aprobado| EnvPrep["Arranque de Entorno:<br>./scripts/probar-prod-local.sh --keep-alive"]
-        EnvPrep --> ManualExec["Ejecución de 28 Casos UAT<br>(Bootstrap, 2FA, TOFU, WebFig, SafeMode, Diff)"]
+        EnvPrep --> ManualExec["Ejecución de 88 Casos UAT<br>(UAT-01 a UAT-88: Bootstrap, 2FA, WebFig, ISP, CIS, MCP)"]
         ManualExec --> RealHardware["Validación en Hardware Real / CHR v7"]
         RealHardware --> Forensic["Verificación de Cadena WORM en audit_logs"]
     end
@@ -76,7 +76,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-04** | Enrolamiento Obligatorio 2FA TOTP | Usuario recién creado sin 2FA | 1. Ingresar slug, email y contraseña. 2. Presionar *Iniciar Sesión*. | Aparece pantalla de enrolamiento obligatorio con código QR y URI `otpauth://`. No se permite acceso al NOC sin enrolar. |
 | **UAT-05** | Confirmación de Token TOTP | QR escaneado en app autenticadora | 1. Ingresar código de 6 dígitos de la app. 2. Presionar *Verificar*. | Acceso concedido al Dashboard NOC. Se emite cookie `__Host-rg_at` (`HttpOnly; Secure; SameSite=Strict`). |
-| **UAT-06** | Bloqueo por Fuerza Bruta | Usuario registrado | 1. Intentar login con contraseña incorrecta 5 veces consecutivas. | Al 5to intento fallido, el sistema bloquea la cuenta por 15 minutos e informa: *"Cuenta bloqueada temporalmente por seguridad"*. |
+| **UAT-06** | Bloqueo por Fuerza Bruta | Usuario registrado | 1. Intentar login con contraseña incorrecta 3 veces consecutivas (`ROSGRID_MAX_LOGIN_ATTEMPTS=3`). | Al 3er intento fallido, el sistema bloquea la cuenta por 15 minutos (`900s`, DISA STIG `V-222432`) e informa: *"Cuenta bloqueada temporalmente por seguridad"*. |
 
 ---
 
@@ -353,7 +353,7 @@ flowchart TD
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-84** | Emisión Visual de Bearer Token MCP | Rol `SUPERADMIN` o `TENANT_ADMIN` | 1. En *Usuarios y Permisos* (`/users`), hacer clic en *"🔑 Generar Token MCP"*. 2. Seleccionar vigencia (ej. 90 días) y cuenta de servicio. 3. Generar. | Se muestra el Bearer Token en pantalla con snippets de configuración para Claude Desktop (`claude_desktop_config.json`) y Hermes Agent (`config.yaml`). |
-| **UAT-85** | Descarga y Consulta de Skill Oficial (`rosgrid-noc-operator`) | Modal de Token MCP abierto | 1. Probar el botón *"Descargar SKILL.md"*. 2. Probar *"Copiar System Prompt"*. 3. En otra pestaña, consultar `GET /api/v1/mcp/skill`. | El archivo se descarga en formato Markdown completo con los 8 Playbooks SOP y las 22 herramientas MCP. El endpoint público responde el contenido estructurado de la Skill. |
+| **UAT-85** | Descarga y Consulta de Skill Oficial (`rosgrid-noc-operator`) | Modal de Token MCP abierto | 1. Probar el botón *"Descargar SKILL.md"*. 2. Probar *"Copiar System Prompt"*. 3. En otra pestaña, consultar `GET /api/v1/mcp/skill`. | El archivo se descarga en formato Markdown completo con los 8 Playbooks SOP y las 23 herramientas MCP. El endpoint público responde el contenido estructurado de la Skill. |
 | **UAT-86** | Supervisión y Revocación de Sesiones IA | Agente IA con token emitido | 1. Ir a *Sesiones Activas* (`/sessions`). 2. Filtrar por pestaña *"Agentes IA MCP"*. 3. Observar linaje (*"Por: @admin_local"*). 4. Presionar *"Revocar Sesión"*. | La sesión se elimina instantáneamente de KeyDB. Toda petición subsiguiente con dicho token responde HTTP 401 Unauthorized. |
 
 ---

@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
   import type { IPAMAddress, IPAMPrefix } from '@/types';
 
@@ -17,8 +17,23 @@
   const ipamStore = useIpamStore();
   const selectedIpInfo = ref<IPAMAddress | null>(null);
 
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') {
+      emit('close');
+    }
+  }
+
   onMounted(async () => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
     await ipamStore.fetchAddresses(props.prefix.id);
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
   });
 
   // Extraer octeto base de IPv4 (ej: 100.64.10.X)

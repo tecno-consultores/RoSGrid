@@ -8,6 +8,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import VaultRevealModal from './VaultRevealModal.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { http } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 import type { RouterItem } from '@/types';
 
 const sampleRouter: RouterItem = {
@@ -293,5 +294,25 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.find('.btn-op--repin').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--error').text()).toContain('Error al re-anclar certificado SSL.');
+  });
+
+  it('cierra con Escape y traduce títulos al conmutar a inglés', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const wrapper = mount(VaultRevealModal, {
+      props: {
+        isOpen: true,
+        router: sampleRouter,
+      },
+    });
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('🔐 MikroTik Cryptographic Vault (Step-Up 2FA)');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toHaveLength(1);
+
+    setLocale('es');
+    wrapper.unmount();
   });
 });

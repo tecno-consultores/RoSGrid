@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
+import type { Mock } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CapsmanSecurityProfilesModal from './CapsmanSecurityProfilesModal.vue';
@@ -49,7 +49,7 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
   });
 
   it('carga y muestra la lista de perfiles existentes al montarse', async () => {
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: mockProfiles });
+    (http.get as unknown as Mock).mockResolvedValueOnce({ data: mockProfiles });
 
     const wrapper = mount(CapsmanSecurityProfilesModal, {
       props: {
@@ -64,8 +64,8 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
   });
 
   it('crea un nuevo perfil de seguridad válido tras desplegar el formulario', async () => {
-    (http.get as WebFigDynamic).mockResolvedValue({ data: mockProfiles });
-    (http.post as WebFigDynamic).mockResolvedValueOnce({ data: { id: '*2', name: 'sec-guests' } });
+    (http.get as unknown as Mock).mockResolvedValue({ data: mockProfiles });
+    (http.post as unknown as Mock).mockResolvedValueOnce({ data: { id: '*2', name: 'sec-guests' } });
 
     const wrapper = mount(CapsmanSecurityProfilesModal, {
       props: {
@@ -97,8 +97,8 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
   });
 
   it('elimina un perfil al hacer click en el botón de eliminación tras confirmación', async () => {
-    (http.get as WebFigDynamic).mockResolvedValue({ data: mockProfiles });
-    (http.delete as WebFigDynamic).mockResolvedValueOnce({ data: { success: true } });
+    (http.get as unknown as Mock).mockResolvedValue({ data: mockProfiles });
+    (http.delete as unknown as Mock).mockResolvedValueOnce({ data: { success: true } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     const wrapper = mount(CapsmanSecurityProfilesModal, {

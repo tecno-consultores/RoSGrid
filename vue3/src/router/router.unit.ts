@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { router } from './index';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 import type { UserInfo } from '@/types';
 
 const storageMock = (() => {
@@ -34,6 +35,7 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
   beforeEach(async () => {
     window.localStorage.clear();
     setActivePinia(createPinia());
+    useI18n().setLocale('es');
     document.title = 'RoSGrid';
     await router.push('/login');
   });
@@ -183,5 +185,9 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     await router.push('/routers/r-core-01/webfig/firewall');
     expect(document.title).toContain('[CCR2216-Core-CCS · 10.99.0.1]');
     expect(document.title).toContain('Reglas de Firewall');
+
+    useI18n().setLocale('en');
+    expect(document.title).toContain('[CCR2216-Core-CCS · 10.99.0.1]');
+    expect(document.title).toContain('Firewall Rules');
   });
 });

@@ -4,11 +4,15 @@
 """Endpoints de Diagnóstico del Sistema y Telemetría Anónima de Instancias Activas (Spec 55 / Hito 27.18 y Spec 72 / Hito 29)."""
 
 import logging
+import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_roles
+from src.core.audit import write_audit_log
+from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.schemas.diagnostics_siem import (
     DiagnosticBundleRequest,
@@ -133,10 +137,36 @@ async def read_isp_siem_config(
 )
 async def save_isp_siem_config(
     payload: SiemForwarderConfigUpdateRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SiemForwarderConfigResponse:
-    """Actualiza la configuración SIEM del tenant actual en KeyDB (CC = 1)."""
-    return await update_siem_forwarder_config(_resolve_tenant_key(claims), payload)
+    """Actualiza la configuración SIEM del tenant actual en KeyDB y registra auditoría WORM (CC = 3)."""
+    res = await update_siem_forwarder_config(_resolve_tenant_key(claims), payload)
+    tid_raw = claims.get("tid")
+    if tid_raw and db is not None and hasattr(db, "add"):
+        actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
+        sub_val = claims.get("sub")
+        await write_audit_log(
+            session=db,
+            tenant_id=uuid.UUID(str(tid_raw)),
+            actor_user_id=uuid.UUID(str(sub_val)) if sub_val else None,
+            actor_username=actor_username,
+            actor_role=str(claims.get("rol") or ""),
+            actor_ip=get_client_ip(request),
+            event_category="SYSTEM_SECURITY",
+            event_action="SIEM_CONFIG_UPDATED",
+            after_state={
+                "enabled": res.enabled,
+                "protocol": res.protocol,
+                "host": res.host,
+                "port": res.port,
+                "has_auth_token": res.has_auth_token,
+            },
+            status_code=200,
+        )
+        await db.commit()
+    return res
 
 
 @router.post(

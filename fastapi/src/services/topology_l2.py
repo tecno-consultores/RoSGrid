@@ -99,6 +99,27 @@ def _process_single_neighbor(
     return edge_id, edge
 
 
+def _merge_topology_edge(existing: TopologyEdge, candidate: TopologyEdge) -> TopologyEdge:
+    """Combina ambos sentidos de un enlace L2 preservando entrega PoE y mayor consumo."""
+    is_poe = existing.is_poe_delivering or candidate.is_poe_delivering
+    watts = existing.poe_power_watts if existing.poe_power_watts is not None else candidate.poe_power_watts
+    if candidate.is_poe_delivering and candidate.poe_power_watts is not None:
+        if not existing.is_poe_delivering or (existing.poe_power_watts or 0.0) < candidate.poe_power_watts:
+            watts = candidate.poe_power_watts
+    updates: dict[str, Any] = {
+        "is_poe_delivering": is_poe,
+        "poe_power_watts": watts,
+        "link_speed": existing.link_speed or candidate.link_speed,
+        "protocol": "LLDP" if "LLDP" in (existing.protocol, candidate.protocol) else existing.protocol,
+    }
+    if candidate.is_poe_delivering and not existing.is_poe_delivering:
+        updates["source_router_id"] = candidate.source_router_id
+        updates["source_interface"] = candidate.source_interface
+        updates["target_router_id"] = candidate.target_router_id
+        updates["target_interface"] = candidate.target_interface
+    return existing.model_copy(update=updates)
+
+
 def _build_topology_nodes(routers: list[Router], pse_nodes: set[uuid.UUID]) -> list[TopologyNode]:
     """Genera la lista de nodos del grafo con su rol PoE detectado."""
     return [
@@ -146,8 +167,13 @@ def process_topology_graph(
                 continue
 
             res = _process_single_neighbor(src_id, n, router_poe, routers_by_identity, routers_by_ip, pse_nodes)
-            if res and res[0] not in seen_edges:
-                seen_edges[res[0]] = res[1]
+            if not res:
+                continue
+            edge_id, edge = res
+            if edge_id not in seen_edges:
+                seen_edges[edge_id] = edge
+            else:
+                seen_edges[edge_id] = _merge_topology_edge(seen_edges[edge_id], edge)
 
     nodes = _build_topology_nodes(routers, pse_nodes)
 

@@ -11,9 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims
+from src.api.deps import get_current_user_claims, require_roles
 from src.db.session import get_tenant_db_session
-from src.models.core import Tenant
+from src.models.core import SystemRoleEnum, Tenant
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
 from src.schemas.cve import CveSyncResponse, FleetCveSummary, RouterCveEvaluation
@@ -44,7 +44,15 @@ def _check_cve_feature(tenant: Tenant) -> None:
 
 @router.post("/sync", response_model=CveSyncResponse)
 async def sync_cve_database(
-    claims: dict[str, Any] = Depends(get_current_user_claims),
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.INVENTORY_MANAGER,
+        )
+    ),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CveSyncResponse:
     """Descarga y sincroniza manualmente el catálogo de firmas CVE, renovando la vigencia del caché de 24 horas."""

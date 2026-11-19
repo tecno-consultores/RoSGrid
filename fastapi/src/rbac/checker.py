@@ -17,6 +17,29 @@ _GLOBAL_ACCESS_ROLES = {
 }
 
 
+_ROUTER_PERMISSION_FLAGS: dict[str, tuple[str, bool]] = {
+    "REBOOT_SHUTDOWN": ("can_reboot", False),
+    "MANUAL_BACKUP_DIFF_GIT": ("can_trigger_backup", False),
+    "RESTORE_BACKUP_CUSTOM_SCRIPT": ("can_trigger_backup", False),
+    "LIVE_DIAGNOSTICS": ("can_execute_diagnostics", True),
+    "WEBFIG_L2_RPC_COMMANDS": ("can_execute_l2_rpc", False),
+    "WEBFIG_L2_BULK_OPS": ("can_bulk_edit_l2", False),
+    "WEBFIG_L2_EXPORT_RSC": ("can_export_l2_rsc", True),
+}
+
+
+def _has_granular_router_permission(permission: Any, action: str) -> bool:
+    """Evalúa el flag granular correspondiente en UserRouterPermission cuando está definido."""
+    flag_spec = _ROUTER_PERMISSION_FLAGS.get(action)
+    if not flag_spec:
+        return True
+    flag_attr, default_val = flag_spec
+    if not hasattr(permission, flag_attr):
+        return True
+    raw_val = getattr(permission, flag_attr)
+    return default_val if raw_val is None else bool(raw_val)
+
+
 def evaluate_role_permission(role: SystemRoleEnum, action: str, overrides: dict[str, str] | None = None) -> str:
     if overrides and action in overrides:
         return overrides[action]
@@ -39,24 +62,34 @@ def verify_router_access(
     if permission is None or not getattr(permission, "can_read", True):
         return DENY
 
+    if not _has_granular_router_permission(permission, action):
+        return DENY
+
     if base_policy == MAKER_CHECKER and getattr(permission, "bypass_maker_checker", False):
         return ALLOW
 
     return base_policy
 
 
-def _check_routing_critical(path: str, payload: dict[str, Any]) -> bool:
+def _check_routing_critical(method: str, path: str, payload: dict[str, Any]) -> bool:
     if path.startswith("/rest/routing/"):
         return True
-    if path.startswith("/rest/ip/route"):
+    if path.startswith(("/rest/ip/route", "/rest/ipv6/route")):
         dst = str(payload.get("dst-address", ""))
-        return dst in ("0.0.0.0/0", "::/0")
+        if dst in ("0.0.0.0/0", "::/0"):
+            return True
+        if method.upper() in ("DELETE", "PATCH") and "dst-address" not in payload:
+            return True
     return False
 
 
-def _check_firewall_or_service(path: str, payload: dict[str, Any]) -> bool:
+def _check_firewall_or_service(method: str, path: str, payload: dict[str, Any]) -> bool:
     if path.startswith(("/rest/ip/firewall/filter", "/rest/ipv6/firewall/filter")):
-        return payload.get("chain") == "input"
+        if payload.get("chain") == "input":
+            return True
+        if method.upper() in ("DELETE", "PATCH") and "chain" not in payload:
+            return True
+        return False
     return path.startswith("/rest/ip/service")
 
 
@@ -77,10 +110,10 @@ def classify_critical_mikrotik_operation(
     if clean_path in ("/rest/system/reboot", "/rest/system/shutdown", "/rest/system/reset-configuration"):
         return CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
 
-    if _check_routing_critical(clean_path, data):
+    if _check_routing_critical(method, clean_path, data):
         return CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
 
-    if _check_firewall_or_service(clean_path, data):
+    if _check_firewall_or_service(method, clean_path, data):
         return CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE
 
     if _check_interface_or_ip(method, clean_path, data):

@@ -193,11 +193,66 @@ async def test_rotate_refresh_token_grace_period_success(fake_redis: FakeAsyncRe
         )
         assert success2 is True
         assert err2 is None
-        assert replayed_rt == new_rt
+        assert replayed_rt is not None and replayed_rt != initial_rt
+
+        # No debe almacenarse last_issued_rt en texto claro en KeyDB
+        fam_data = await fake_redis.hgetall(f"rg:tenant-1:rt_family:{family_id}")
+        assert "last_issued_rt" not in fam_data
+        assert "last_issued_rt_hash" in fam_data
 
         # La sesión NO debe haber sido liquidada
         sess = await get_session("tenant-1", session_id)
         assert sess is not None
+
+
+@pytest.mark.asyncio
+async def test_rotate_rt_prunes_history_ttl_and_closing_sweep(fake_redis: FakeAsyncRedis) -> None:
+    """Valida poda a 16 hashes, TTL de active_sessions y sweep por closing_deadline_epoch."""
+    import json
+    import time
+
+    from src.redis_layer.sessions import (
+        cancel_session_closing,
+        mark_session_closing,
+        sweep_expired_closing_sessions,
+    )
+
+    with patch("src.redis_layer.sessions.get_redis_client", return_value=fake_redis):
+        session_id, family_id, cur_rt = await create_session(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            username="admin",
+            full_name="Admin User",
+            role="SUPERADMIN_GLOBAL",
+            ip_address="192.168.1.100",
+            user_agent="Mozilla/5.0",
+        )
+        assert "rg:tenant-1:active_sessions" in fake_redis.expirations
+
+        for _ in range(20):
+            ok, err, nxt = await rotate_refresh_token("tenant-1", family_id, cur_rt)
+            assert ok is True and err is None and nxt is not None
+            cur_rt = nxt
+
+        fam_data = await fake_redis.hgetall(f"rg:tenant-1:rt_family:{family_id}")
+        assert len(json.loads(fam_data["used_rt_hashes"])) == 16
+        assert len(json.loads(fam_data["used_rt_hashes_timed"])) <= 16
+
+        # Marcar en cierre -> cancelar -> sweep NO debe matar la sesión si el deadline venció tras cancelar
+        await mark_session_closing("tenant-1", session_id, grace_seconds=1)
+        await cancel_session_closing("tenant-1", session_id)
+        await fake_redis.zadd("rg:tenant-1:closing_sessions_zset", {session_id: float(int(time.time()) - 5)})
+        killed = await sweep_expired_closing_sessions("tenant-1")
+        assert killed == []
+        assert await get_session("tenant-1", session_id) is not None
+
+        # Marcar en cierre sin cancelar y con deadline expirado -> sweep SÍ debe liquidar sesión
+        await mark_session_closing("tenant-1", session_id, grace_seconds=1)
+        await fake_redis.hset(f"rg:tenant-1:sess:{session_id}", "closing_deadline_epoch", str(int(time.time()) - 5))
+        await fake_redis.zadd("rg:tenant-1:closing_sessions_zset", {session_id: float(int(time.time()) - 5)})
+        killed2 = await sweep_expired_closing_sessions("tenant-1")
+        assert killed2 == [session_id]
+        assert await get_session("tenant-1", session_id) is None
 
 
 @pytest.mark.asyncio

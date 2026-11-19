@@ -5,6 +5,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useAuthStore } from './useAuthStore';
+import { useInventoryStore } from './useInventoryStore';
+import { resetTenantStores } from './resetTenantStores';
+import { useDiagnosticsCollector } from '@/composables/useDiagnosticsCollector';
+import { http } from '@/api/httpClient';
 import type { UserInfo } from '@/types';
 
 const storageMock = (() => {
@@ -204,5 +208,77 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
       hq_longitude: 0,
     });
     expect(auth.tenantHqCoordinates).toEqual([10.4806, -66.9036]);
+  });
+
+  it('sincroniza csrfToken con rosgrid:csrf-refreshed y resetea stores de tenant en clearAuth, switchTenant y resetTenantStores', async () => {
+    const auth = useAuthStore();
+    const inventory = useInventoryStore();
+    const { uiDiagnosticBuffer, pushDiagnosticEvent } = useDiagnosticsCollector();
+
+    auth.setAuth(sampleUser, 'csrf-1', 'sid-1');
+    inventory.setRouters([
+      {
+        id: 'r-tenant-a',
+        tenant_id: 'tenant-global',
+        display_name: 'Router Tenant A',
+        ip_address: '10.0.0.1',
+        api_port: 443,
+        ros_version: '7.16',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+    pushDiagnosticEvent({ category: 'MANUAL_NOTE', message: 'Diagnostic note' });
+
+    window.dispatchEvent(
+      new CustomEvent('rosgrid:csrf-refreshed', { detail: { csrfToken: 'csrf-rotated' } }),
+    );
+    expect(auth.csrfToken).toBe('csrf-rotated');
+
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: {
+        session_id: 'sid-2',
+        csrf_token: 'csrf-tenant-b',
+        user: { ...sampleUser, tenant_id: 'tenant-b', tenant_slug: 'tenant-b' },
+      },
+    });
+    const switched = await auth.switchTenant('tenant-b');
+    expect(switched).toBe(true);
+    expect(inventory.routers).toEqual([]);
+    expect(auth.tenantSlug).toBe('tenant-b');
+    postSpy.mockRestore();
+
+    inventory.setRouters([
+      {
+        id: 'r-tenant-b',
+        tenant_id: 'tenant-b',
+        display_name: 'Router Tenant B',
+        ip_address: '10.0.0.2',
+        api_port: 443,
+        ros_version: '7.16',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+    resetTenantStores();
+    expect(inventory.routers).toEqual([]);
+    expect(uiDiagnosticBuffer.value).toEqual([]);
+
+    inventory.setRouters([
+      {
+        id: 'r-tenant-c',
+        tenant_id: 'tenant-b',
+        display_name: 'Router Tenant C',
+        ip_address: '10.0.0.3',
+        api_port: 443,
+        ros_version: '7.16',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+    auth.clearAuth();
+    expect(inventory.routers).toEqual([]);
   });
 });

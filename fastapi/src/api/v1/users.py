@@ -9,12 +9,12 @@ import uuid
 from typing import Any
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_roles
+from src.api.deps import get_client_ip, require_roles
 from src.api.v1.rbac import ACTIONS_METADATA, _get_tenant_role_overrides
 from src.core.audit import write_audit_log
 from src.core.config import settings
@@ -36,6 +36,7 @@ from src.schemas.users import (
     McpTokenResponse,
     UpdateUserFeatureFlagsRequest,
     UserResponse,
+    _parse_and_validate_cidr_list,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,9 @@ router = APIRouter(prefix="/users", tags=["Users"])
 class Reset2FARequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    admin_totp_code: str
+    admin_totp_code: str | None = Field(default=None, min_length=6, max_length=10)
+    current_password: str | None = Field(default=None, min_length=1, max_length=256)
+    totp_code: str | None = Field(default=None, min_length=6, max_length=10)
 
 
 class ToggleRegistrationRequest(BaseModel):
@@ -61,6 +64,47 @@ class ApproveUserRequest(BaseModel):
     role: SystemRoleEnum
     has_all_routers_access: bool = False
     allowed_cidr_list: list[str] = []
+
+    @field_validator("allowed_cidr_list", mode="before")
+    @classmethod
+    def _validate_cidrs(cls, v: Any) -> list[str]:
+        return _parse_and_validate_cidr_list(v)
+
+
+def _actor_username_from_claims(claims: dict[str, Any], fallback: str = "admin") -> str:
+    return str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or fallback)
+
+
+async def _resolve_tenant_for_quota(db: AsyncSession, tenant_id: uuid.UUID, tenant_obj: Tenant | None) -> Tenant | None:
+    if tenant_obj is not None:
+        return tenant_obj
+    cand = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    return cand if isinstance(cand, Tenant) else None
+
+
+async def _count_active_tenant_users(db: AsyncSession, tenant_id: uuid.UUID) -> int | None:
+    raw_users = getattr(db, "users", None)
+    if isinstance(raw_users, list):
+        return sum(
+            1 for u in raw_users if getattr(u, "tenant_id", None) == tenant_id and bool(getattr(u, "is_active", True))
+        )
+    res_cnt = await db.execute(select(func.count(User.id)).where(User.tenant_id == tenant_id, User.is_active.is_(True)))
+    raw_cnt = res_cnt.scalar_one_or_none() if hasattr(res_cnt, "scalar_one_or_none") else None
+    return raw_cnt if isinstance(raw_cnt, int) else None
+
+
+async def _check_tenant_user_quota(db: AsyncSession, tenant_id: uuid.UUID, tenant_obj: Tenant | None = None) -> None:
+    """Valida que el tenant no exceda su cuota máxima de usuarios activos."""
+    tenant = await _resolve_tenant_for_quota(db, tenant_id, tenant_obj)
+    max_quota = int(getattr(tenant, "max_users_quota", 0) or 0) if tenant is not None else 0
+    if max_quota <= 0:
+        return
+    active_count = await _count_active_tenant_users(db, tenant_id)
+    if active_count is not None and active_count >= max_quota:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Cuota máxima de usuarios alcanzada ({active_count}/{max_quota}).",
+        )
 
 
 @router.get("", response_model=list[UserResponse])
@@ -123,6 +167,7 @@ async def list_users(
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_user(
     body: CreateUserRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
@@ -148,6 +193,8 @@ async def create_user(
         target_tenant = t_res.scalar_one_or_none()
         if not target_tenant:
             raise HTTPException(status_code=404, detail="La organización destino especificada no existe")
+
+    await _check_tenant_user_quota(db, target_tenant_id, target_tenant)
 
     # Comprobar unicidad
     stmt_check = select(User).where(
@@ -176,6 +223,19 @@ async def create_user(
         allowed_cidr_list=body.allowed_cidr_list or [],
     )
     db.add(new_user)
+    await db.flush()
+    await write_audit_log(
+        session=db,
+        tenant_id=target_tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])),
+        actor_username=_actor_username_from_claims(claims),
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="USER_MANAGEMENT",
+        event_action="USER_CREATED",
+        after_state={"user_id": str(new_user.id), "username": new_user.username, "role": new_user.role.value},
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(new_user)
     resp = UserResponse.model_validate(new_user)
@@ -264,6 +324,7 @@ async def get_user_router_permissions(
 async def assign_router_permissions(
     user_id: uuid.UUID,
     body: AssignUserRoutersRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
@@ -327,14 +388,71 @@ async def assign_router_permissions(
         )
         db.add(perm)
 
+    await write_audit_log(
+        session=db,
+        tenant_id=target_tenant_id,
+        actor_user_id=admin_uuid,
+        actor_username=_actor_username_from_claims(claims),
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="USER_MANAGEMENT",
+        event_action="USER_ROUTER_PERMISSIONS_UPDATED",
+        after_state={
+            "target_user_id": str(user_id),
+            "has_all_routers_access": body.has_all_routers_access,
+            "assigned_count": len(body.router_assignments),
+        },
+        status_code=200,
+    )
     await db.commit()
     return {"status": "success", "assigned_count": len(body.router_assignments)}
+
+
+async def _load_caller_for_admin_reset(db: AsyncSession, caller_id: uuid.UUID) -> User | None:
+    """Obtiene el administrador invocante sin silenciar fallos de BD (fail-closed)."""
+    if hasattr(db, "users") and isinstance(db.users, list):
+        return next((x for x in db.users if getattr(x, "id", None) == caller_id), None)
+    if hasattr(db, "get"):
+        cand = await db.get(User, caller_id)
+        if isinstance(cand, User):
+            return cand
+    if type(db) is AsyncSession:
+        cand_caller = (await db.execute(select(User).where(User.id == caller_id))).scalar_one_or_none()
+        return cand_caller if isinstance(cand_caller, User) else None
+    return None
+
+
+async def _verify_self_2fa_reset(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    caller_id: uuid.UUID,
+    target_user: User,
+    body: Reset2FARequest | None,
+) -> None:
+    """Exige contraseña actual o código TOTP vigente para auto-reinicio de 2FA."""
+    if not body or (not body.current_password and not body.totp_code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Se requiere current_password o totp_code para reiniciar tu propio 2FA.",
+        )
+    if body.current_password:
+        valid_pwd = bool(
+            target_user.password_hash and await verify_password_async(body.current_password, target_user.password_hash)
+        )
+        if not valid_pwd:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contraseña actual inválida")
+        return
+    if body.totp_code:
+        from src.api.v1.vault import _verify_admin_totp
+
+        await _verify_admin_totp(db, tenant_id, caller_id, body.totp_code)
 
 
 @router.post("/{user_id}/reset-2fa")
 async def reset_user_2fa(
     user_id: uuid.UUID,
     body: Reset2FARequest | None = None,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(
         require_roles(
             SystemRoleEnum.SUPERADMIN_GLOBAL,
@@ -365,21 +483,7 @@ async def reset_user_2fa(
         )
 
     if is_admin and caller_id != user_id:
-        caller_user = None
-        if hasattr(db, "users") and isinstance(db.users, list):
-            caller_user = next((x for x in db.users if getattr(x, "id", None) == caller_id), None)
-        elif hasattr(db, "get"):
-            cand = await db.get(User, caller_id)
-            if isinstance(cand, User):
-                caller_user = cand
-        if caller_user is None and type(db) is AsyncSession:
-            try:
-                res_caller = await db.execute(select(User).where(User.id == caller_id))
-                cand_caller = res_caller.scalar_one_or_none()
-                if isinstance(cand_caller, User):
-                    caller_user = cand_caller
-            except Exception:
-                caller_user = None
+        caller_user = await _load_caller_for_admin_reset(db, caller_id)
         if caller_user and getattr(caller_user, "totp_enabled", False):
             if not body or not body.admin_totp_code:
                 raise HTTPException(
@@ -395,8 +499,7 @@ async def reset_user_2fa(
     stmt = select(User).where(User.id == user_id)
     if not is_sa:
         stmt = stmt.where(User.tenant_id == tenant_id)
-    res = await db.execute(stmt)
-    target_user = res.scalar_one_or_none()
+    target_user = (await db.execute(stmt)).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
@@ -406,10 +509,27 @@ async def reset_user_2fa(
             detail="Un Administrador de Organización no puede reiniciar el 2FA de un SUPERADMIN_GLOBAL.",
         )
 
+    if caller_id == user_id:
+        await _verify_self_2fa_reset(db, tenant_id, caller_id, target_user, body)
+
     target_user.totp_enabled = False
     target_user.totp_secret_ciphertext = None
     target_user.totp_secret_iv = None
     target_user.totp_secret_tag = None
+    target_user.totp_recovery_codes_hashes = []
+
+    await write_audit_log(
+        session=db,
+        tenant_id=target_user.tenant_id,
+        actor_user_id=caller_id,
+        actor_username=_actor_username_from_claims(claims, target_user.username),
+        actor_role=str(caller_role),
+        actor_ip=get_client_ip(request),
+        event_category="USER_SECURITY",
+        event_action="USER_2FA_RESET",
+        after_state={"target_user_id": str(target_user.id), "self_reset": caller_id == user_id},
+        status_code=200,
+    )
     await db.commit()
 
     # Expulsión de sesiones activas del usuario por Kill-Switch
@@ -423,6 +543,7 @@ async def reset_user_2fa(
 @router.post("/change-password")
 async def change_password(
     body: ChangePasswordRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(
         require_roles(
             SystemRoleEnum.SUPERADMIN_GLOBAL,
@@ -516,7 +637,7 @@ async def change_password(
         tenant_id=user.tenant_id,
         actor_username=str(claims.get("preferred_username") or user.username),
         actor_role=str(caller_role),
-        actor_ip=str(claims.get("ip_address") or "127.0.0.1"),
+        actor_ip=get_client_ip(request),
         event_category="USER_SECURITY",
         event_action="CHANGE_PASSWORD",
         actor_user_id=caller_id,
@@ -531,17 +652,33 @@ async def change_password(
 @router.post("/registration-toggle")
 async def toggle_registration(
     body: ToggleRegistrationRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Habilita o deshabilita el auto-registro público de usuarios en la plataforma."""
     redis = get_redis_client()
     val = "true" if body.enabled else "false"
     is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    tenant_id = uuid.UUID(str(claims["tid"]))
     if is_sa:
         await redis.set("rg:config:public_registration_enabled", val)
     else:
-        tenant_id = claims.get("tid")
         await redis.set(f"rg:{tenant_id}:config:public_registration_enabled", val)
+    if db is not None and hasattr(db, "add") and hasattr(db, "commit"):
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_user_id=uuid.UUID(str(claims["sub"])),
+            actor_username=_actor_username_from_claims(claims),
+            actor_role=str(claims.get("rol") or ""),
+            actor_ip=get_client_ip(request),
+            event_category="USER_MANAGEMENT",
+            event_action="PUBLIC_REGISTRATION_TOGGLED",
+            after_state={"enabled": body.enabled, "scope": "global" if is_sa else "tenant"},
+            status_code=200,
+        )
+        await db.commit()
     return {"registration_enabled": body.enabled}
 
 
@@ -549,6 +686,7 @@ async def toggle_registration(
 async def approve_user(
     user_id: uuid.UUID,
     body: ApproveUserRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
@@ -581,11 +719,26 @@ async def approve_user(
             detail="Un Administrador de Organización no puede modificar un usuario SUPERADMIN_GLOBAL.",
         )
 
+    if not target_user.is_active:
+        await _check_tenant_user_quota(db, target_user.tenant_id)
+
     role_changed = target_user.role != body.role
     target_user.is_active = True
     target_user.role = body.role
     target_user.has_all_routers_access = body.has_all_routers_access
     target_user.allowed_cidr_list = body.allowed_cidr_list
+    await write_audit_log(
+        session=db,
+        tenant_id=target_user.tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])),
+        actor_username=_actor_username_from_claims(claims),
+        actor_role=str(claims.get("rol") or ""),
+        actor_ip=get_client_ip(request),
+        event_category="USER_MANAGEMENT",
+        event_action="USER_APPROVED",
+        after_state={"user_id": str(target_user.id), "username": target_user.username, "role": body.role.value},
+        status_code=200,
+    )
     await db.commit()
     await db.refresh(target_user)
 
@@ -603,6 +756,7 @@ async def approve_user(
 @router.delete("/{user_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
 async def reject_user(
     user_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> None:
@@ -632,8 +786,22 @@ async def reject_user(
         reason="Usuario rechazado o revocado",
     )
 
+    rejected_username = target_user.username
+    caller_uid = uuid.UUID(str(claims["sub"])) if claims.get("sub") else None
     try:
         await db.delete(target_user)
+        await write_audit_log(
+            session=db,
+            tenant_id=target_user.tenant_id,
+            actor_user_id=caller_uid,
+            actor_username=_actor_username_from_claims(claims),
+            actor_role=str(claims.get("rol") or ""),
+            actor_ip=get_client_ip(request),
+            event_category="USER_MANAGEMENT",
+            event_action="USER_REJECTED",
+            after_state={"target_user_id": str(user_id), "username": rejected_username, "mode": "deleted"},
+            status_code=204,
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -646,6 +814,18 @@ async def reject_user(
             rnd_suffix = secrets.token_hex(4)
             u_reload.username = f"rejected_{u_reload.username}_{rnd_suffix}"
             u_reload.email = f"rejected_{rnd_suffix}_{u_reload.email}"
+            await write_audit_log(
+                session=db,
+                tenant_id=u_reload.tenant_id,
+                actor_user_id=caller_uid,
+                actor_username=_actor_username_from_claims(claims),
+                actor_role=str(claims.get("rol") or ""),
+                actor_ip=get_client_ip(request),
+                event_category="USER_MANAGEMENT",
+                event_action="USER_REJECTED",
+                after_state={"target_user_id": str(user_id), "username": rejected_username, "mode": "soft_revoked"},
+                status_code=204,
+            )
             await db.commit()
 
 
@@ -653,6 +833,7 @@ async def reject_user(
 async def generate_user_mcp_token(
     user_id: uuid.UUID,
     body: GenerateMcpTokenRequest | None = None,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(
         require_roles(
             SystemRoleEnum.SUPERADMIN_GLOBAL,
@@ -705,7 +886,7 @@ async def generate_user_mcp_token(
     tenant = res_t.scalar_one_or_none()
     tenant_slug = tenant.slug if tenant else "default"
 
-    expiry_days = body.expiry_days if body else 365
+    expiry_days = body.expiry_days if body else 90
     session_id = str(uuid.uuid4())
     redis = get_redis_client()
     now = int(time.time())
@@ -767,7 +948,7 @@ async def generate_user_mcp_token(
         tenant_id=target_user.tenant_id,
         actor_username=str(caller_username),
         actor_role=str(caller_role or "ADMIN"),
-        actor_ip=str(claims.get("ip_address") or "127.0.0.1"),
+        actor_ip=get_client_ip(request),
         event_category="MCP_TOKEN_ISSUED",
         event_action="GENERATE_MCP_TOKEN",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -877,6 +1058,7 @@ async def get_user_effective_permissions(
 async def update_user_feature_flags(
     user_id: uuid.UUID,
     body: UpdateUserFeatureFlagsRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
@@ -912,7 +1094,7 @@ async def update_user_feature_flags(
         tenant_id=target_user.tenant_id,
         actor_username=actor_username,
         actor_role=str(claims.get("rol") or "ADMIN"),
-        actor_ip=str(claims.get("ip_address") or "127.0.0.1"),
+        actor_ip=get_client_ip(request),
         event_category="USER_MANAGEMENT",
         event_action="USER_PROFILE_FLAGS_UPDATED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -934,6 +1116,7 @@ async def update_user_feature_flags(
 async def reassign_user_tenant(
     user_id: uuid.UUID,
     body: AssignUserTenantRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
     db: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
@@ -997,7 +1180,7 @@ async def reassign_user_tenant(
         tenant_id=target_tenant.id,
         actor_username=str(claims.get("preferred_username") or "superadmin"),
         actor_role=str(claims.get("rol") or SystemRoleEnum.SUPERADMIN_GLOBAL.value),
-        actor_ip=str(claims.get("ip_address") or "127.0.0.1"),
+        actor_ip=get_client_ip(request),
         event_category="USER_MANAGEMENT",
         event_action="USER_TENANT_REASSIGNED",
         actor_user_id=caller_id,

@@ -582,11 +582,11 @@ async def test_field_ops_live_verification_and_fiber_cut(fake_request: MagicMock
     db.execute.side_effect = fake_db_exec
     db.get.return_value = router_obj
 
-    # 1. PPPoE live verification with MikrotikRestClient mock
+    # 1. PPPoE live verification with _create_client_from_vault mock
     mock_client = AsyncMock()
     mock_client.get.return_value = [{"address": "100.64.1.20", "caller-id": "AA:BB:CC:11:22:33"}]
 
-    with patch("src.api.v1.field_ops.MikrotikRestClient") as mock_rc:
+    with patch("src.api.v1.field_ops._create_client_from_vault") as mock_rc:
         mock_rc.return_value.__aenter__.return_value = mock_client
         payload = FieldVerifySubscriberRequest(customer_service_id=subscriber.id, onu_scanned_mac="AA:BB:CC:11:22:33")
         res_v = await verify_subscriber_live(subscriber.id, payload, db=db, claims=claims)
@@ -597,7 +597,7 @@ async def test_field_ops_live_verification_and_fiber_cut(fake_request: MagicMock
     subscriber.service_type = "DHCP"
     subscriber.pppoe_username = None
     mock_client.get.return_value = [{"mac-address": "AA:BB:CC:11:22:33", "address": "100.64.1.50", "status": "bound"}]
-    with patch("src.api.v1.field_ops.MikrotikRestClient") as mock_rc:
+    with patch("src.api.v1.field_ops._create_client_from_vault") as mock_rc:
         mock_rc.return_value.__aenter__.return_value = mock_client
         res_dhcp = await verify_subscriber_live(subscriber.id, payload, db=db, claims=claims)
         assert res_dhcp.session_active is True
@@ -974,7 +974,8 @@ async def test_extended_coverage_helpers() -> None:
         "192.168.1.0/24",
     ]
     assert CreateUserRequest.normalize_cidr_list(["10.0.0.1/32"]) == ["10.0.0.1/32"]
-    assert CreateUserRequest.normalize_cidr_list(12345) == []
+    with pytest.raises(ValueError):
+        CreateUserRequest.normalize_cidr_list(12345)
 
     u_req = CreateUserRequest(
         username="coverage_user",

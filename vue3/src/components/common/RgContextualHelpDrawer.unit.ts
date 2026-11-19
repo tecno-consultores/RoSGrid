@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import RgContextualHelpDrawer from './RgContextualHelpDrawer.vue';
 import { useContextualHelp } from '@/composables/useContextualHelp';
+import { useI18n } from '@/composables/useI18n';
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -89,5 +90,24 @@ describe('RgContextualHelpDrawer.vue — Cajón de Ayuda Contextual In-App (Hito
     await wrapper.vm.$nextTick();
     await wrapper.find('[data-testid="help-drawer-backdrop"]').trigger('click');
     expect(help.isHelpOpen.value).toBe(false);
+  });
+
+  it('traduce cabecera, secciones y botones de ayuda al inglés', async () => {
+    const { setLocale } = useI18n();
+    const help = useContextualHelp();
+    setLocale('en');
+    help.openHelp();
+
+    const wrapper = mount(RgContextualHelpDrawer);
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('In-App Contextual Help');
+    expect(wrapper.find('#btn-close-contextual-help').attributes('aria-label')).toBe(
+      'Close contextual help drawer',
+    );
+    expect(wrapper.text()).toContain('What can you do on this screen?');
+    expect(wrapper.text()).toContain('MikroTik RouterOS v7.13+ Technical Notes');
+
+    setLocale('es');
   });
 });

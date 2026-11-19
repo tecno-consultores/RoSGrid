@@ -144,15 +144,15 @@
       const res = await http.get<{ items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/backups`);
       const raw = res.data?.items || [];
       backups.value = raw.map((b: WebFigDynamic) => ({
-        id: String(b.id),
+        id: String(b.id || ''),
         router_id: String(b.router_id || routerId.value),
-        filename: b.filename || `rosgrid-bk-${String(b.id).slice(0, 8)}.rsc`,
-        ros_version_at_backup: b.ros_version_at_backup || 'v7',
-        sha256_hash: b.rsc_sha256_hash || b.sha256_hash || '',
+        filename: String(b.filename || `rosgrid-bk-${String(b.id || '').slice(0, 8)}.rsc`),
+        ros_version_at_backup: String(b.ros_version_at_backup || 'v7'),
+        sha256_hash: String(b.rsc_sha256_hash || b.sha256_hash || ''),
         lines_added: Number(b.diff_lines_added ?? b.lines_added ?? 0),
         lines_removed: Number(b.diff_lines_removed ?? b.lines_removed ?? 0),
         size_bytes: Number(b.rsc_size_bytes ?? b.size_bytes ?? 0),
-        created_at: b.created_at,
+        created_at: String(b.created_at || ''),
         has_binary_backup: Boolean(b.has_binary_backup),
       }));
     } catch (err: unknown) {
@@ -188,13 +188,13 @@
       await loadBackups();
     } catch (err: unknown) {
       const e = err as {
+        detail?: string;
         response?: { data?: { detail?: string } };
         message?: string;
-        detail?: string;
       };
       error.value =
-        e.response?.data?.detail ||
         e.detail ||
+        e.response?.data?.detail ||
         e.message ||
         'Error al solicitar generación de respaldo en el router.';
     } finally {
@@ -785,11 +785,15 @@
         </header>
 
         <div class="batch-toolbar">
+          <label for="batch-backup-search" class="sr-only">
+            Buscar equipo por nombre o IP
+          </label>
           <input
             id="batch-backup-search"
             v-model="batchSearchQuery"
             type="search"
             class="form-select batch-search-input"
+            aria-label="Buscar equipo por nombre o IP"
             placeholder="Buscar equipo por nombre o IP..."
           />
           <div class="batch-quick-actions">

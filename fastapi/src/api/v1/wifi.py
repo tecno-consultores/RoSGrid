@@ -8,11 +8,11 @@ import re
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -80,6 +80,7 @@ async def _record_wifi_audit(
     ros_rest_endpoint: str,
     after_state: dict[str, Any] | None = None,
     status_code: int = 200,
+    actor_ip: str = "127.0.0.1",
 ) -> None:
     """Registra eventos de mutación Wi-Fi CAPsMAN en la bitácora de auditoría WORM."""
     try:
@@ -99,7 +100,7 @@ async def _record_wifi_audit(
             tenant_id=tenant_id,
             actor_username=str(claims.get("preferred_username") or claims.get("username") or "noc-operator"),
             actor_role=actor_role,
-            actor_ip="127.0.0.1",
+            actor_ip=actor_ip,
             event_category="WIFI_CAPSMAN",
             event_action=event_action,
             actor_user_id=actor_user_id,
@@ -210,6 +211,7 @@ async def toggle_capsman_manager(
     payload: CapsmanToggleRequest,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> CapsmanToggleResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -278,6 +280,7 @@ async def toggle_capsman_manager(
         ros_rest_method="POST",
         ros_rest_endpoint="/rest/interface/wifi/capsman/set" if driver == "wifi" else "/rest/caps-man/manager/set",
         after_state={"enabled": payload.enabled, "driver": driver},
+        actor_ip=get_client_ip(request),
     )
     return CapsmanToggleResponse(
         router_id=router_id,
@@ -420,6 +423,7 @@ async def create_capsman_configuration(
     payload: WifiConfigurationCreate,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> WifiSsidProfile:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -512,6 +516,7 @@ async def create_capsman_configuration(
         ros_rest_endpoint="/rest/interface/wifi/configuration",
         after_state={"id": created_id, "name": payload.name, "ssid": payload.ssid, "vlan_id": payload.vlan_id},
         status_code=201,
+        actor_ip=get_client_ip(request),
     )
     return WifiSsidProfile(
         id=created_id,
@@ -539,6 +544,7 @@ async def update_capsman_configuration(
     payload: WifiConfigurationUpdate,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -599,6 +605,7 @@ async def update_capsman_configuration(
         ros_rest_method="PATCH",
         ros_rest_endpoint=f"/rest/interface/wifi/configuration/{cfg_id}",
         after_state=payload.model_dump(exclude_none=True),
+        actor_ip=get_client_ip(request),
     )
     return {"status": "ok", "message": f"Configuración {cfg_id} actualizada exitosamente."}
 
@@ -614,6 +621,7 @@ async def delete_capsman_configuration(
     cfg_id: str,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> None:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -697,6 +705,7 @@ async def delete_capsman_configuration(
         ros_rest_endpoint=f"/rest/interface/wifi/configuration/{cfg_id}",
         after_state={"deleted_id": cfg_id},
         status_code=204,
+        actor_ip=get_client_ip(request),
     )
 
 
@@ -772,6 +781,7 @@ async def create_security_profile(
     payload: WifiSecurityProfileCreate,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> WifiSecurityProfileItem:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -857,6 +867,7 @@ async def create_security_profile(
             "passphrase": "********",
         },
         status_code=201,
+        actor_ip=get_client_ip(request),
     )
     return WifiSecurityProfileItem(
         id=created_id,
@@ -993,6 +1004,7 @@ async def create_provisioning_rule(
     payload: WifiProvisioningRuleCreate,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> WifiProvisioningRuleItem:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -1074,6 +1086,7 @@ async def create_provisioning_rule(
         ros_rest_endpoint="/rest/interface/wifi/provisioning",
         after_state={"id": created_id, "name": payload.name, "master_configuration": payload.master_configuration},
         status_code=201,
+        actor_ip=get_client_ip(request),
     )
     return WifiProvisioningRuleItem(
         id=created_id,
@@ -1144,6 +1157,7 @@ async def reprovision_capsman_fleet(
     router_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> CapsmanReprovisionResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -1200,6 +1214,7 @@ async def reprovision_capsman_fleet(
         ros_rest_method="POST",
         ros_rest_endpoint="/rest/interface/wifi/radio/provision",
         after_state={"provisioned_radios_count": count},
+        actor_ip=get_client_ip(request),
     )
     return CapsmanReprovisionResponse(
         success=True,
@@ -1377,6 +1392,7 @@ async def quick_setup_wifi(
     payload: WifiQuickSetupRequest,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> WifiQuickSetupResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -1603,6 +1619,7 @@ async def quick_setup_wifi(
             "guest_vlan_id": payload.guest_vlan_id if payload.guest_ssid_enabled else None,
         },
         status_code=201,
+        actor_ip=get_client_ip(request),
     )
     return WifiQuickSetupResponse(
         router_id=router_id,

@@ -7,6 +7,7 @@ import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import RgSafeModeBanner from './RgSafeModeBanner.vue';
 import { useWebFigStore } from '@/stores/useWebFigStore';
+import { useI18n } from '@/composables/useI18n';
 
 describe('RgSafeModeBanner.vue — Dead Man Switch 60s Banner & Verificación en Vivo', () => {
   beforeEach(() => {
@@ -128,5 +129,21 @@ describe('RgSafeModeBanner.vue — Dead Man Switch 60s Banner & Verificación en
 
     await wrapper.find('.banner-btn--mc').trigger('click');
     expect(webFigStore.isMakerCheckerPending).toBe(false);
+  });
+
+  it('soporta traducción bilingüe (es/en) en banners de Safe Mode y Maker-Checker', async () => {
+    const { setLocale } = useI18n();
+    const store = useWebFigStore();
+    store.startSafeModeCountdown(60, { summary: 'Firewall rule' });
+
+    setLocale('en');
+    const wrapper = mount(RgSafeModeBanner);
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain("SAFE MODE ACTIVE (Dead Man's Switch)");
+    expect(wrapper.text()).toContain('Confirm Changes');
+    expect(wrapper.text()).toContain('Roll Back Now');
+
+    setLocale('es');
   });
 });

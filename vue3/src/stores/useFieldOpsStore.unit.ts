@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useFieldOpsStore } from './useFieldOpsStore';
-import type { FiberCutIncident, FieldOrder, FieldVerifyResult } from '@/types';
+import { http } from '@/api/httpClient';
+import type { FiberCutIncident, FieldOrder, FieldVerifyResult, OpticalBoxItem } from '@/types';
 
 vi.mock('@/api/httpClient', () => ({
   http: {
@@ -87,8 +87,11 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
   });
 
   it('fetchOrders actualiza la lista de órdenes', async () => {
-    const { http } = await import('@/api/httpClient');
-    (http.get as WebFigDynamic).mockResolvedValueOnce({ data: sampleOrders });
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: sampleOrders,
+    });
 
     const store = useFieldOpsStore();
     await store.fetchOrders(true);
@@ -97,8 +100,11 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
   });
 
   it('verifySubscriberLive ejecuta diagnóstico y guarda resultado', async () => {
-    const { http } = await import('@/api/httpClient');
-    (http.post as WebFigDynamic).mockResolvedValueOnce({ data: sampleVerification });
+    vi.mocked(http.post).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: sampleVerification,
+    });
 
     const store = useFieldOpsStore();
     const res = await store.verifySubscriberLive('svc-01', '48:8F:5A:11:22:33');
@@ -109,8 +115,11 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
   });
 
   it('detectFiberCuts detecta caídas masivas agrupadas por PON / NAP', async () => {
-    const { http } = await import('@/api/httpClient');
-    (http.post as WebFigDynamic).mockResolvedValueOnce({ data: sampleIncidents });
+    vi.mocked(http.post).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: sampleIncidents,
+    });
 
     const store = useFieldOpsStore();
     const incs = await store.detectFiberCuts(3);
@@ -118,5 +127,64 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
     expect(incs).toHaveLength(1);
     expect(incs[0].affected_onus_count).toBe(5);
     expect(store.incidents[0].pon_port).toBe('gpon-olt1/1/1');
+  });
+
+  it('evita mutaciones ante Maker-Checker 202 y mantiene isLoading ante fetches concurrentes', async () => {
+    const store = useFieldOpsStore();
+    vi.mocked(http.post).mockResolvedValue({
+      status: 202,
+      headers: new Headers(),
+      isMakerCheckerIntercepted: true,
+      data: { status: 'INTERCEPTED_FOR_APPROVAL' },
+    });
+
+    await store.createOpticalBox({
+      router_id: 'r-1',
+      box_code: 'NAP-MC',
+      latitude: 10.2,
+      longitude: -68.0,
+    });
+    await store.registerSubscriberDevice({
+      router_id: 'r-1',
+      endpoint_identifier: 'CLI-MC',
+      service_type: 'DHCP',
+    });
+    await store.createOrder({ customer_service_id: 'svc-mc' });
+    await store.certifyInstallation({ onu_scanned_serial: 'SN-MC' });
+
+    expect(store.opticalBoxes).toEqual([]);
+    expect(store.recentInstallations).toEqual([]);
+    expect(store.orders).toEqual([]);
+
+    let resolveOrders!: (val: { status: number; headers: Headers; data: FieldOrder[] }) => void;
+    let resolveBoxes!: (val: { status: number; headers: Headers; data: OpticalBoxItem[] }) => void;
+    vi.mocked(http.get)
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveOrders = res as typeof resolveOrders;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveBoxes = res as typeof resolveBoxes;
+        }),
+      );
+
+    const p1 = store.fetchOrders();
+    const p2 = store.fetchOpticalBoxes();
+    expect(store.isLoading).toBe(true);
+
+    resolveOrders({ status: 200, headers: new Headers(), data: sampleOrders });
+    await p1;
+    expect(store.isLoading).toBe(true);
+
+    resolveBoxes({ status: 200, headers: new Headers(), data: [] });
+    await p2;
+    expect(store.isLoading).toBe(false);
+
+    store.resetState();
+    expect(store.orders).toEqual([]);
+    expect(store.opticalBoxes).toEqual([]);
+    expect(store.activeVerification).toBeNull();
   });
 });

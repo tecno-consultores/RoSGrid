@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -250,47 +250,59 @@
     );
   });
 
+  type WebFigListResponse = WebFigDynamic[] | { items?: WebFigDynamic[] };
+  function extractListItems(data: WebFigListResponse | undefined): WebFigDynamic[] {
+    if (Array.isArray(data)) return data;
+    return data?.items || [];
+  }
+
   async function loadPppData(forceRefresh = false) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'pppoe-active') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ppp/active${query}`);
-        const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/active${query}`);
+        const items = extractListItems(res.data);
         pppSessions.value = items.map((s: WebFigDynamic) => ({
           ...s,
-          id: s.id || s['.id'] || s.name,
-          caller_id: s.caller_id || s['caller-id'] || '',
+          id: String(s.id || s['.id'] || s.name || ''),
+          name: String(s.name || ''),
+          service: String(s.service || 'pppoe'),
+          address: String(s.address || ''),
+          uptime: String(s.uptime || ''),
+          caller_id: String(s.caller_id || s['caller-id'] || ''),
         }));
       } else if (activeTab.value === 'ppp-secrets') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets${query}`);
-        const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets${query}`);
+        const items = extractListItems(res.data);
         pppSecrets.value = items.map((sec: WebFigDynamic) => ({
           ...sec,
-          id: sec.id || sec['.id'] || sec.name,
-          local_address: sec.local_address || sec['local-address'] || '',
-          remote_address: sec.remote_address || sec['remote-address'] || '',
-          caller_id: sec.caller_id || sec['caller-id'] || '',
+          id: String(sec.id || sec['.id'] || sec.name || ''),
+          name: String(sec.name || ''),
+          local_address: String(sec.local_address || sec['local-address'] || ''),
+          remote_address: String(sec.remote_address || sec['remote-address'] || ''),
+          caller_id: String(sec.caller_id || sec['caller-id'] || ''),
           disabled: sec.disabled === 'true' || sec.disabled === true,
         }));
       } else if (activeTab.value === 'ppp-profiles') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles${query}`);
-        const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles${query}`);
+        const items = extractListItems(res.data);
         pppProfiles.value = items.map((prof: WebFigDynamic) => ({
           ...prof,
-          id: prof.id || prof['.id'] || prof.name,
-          local_address: prof.local_address || prof['local-address'] || '',
-          remote_address: prof.remote_address || prof['remote-address'] || '',
-          rate_limit: prof.rate_limit || prof['rate-limit'] || '',
-          dns_server: prof.dns_server || prof['dns-server'] || '',
-          only_one: prof.only_one || prof['only-one'] || '',
+          id: String(prof.id || prof['.id'] || prof.name || ''),
+          name: String(prof.name || ''),
+          local_address: String(prof.local_address || prof['local-address'] || ''),
+          remote_address: String(prof.remote_address || prof['remote-address'] || ''),
+          rate_limit: String(prof.rate_limit || prof['rate-limit'] || ''),
+          dns_server: String(prof.dns_server || prof['dns-server'] || ''),
+          only_one: String(prof.only_one || prof['only-one'] || ''),
         }));
       } else if (activeTab.value === 'pppoe-servers') {
-        const res = await http.get<WebFigDynamic>(
+        const res = await http.get<WebFigListResponse>(
           `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers${query}`,
         );
-        const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const items = extractListItems(res.data);
         pppoeServers.value = items.map((srv: WebFigDynamic) => {
           const rawKa = srv.keepalive_timeout ?? srv['keepalive-timeout'];
           const parsedKa =
@@ -301,9 +313,10 @@
                 : 10;
           return {
             ...srv,
-            id: srv.id || srv['.id'] || `${srv.interface}-${srv.service_name || srv['service-name']}`,
-            service_name: srv.service_name || srv['service-name'] || '',
-            default_profile: srv.default_profile || srv['default-profile'] || '',
+            id: String(srv.id || srv['.id'] || `${String(srv.interface || '')}-${String(srv.service_name || srv['service-name'] || '')}`),
+            service_name: String(srv.service_name || srv['service-name'] || ''),
+            interface: String(srv.interface || ''),
+            default_profile: String(srv.default_profile || srv['default-profile'] || ''),
             max_mtu: srv.max_mtu ? Number(srv.max_mtu) : Number(srv['max-mtu'] || 1492),
             one_session_per_host:
               srv.one_session_per_host !== false &&
@@ -315,17 +328,20 @@
         });
       } else if (activeTab.value === 'queue-tree') {
         const [treesRes, typesRes] = await Promise.all([
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/queues/tree${query}`).catch(() => ({ data: [] })),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/queues/types${query}`).catch(() => ({ data: [] })),
+          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/tree${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/types${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
-        queueTrees.value = Array.isArray(treesRes.data) ? treesRes.data : treesRes.data?.items || [];
-        queueTypes.value = Array.isArray(typesRes.data) ? typesRes.data : typesRes.data?.items || [];
+        queueTrees.value = extractListItems(treesRes.data);
+        queueTypes.value = extractListItems(typesRes.data);
       } else {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/queues/simple${query}`);
-        const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
+        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/simple${query}`);
+        const items = extractListItems(res.data);
         simpleQueues.value = items.map((q: WebFigDynamic) => ({
-          ...q,
-          id: q.id || q['.id'] || q.name,
+          ...(q as unknown as SimpleQueueItem),
+          id: String(q.id || q['.id'] || q.name || ''),
+          name: String(q.name || ''),
+          target: String(q.target || ''),
+          max_limit: String(q.max_limit || ''),
           bytes_in: Number(q.bytes_in || 0),
           bytes_out: Number(q.bytes_out || 0),
         }));
@@ -482,7 +498,19 @@
     isCreateQueueModalOpen.value = true;
   }
 
-  async function handleSaveQueue(payload: Record<string, WebFigDynamic>) {
+  function extractErrorDetail(rawErr: unknown, fallback: string): string {
+    if (rawErr && typeof rawErr === 'object') {
+      const e = rawErr as {
+        detail?: string;
+        message?: string;
+        response?: { data?: { detail?: string; message?: string } };
+      };
+      return e.detail || e.response?.data?.detail || e.response?.data?.message || e.message || fallback;
+    }
+    return fallback;
+  }
+
+  async function handleSaveQueue(payload: WebFigDynamic) {
     webFigStore.startSafeModeCountdown(60);
     errorMessage.value = '';
     try {
@@ -499,9 +527,7 @@
       isCreateQueueModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err?.response?.data?.detail || err?.message || 'Error al persistir cola simple.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al persistir cola simple.');
     }
   }
 
@@ -514,8 +540,7 @@
       );
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al conmutar cola.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar cola.');
     }
   }
 
@@ -527,8 +552,7 @@
       actionMessage.value = `Cola "${queue.name}" eliminada.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al eliminar cola simple.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar cola simple.');
     }
   }
 
@@ -541,8 +565,7 @@
       );
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al conmutar usuario PPP.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar usuario PPP.');
     }
   }
 
@@ -554,8 +577,7 @@
       actionMessage.value = `Usuario "${secret.name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al eliminar usuario PPP.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar usuario PPP.');
     }
   }
 
@@ -581,7 +603,7 @@
     errorMessage.value = '';
     webFigStore.startSafeModeCountdown(60);
     try {
-      const payload: Record<string, WebFigDynamic> = {
+      const payload: WebFigDynamic = {
         name: editSecretForm.value.name,
         service: editSecretForm.value.service,
         profile: editSecretForm.value.profile,
@@ -602,8 +624,7 @@
       isEditSecretModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || err?.detail || 'Error al actualizar usuario PPP.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar usuario PPP.');
     } finally {
       isLoading.value = false;
     }
@@ -636,8 +657,7 @@
       isEditProfileModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || err?.detail || 'Error al actualizar perfil PPP.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar perfil PPP.');
     } finally {
       isLoading.value = false;
     }
@@ -676,8 +696,7 @@
       isEditServerModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || err?.detail || 'Error al actualizar servidor PPPoE.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar servidor PPPoE.');
     } finally {
       isLoading.value = false;
     }
@@ -692,8 +711,7 @@
       );
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al conmutar servidor PPPoE.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar servidor PPPoE.');
     }
   }
 
@@ -705,8 +723,7 @@
       actionMessage.value = `Servidor PPPoE "${srv.service_name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al eliminar servidor PPPoE.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar servidor PPPoE.');
     }
   }
 
@@ -718,8 +735,7 @@
       actionMessage.value = `Perfil "${profile.name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.response?.data?.detail || 'Error al eliminar perfil PPP.';
+      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar perfil PPP.');
     }
   }
 
@@ -728,17 +744,39 @@
     loadPppData();
   }
 
+  let isRefreshBound = false;
+
   function handleWebFigRefresh() {
     loadPppData(true);
   }
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadPppData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 
@@ -1091,7 +1129,7 @@
             <tr v-if="queueTrees.length === 0">
               <td colspan="7" class="text-center" style="padding: 1rem; color: #64748b;">No hay colas de árbol HTB configuradas en el router.</td>
             </tr>
-            <tr v-for="t in queueTrees" :key="t.name || t['.id']">
+            <tr v-for="t in queueTrees" :key="String(t.name || t['.id'] || '')">
               <td class="font-bold text-cyan font-mono">{{ t.name }}</td>
               <td class="font-mono">{{ t.parent }}</td>
               <td class="font-mono text-emerald">{{ t['packet-mark'] || t.packet_mark || 'no-mark' }}</td>
@@ -1118,7 +1156,7 @@
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <span
               v-for="qt in queueTypes"
-              :key="qt.name || qt['.id']"
+              :key="String(qt.name || qt['.id'] || '')"
               class="badge-type font-mono"
               :title="`Kind: ${qt.kind || 'default'}`"
             >

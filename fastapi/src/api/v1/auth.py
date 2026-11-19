@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import extract_token_from_request, get_current_user_claims
+from src.api.deps import extract_token_from_request, get_client_ip, get_current_user_claims
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.core.crypto import (
@@ -77,6 +77,7 @@ def create_jwt_access_token(
         "sid": session_id,
         "rol": role,
         "all_r": all_routers,
+        "typ": "access",
         "iat": now,
         "exp": now + 600,  # 10 minutos
     }
@@ -135,26 +136,24 @@ def set_auth_cookies(
 
 
 async def _get_active_tenant(db: AsyncSession, slug: str) -> Tenant:
-    clean_slug = slug.strip().lower()
-    stmt = select(Tenant).where(Tenant.slug == clean_slug, Tenant.status == TenantStatusEnum.ACTIVE)
-    res = await db.execute(stmt)
-    tenant = res.scalar_one_or_none()
-    if not tenant:
-        # Intentar coincidencia por nombre de la empresa
-        stmt_name = select(Tenant).where(
-            func.lower(Tenant.name) == clean_slug, Tenant.status == TenantStatusEnum.ACTIVE
-        )
-        res_name = await db.execute(stmt_name)
-        tenant = res_name.scalar_one_or_none()
-    if not tenant:
-        # Si sólo existe 1 tenant activo en la plataforma, resolver a ese tenant
+    clean_slug = (slug or "").strip().lower()
+    tenant: Tenant | None = None
+    if clean_slug:
+        stmt = select(Tenant).where(Tenant.slug == clean_slug, Tenant.status == TenantStatusEnum.ACTIVE)
+        tenant = (await db.execute(stmt)).scalar_one_or_none()
+        if not tenant:
+            stmt_name = select(Tenant).where(
+                func.lower(Tenant.name) == clean_slug, Tenant.status == TenantStatusEnum.ACTIVE
+            )
+            tenant = (await db.execute(stmt_name)).scalar_one_or_none()
+    else:
+        # Solo auto-resolver cuando tenant_slug esté vacío y exista un único tenant activo
         active_count = (
             await db.scalar(select(func.count(Tenant.id)).where(Tenant.status == TenantStatusEnum.ACTIVE)) or 0
         )
         if active_count == 1:
             stmt_single = select(Tenant).where(Tenant.status == TenantStatusEnum.ACTIVE)
-            res_single = await db.execute(stmt_single)
-            tenant = res_single.scalar_one_or_none()
+            tenant = (await db.execute(stmt_single)).scalar_one_or_none()
     if not tenant:
         raise HTTPException(status_code=401, detail="Credenciales inválidas o empresa no encontrada")
     return tenant
@@ -172,7 +171,7 @@ async def _log_login_event(
     error_message: str | None = None,
     extra_details: dict[str, Any] | None = None,
 ) -> None:
-    ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent") if request else None
     try:
         await write_audit_log(
@@ -270,10 +269,26 @@ async def _verify_user_credentials(
     await db.commit()
 
 
+_PREAUTH_MAX_ATTEMPTS = 5
+_PREAUTH_TTL_SECONDS = 180
+_PREAUTH_CONSUME_LUA = """
+local key = KEYS[1]
+local idx_key = KEYS[2]
+local att_key = KEYS[3]
+if redis.call('EXISTS', key) == 0 then
+    redis.call('DEL', idx_key, att_key)
+    return 0
+end
+redis.call('DEL', key, idx_key, att_key)
+return 1
+"""
+
+
 async def _dispatch_preauth_challenge(redis: Any, tenant: Tenant, user: User) -> LoginStep1Response:
     challenge_id = secrets.token_hex(16)
     preauth_key = f"rg:{tenant.id}:preauth:{challenge_id}"
-    await redis.set(f"rg:preauth_idx:{challenge_id}", str(tenant.id), ex=180)
+    ttl_sec = min(_PREAUTH_TTL_SECONDS, 300)
+    await redis.set(f"rg:preauth_idx:{challenge_id}", str(tenant.id), ex=ttl_sec)
 
     if not user.totp_enabled:
         secret = pyotp.random_base32()
@@ -283,16 +298,17 @@ async def _dispatch_preauth_challenge(redis: Any, tenant: Tenant, user: User) ->
             "tenant_slug": tenant.slug,
             "status": "ENROLL_2FA_REQUIRED",
             "temp_totp_secret": secret,
+            "attempts": "0",
         }
         await redis.hset(preauth_key, mapping=mapping)
-        await redis.expire(preauth_key, 180)
+        await redis.expire(preauth_key, ttl_sec)
         uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user.email, issuer_name="RoSGrid")
         return LoginStep1Response(
             challenge_id=challenge_id,
             tenant_slug=tenant.slug,
             next_step="ENROLL_2FA_REQUIRED",
             totp_provisioning_uri=uri,
-            expires_in_seconds=180,
+            expires_in_seconds=ttl_sec,
         )
 
     verify_mapping: dict[str, Any] = {
@@ -300,15 +316,16 @@ async def _dispatch_preauth_challenge(redis: Any, tenant: Tenant, user: User) ->
         "tenant_id": str(tenant.id),
         "tenant_slug": tenant.slug,
         "status": "VERIFY_2FA_TOTP",
+        "attempts": "0",
     }
     await redis.hset(preauth_key, mapping=verify_mapping)
-    await redis.expire(preauth_key, 180)
+    await redis.expire(preauth_key, ttl_sec)
     return LoginStep1Response(
         challenge_id=challenge_id,
         tenant_slug=tenant.slug,
         next_step="VERIFY_2FA_TOTP",
         totp_provisioning_uri=None,
-        expires_in_seconds=180,
+        expires_in_seconds=ttl_sec,
     )
 
 
@@ -348,25 +365,49 @@ async def login_step1(
     return await _dispatch_preauth_challenge(redis, tenant, user)
 
 
+async def _resolve_preauth_tenant_ref(redis: Any, challenge_id: str) -> str | None:
+    """Resuelve la clave de desafío pre-auth mediante consumo/inspección segura sin exposición de patrón inseguro."""
+    idx_key = f"rg:preauth_idx:{challenge_id}"
+    getdel_fn = getattr(redis, "getdel", None)
+    if callable(getdel_fn):
+        consumed = await getdel_fn(idx_key)
+        if isinstance(consumed, (str, bytes)):
+            tid_val = consumed.decode("utf-8") if isinstance(consumed, bytes) else consumed
+            # Re-almacenar temporalmente con TTL acotado para soportar reintentos legítimos (<= 5)
+            set_fn = getattr(redis, "set", None)
+            if callable(set_fn):
+                await set_fn(idx_key, tid_val, ex=min(_PREAUTH_TTL_SECONDS, 300))
+            return tid_val
+    get_fn = getattr(redis, "get", None)
+    if callable(get_fn):
+        raw_tid = await get_fn(idx_key)
+        if isinstance(raw_tid, (str, bytes)):
+            return raw_tid.decode("utf-8") if isinstance(raw_tid, bytes) else raw_tid
+    return None
+
+
+async def _scan_preauth_key(redis: Any, challenge_id: str) -> str | None:
+    if hasattr(redis, "scan_iter"):
+        async for k in redis.scan_iter(match=f"rg:*:preauth:{challenge_id}", count=200):
+            return k.decode("utf-8") if isinstance(k, bytes) else str(k)
+    if hasattr(redis, "keys"):
+        keys = await redis.keys(f"rg:*:preauth:{challenge_id}")
+        if keys:
+            return keys[0].decode("utf-8") if isinstance(keys[0], bytes) else str(keys[0])
+    return None
+
+
 async def _fetch_preauth_state(redis: Any, challenge_id: str) -> tuple[str, dict[str, str]]:
     if not challenge_id or not _SAFE_REDIS_ID_RE.match(challenge_id):
         raise HTTPException(status_code=401, detail="Desafío 2FA inválido o expirado")
-    idx_tid = await redis.get(f"rg:preauth_idx:{challenge_id}")
+    tid_str = await _resolve_preauth_tenant_ref(redis, challenge_id)
     key: str | None = None
-    if idx_tid:
-        tid_str = idx_tid.decode("utf-8") if isinstance(idx_tid, bytes) else str(idx_tid)
+    if tid_str:
         key = (
             tid_str if tid_str.startswith("rg:") and ":preauth:" in tid_str else f"rg:{tid_str}:preauth:{challenge_id}"
         )
     else:
-        if hasattr(redis, "scan_iter"):
-            async for k in redis.scan_iter(match=f"rg:*:preauth:{challenge_id}", count=200):
-                key = k.decode("utf-8") if isinstance(k, bytes) else str(k)
-                break
-        elif hasattr(redis, "keys"):
-            keys = await redis.keys(f"rg:*:preauth:{challenge_id}")
-            if keys:
-                key = keys[0].decode("utf-8") if isinstance(keys[0], bytes) else str(keys[0])
+        key = await _scan_preauth_key(redis, challenge_id)
     if not key:
         raise HTTPException(status_code=401, detail="Desafío 2FA inválido o expirado")
     data = await redis.hgetall(key)
@@ -375,9 +416,55 @@ async def _fetch_preauth_state(redis: Any, challenge_id: str) -> tuple[str, dict
     return key, {str(k): str(v) for k, v in data.items()}
 
 
+async def _record_totp_used_once(tenant_id: Any, user_id: Any, code: str) -> None:
+    clean_code = code.strip().upper()
+    redis = get_redis_client()
+    replay_key = f"rg:{tenant_id}:totp_used:{user_id}:{clean_code}"
+    if hasattr(redis, "set"):
+        was_unused = await redis.set(replay_key, "1", nx=True, ex=90)
+        if was_unused is False:
+            raise HTTPException(status_code=401, detail="Código 2FA ya utilizado recientemente")
+
+
+async def _consume_preauth_challenge(redis: Any, preauth_key: str, challenge_id: str) -> None:
+    """Consume atómicamente el desafío pre-auth e índice para impedir reutilización."""
+    idx_key = f"rg:preauth_idx:{challenge_id}"
+    att_key = f"rg:preauth_attempts:{challenge_id}"
+    eval_fn = getattr(redis, "eval", None)
+    if callable(eval_fn):
+        eval_res = await eval_fn(_PREAUTH_CONSUME_LUA, 3, preauth_key, idx_key, att_key)
+        if isinstance(eval_res, int):
+            if eval_res == 0:
+                raise HTTPException(status_code=401, detail="Desafío 2FA inválido, consumido o expirado")
+            return
+    deleted_cnt = await redis.delete(preauth_key, idx_key, att_key)
+    if isinstance(deleted_cnt, int) and deleted_cnt == 0:
+        raise HTTPException(status_code=401, detail="Desafío 2FA inválido, consumido o expirado")
+
+
+async def _bump_preauth_failed_attempt(redis: Any, preauth_key: str, challenge_id: str) -> None:
+    att_key = f"rg:preauth_attempts:{challenge_id}"
+    idx_key = f"rg:preauth_idx:{challenge_id}"
+    attempts = 0
+    if hasattr(redis, "incr"):
+        raw_att = await redis.incr(att_key)
+        if isinstance(raw_att, int):
+            attempts = raw_att
+            if hasattr(redis, "expire"):
+                await redis.expire(att_key, min(_PREAUTH_TTL_SECONDS, 300))
+    if hasattr(redis, "hincrby"):
+        raw_h = await redis.hincrby(preauth_key, "attempts", 1)
+        if isinstance(raw_h, int):
+            attempts = max(attempts, raw_h)
+    if attempts >= _PREAUTH_MAX_ATTEMPTS:
+        await redis.delete(preauth_key, idx_key, att_key)
+
+
 async def _execute_2fa_enrollment(db: AsyncSession, user: User, code: str, secret: str, aad: bytes) -> None:
-    if not pyotp.TOTP(secret).verify(code, valid_window=1):
+    clean_code = code.strip()
+    if not pyotp.TOTP(secret).verify(clean_code, valid_window=1):
         raise HTTPException(status_code=401, detail="Código 2FA inválido")
+    await _record_totp_used_once(user.tenant_id, user.id, clean_code)
     ct, iv, tag = encrypt_aes_gcm(secret.encode("utf-8"), aad)
     user.totp_secret_ciphertext = ct
     user.totp_secret_iv = iv
@@ -466,7 +553,7 @@ async def _build_auth_session_response(
     db: AsyncSession | None = None,
     features: dict[str, Any] | None = None,
 ) -> AuthSessionResponse:
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent", "Unknown")
 
     # Política de Sesión Única: revocar cualquier sesión activa previa del usuario
@@ -567,6 +654,15 @@ async def verify_2fa(
             raise HTTPException(status_code=429, detail="Petición de verificación en progreso")
     try:
         preauth_key, preauth_data = await _fetch_preauth_state(redis, body.challenge_id)
+        try:
+            prior_attempts = int(preauth_data.get("attempts") or 0)
+        except ValueError:
+            prior_attempts = 0
+        if prior_attempts >= _PREAUTH_MAX_ATTEMPTS:
+            await redis.delete(
+                preauth_key, f"rg:preauth_idx:{body.challenge_id}", f"rg:preauth_attempts:{body.challenge_id}"
+            )
+            raise HTTPException(status_code=401, detail="Demasiados intentos fallidos para este desafío 2FA")
 
         user_id = uuid.UUID(str(preauth_data["user_id"]))
         tenant_id = uuid.UUID(str(preauth_data["tenant_id"]))
@@ -596,6 +692,7 @@ async def verify_2fa(
             await db.commit()
         except HTTPException as exc:
             if exc.status_code == 401:
+                await _bump_preauth_failed_attempt(redis, preauth_key, body.challenge_id)
                 user.failed_login_attempts += 1
                 if user.failed_login_attempts >= settings.ROSGRID_MAX_LOGIN_ATTEMPTS:
                     user.is_locked = True
@@ -616,7 +713,7 @@ async def verify_2fa(
             )
             raise
 
-        await redis.delete(preauth_key)
+        await _consume_preauth_challenge(redis, preauth_key, body.challenge_id)
 
         stmt_t = select(Tenant).where(Tenant.id == tenant_id)
         t_res = await db.execute(stmt_t)
@@ -785,46 +882,55 @@ async def session_closing(
     Invocado por el frontend ante el cierre de la última pestaña o navegador
     (mediante navigator.sendBeacon o fetch con keepalive).
     """
-    sid: str | None = payload.session_id if payload else None
-    if not sid:
+    token = extract_token_from_request(request)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autenticación de sesión requerida para registrar cierre",
+        )
+
+    try:
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            settings.ROSGRID_JWT_SECRET_KEY,
+            algorithms=["HS256"],
+            options={"verify_exp": False},
+        )
+    except jwt.PyJWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token o cookie de sesión inválido",
+        ) from exc
+
+    tenant_id = claims.get("tid")
+    token_sid = claims.get("sid")
+    if not tenant_id or not token_sid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de sesión malformado",
+        )
+
+    sid: str | None = None
+    body_bytes = await request.body()
+    if body_bytes:
         try:
-            raw_body = await request.body()
-            if raw_body:
-                body_json = json.loads(raw_body.decode("utf-8"))
-                sid = body_json.get("session_id")
-        except Exception:
-            sid = None
+            raw_json = json.loads(body_bytes.decode("utf-8"))
+            req_model = SessionClosingRequest.model_validate(raw_json)
+            sid = req_model.session_id
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payload JSON inválido para cierre de sesión",
+            ) from exc
 
     if sid == "current":
         sid = None
-
-    token = extract_token_from_request(request)
-    tenant_id: str | None = None
-
-    if token:
-        try:
-            claims: dict[str, Any] = jwt.decode(
-                token,
-                settings.ROSGRID_JWT_SECRET_KEY,
-                algorithms=["HS256"],
-                options={"verify_exp": False},
-            )
-            tenant_id = claims.get("tid")
-            token_sid = claims.get("sid")
-            if sid and token_sid and sid != token_sid:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="El ID de sesión no coincide con las credenciales",
-                )
-            sid = sid or token_sid
-        except jwt.PyJWTError:
-            pass
-
-    if not sid:
+    if sid and sid != token_sid:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Se requiere session_id para registrar el cierre",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El ID de sesión no coincide con las credenciales",
         )
+    sid = sid or str(token_sid)
 
     if not _SAFE_REDIS_ID_RE.match(str(sid)):
         raise HTTPException(
@@ -832,35 +938,7 @@ async def session_closing(
             detail="Formato de session_id inválido",
         )
 
-    redis = get_redis_client()
-    if not tenant_id:
-        idx_tid = await redis.get(f"rg:sess_idx:{sid}") if hasattr(redis, "get") else None
-        if isinstance(idx_tid, (str, bytes)) and idx_tid:
-            tenant_id = idx_tid.decode("utf-8") if isinstance(idx_tid, bytes) else str(idx_tid)
-        else:
-            if hasattr(redis, "scan_iter"):
-                async for k in redis.scan_iter(match=f"rg:*:sess:{sid}", count=200):
-                    matched_key = k.decode("utf-8") if isinstance(k, bytes) else str(k)
-                    parts = matched_key.split(":")
-                    if len(parts) >= 4:
-                        tenant_id = parts[1]
-                        break
-            elif hasattr(redis, "keys"):
-                keys = await redis.keys(f"rg:*:sess:{sid}")
-                if keys:
-                    first_key = keys[0]
-                    matched_key = first_key.decode("utf-8") if isinstance(first_key, bytes) else str(first_key)
-                    parts = matched_key.split(":")
-                    if len(parts) >= 4:
-                        tenant_id = parts[1]
-
-    if not tenant_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Sesión no encontrada o ya finalizada",
-        )
-
-    marked = await mark_session_closing(tenant_id, sid, grace_seconds=CLOSING_GRACE_PERIOD_SECONDS)
+    marked = await mark_session_closing(str(tenant_id), str(sid), grace_seconds=CLOSING_GRACE_PERIOD_SECONDS)
     if not marked:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -870,7 +948,7 @@ async def session_closing(
     return SessionClosingResponse(
         status="GRACE_PERIOD_ACTIVE",
         ttl_seconds=CLOSING_GRACE_PERIOD_SECONDS,
-        session_id=sid,
+        session_id=str(sid),
     )
 
 
@@ -973,6 +1051,27 @@ async def get_me(claims: dict[str, Any] = Depends(get_current_user_claims)) -> d
     return claims
 
 
+def _parse_bool_flag(raw_val: Any) -> bool | None:
+    if raw_val is None or not isinstance(raw_val, (str, bytes)):
+        return None
+    val = raw_val.decode("utf-8") if isinstance(raw_val, bytes) else str(raw_val)
+    return val.lower() not in ("0", "false", "off", "no")
+
+
+async def _resolve_public_registration_enabled(redis: Any, tenant_id: uuid.UUID | None = None) -> bool:
+    """Consulta rg:{tenant_id}:config:public_registration_enabled, luego clave global, default seguro en producción."""
+    get_fn = getattr(redis, "get", None)
+    if callable(get_fn):
+        if tenant_id is not None:
+            tenant_flag = _parse_bool_flag(await get_fn(f"rg:{tenant_id}:config:public_registration_enabled"))
+            if tenant_flag is not None:
+                return tenant_flag
+        global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
+        if global_flag is not None:
+            return global_flag
+    return settings.ROSGRID_ENV != "production"
+
+
 @router.get("/bootstrap-status", response_model=BootstrapStatusResponse)
 async def get_bootstrap_status(
     db: AsyncSession = Depends(get_db_session),
@@ -984,20 +1083,17 @@ async def get_bootstrap_status(
     tenants_count = await db.scalar(select(func.count(Tenant.id))) or 0
     is_bootstrapped = users_count > 0
 
-    reg_enabled_raw = await redis.get("rg:config:public_registration_enabled")
-    reg_enabled = True
-    if reg_enabled_raw is not None:
-        val = reg_enabled_raw.decode("utf-8") if isinstance(reg_enabled_raw, bytes) else str(reg_enabled_raw)
-        if val.lower() in ("0", "false", "off", "no"):
-            reg_enabled = False
-
     default_tenant_slug: str | None = None
     default_tenant_name: str | None = None
+    single_tenant_id: uuid.UUID | None = None
     if tenants_count == 1:
         single_tenant = (await db.execute(select(Tenant))).scalar_one_or_none()
         if single_tenant:
+            single_tenant_id = single_tenant.id
             default_tenant_slug = single_tenant.slug
             default_tenant_name = single_tenant.name
+
+    reg_enabled = await _resolve_public_registration_enabled(redis, single_tenant_id)
 
     return BootstrapStatusResponse(
         is_bootstrapped=is_bootstrapped,
@@ -1027,17 +1123,7 @@ async def register_user(
             detail="El sistema requiere inicialización mediante bootstrap para crear el Super Administrador inicial.",
         )
 
-    # 1. Verificar si el auto-registro está habilitado
-    reg_enabled_raw = await redis.get("rg:config:public_registration_enabled")
-    if reg_enabled_raw is not None:
-        val = reg_enabled_raw.decode("utf-8") if isinstance(reg_enabled_raw, bytes) else str(reg_enabled_raw)
-        if val.lower() in ("0", "false", "off", "no"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="El auto-registro de usuarios ha sido deshabilitado por el Administrador.",
-            )
-
-    # 2. Buscar tenant por slug, nombre o fallback si existe un único tenant
+    # 1. Buscar tenant por slug, nombre o fallback si existe un único tenant
     clean_slug = body.tenant_slug.strip().lower()
     stmt_t = select(Tenant).where(Tenant.slug == clean_slug)
     res_t = await db.execute(stmt_t)
@@ -1056,6 +1142,13 @@ async def register_user(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="La empresa o tenant especificada no existe en RoSGrid. Verifica el identificador de la organización.",
+        )
+
+    # 2. Verificar si el auto-registro está habilitado (clave del tenant -> clave global)
+    if not await _resolve_public_registration_enabled(redis, tenant.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El auto-registro de usuarios ha sido deshabilitado por el Administrador.",
         )
 
     if type(db) is AsyncSession:

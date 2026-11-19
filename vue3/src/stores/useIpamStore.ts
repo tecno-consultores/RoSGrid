@@ -11,6 +11,7 @@ import type {
   IPFamily,
   IPPrefixRole,
 } from '@/types';
+import { registerTenantResetHandler } from './sessionResetRegistry';
 
 export const useIpamStore = defineStore('ipam', () => {
   const vrfs = shallowRef<IPAMVrf[]>([]);
@@ -23,8 +24,29 @@ export const useIpamStore = defineStore('ipam', () => {
   const filterFamily = ref<IPFamily | null>(null);
   const filterRole = ref<IPPrefixRole | null>(null);
   const searchQuery = ref<string>('');
-  const isLoading = ref<boolean>(false);
+  const pendingRequests = ref<number>(0);
+  const isLoading = computed<boolean>(() => pendingRequests.value > 0);
   const error = ref<string | null>(null);
+
+  function resetState(): void {
+    vrfs.value = [];
+    prefixes.value = [];
+    addresses.value = [];
+    customerServices.value = [];
+    triggerRef(vrfs);
+    triggerRef(prefixes);
+    triggerRef(addresses);
+    triggerRef(customerServices);
+    selectedVrfId.value = null;
+    selectedPrefixId.value = null;
+    filterFamily.value = null;
+    filterRole.value = null;
+    searchQuery.value = '';
+    pendingRequests.value = 0;
+    error.value = null;
+  }
+
+  registerTenantResetHandler(resetState);
 
   const filteredPrefixes = computed<IPAMPrefix[]>(() => {
     const q = searchQuery.value.trim().toLowerCase();
@@ -51,8 +73,8 @@ export const useIpamStore = defineStore('ipam', () => {
 
   // VRFs
   async function fetchVrfs(): Promise<void> {
+    pendingRequests.value += 1;
     try {
-      isLoading.value = true;
       const { http } = await import('@/api/httpClient');
       const res = await http.get<IPAMVrf[]>('/api/v1/ipam/vrfs');
       vrfs.value = Array.isArray(res.data) ? res.data : [];
@@ -60,7 +82,7 @@ export const useIpamStore = defineStore('ipam', () => {
     } catch (e: unknown) {
       error.value = e instanceof Error ? e.message : 'Error al cargar VRFs';
     } finally {
-      isLoading.value = false;
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
@@ -71,6 +93,7 @@ export const useIpamStore = defineStore('ipam', () => {
   }): Promise<IPAMVrf> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<IPAMVrf>('/api/v1/ipam/vrfs', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     vrfs.value = [...vrfs.value, res.data];
     triggerRef(vrfs);
     return res.data;
@@ -78,8 +101,8 @@ export const useIpamStore = defineStore('ipam', () => {
 
   // Prefixes
   async function fetchPrefixes(): Promise<void> {
+    pendingRequests.value += 1;
     try {
-      isLoading.value = true;
       const { http } = await import('@/api/httpClient');
       const res = await http.get<IPAMPrefix[]>('/api/v1/ipam/prefixes');
       prefixes.value = Array.isArray(res.data) ? res.data : [];
@@ -87,7 +110,7 @@ export const useIpamStore = defineStore('ipam', () => {
     } catch (e: unknown) {
       error.value = e instanceof Error ? e.message : 'Error al cargar prefijos IPAM';
     } finally {
-      isLoading.value = false;
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
@@ -102,6 +125,7 @@ export const useIpamStore = defineStore('ipam', () => {
   }): Promise<IPAMPrefix> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<IPAMPrefix>('/api/v1/ipam/prefixes', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     prefixes.value = [...prefixes.value, res.data];
     triggerRef(prefixes);
     return res.data;
@@ -119,6 +143,7 @@ export const useIpamStore = defineStore('ipam', () => {
 
   // Addresses
   async function fetchAddresses(prefixId?: string): Promise<void> {
+    pendingRequests.value += 1;
     try {
       const { http } = await import('@/api/httpClient');
       const url = prefixId
@@ -129,11 +154,14 @@ export const useIpamStore = defineStore('ipam', () => {
       triggerRef(addresses);
     } catch (e: unknown) {
       error.value = e instanceof Error ? e.message : 'Error al cargar direcciones IP';
+    } finally {
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
 
   // Customer Services
   async function fetchCustomerServices(): Promise<void> {
+    pendingRequests.value += 1;
     try {
       const { http } = await import('@/api/httpClient');
       const res = await http.get<CustomerService[]>('/api/v1/ipam/customer-services');
@@ -141,15 +169,17 @@ export const useIpamStore = defineStore('ipam', () => {
       triggerRef(customerServices);
     } catch (e: unknown) {
       error.value = e instanceof Error ? e.message : 'Error al cargar servicios de clientes';
+    } finally {
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1);
     }
   }
-
 
   async function createCustomerService(
     payload: Partial<CustomerService>,
   ): Promise<CustomerService> {
     const { http } = await import('@/api/httpClient');
     const res = await http.post<CustomerService>('/api/v1/ipam/customer-services', payload);
+    if (res.isMakerCheckerIntercepted) return res.data;
     customerServices.value = [...customerServices.value, res.data];
     triggerRef(customerServices);
     return res.data;
@@ -187,6 +217,7 @@ export const useIpamStore = defineStore('ipam', () => {
       `/api/v1/subscriber-devices/${deviceId}`,
       payload,
     );
+    if (res.isMakerCheckerIntercepted) return res.data;
     customerServices.value = customerServices.value.map((s) =>
       s.id === deviceId ? { ...s, ...res.data } : s,
     );
@@ -257,6 +288,7 @@ export const useIpamStore = defineStore('ipam', () => {
     error,
     filteredPrefixes,
     selectedPrefix,
+    resetState,
     fetchVrfs,
     createVrf,
     fetchPrefixes,
@@ -271,4 +303,3 @@ export const useIpamStore = defineStore('ipam', () => {
     syncAllMikrotikIpam,
   };
 });
-

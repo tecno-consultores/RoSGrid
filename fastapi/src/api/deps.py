@@ -173,6 +173,21 @@ async def resolve_tenant_feature(tenant_id: uuid.UUID, flag_name: str) -> bool:
     return enabled
 
 
+def get_client_ip(request: Request | None = None) -> str:
+    """Extrae la IP real del cliente delegando al extractor central de auditoría o client.host."""
+    if request is None:
+        return "127.0.0.1"
+    from src.core import audit as audit_mod
+
+    extractor = getattr(audit_mod, "extract_client_ip", None)
+    if callable(extractor):
+        extracted = extractor(request)
+        if extracted:
+            return str(extracted)
+    client = getattr(request, "client", None)
+    return str(getattr(client, "host", None) or "127.0.0.1")
+
+
 def require_feature(flag_name: str) -> Callable[..., Coroutine[Any, Any, bool]]:
     """Validador de Feature Flags por Tenant (HTTP 403 FEATURE_MODULE_DISABLED) con caché L2 en KeyDB."""
     from src.schemas.tenants import TENANT_FEATURE_DEFAULTS
@@ -189,3 +204,100 @@ def require_feature(flag_name: str) -> Callable[..., Coroutine[Any, Any, bool]]:
         return True
 
     return _feature_checker
+
+
+def _parse_json_str_map(raw: Any) -> dict[str, str]:
+    import json
+
+    if not isinstance(raw, (str, bytes)):
+        return {}
+    loaded = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    return {str(k): str(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+
+
+async def _load_role_overrides_from_redis(tenant_id: str, role_value: str) -> dict[str, str]:
+    try:
+        redis = get_redis_client()
+        raw = await redis.get(f"rg:{tenant_id}:rbac:{role_value}") or await redis.get(
+            f"rosgrid:{tenant_id}:rbac:{role_value}"
+        )
+        return _parse_json_str_map(raw)
+    except Exception:
+        return {}
+
+
+async def _load_user_overrides_from_db(user_id: str) -> dict[str, str]:
+    try:
+        from sqlalchemy import select
+
+        from src.db.session import engine
+        from src.models.core import User
+
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(select(User.feature_flags_override).where(User.id == uuid.UUID(user_id)))
+            ).fetchone()
+        val = row[0] if row else None
+        return {str(k): str(v) for k, v in val.items() if v is not None} if isinstance(val, dict) else {}
+    except Exception:
+        return {}
+
+
+async def _load_role_and_user_overrides(
+    tenant_id: str,
+    user_id: str,
+    role_value: str,
+) -> dict[str, str]:
+    """Combina overrides de rol en KeyDB y feature_flags_override de usuario cuando están disponibles."""
+    overrides = await _load_role_overrides_from_redis(tenant_id, role_value)
+    overrides.update(await _load_user_overrides_from_db(user_id))
+    return overrides
+
+
+def require_action(
+    action_key: str,
+    *,
+    allow_read_only: bool = False,
+) -> Callable[[dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]:
+    """Evalúa matriz RBAC + overrides de tenant/usuario vía checker central."""
+
+    async def _action_checker(claims: dict[str, Any] = Depends(get_current_user_claims)) -> dict[str, Any]:
+        from src.rbac.checker import evaluate_role_permission
+        from src.rbac.policy_matrix import ALLOW, DENY, MAKER_CHECKER, READ_ONLY
+
+        role_str = str(claims.get("rol") or "")
+        try:
+            role_enum = SystemRoleEnum(role_str)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Rol inválido para evaluar acción"
+            ) from exc
+        if role_enum == SystemRoleEnum.SUPERADMIN_GLOBAL:
+            return claims
+
+        overrides = await _load_role_and_user_overrides(
+            str(claims.get("tid", "")), str(claims.get("sub", "")), role_enum.value
+        )
+        decision = evaluate_role_permission(role_enum, action_key, overrides=overrides or None)
+        allowed = {ALLOW, MAKER_CHECKER} | ({READ_ONLY} if allow_read_only else set())
+        if decision == DENY or decision not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Acción '{action_key}' denegada por política RBAC ({decision}).",
+            )
+        return claims
+
+    return _action_checker
+
+
+def build_audit_actor(claims: dict[str, Any], request: Any = None) -> dict[str, Any]:
+    """Construye el diccionario de actor WORM evitando UUID crudo en actor_username."""
+    from src.core.audit import audit_actor_from_claims
+
+    actor = audit_actor_from_claims(claims, request)
+    preferred = str(claims.get("preferred_username") or claims.get("username") or "").strip()
+    if preferred:
+        actor["actor_username"] = preferred
+    elif str(actor.get("actor_username") or "").strip() == str(claims.get("sub") or "").strip():
+        actor["actor_username"] = "operator"
+    return actor

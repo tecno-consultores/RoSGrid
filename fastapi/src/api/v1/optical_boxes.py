@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -97,6 +97,7 @@ async def list_optical_boxes(
 @optical_boxes_router.post("", response_model=OpticalBoxResponse, status_code=status.HTTP_201_CREATED)
 async def create_optical_box(
     payload: OpticalBoxCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -150,7 +151,7 @@ async def create_optical_box(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="OPTICAL_BOX_CREATED",
         router_id=box.router_id,
@@ -556,6 +557,7 @@ async def update_optical_box(
 @optical_boxes_router.delete("/{box_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_optical_box(
     box_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -582,7 +584,7 @@ async def delete_optical_box(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="INVENTORY",
         event_action="OPTICAL_BOX_DELETED",
         router_id=box.router_id,

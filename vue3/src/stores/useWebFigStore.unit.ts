@@ -8,6 +8,9 @@ import type { RouterTabItem } from '@/types';
 
 // Mock del cliente HTTP para interceptar confirm, rollback y verify
 vi.mock('@/api/httpClient', () => ({
+  extractApiErrorMessage: vi.fn((err: unknown, fallback: string) =>
+    err instanceof Error ? err.message : fallback,
+  ),
   http: {
     post: vi.fn().mockResolvedValue({
       data: {
@@ -245,5 +248,38 @@ describe('useWebFigStore — Pestañas en RAM (Cola máx 5) y Safe Mode 60s 2 Fa
     expect(store.safeModeJobName).toBe('rosgrid-safemode-meta');
     expect(store.safeModeSummary).toBe('Cambio de comentario en interfaz');
     expect(store.safeModeRollbackCli).toBe('/interface/set ether1 comment="antiguo"');
+  });
+
+  it('conserva activo el banner Safe Mode y propaga error cuando confirmSafeModeChanges falla', async () => {
+    const store = useWebFigStore();
+    store.setCurrentRouter({
+      id: 'r-fail-1',
+      tenant_id: 't-1',
+      display_name: 'CCR-Fail',
+      ip_address: '10.0.0.99',
+      api_port: 443,
+      ros_version: '7.16',
+      admin_state: 'PRODUCTION',
+      is_reachable: true,
+    });
+    store.startSafeModeCountdown(60, { job_name: 'job-keep-alive' });
+
+    const { http } = await import('@/api/httpClient');
+    const failMsg = 'Router unreachable 502';
+    vi.mocked(http.post).mockRejectedValueOnce(new Error(failMsg));
+
+    await expect(store.confirmSafeModeChanges()).rejects.toThrow(failMsg);
+    expect(store.isSafeModeActive).toBe(true);
+    expect(store.isSafeModeBusy).toBe(false);
+    expect(store.safeModeError).toContain(failMsg);
+
+    // Tampoco apaga el banner ante rosgrid:mutation-failed si no está confirmando? Sí apaga para otras mutaciones
+    window.dispatchEvent(new CustomEvent('rosgrid:mutation-failed'));
+    expect(store.isSafeModeActive).toBe(false);
+
+    store.startSafeModeCountdown(60);
+    store.resetState();
+    expect(store.isSafeModeActive).toBe(false);
+    expect(store.currentRouter).toBeNull();
   });
 });

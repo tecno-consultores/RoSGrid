@@ -20,9 +20,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.config import settings
 from src.db.session import async_session_maker, set_tenant_context
+from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
 from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import Router, RouterAdminStateEnum
 from src.models.ipam import SubscriberDevice
@@ -211,9 +211,14 @@ async def _publish_device_status_change(
 
 
 async def _is_router_cb_open(redis: Any, tenant_id: uuid.UUID, router_id: uuid.UUID) -> bool:
-    cb_key = f"rg:{tenant_id}:diag:circuit:router:{router_id}"
-    cb_state = await redis.get(cb_key)
-    return bool(cb_state and cb_state in ("OPEN", b"OPEN"))
+    for cb_key in (
+        f"rg:{tenant_id}:diag:cb:{router_id}",
+        f"rg:{tenant_id}:diag:circuit:router:{router_id}",
+    ):
+        cb_state = await redis.get(cb_key)
+        if cb_state in ("OPEN", b"OPEN"):
+            return True
+    return False
 
 
 async def _apply_device_status_deltas(
@@ -308,23 +313,26 @@ async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool)
             .order_by(Router.display_name.asc())
         )
         routers = list((await session.execute(stmt_routers)).scalars().all())
-        if not routers:
-            return
 
-        interval = getattr(settings, "ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS)
-        verify_icmp = bool(getattr(settings, "ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED", True))
-        base_delay = max(MIN_INTER_ROUTER_JITTER_SECONDS, interval / max(1, len(routers)))
+    if not routers:
+        return
 
-        for r in routers:
+    interval = getattr(settings, "ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS)
+    verify_icmp = bool(getattr(settings, "ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED", True))
+    base_delay = max(MIN_INTER_ROUTER_JITTER_SECONDS, interval / max(1, len(routers)))
+
+    for r in routers:
+        async with async_session_maker() as router_session:
+            await set_tenant_context(router_session, tenant_id, is_superadmin=False)
             await _poll_single_router_sessions(
-                session=session,
+                session=router_session,
                 tenant_id=tenant_id,
                 router=r,
                 is_isp_mode=is_isp_mode,
                 verify_icmp=verify_icmp,
             )
-            jitter = random.uniform(0.1, 0.8)
-            await asyncio.sleep(base_delay + jitter)
+        jitter = random.uniform(0.1, 0.8)
+        await asyncio.sleep(base_delay + jitter)
 
 
 async def _run_single_poller_cycle() -> None:

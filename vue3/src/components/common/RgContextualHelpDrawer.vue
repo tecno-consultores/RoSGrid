@@ -4,6 +4,9 @@
 <script setup lang="ts">
   import { onMounted, onBeforeUnmount } from 'vue';
   import { useContextualHelp } from '@/composables/useContextualHelp';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t } = useI18n();
 
   const {
     isHelpOpen,
@@ -56,14 +59,14 @@
       <header class="help-drawer-header">
         <div class="help-header-title-row">
           <div class="help-badge-group">
-            <span class="help-context-badge">❓ Ayuda Contextual In-App</span>
+            <span class="help-context-badge">{{ t('help_drawer.badge', '❓ Ayuda Contextual In-App') }}</span>
             <span class="help-shortcut-hint" aria-hidden="true">F1 / Alt+H</span>
           </div>
           <button
             id="btn-close-contextual-help"
             type="button"
             class="btn-close-help"
-            aria-label="Cerrar cajón de ayuda contextual"
+            :aria-label="t('help_drawer.close_aria', 'Cerrar cajón de ayuda contextual')"
             @click="closeHelp()"
           >
             ✕
@@ -78,13 +81,13 @@
         <div class="help-toolbar">
           <div class="help-topic-selector-wrap">
             <label for="help-topic-selector" class="sr-only">
-              Seleccionar pantalla o módulo de ayuda
+              {{ t('help_drawer.select_topic_aria', 'Seleccionar pantalla o módulo de ayuda') }}
             </label>
             <select
               id="help-topic-selector"
               class="help-topic-select"
               :value="activeHelpKey"
-              aria-label="Seleccionar pantalla o módulo de ayuda"
+              :aria-label="t('help_drawer.select_topic_aria', 'Seleccionar pantalla o módulo de ayuda')"
               @change="onTopicSelectChange"
             >
               <option
@@ -100,10 +103,10 @@
               id="btn-reset-help-topic"
               type="button"
               class="btn-reset-topic"
-              title="Volver a la ayuda de la pantalla actual"
+              :title="t('help_drawer.reset_topic_title', 'Volver a la ayuda de la pantalla actual')"
               @click="resetToRouteTopic()"
             >
-              ↺ Pantalla actual
+              {{ t('help_drawer.reset_topic_btn', '↺ Pantalla actual') }}
             </button>
           </div>
 
@@ -112,13 +115,13 @@
             type="button"
             class="btn-copy-markdown"
             :class="{ 'btn-copy-markdown--copied': isMarkdownCopied }"
-            aria-label="Copiar guía de ayuda actual como Markdown"
+            :aria-label="t('help_drawer.copy_markdown_aria', 'Copiar guía de ayuda actual como Markdown')"
             @click="copyCurrentHelpAsMarkdown()"
           >
             {{
               isMarkdownCopied
-                ? '✔ Guía Copiada (Markdown)'
-                : '📋 Copiar Guía como Markdown'
+                ? t('help_drawer.copied_markdown', '✔ Guía Copiada (Markdown)')
+                : t('help_drawer.copy_markdown', '📋 Copiar Guía como Markdown')
             }}
           </button>
         </div>
@@ -127,14 +130,14 @@
       <!-- Cuerpo de la Guía Contextual -->
       <div class="help-drawer-body">
         <!-- Resumen de Pantalla -->
-        <section class="help-section help-section--summary" aria-label="Propósito de la pantalla">
+        <section class="help-section help-section--summary" :aria-label="t('help_drawer.summary_aria', 'Propósito de la pantalla')">
           <p class="help-summary-text">{{ currentHelpEntry.summary }}</p>
         </section>
 
         <!-- Acciones Clave Paso a Paso -->
         <section class="help-section" aria-labelledby="help-sec-actions">
           <h3 id="help-sec-actions" class="help-section-title">
-            ⚡ ¿Qué puedes hacer en esta pantalla?
+            {{ t('help_drawer.sec_actions', '⚡ ¿Qué puedes hacer en esta pantalla?') }}
           </h3>
           <ol class="help-ordered-list">
             <li
@@ -150,7 +153,7 @@
         <!-- Gobernanza, Seguridad y Safe Mode -->
         <section class="help-section help-section--governance" aria-labelledby="help-sec-gov">
           <h3 id="help-sec-gov" class="help-section-title">
-            🛡️ Gobernanza, Seguridad y Safe Mode
+            {{ t('help_drawer.sec_governance', '🛡️ Gobernanza, Seguridad y Safe Mode') }}
           </h3>
           <ul class="help-bullet-list">
             <li
@@ -166,7 +169,7 @@
         <!-- Notas Técnicas MikroTik RouterOS v7.13+ -->
         <section class="help-section help-section--mikrotik" aria-labelledby="help-sec-ros">
           <h3 id="help-sec-ros" class="help-section-title">
-            🔧 Notas Técnicas MikroTik RouterOS v7.13+
+            {{ t('help_drawer.sec_ros_notes', '🔧 Notas Técnicas MikroTik RouterOS v7.13+') }}
           </h3>
           <ul class="help-bullet-list">
             <li
@@ -182,7 +185,7 @@
         <!-- Roles RBAC Relacionados -->
         <section class="help-section" aria-labelledby="help-sec-roles">
           <h3 id="help-sec-roles" class="help-section-title">
-            👥 Roles RBAC con Acceso Operativo
+            {{ t('help_drawer.sec_roles', '👥 Roles RBAC con Acceso Operativo') }}
           </h3>
           <div class="help-roles-badges">
             <span
@@ -199,7 +202,7 @@
       <!-- Pie del Cajón con Enlace al Portal Documental Oficial -->
       <footer class="help-drawer-footer">
         <span class="help-footer-hint">
-          Manuales completos de Usuario y Administrador disponibles en el portal documental:
+          {{ t('help_drawer.footer_hint', 'Manuales completos de Usuario y Administrador disponibles en el portal documental:') }}
         </span>
         <a
           href="https://rosgrid.net/docs/quickstart"
@@ -207,7 +210,7 @@
           rel="noopener noreferrer"
           class="help-portal-link"
         >
-          🌐 Abrir Documentación Oficial en rosgrid.net ↗
+          {{ t('help_drawer.footer_portal_link', '🌐 Abrir Documentación Oficial en rosgrid.net ↗') }}
         </a>
       </footer>
     </aside>

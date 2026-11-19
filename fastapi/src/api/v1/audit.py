@@ -75,19 +75,41 @@ def _apply_date_filters(
 def _verify_single_audit_record(record: AuditLog, expected_prev: str) -> bool:
     if record.prev_record_hash != expected_prev:
         return False
+    raw_role = record.actor_role
+    role_str = raw_role.value if hasattr(raw_role, "value") else (str(raw_role) if raw_role else None)
+    seq_val = getattr(record, "seq_num", None)
+    seq_num = int(seq_val) if seq_val is not None else 0
     payload = {
         "tenant_id": str(record.tenant_id),
         "actor_user_id": str(record.actor_user_id) if record.actor_user_id else None,
         "actor_username": record.actor_username,
+        "actor_role": role_str,
+        "actor_ip": str(record.actor_ip) if record.actor_ip is not None else None,
         "event_category": record.event_category,
         "event_action": record.event_action,
         "router_id": str(record.router_id) if record.router_id else None,
+        "ros_rest_method": getattr(record, "ros_rest_method", None),
+        "ros_rest_endpoint": getattr(record, "ros_rest_endpoint", None),
+        "idempotency_key": getattr(record, "idempotency_key", None),
         "status_code": record.status_code,
+        "error_message": getattr(record, "error_message", None),
         "before_state": record.before_state,
         "after_state": record.after_state,
+        "seq_num": seq_num,
     }
     rec_hash = compute_audit_record_hash(expected_prev, payload)
     return rec_hash == record.record_sha256_hash
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_csv_cell(value: Any) -> str:
+    """Neutraliza inyección de fórmulas en celdas CSV/Excel prefijando apóstrofe."""
+    raw = "" if value is None else str(value)
+    if raw.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{raw}"
+    return raw
 
 
 def _build_export_csv(records: list[AuditLog]) -> str:
@@ -108,18 +130,19 @@ def _build_export_csv(records: list[AuditLog]) -> str:
         ]
     )
     for r in records:
+        role_str = r.actor_role.value if hasattr(r.actor_role, "value") else str(r.actor_role)
         writer.writerow(
             [
-                str(r.id),
-                r.created_at.isoformat(),
-                r.actor_username,
-                r.actor_role.value if hasattr(r.actor_role, "value") else str(r.actor_role),
-                r.actor_ip,
-                r.event_category,
-                r.event_action,
-                r.router_display_name or "",
+                _sanitize_csv_cell(r.id),
+                _sanitize_csv_cell(r.created_at.isoformat()),
+                _sanitize_csv_cell(r.actor_username),
+                _sanitize_csv_cell(role_str),
+                _sanitize_csv_cell(r.actor_ip),
+                _sanitize_csv_cell(r.event_category),
+                _sanitize_csv_cell(r.event_action),
+                _sanitize_csv_cell(r.router_display_name or ""),
                 r.status_code,
-                r.record_sha256_hash,
+                _sanitize_csv_cell(r.record_sha256_hash),
             ]
         )
     return output.getvalue()

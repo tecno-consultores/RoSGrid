@@ -2,12 +2,12 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref } from 'vue';
+  import { ref, onMounted, onBeforeUnmount } from 'vue';
   import { http, resolveUrl } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import type { CsvDryRunResponse } from '@/types';
 
-  defineProps<{
+  const props = defineProps<{
     isOpen: boolean;
   }>();
 
@@ -110,6 +110,24 @@
       isProcessing.value = false;
     }
   }
+
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && props.isOpen) {
+      emit('close');
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>

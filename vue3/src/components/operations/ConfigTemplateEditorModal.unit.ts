@@ -237,4 +237,37 @@ describe('ConfigTemplateEditorModal.vue — Predefined Templates & Golden Config
     await wrapper.find('.btn-close').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('preserva stepJsonDrafts al escribir JSON inválido, muestra error inline y cierra con Escape', async () => {
+    const wrapper = mount(ConfigTemplateEditorModal, {
+      props: {
+        isOpen: true,
+        template: null,
+      },
+    });
+
+    const stepsTabBtn = wrapper.findAll('.tab-btn').find((b) => b.text().includes('Pasos de Ejecución'));
+    expect(stepsTabBtn).toBeDefined();
+    await stepsTabBtn!.trigger('click');
+
+    const addStepBtn = wrapper.findAll('button').find((b) => b.text().includes('+ Agregar Paso'));
+    expect(addStepBtn).toBeDefined();
+    await addStepBtn!.trigger('click');
+
+    const payloadInput = wrapper.find<HTMLTextAreaElement>('#step-payload-0');
+    expect(payloadInput.exists()).toBe(true);
+
+    await payloadInput.setValue('{"invalid":');
+    expect(payloadInput.element.value).toBe('{"invalid":');
+    const jsonErr = wrapper.find('.step-json-error');
+    expect(jsonErr.exists()).toBe(true);
+    expect(jsonErr.attributes('role')).toBe('alert');
+
+    await payloadInput.setValue('{"disabled": false}');
+    expect(wrapper.find('.step-json-error').exists()).toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toBeTruthy();
+    wrapper.unmount();
+  });
 });

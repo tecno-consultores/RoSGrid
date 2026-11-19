@@ -42,72 +42,40 @@ def is_valid_uuid(val: str) -> bool:
         return False
 
 
-_LUA_ACQUIRE_IDEMPOTENCY = """
-local key = KEYS[1]
-local lock_key = KEYS[2]
-local req_hash = ARGV[1]
-
-local data = redis.call('HGETALL', key)
-if #data == 0 then
-    local lock_ok = redis.call('SET', lock_key, req_hash, 'NX', 'EX', 60)
-    if not lock_ok then
-        return {409, "LOCKED"}
-    end
-    redis.call('HSET', key, 'status', 'IN_PROGRESS', 'request_hash', req_hash)
-    redis.call('EXPIRE', key, 60)
-    return {0, "NEW"}
-end
-return {1, "EXISTS"}
-"""
+_MAX_PREAUTH_CACHE_BYTES = 65536
+_MAX_IDEMPOTENCY_RESPONSE_BYTES = 262144
 
 
 def compute_request_hash(method: str, path: str, body: bytes, query: str = "") -> str:
+    """Calcula el hash SHA-256 directamente sobre bytes para preservar fidelidad binaria."""
     query_part = f"?{query}" if query else ""
-    raw = f"{method}:{path}{query_part}:{body.decode('utf-8', errors='replace')}".encode()
-    return hashlib.sha256(raw).hexdigest()
+    hasher = hashlib.sha256()
+    hasher.update(f"{method}:{path}{query_part}:".encode("utf-8"))
+    hasher.update(body)
+    return hasher.hexdigest()
+
+
+async def _acquire_atomic_lock(redis_client: Any, key: str, req_hash: str) -> Response | None:
+    if not hasattr(redis_client, "set"):
+        return None
+    try:
+        lock_ok = await redis_client.set(f"{key}:lock", req_hash, ex=60, nx=True)
+        if not lock_ok:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "La operación con esta Idempotency-Key ya se encuentra en ejecución en el router"},
+            )
+    except Exception:
+        pass
+    return None
 
 
 async def check_idempotency_state(redis_client: Any, key: str, req_hash: str) -> tuple[Response | None, bool]:
-    # 1. Intentar adquisición atómica vía Lua si el cliente lo soporta
-    if hasattr(redis_client, "eval"):
-        try:
-            redis_eval_fn = getattr(redis_client, "eval")  # noqa: B009
-            lua_res = await redis_eval_fn(_LUA_ACQUIRE_IDEMPOTENCY, 2, key, f"{key}:lock", req_hash)
-            if isinstance(lua_res, (list, tuple)) and len(lua_res) >= 2:
-                code = lua_res[0]
-                if code == 409:
-                    return (
-                        JSONResponse(
-                            status_code=409,
-                            content={
-                                "detail": "La operación con esta Idempotency-Key ya se encuentra en ejecución en el router"
-                            },
-                        ),
-                        False,
-                    )
-                if code == 0:
-                    return None, True
-        except Exception:
-            pass
-
     data = await redis_client.hgetall(key)
     if not data:
-        if hasattr(redis_client, "setnx"):
-            try:
-                lock_ok = await redis_client.setnx(f"{key}:lock", req_hash)
-                if lock_ok is False or lock_ok == 0:
-                    return (
-                        JSONResponse(
-                            status_code=409,
-                            content={
-                                "detail": "La operación con esta Idempotency-Key ya se encuentra en ejecución en el router"
-                            },
-                        ),
-                        False,
-                    )
-                await redis_client.expire(f"{key}:lock", 60)
-            except Exception:
-                pass
+        lock_conflict = await _acquire_atomic_lock(redis_client, key, req_hash)
+        if lock_conflict is not None:
+            return lock_conflict, False
         # No existe -> Adquirir bloqueo IN_PROGRESS
         await redis_client.hset(key, mapping={"status": "IN_PROGRESS", "request_hash": req_hash})
         await redis_client.expire(key, 60)
@@ -157,10 +125,19 @@ async def _capture_response_body(response: Response) -> str:
     return str(getattr(response, "body", b"").decode("utf-8", errors="replace"))
 
 
-async def _cache_completed_idempotency(redis: Any, redis_key: str, response: Response) -> None:
+async def _cache_completed_idempotency(
+    redis: Any,
+    redis_key: str,
+    response: Response,
+    max_body_bytes: int = _MAX_IDEMPOTENCY_RESPONSE_BYTES,
+) -> None:
     lock_key = f"{redis_key}:lock"
     if 200 <= response.status_code < 300:
         body_str = await _capture_response_body(response)
+        if len(body_str.encode("utf-8")) > max_body_bytes:
+            await redis.delete(redis_key)
+            await redis.delete(lock_key)
+            return
         await redis.hset(
             redis_key,
             mapping={
@@ -243,6 +220,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             )
 
         tenant_id_str, user_id_str = _resolve_idempotency_actors(request)
+        is_preauth = tenant_id_str == "global" or user_id_str == "anonymous"
+        max_cache_bytes = _MAX_PREAUTH_CACHE_BYTES if is_preauth else _MAX_IDEMPOTENCY_RESPONSE_BYTES
         redis_key = f"rg:{tenant_id_str}:idemp:{user_id_str}:{idemp_key}"
 
         body = await request.body()
@@ -255,7 +234,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         try:
             response = await call_next(request)
-            await _cache_completed_idempotency(redis, redis_key, response)
+            await _cache_completed_idempotency(redis, redis_key, response, max_body_bytes=max_cache_bytes)
             return response
         except Exception:
             await redis.delete(redis_key)

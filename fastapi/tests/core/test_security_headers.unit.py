@@ -52,3 +52,35 @@ async def test_security_headers_on_non_api_path() -> None:
     assert res.headers["X-Content-Type-Options"] == "nosniff"
     assert res.headers["Server"] == "RoSGrid"
     assert "Cache-Control" not in res.headers
+    assert "Strict-Transport-Security" not in res.headers
+
+
+@pytest.mark.asyncio
+async def test_security_headers_hsts_over_https_or_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    middleware = SecurityHeadersMiddleware(app=None)  # type: ignore[arg-type]
+    call_next = AsyncMock(return_value=Response(content="OK", status_code=200))
+
+    # 1. X-Forwarded-Proto: https
+    req_proxy = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/health",
+            "headers": [(b"x-forwarded-proto", b"https")],
+        }
+    )
+    res_proxy = await middleware.dispatch(req_proxy, call_next)
+    assert res_proxy.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+
+    # 2. Esquema https directo
+    req_https = Request({"type": "http", "scheme": "https", "method": "GET", "path": "/api/v1/health", "headers": []})
+    res_https = await middleware.dispatch(req_https, call_next)
+    assert res_https.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+
+    # 3. Entorno production
+    from src.core import security_headers as sh_mod
+
+    monkeypatch.setattr(sh_mod.settings, "ROSGRID_ENV", "production")
+    req_prod = Request({"type": "http", "method": "GET", "path": "/api/v1/health", "headers": []})
+    res_prod = await middleware.dispatch(req_prod, call_next)
+    assert res_prod.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"

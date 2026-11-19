@@ -114,6 +114,9 @@
   <div class="tenant-modules-studio">
     <!-- Barra de Navegación Superior y Breadcrumbs -->
     <header class="studio-header">
+      <h1 class="sr-only">
+        {{ t('tenants_mgmt.studio_title', 'Estudio de Módulos y Capacidades de Organización') }}
+      </h1>
       <div class="breadcrumbs">
         <router-link to="/admin/tenants" class="breadcrumb-link">
           Empresas (Tenants)
@@ -180,6 +183,13 @@
     </div>
 
     <div v-else class="studio-main-content" role="region" aria-label="Configuración de módulos de la organización">
+      <h2 class="sr-only">
+        {{
+          activeTab === 'matrix'
+            ? t('tenants_mgmt.tab_matrix', 'Matriz de Módulos')
+            : t('tenants_mgmt.tab_audit', 'Historial de Modificaciones')
+        }}
+      </h2>
       <RgFeatureFlagsGrid
         v-if="activeTab === 'matrix'"
         v-model="tenantFeatures"

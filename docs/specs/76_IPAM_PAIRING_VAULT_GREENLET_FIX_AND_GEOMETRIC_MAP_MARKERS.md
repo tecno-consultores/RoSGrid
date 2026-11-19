@@ -8,13 +8,13 @@
 > **Motor de Ejecución Asignado:** Gemini 3.8 Flash (High)  
 > **Componentes Afectados:**
 > - **Backend (`fastapi/`):**
->   - [fastapi/src/api/v1/subscribers.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/subscribers.py) — Precarga ansiosa `.options(selectinload(Router.vault))` en `get_subscriber_live_pairing_candidates`, `ping_subscriber_device_live` y consultas de `Router`, acceso defensivo `r.__dict__.get("vault")` en `_get_router_client`, y herencia automática de coordenadas desde la Caja NAP o Router cuando se registra un abonado sin GPS explícito.
+>   - [fastapi/src/api/v1/subscribers.py](../../fastapi/src/api/v1/subscribers.py) — Precarga ansiosa `.options(selectinload(Router.vault))` en `get_subscriber_live_pairing_candidates`, `ping_subscriber_device_live` y consultas de `Router`, acceso defensivo `r.__dict__.get("vault")` en `_get_router_client`, y herencia automática de coordenadas desde la Caja NAP o Router cuando se registra un abonado sin GPS explícito.
 > - **Frontend (`vue3/`):**
->   - [vue3/src/components/network/UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue) — Simbología geométrica triádica (**`●` Círculos = Routers**, **`■` Cuadrados = Cajas NAP**, **`▲` Triángulos = Clientes/ONUs** coloreados según estado), definición completa de reglas CSS globales para `.rg-box-marker` y `.rg-sub-marker` (que antes medían `0×0px`), resolución de coordenadas con herencia de Caja/Router y desplazamiento orbital anti-colisión (`~25m`) cuando múltiples entidades comparten el mismo `[lat, lng]`.
->   - [vue3/src/views/SubscribersMapView.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/SubscribersMapView.vue) — Carga garantizada de `fieldStore.fetchOpticalBoxes()` en `onMounted`.
+>   - [vue3/src/components/network/UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue) — Simbología geométrica triádica (**`●` Círculos = Routers**, **`■` Cuadrados = Cajas NAP**, **`▲` Triángulos = Clientes/ONUs** coloreados según estado), definición completa de reglas CSS globales para `.rg-box-marker` y `.rg-sub-marker` (que antes medían `0×0px`), resolución de coordenadas con herencia de Caja/Router y desplazamiento orbital anti-colisión (`~25m`) cuando múltiples entidades comparten el mismo `[lat, lng]`.
+>   - [vue3/src/views/SubscribersMapView.vue](../../vue3/src/views/SubscribersMapView.vue) — Carga garantizada de `fieldStore.fetchOpticalBoxes()` en `onMounted`.
 > - **Pruebas Unitarias y BDD Level-11X:**
->   - [fastapi/tests/api/test_ftth_subscriber_pairing_and_ping.unit.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_ftth_subscriber_pairing_and_ping.unit.py) — Certificación de `get_subscriber_live_pairing_candidates` y `ping_subscriber_device_live` con `Router.vault` precargado sin `MissingGreenlet`.
->   - [vue3/src/components/network/UnifiedNetworkMap.unit.ts](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.unit.ts) — Verificación de marcadores geométricos (`■` `.box-square` y `▲` `.sub-triangle-svg`) y desplazamiento orbital anti-solapamiento.
+>   - [fastapi/tests/api/test_ftth_subscriber_pairing_and_ping.unit.py](../../fastapi/tests/api/test_ftth_subscriber_pairing_and_ping.unit.py) — Certificación de `get_subscriber_live_pairing_candidates` y `ping_subscriber_device_live` con `Router.vault` precargado sin `MissingGreenlet`.
+>   - [vue3/src/components/network/UnifiedNetworkMap.unit.ts](../../vue3/src/components/network/UnifiedNetworkMap.unit.ts) — Verificación de marcadores geométricos (`■` `.box-square` y `▲` `.sub-triangle-svg`) y desplazamiento orbital anti-solapamiento.
 
 ---
 
@@ -39,10 +39,10 @@ sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called; can't call a
 
 ### 1.2 Por Qué los Clientes (`Clientes / ONUs`) No Se Veían en Ningún Mapa
 
-Al auditar [`UnifiedNetworkMap.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue) y los registros reales en PostgreSQL (`subscriber_devices`, `optical_boxes`, `routers`), se detectaron **3 fallos simultáneos**:
+Al auditar [`UnifiedNetworkMap.vue`](../../vue3/src/components/network/UnifiedNetworkMap.vue) y los registros reales en PostgreSQL (`subscriber_devices`, `optical_boxes`, `routers`), se detectaron **3 fallos simultáneos**:
 
 1. **Ausencia Total de Estilos CSS para `.rg-sub-marker` y `.sub-dot` (`0px × 0px` en el DOM):**
-   - En [`UnifiedNetworkMap.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue#L478-L487), cada cliente se inyectaba en Leaflet como:
+   - En [`UnifiedNetworkMap.vue`](../../vue3/src/components/network/UnifiedNetworkMap.vue#L478-L487), cada cliente se inyectaba en Leaflet como:
      ```html
      <div class="rg-sub-marker"><span class="sub-dot"></span></div>
      ```
@@ -71,7 +71,7 @@ Para maximizar la legibilidad en campo y en el NOC (cumpliendo con **WCAG 2.1 AA
 
 ### Paso 1: Blindar `_get_router_client`, `selectinload(Router.vault)` y Herencia de Coordenadas en `fastapi/src/api/v1/subscribers.py`
 
-1. En [fastapi/src/api/v1/subscribers.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/subscribers.py#L333-L342), actualizar `_get_router_client` para inspeccionar `r.__dict__.get("vault")` de forma asíncrona-segura (sin disparar lazy-load):
+1. En [fastapi/src/api/v1/subscribers.py](../../fastapi/src/api/v1/subscribers.py#L333-L342), actualizar `_get_router_client` para inspeccionar `r.__dict__.get("vault")` de forma asíncrona-segura (sin disparar lazy-load):
 
 **Target (`fastapi/src/api/v1/subscribers.py`):**
 ```python
@@ -100,7 +100,7 @@ def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
     return MikrotikRestClient(host=host, port=r.api_port, username="admin", password="")
 ```
 
-2. En [fastapi/src/api/v1/subscribers.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/subscribers.py#L812-L876) (`create_subscriber_device`), guardar la referencia `router_obj` y heredar sus coordenadas (o las de la Caja NAP) cuando `payload.latitude` o `payload.longitude` sean `None`:
+2. En [fastapi/src/api/v1/subscribers.py](../../fastapi/src/api/v1/subscribers.py#L812-L876) (`create_subscriber_device`), guardar la referencia `router_obj` y heredar sus coordenadas (o las de la Caja NAP) cuando `payload.latitude` o `payload.longitude` sean `None`:
 
 **Target (`fastapi/src/api/v1/subscribers.py`):**
 ```python
@@ -191,7 +191,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
     )
 ```
 
-3. En [fastapi/src/api/v1/subscribers.py](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/subscribers.py#L936-L940) (`get_subscriber_live_pairing_candidates`) y en `ping_subscriber_device_live` (línea 1277), incluir `.options(selectinload(Router.vault))`:
+3. En [fastapi/src/api/v1/subscribers.py](../../fastapi/src/api/v1/subscribers.py#L936-L940) (`get_subscriber_live_pairing_candidates`) y en `ping_subscriber_device_live` (línea 1277), incluir `.options(selectinload(Router.vault))`:
 
 **Target 1 (`fastapi/src/api/v1/subscribers.py` línea 936):**
 ```python
@@ -229,7 +229,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
 
 ### Paso 2: Implementar Marcadores Geométricos (`●` Routers, `■` Cajas NAP, `▲` Clientes), Anti-Solapamiento Orbital y Estilos CSS en `vue3/src/components/network/UnifiedNetworkMap.vue`
 
-1. En [vue3/src/components/network/UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue#L56), actualizar `isIspMode` para que consulte `authStore.isFeatureEnabled('isp_module_enabled')` o detecte cajas ópticas:
+1. En [vue3/src/components/network/UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue#L56), actualizar `isIspMode` para que consulte `authStore.isFeatureEnabled('isp_module_enabled')` o detecte cajas ópticas:
 
 **Target (`vue3/src/components/network/UnifiedNetworkMap.vue`):**
 ```ts
@@ -246,7 +246,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
   );
 ```
 
-2. En [vue3/src/components/network/UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue#L337-L501), actualizar `getSubscriberColor` y `renderAllLayers()` para:
+2. En [vue3/src/components/network/UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue#L337-L501), actualizar `getSubscriberColor` y `renderAllLayers()` para:
    - Resolver coordenadas de respaldo en clientes (`s.latitude || box.latitude || router.latitude`).
    - Aplicar un micro-desplazamiento orbital determinista (`~22m` para Cajas NAP y `~32m` en abanico radial para Clientes/ONUs) cuando coincidan en la misma coordenada (`<= 15m`) con un Router o Caja NAP, trazando una línea punteada sutil en `linesLayer`.
    - Renderizar **Cajas NAP como pequeños cuadrados de colores (`■` `.box-square`)** y **Clientes como pequeños triángulos de colores (`▲` `.sub-triangle-svg`)** según su estado:
@@ -687,7 +687,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
   }
 ```
 
-3. En la barra de herramientas `<header class="unified-map-toolbar">` de [vue3/src/components/network/UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue#L576-L612), actualizar los iconos de los 3 botones de capa para que muestren la leyenda geométrica (`●` Routers, `■` Cajas NAP, `▲` Clientes):
+3. En la barra de herramientas `<header class="unified-map-toolbar">` de [vue3/src/components/network/UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue#L576-L612), actualizar los iconos de los 3 botones de capa para que muestren la leyenda geométrica (`●` Routers, `■` Cajas NAP, `▲` Clientes):
 
 **Target (`vue3/src/components/network/UnifiedNetworkMap.vue`):**
 ```vue
@@ -769,7 +769,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
         </button>
 ```
 
-4. Al final del bloque `<style>` global de [vue3/src/components/network/UnifiedNetworkMap.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/network/UnifiedNetworkMap.vue#L1340-L1378), añadir las reglas CSS de `.rg-box-marker-container`, `.rg-box-marker`, `.box-square`, `.box-badge`, `.rg-sub-marker-container`, `.rg-sub-marker`, `.sub-triangle-svg`, `.sub-label` y `.sub-rca-pulse`:
+4. Al final del bloque `<style>` global de [vue3/src/components/network/UnifiedNetworkMap.vue](../../vue3/src/components/network/UnifiedNetworkMap.vue#L1340-L1378), añadir las reglas CSS de `.rg-box-marker-container`, `.rg-box-marker`, `.box-square`, `.box-badge`, `.rg-sub-marker-container`, `.rg-sub-marker`, `.sub-triangle-svg`, `.sub-label` y `.sub-rca-pulse`:
 
 **Target (`vue3/src/components/network/UnifiedNetworkMap.vue`):**
 ```css
@@ -899,7 +899,7 @@ Y unas líneas más abajo en `create_subscriber_device` (líneas 850–876):
 
 ### Paso 3: Cargar Cajas Ópticas Siempre en `SubscribersMapView.vue`
 
-En [vue3/src/views/SubscribersMapView.vue](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/SubscribersMapView.vue#L325-L331), cargar `fieldStore.fetchOpticalBoxes()` incondicionalmente en `onMounted` para que las Cajas NAP y sus coordenadas de respaldo estén disponibles incluso antes de que termine de hidratar `tenantFeatures`:
+En [vue3/src/views/SubscribersMapView.vue](../../vue3/src/views/SubscribersMapView.vue#L325-L331), cargar `fieldStore.fetchOpticalBoxes()` incondicionalmente en `onMounted` para que las Cajas NAP y sus coordenadas de respaldo estén disponibles incluso antes de que termine de hidratar `tenantFeatures`:
 
 **Target (`vue3/src/views/SubscribersMapView.vue`):**
 ```ts

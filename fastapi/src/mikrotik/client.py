@@ -4,10 +4,13 @@
 """Cliente HTTP asíncrono para la REST API de RouterOS v7+ con soporte TOFU y fallback de credenciales."""
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
+from src.core.ssrf import verify_router_host_ssrf
+from src.mikrotik.ssl_tofu import MikrotikClientError as MikrotikClientError
 from src.mikrotik.ssl_tofu import (
     SSLTrustStatus,
     compute_der_sha256_fingerprint,
@@ -17,10 +20,6 @@ from src.mikrotik.ssl_tofu import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-class MikrotikClientError(Exception):
-    """Excepción base para errores del cliente REST de RouterOS."""
 
 
 class MikrotikConnectionError(MikrotikClientError):
@@ -43,6 +42,44 @@ class MikrotikApiError(MikrotikClientError):
         self.message = message
         self.detail = detail
         super().__init__(f"RouterOS REST API Error [{status_code}]: {message}")
+
+
+class _TOFUStreamWrapper:
+    """Envoltorio de stream TCP/TLS que verifica la huella DER antes de transmitir HTTP."""
+
+    def __init__(self, inner: Any, verify_der_cb: Callable[[bytes], None]) -> None:
+        self._inner = inner
+        self._verify_der_cb = verify_der_cb
+
+    async def start_tls(self, *args: Any, **kwargs: Any) -> Any:
+        tls_stream = await self._inner.start_tls(*args, **kwargs)
+        ssl_obj = tls_stream.get_extra_info("ssl_object")
+        der_cert = ssl_obj.getpeercert(binary_form=True) if ssl_obj is not None else None
+        if isinstance(der_cert, bytes) and der_cert:
+            try:
+                self._verify_der_cb(der_cert)
+            except Exception:
+                await tls_stream.aclose()
+                raise
+        return tls_stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _TOFUNetworkBackend:
+    """Backend de red para httpx/httpcore que aplica verificación TOFU pre-transmisión."""
+
+    def __init__(self, inner: Any, verify_der_cb: Callable[[bytes], None]) -> None:
+        self._inner = inner
+        self._verify_der_cb = verify_der_cb
+
+    async def connect_tcp(self, *args: Any, **kwargs: Any) -> Any:
+        stream = await self._inner.connect_tcp(*args, **kwargs)
+        return _TOFUStreamWrapper(stream, self._verify_der_cb)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 class MikrotikRestClient:
@@ -81,9 +118,7 @@ class MikrotikRestClient:
 
     async def ensure_ssl_verified(self) -> str | None:
         """Verifica la huella SHA-256 del certificado TLS contra la huella pinned antes de enviar credenciales."""
-        from src.schemas.inventory import _verify_host_ssrf
-
-        _verify_host_ssrf(self.host)
+        verify_router_host_ssrf(self.host, resolve_dns=True)
         if not self.use_ssl or self._ssl_verified:
             return self._observed_fingerprint
 
@@ -104,14 +139,29 @@ class MikrotikRestClient:
         self._ssl_verified = True
         return self._observed_fingerprint
 
+    def _verify_der_bytes(self, der_cert: bytes) -> None:
+        """Compara la huella DER recibida en el handshake contra la fijada antes de enviar Basic Auth."""
+        expected_fp = self._observed_fingerprint or self.ssl_pinned_fingerprint
+        if not expected_fp:
+            return
+        evaluate_ssl_fingerprint(
+            observed_fp=compute_der_sha256_fingerprint(der_cert),
+            pinned_fp=expected_fp,
+            trust_status=SSLTrustStatus.TRUSTED_PINNED.value,
+        )
+
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
             ssl_ctx = create_tofu_ssl_context() if self.use_ssl else None
             limits = httpx.Limits(max_keepalive_connections=20, max_connections=100, keepalive_expiry=60.0)
+            transport = httpx.AsyncHTTPTransport(verify=ssl_ctx if ssl_ctx else False, limits=limits)
+            pool = getattr(transport, "_pool", None)
+            inner_backend = getattr(pool, "_network_backend", None)
+            if self.use_ssl and pool is not None and inner_backend is not None:
+                pool._network_backend = _TOFUNetworkBackend(inner_backend, self._verify_der_bytes)
             self._client = httpx.AsyncClient(
-                verify=ssl_ctx if ssl_ctx else False,
+                transport=transport,
                 timeout=httpx.Timeout(self.timeout),
-                limits=limits,
                 headers={
                     "Accept": "application/json",
                     "Content-Type": "application/json",
@@ -138,6 +188,21 @@ class MikrotikRestClient:
             detail=body,
         )
 
+    def _verify_response_stream_der(self, resp: httpx.Response) -> None:
+        """Verifica el certificado DER del stream de respuesta si el transporte lo expone."""
+        expected_fp = self._observed_fingerprint or self.ssl_pinned_fingerprint
+        if not (self.use_ssl and expected_fp and isinstance(getattr(resp, "extensions", None), dict)):
+            return
+        net_stream = resp.extensions.get("network_stream")
+        if net_stream is None or not hasattr(net_stream, "get_extra_info"):
+            return
+        ssl_obj = net_stream.get_extra_info("ssl_object")
+        if ssl_obj is None or not hasattr(ssl_obj, "getpeercert"):
+            return
+        der_cert = ssl_obj.getpeercert(binary_form=True)
+        if isinstance(der_cert, bytes) and der_cert:
+            self._verify_der_bytes(der_cert)
+
     async def _raw_send(
         self,
         method: str,
@@ -147,6 +212,9 @@ class MikrotikRestClient:
         json_data: Any = None,
         timeout: float | None = None,
     ) -> httpx.Response:
+        if self.use_ssl and (self._client is None or self._client.is_closed):
+            self._ssl_verified = False
+            await self.ensure_ssl_verified()
         client = await self._get_client()
         auth = httpx.BasicAuth(username=self.username, password=password)
         effective_timeout = timeout if timeout is not None else self.timeout
@@ -161,19 +229,7 @@ class MikrotikRestClient:
             if timeout is not None:
                 req_kwargs["timeout"] = effective_timeout
             resp = await client.request(**req_kwargs)
-            expected_fp = self._observed_fingerprint or self.ssl_pinned_fingerprint
-            if self.use_ssl and expected_fp and hasattr(resp, "extensions") and isinstance(resp.extensions, dict):
-                net_stream = resp.extensions.get("network_stream")
-                if net_stream is not None and hasattr(net_stream, "get_extra_info"):
-                    ssl_obj = net_stream.get_extra_info("ssl_object")
-                    if ssl_obj is not None and hasattr(ssl_obj, "getpeercert"):
-                        der_cert = ssl_obj.getpeercert(binary_form=True)
-                        if isinstance(der_cert, bytes) and der_cert:
-                            evaluate_ssl_fingerprint(
-                                observed_fp=compute_der_sha256_fingerprint(der_cert),
-                                pinned_fp=expected_fp,
-                                trust_status=SSLTrustStatus.TRUSTED_PINNED.value,
-                            )
+            self._verify_response_stream_der(resp)
             return resp
         except httpx.TimeoutException as exc:
             raise MikrotikTimeoutError(f"Timeout en {method} {url} tras {effective_timeout}s") from exc

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 import type { WifiQuickSetupPayload } from '@/types';
@@ -71,11 +71,29 @@ async function handleDeploy() {
     emit('close');
   } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value = err.response?.data?.detail || err.message || t('wifi.deploy_error', 'Error al desplegar asistente Wi-Fi.');
+    errorMsg.value = err.detail || err.response?.data?.detail || err.message || t('wifi.deploy_error', 'Error al desplegar asistente Wi-Fi.');
   } finally {
     isSubmitting.value = false;
   }
 }
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.show && !isSubmitting.value) {
+    emit('close');
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleEscapeKey);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleEscapeKey);
+  }
+});
 </script>
 
 <template>

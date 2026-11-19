@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -196,7 +196,11 @@ async def list_ethernet(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/ethernet", client, refresh)
 
 
-@router.post("/ethernet/{item_id}/sfp-monitor", response_model=SfpDiagnosticsResponse)
+@router.post(
+    "/ethernet/{item_id}/sfp-monitor",
+    response_model=SfpDiagnosticsResponse,
+    dependencies=[Depends(require_feature("sfp_ddm_telemetry_enabled"))],
+)
 async def sfp_monitor(
     router_id: uuid.UUID,
     item_id: str,

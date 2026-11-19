@@ -142,7 +142,7 @@
 
     <!-- Menú Desplegable Flotante (Tactical NOC Popover) -->
     <transition name="fade-slide">
-      <div v-if="isOpen" class="tenant-switcher-popover" role="listbox">
+      <div v-if="isOpen" class="tenant-switcher-popover">
         <div class="popover-header">
           <span class="popover-title">{{ t('tenant_switcher.title', 'Conmutar Organización') }}</span>
           <span class="popover-badge">SuperAdmin</span>
@@ -153,6 +153,7 @@
             v-model="searchQuery"
             type="text"
             :placeholder="t('tenant_switcher.search_placeholder', '🔍 Buscar empresa...')"
+            :aria-label="t('tenant_switcher.search_aria', 'Buscar organización para conmutar')"
             class="search-input"
             autofocus
             @click.stop
@@ -161,7 +162,12 @@
 
         <div v-if="isLoading" class="popover-loading">{{ t('tenant_switcher.loading', 'Cargando empresas...') }}</div>
 
-        <ul v-else-if="filteredTenants.length > 0" class="tenant-items-list">
+        <ul
+          v-else-if="filteredTenants.length > 0"
+          class="tenant-items-list"
+          role="listbox"
+          :aria-label="t('tenant_switcher.title', 'Conmutar Organización')"
+        >
           <li
             v-for="tItem in filteredTenants"
             :key="tItem.id"

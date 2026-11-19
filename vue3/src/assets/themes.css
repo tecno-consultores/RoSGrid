@@ -324,6 +324,19 @@ table,
   font-variant-numeric: tabular-nums;
 }
 
+/* Accessibility: Screen Reader Only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Accessibility: Skip Link */
 .skip-link {
   position: absolute;
@@ -707,6 +720,63 @@ tr.rg-row--active {
     flex-wrap: wrap;
     max-width: 100%;
   }
+}
+
+/* ============================================================================
+ * WCAG 2.1 AA Contrast & High-Contrast Overrides per Theme
+ * ============================================================================ */
+
+[data-theme="light"] .rg-btn--primary,
+[data-theme="light"] .skip-link {
+  background-color: #0E7490;
+  border-color: #0E7490;
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .rg-btn--primary:hover:not(:disabled) {
+  background-color: #155E75;
+  border-color: #155E75;
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .btn-rg--purple {
+  background: #F3E8FF;
+  border-color: #9333EA;
+  color: #6B21A8;
+}
+
+[data-theme="light"] .btn-rg--purple:hover:not(:disabled) {
+  background: #E9D5FF;
+  border-color: #7E22CE;
+  color: #581C87;
+}
+
+[data-theme="noc-high-contrast"] .rg-btn,
+[data-theme="noc-high-contrast"] .btn-rg,
+[data-theme="noc-high-contrast"] .form-select,
+[data-theme="noc-high-contrast"] .rg-select,
+[data-theme="noc-high-contrast"] .rg-input,
+[data-theme="noc-high-contrast"] .rg-segmented-control,
+[data-theme="noc-high-contrast"] .rg-table-wrapper {
+  border-width: 2px;
+}
+
+[data-theme="noc-high-contrast"] .rg-btn--primary,
+[data-theme="noc-high-contrast"] .skip-link {
+  color: #000000;
+  font-weight: 800;
+  border-width: 2px;
+}
+
+[data-theme="noc-high-contrast"] .btn-rg--purple {
+  background: #2E1065;
+  border: 2px solid #D8B4FE;
+  color: #F3E8FF;
+}
+
+[data-theme="noc-high-contrast"] :focus-visible {
+  outline: 3px solid #FFFFFF;
+  outline-offset: 2px;
 }
 
 

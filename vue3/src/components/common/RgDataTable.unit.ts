@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import RgDataTable from './RgDataTable.vue';
+import { useI18n } from '@/composables/useI18n';
 import type { TableColumn } from '@/types';
 
 interface TestRow extends Record<string, unknown> {
@@ -288,5 +289,73 @@ describe('RgDataTable.vue — WinBox 32px / Táctil 44px & RouterOS Flags', () =
     await wrapper.setProps({ selectedKeys: ['1', '2', '3', '4'] });
     await selectAllCheckbox.trigger('change');
     expect(wrapper.emitted('update:selectedKeys')?.[3]).toEqual([[]]);
+  });
+
+  it('soporta reordenamiento por teclado Alt+Arrow, colspan dinámico exacto, WCAG 2.5.3 e i18n', async () => {
+    const { setLocale } = useI18n();
+    setLocale('es');
+
+    const mobileCols: TableColumn[] = [
+      { key: 'id', label: 'ID' },
+      { key: 'name', label: 'Nombre' },
+      { key: 'secret', label: 'Detalle' },
+    ];
+    const twoRows = [
+      { id: '1', name: 'Rule-1', secret: 'Sec-1' },
+      { id: '2', name: 'Rule-2', secret: 'Sec-2' },
+    ];
+
+    const wrapper = mount(RgDataTable, {
+      props: {
+        columns: mobileCols,
+        rows: twoRows,
+        rowKey: 'id',
+        selectable: true,
+        sortableRows: true,
+      },
+      slots: {
+        actions: '<span>Act</span>',
+      },
+    });
+
+    const dataRows = wrapper.findAll('tr.rg-table-row');
+    expect(dataRows[0].attributes('tabindex')).toBe('0');
+
+    await dataRows[0].trigger('keydown', { key: 'ArrowDown', altKey: true });
+    await dataRows[1].trigger('keydown', { key: 'ArrowUp', altKey: true });
+    const reorders = wrapper.emitted('reorder');
+    expect(reorders).toHaveLength(2);
+    expect(reorders?.[0]).toEqual([{ fromIndex: 0, toIndex: 1, row: twoRows[0] }]);
+    expect(reorders?.[1]).toEqual([{ fromIndex: 1, toIndex: 0, row: twoRows[1] }]);
+
+    // Botones de reordenamiento con aria-label diferenciado por fila
+    const arrowBtns = wrapper.findAll('.btn-arrow');
+    expect(arrowBtns.some((b) => b.attributes('aria-label')?.includes('fila 1'))).toBe(true);
+    expect(arrowBtns.some((b) => b.attributes('aria-label')?.includes('fila 2'))).toBe(true);
+
+    // WCAG 2.5.3 Label in Name en densidad; asegurar modo cómodo para detalles y colspan exacto
+    const densityBtn = wrapper.find('.rg-density-toggle');
+    expect(densityBtn.attributes('aria-label')).toContain('Compacta (32px)');
+    if (!wrapper.find('.btn-details-toggle').exists()) {
+      await densityBtn.trigger('click');
+    }
+    expect(densityBtn.attributes('aria-label')).toContain('Cómoda (44px)');
+
+    const detailsBtn = wrapper.find('.btn-details-toggle');
+    expect(detailsBtn.exists()).toBe(true);
+    expect(detailsBtn.attributes('aria-label')).toContain('+ Ver');
+
+    // Colspan exacto en fila expandida: drag(1) + select(1) + flags(1) + 3 visible cols + actions(1) + details(1) = 8
+    await detailsBtn.trigger('click');
+    const detailTd = wrapper.find('tr.rg-row-details td');
+    expect(detailTd.exists()).toBe(true);
+    expect(detailTd.attributes('colspan')).toBe('8');
+    expect(detailTd.attributes('colspan')).toBe(String(wrapper.findAll('thead th').length));
+
+    setLocale('en');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.rg-density-toggle').attributes('aria-label')).toContain('Comfortable (44px)');
+    expect(wrapper.find('.btn-arrow[disabled]').attributes('aria-label')).toContain('row 1');
+    setLocale('es');
   });
 });

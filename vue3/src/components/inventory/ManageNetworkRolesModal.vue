@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { useInventoryStore } from '@/stores/useInventoryStore';
 
   const props = defineProps<{
@@ -112,6 +112,24 @@
     newRoleDesc.value = '';
     emit('close');
   }
+
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && props.isOpen) {
+      handleClose();
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>

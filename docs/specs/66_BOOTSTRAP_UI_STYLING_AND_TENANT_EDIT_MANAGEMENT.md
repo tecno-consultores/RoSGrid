@@ -6,10 +6,10 @@
 - **Estado:** Implementado y Certificado 11X (Hito 28.11)
 - **Hito Asociado:** Hito 28.11 (`ROADMAP.md`)
 - **Dominios Afectados:**
-  - Frontend Auth / Bootstrap: [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue)
-  - Frontend Admin Multi-Tenant: [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue), [`vue3/src/types/index.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/types/index.ts), [`vue3/src/locales/es.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/es.json), [`vue3/src/locales/en.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/en.json)
-  - Backend Esquemas y API Multi-Tenant: [`fastapi/src/schemas/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/tenants.py), [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py)
-  - Pruebas Unitarias y BDD Level-11X: [`vue3/src/views/auth/loginView.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/auth/loginView.unit.ts), [`vue3/src/views/admin/tenantsManagementView.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/tenantsManagementView.unit.ts), [`fastapi/tests/api/test_tenants_and_users.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_tenants_and_users.unit.py), [`fastapi/test/api_test.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/test/api_test.feature), [`vue3/test/ui_business_flow.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature) (y réplicas en `docs/examples/`)
+  - Frontend Auth / Bootstrap: [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue)
+  - Frontend Admin Multi-Tenant: [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue), [`vue3/src/types/index.ts`](../../vue3/src/types/index.ts), [`vue3/src/locales/es.json`](../../vue3/src/locales/es.json), [`vue3/src/locales/en.json`](../../vue3/src/locales/en.json)
+  - Backend Esquemas y API Multi-Tenant: [`fastapi/src/schemas/tenants.py`](../../fastapi/src/schemas/tenants.py), [`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py)
+  - Pruebas Unitarias y BDD Level-11X: [`vue3/src/views/auth/loginView.unit.ts`](../../vue3/src/views/auth/loginView.unit.ts), [`vue3/src/views/admin/tenantsManagementView.unit.ts`](../../vue3/src/views/admin/tenantsManagementView.unit.ts), [`fastapi/tests/api/test_tenants_and_users.unit.py`](../../fastapi/tests/api/test_tenants_and_users.unit.py), [`fastapi/test/api_test.feature`](../../fastapi/test/api_test.feature), [`vue3/test/ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) (y réplicas en `docs/examples/`)
 
 ---
 
@@ -19,7 +19,7 @@ Durante las pruebas de aceptación en el entorno de producción local con base d
 
 ### 1.1. Defecto 1 — Botón de Creación de Super Administrador sin Estilo en Paso `BOOTSTRAP` (`LoginView.vue`)
 
-1. En [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L652-L657), dentro del formulario `<form v-if="currentStep === 'BOOTSTRAP'">`, el botón de envío fue declarado como:
+1. En [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue#L652-L657), dentro del formulario `<form v-if="currentStep === 'BOOTSTRAP'">`, el botón de envío fue declarado como:
    ```html
    <button type="submit" class="btn btn-primary" :disabled="isLoading">
      <span v-if="isLoading" class="spinner" aria-hidden="true"></span>
@@ -28,17 +28,17 @@ Durante las pruebas de aceptación en el entorno de producción local con base d
      }}</span>
    </button>
    ```
-2. Sin embargo, el bloque `<style scoped>` de `LoginView.vue` ([líneas 1282-1308](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L1282-L1308)) define únicamente la clase **`.btn-submit`** (utilizada en los formularios `CREDENTIALS`, `REGISTER` y `2FA`) y **no define `.btn` ni `.btn-primary`**.
+2. Sin embargo, el bloque `<style scoped>` de `LoginView.vue` ([líneas 1282-1308](../../vue3/src/views/LoginView.vue#L1282-L1308)) define únicamente la clase **`.btn-submit`** (utilizada en los formularios `CREDENTIALS`, `REGISTER` y `2FA`) y **no define `.btn` ni `.btn-primary`**.
 3. Como consecuencia, al iniciar el sistema por primera vez, el botón **`Crear Super Administrador y Continuar`** se renderiza con la apariencia nativa sin estilos del navegador (fondo gris/blanco por defecto, sin ancho completo `100%`, sin color de acento `--rg-accent-cyan: #22d3ee` ni tipografía en negrita), rompiendo la coherencia visual del diseño *Tactical NOC Cyan*.
 
 ### 1.2. Defecto 2 — Ausencia de Botón y Modal para Editar Empresas (`TenantsManagementView.vue` y `PATCH /api/v1/tenants/{tenant_id}`)
 
-1. Durante el asistente inicial (`POST /api/v1/auth/bootstrap` en [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L957-L966)), la **Organización Principal** se crea únicamente con `name` y `slug`, quedando inicializada con los valores por defecto del modelo ORM (`tax_id=None`, `max_routers_quota=50`, `max_users_quota=10`, `default_safemode_seconds=60`, `require_2fa_all_users=True`).
-2. En [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L302-L323), la columna `Acciones` de la tabla de organizaciones incluye únicamente dos botones:
+1. Durante el asistente inicial (`POST /api/v1/auth/bootstrap` en [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L957-L966)), la **Organización Principal** se crea únicamente con `name` y `slug`, quedando inicializada con los valores por defecto del modelo ORM (`tax_id=None`, `max_routers_quota=50`, `max_users_quota=10`, `default_safemode_seconds=60`, `require_2fa_all_users=True`).
+2. En [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L302-L323), la columna `Acciones` de la tabla de organizaciones incluye únicamente dos botones:
    - `⚙️ Módulos Studio` (que navega a `/admin/tenants/:id/modules` para activar/desactivar Feature Flags).
    - `Suspender / Reactivar` (que alterna `status` entre `ACTIVE` y `SUSPENDED`).
    **No existe ningún botón `✏️ Editar` ni modal de edición de datos de la empresa.** Por lo tanto, la primera empresa creada en el Bootstrap (ni ninguna otra empresa existente) puede modificar sus límites de routers (`max_routers_quota`), límites de usuarios (`max_users_quota`), razón social (`name`), `slug`, RIF / Identificación Fiscal (`tax_id`), tiempo de Safe Mode por defecto (`default_safemode_seconds`) o política obligatoria de 2FA (`require_2fa_all_users`).
-3. Adicionalmente, en el backend ([`fastapi/src/schemas/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/tenants.py#L102-L166) y [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py#L310-L338)):
+3. Adicionalmente, en el backend ([`fastapi/src/schemas/tenants.py`](../../fastapi/src/schemas/tenants.py#L102-L166) y [`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py#L310-L338)):
    - `UpdateTenantRequest` no incluía el campo opcional `slug` (impidiendo actualizar el identificador de subdominio tras el Bootstrap) y tenía `default_safemode_seconds: int | None = Field(None, ge=15, le=300)` mientras que `CreateTenantRequest` (línea 57) y el input numérico de la UI (`min="10" max="300"`) permiten desde `10` segundos (`ge=10, le=300`).
    - `TenantResponse` no incluía `active_routers_count: int = 0` ni `active_users_count: int = 0`, provocando que en `TenantsManagementView.vue` la expresión `(tenant.active_routers_count / tenant.max_routers_quota) * 100` evaluara `undefined / 50 = NaN` al listar empresas desde el backend real.
    - `PATCH /api/v1/tenants/{tenant_id}` (`update_tenant`) no registraba la traza forense inmutable en la bitácora WORM (`event_category="GOVERNANCE"`, `event_action="TENANT_UPDATED"`).
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ### Paso 3.1: Homologar Estilo del Botón de Bootstrap en `vue3/src/views/LoginView.vue`
 
-1. En [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L652-L657), añadir `id="btn-bootstrap-submit"` y la clase `btn-submit` (conservando `btn btn-primary` por retrocompatibilidad con selectores de pruebas):
+1. En [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue#L652-L657), añadir `id="btn-bootstrap-submit"` y la clase `btn-submit` (conservando `btn btn-primary` por retrocompatibilidad con selectores de pruebas):
    - **Target (`vue3/src/views/LoginView.vue`):**
      ```html
         <button type="submit" class="btn btn-primary" :disabled="isLoading">
@@ -113,7 +113,7 @@ sequenceDiagram
         </button>
      ```
 
-2. En el bloque `<style scoped>` de [`vue3/src/views/LoginView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/LoginView.vue#L1282-L1308), extender las reglas de `.btn-submit` también a `.btn-primary`:
+2. En el bloque `<style scoped>` de [`vue3/src/views/LoginView.vue`](../../vue3/src/views/LoginView.vue#L1282-L1308), extender las reglas de `.btn-submit` también a `.btn-primary`:
    - **Target (`vue3/src/views/LoginView.vue`):**
      ```css
   .btn-submit {
@@ -184,7 +184,7 @@ sequenceDiagram
 
 ### Paso 3.2: Ampliar `UpdateTenantRequest` y `TenantResponse` en `fastapi/src/schemas/tenants.py`
 
-En [`fastapi/src/schemas/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/tenants.py#L102-L166):
+En [`fastapi/src/schemas/tenants.py`](../../fastapi/src/schemas/tenants.py#L102-L166):
 1. Añadir `slug: str | None = Field(None, min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")` en `UpdateTenantRequest` y alinear `default_safemode_seconds` a `ge=10, le=300`.
 2. Añadir `active_routers_count: int = 0` y `active_users_count: int = 0` en `TenantResponse`, e inicializarlos a `0` si son `None` dentro de `fill_missing_feature_defaults`.
 
@@ -284,7 +284,7 @@ En [`fastapi/src/schemas/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-c
 
 ### Paso 3.3: Enriquecer Conteo de Cuotas, Validación de `slug` y Auditoría WORM en `fastapi/src/api/v1/tenants.py`
 
-En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py):
+En [`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py):
 1. Importar `func` desde `sqlalchemy` y `Router` desde `src.models.inventory`.
 2. Añadir el helper `_populate_tenant_counts(db: AsyncSession, tenants: list[Tenant]) -> None` (`CC = 4`) e invocarlo en `list_tenants` y `get_tenant`.
 3. Añadir los helpers `_validate_unique_tenant_slug` (`CC = 4`) y `_apply_tenant_updates` (`CC = 3`) y actualizar `update_tenant` (`PATCH /api/v1/tenants/{tenant_id}`, `CC = 2`) para validar conflictos de `slug` (`HTTP 409`), registrar el evento WORM `TENANT_UPDATED` e invalidar la caché de features en KeyDB.
@@ -508,7 +508,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
 
 ### Paso 3.4: Actualizar `TenantItem` en `vue3/src/types/index.ts` y Diccionarios i18n (`es.json` / `en.json`)
 
-1. En [`vue3/src/types/index.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/types/index.ts#L166-L179), añadir `require_2fa_all_users?: boolean;` a `TenantItem`:
+1. En [`vue3/src/types/index.ts`](../../vue3/src/types/index.ts#L166-L179), añadir `require_2fa_all_users?: boolean;` a `TenantItem`:
    - **Target (`vue3/src/types/index.ts`):**
      ```ts
      export interface TenantItem {
@@ -545,7 +545,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
      }
      ```
 
-2. En [`vue3/src/locales/es.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/es.json#L801-L815), añadir las claves `btn_edit_tenant` y `modal_edit_title` dentro de `"tenants_mgmt"`:
+2. En [`vue3/src/locales/es.json`](../../vue3/src/locales/es.json#L801-L815), añadir las claves `btn_edit_tenant` y `modal_edit_title` dentro de `"tenants_mgmt"`:
    - **Target (`vue3/src/locales/es.json`):**
      ```json
          "btn_modules_studio": "⚙️ Módulos Studio",
@@ -561,7 +561,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
          "btn_activate_tenant": "✓ Activar",
      ```
 
-3. En [`vue3/src/locales/en.json`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/locales/en.json#L801-L815), añadir las mismas claves en inglés dentro de `"tenants_mgmt"`:
+3. En [`vue3/src/locales/en.json`](../../vue3/src/locales/en.json#L801-L815), añadir las mismas claves en inglés dentro de `"tenants_mgmt"`:
    - **Target (`vue3/src/locales/en.json`):**
      ```json
          "btn_modules_studio": "⚙️ Modules Studio",
@@ -581,7 +581,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
 
 ### Paso 3.5: Añadir Botón `✏️ Editar` (`#btn-edit-tenant-{slug}`) y Modal de Edición (`#modal-edit-tenant`) en `vue3/src/views/admin/TenantsManagementView.vue`
 
-1. En el `<script setup lang="ts">` de [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L20-L45), añadir el estado reactivo `isEditModalOpen`, `isUpdating`, `editingTenant`, y las funciones `openEditTenantModal(tenant: TenantItem)` y `handleUpdateTenant()`:
+1. En el `<script setup lang="ts">` de [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L20-L45), añadir el estado reactivo `isEditModalOpen`, `isUpdating`, `editingTenant`, y las funciones `openEditTenantModal(tenant: TenantItem)` y `handleUpdateTenant()`:
    - **Target (`vue3/src/views/admin/TenantsManagementView.vue`):**
      ```ts
        function goToTenantModules(tenant: TenantItem): void {
@@ -663,7 +663,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
        }
      ```
 
-2. En el `<template>` de [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L277-L324), proteger el cálculo de porcentaje de cuotas con `(tenant.active_routers_count ?? 0)` y `(tenant.active_users_count ?? 0)`, e insertar el botón **`✏️ Editar`** (`:id="'btn-edit-tenant-' + tenant.slug"`) en `td.col-actions`:
+2. En el `<template>` de [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L277-L324), proteger el cálculo de porcentaje de cuotas con `(tenant.active_routers_count ?? 0)` y `(tenant.active_users_count ?? 0)`, e insertar el botón **`✏️ Editar`** (`:id="'btn-edit-tenant-' + tenant.slug"`) en `td.col-actions`:
    - **Target (`vue3/src/views/admin/TenantsManagementView.vue`):**
      ```html
             <td class="cell-quota">
@@ -775,7 +775,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
             </td>
      ```
 
-3. Justo debajo del Modal de Creación de Empresa en [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L465-L471), añadir el **Modal de Edición de Empresa (`#modal-edit-tenant`)** y el estilo `.btn-action--edit`:
+3. Justo debajo del Modal de Creación de Empresa en [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L465-L471), añadir el **Modal de Edición de Empresa (`#modal-edit-tenant`)** y el estilo `.btn-action--edit`:
    - **Target (`vue3/src/views/admin/TenantsManagementView.vue`):**
      ```html
               <footer class="modal-footer">
@@ -945,7 +945,7 @@ En [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-co
     </template>
      ```
 
-4. En el `<style scoped>` de [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L895-L905), añadir `.btn-action--edit`:
+4. En el `<style scoped>` de [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L895-L905), añadir `.btn-action--edit`:
    - **Target (`vue3/src/views/admin/TenantsManagementView.vue`):**
      ```css
       .btn-action--features {

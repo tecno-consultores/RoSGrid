@@ -9,8 +9,10 @@ import hmac
 import html
 import json
 import logging
+import re
 import smtplib
 import uuid
+from collections.abc import Callable, Coroutine
 from email.message import EmailMessage
 from typing import Any, cast
 
@@ -36,6 +38,12 @@ def _decrypt_config(tenant_id: uuid.UUID, ch: NotificationChannel) -> dict[str, 
     aad = f"{tenant_id}:{ch.id}".encode()
     raw = decrypt_aes_gcm(ch.config_ciphertext, ch.config_iv, ch.config_tag, aad)
     return cast(dict[str, Any], json.loads(raw.decode("utf-8")))
+
+
+def _redact_secret_urls(message: str) -> str:
+    """Enmascara tokens de bots de Telegram o secretos en URLs antes de registrar en logs."""
+    sanitized = re.sub(r"bot[0-9A-Za-z_:\-]+", "bot***", message)
+    return re.sub(r"([?&](?:token|key|secret)=)[^&\s]+", r"\1***", sanitized, flags=re.IGNORECASE)
 
 
 async def _dispatch_telegram(config: dict[str, Any], alert: dict[str, Any]) -> None:
@@ -68,12 +76,15 @@ async def _dispatch_telegram(config: dict[str, Any], alert: dict[str, Any]) -> N
             f"• <b>Hora:</b> {esc_time}"
         )
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
-        if hasattr(resp, "raise_for_status") and callable(resp.raise_for_status):
-            status_res = resp.raise_for_status()
-            if asyncio.iscoroutine(status_res):
-                await status_res
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
+            if hasattr(resp, "raise_for_status") and callable(resp.raise_for_status):
+                status_res = resp.raise_for_status()
+                if asyncio.iscoroutine(status_res):
+                    await status_res
+    except httpx.HTTPError as exc:
+        raise RuntimeError(_redact_secret_urls(str(exc))) from None
 
 
 def _resolve_smtp_recipients(config: dict[str, Any]) -> list[str]:
@@ -214,7 +225,7 @@ async def _dispatch_to_channel(tenant_id: uuid.UUID, ch: NotificationChannel, al
         elif ch.channel_type == AlertChannelTypeEnum.GENERIC_WEBHOOK:
             await _dispatch_webhook(conf, alert)
     except Exception as exc:
-        logger.error("Fallo al despachar alerta a canal %s: %s", ch.name, exc)
+        logger.error("Fallo al despachar alerta a canal %s: %s", ch.name, _redact_secret_urls(str(exc)))
 
 
 async def _process_alert_payload(tenant_id_str: str, raw_alert: str) -> None:
@@ -236,24 +247,51 @@ async def _process_alert_payload(tenant_id_str: str, raw_alert: str) -> None:
             await _dispatch_to_channel(tenant_id, ch, alert)
 
 
-async def alert_dispatcher_worker_loop() -> None:
-    """Escucha el bus de alertas en Redis y despacha notificaciones a los canales activos."""
-    logger.info("Iniciando Worker 2: Despachador Multi-Canal de Alertas...")
-    redis = get_redis_client()
-    pubsub = redis.pubsub()
-    await pubsub.psubscribe("rg:pubsub:alerts:*")
+async def _close_pubsub_safely(pubsub: Any) -> None:
+    """Desuscribe y cierra un objeto Pub/Sub tolerando desconexiones de KeyDB."""
+    if pubsub is None:
+        return
+    actions: tuple[Callable[[], Coroutine[Any, Any, Any]], ...] = (
+        lambda: pubsub.punsubscribe("rg:pubsub:alerts:*"),
+        pubsub.close,
+    )
+    for action in actions:
+        try:
+            await action()
+        except Exception:
+            pass
 
+
+async def _consume_pubsub_alerts(pubsub: Any) -> None:
+    """Consume mensajes de alertas desde una suscripción Pub/Sub activa."""
+    while True:
+        msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+        if msg and msg.get("data"):
+            raw_ch = msg["channel"].decode("utf-8") if isinstance(msg["channel"], bytes) else msg["channel"]
+            tid_str = raw_ch.split(":")[-1]
+            raw_data = msg["data"].decode("utf-8") if isinstance(msg["data"], bytes) else msg["data"]
+            await _process_alert_payload(tid_str, raw_data)
+        await asyncio.sleep(0.01)
+
+
+async def alert_dispatcher_worker_loop() -> None:
+    """Escucha el bus de alertas en Redis y despacha notificaciones con reconexión automática."""
+    logger.info("Iniciando Worker 2: Despachador Multi-Canal de Alertas...")
+    backoff = 1.0
     try:
         while True:
-            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-            if msg and msg.get("data"):
-                raw_ch = msg["channel"].decode("utf-8") if isinstance(msg["channel"], bytes) else msg["channel"]
-                tid_str = raw_ch.split(":")[-1]
-                raw_data = msg["data"].decode("utf-8") if isinstance(msg["data"], bytes) else msg["data"]
-                await _process_alert_payload(tid_str, raw_data)
-            await asyncio.sleep(0.01)
+            redis = get_redis_client()
+            pubsub = None
+            try:
+                pubsub = redis.pubsub()
+                await pubsub.psubscribe("rg:pubsub:alerts:*")
+                backoff = 1.0
+                await _consume_pubsub_alerts(pubsub)
+            except Exception as exc:
+                logger.error("Error en bus Pub/Sub de alertas; reconectando en %.1fs: %s", backoff, exc)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2.0, 30.0)
+            finally:
+                await _close_pubsub_safely(pubsub)
     except asyncio.CancelledError:
         pass
-    finally:
-        await pubsub.punsubscribe("rg:pubsub:alerts:*")
-        await pubsub.close()

@@ -32,7 +32,28 @@ const MAX_RING_BUFFER_ITEMS = 100;
 const uiDiagnosticBuffer = ref<UiDiagnosticEventItem[]>([]);
 let listenersAttached = false;
 
-function pushDiagnosticEvent(event: Omit<UiDiagnosticEventItem, 'timestamp' | 'route'> & { route?: string }) {
+function isNavigatorOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function shouldPostTelemetry(statusCode?: number | null, urlStr?: string | null): boolean {
+  const isSilentStatus = statusCode === 0 || statusCode === 401;
+  const isExcludedUrl = Boolean(
+    urlStr &&
+      (urlStr.includes('/api/v1/auth/') || urlStr.includes('/api/v1/system/diagnostics/ui-error')),
+  );
+  return !isNavigatorOffline() && !isSilentStatus && !isExcludedUrl;
+}
+
+function postTelemetrySilently(entry: UiDiagnosticEventItem): void {
+  http
+    .post('/api/v1/system/diagnostics/ui-error', entry, { skipAuthRefresh: true })
+    .catch(() => {});
+}
+
+export function pushDiagnosticEvent(
+  event: Omit<UiDiagnosticEventItem, 'timestamp' | 'route'> & { route?: string },
+): UiDiagnosticEventItem {
   const currentRoute =
     event.route || (typeof window !== 'undefined' ? window.location.pathname : '/');
   const entry: UiDiagnosticEventItem = {
@@ -48,7 +69,31 @@ function pushDiagnosticEvent(event: Omit<UiDiagnosticEventItem, 'timestamp' | 'r
   return entry;
 }
 
-function attachGlobalDiagnosticListeners() {
+export function clearDiagnosticsBuffer(): void {
+  uiDiagnosticBuffer.value = [];
+}
+
+export function captureVueAppError(err: unknown, info?: string): UiDiagnosticEventItem {
+  const baseMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : 'Unexpected Vue application error';
+  const fullMessage = info ? `${baseMessage} [${info}]` : baseMessage;
+  const statusCode = (err as { status?: number } | null)?.status ?? null;
+  const entry = pushDiagnosticEvent({
+    category: 'VUE_EXCEPTION',
+    message: fullMessage,
+    status_code: statusCode,
+  });
+  if (shouldPostTelemetry(statusCode, null)) {
+    postTelemetrySilently(entry);
+  }
+  return entry;
+}
+
+function attachGlobalDiagnosticListeners(): void {
   if (listenersAttached || typeof window === 'undefined') {
     return;
   }
@@ -64,17 +109,16 @@ function attachGlobalDiagnosticListeners() {
     const detail = custom.detail;
     const urlStr = String(detail?.url || '');
     if (detail && !detail.ok && !urlStr.includes('/api/v1/system/diagnostics/ui-error')) {
+      const statusCode = detail.status ?? 0;
       const entry = pushDiagnosticEvent({
         category: 'HTTP_ERROR',
-        message: `HTTP ${detail.status ?? 0} en ${detail.url ?? '/api'}`,
-        status_code: detail.status ?? 0,
+        message: `HTTP ${statusCode} en ${detail.url ?? '/api'}`,
+        status_code: statusCode,
         url: detail.url ?? null,
         latency_ms: detail.latencyMs ?? null,
       });
-      if (!urlStr.includes('/api/v1/auth/') && detail.status !== 401) {
-        http
-          .post('/api/v1/system/diagnostics/ui-error', entry, { skipAuthRefresh: true })
-          .catch(() => {});
+      if (shouldPostTelemetry(statusCode, urlStr)) {
+        postTelemetrySilently(entry);
       }
     }
   });
@@ -86,9 +130,28 @@ function attachGlobalDiagnosticListeners() {
         message: evt.message,
         url: evt.filename || null,
       });
-      http
-        .post('/api/v1/system/diagnostics/ui-error', entry, { skipAuthRefresh: true })
-        .catch(() => {});
+      if (shouldPostTelemetry(null, evt.filename)) {
+        postTelemetrySilently(entry);
+      }
+    }
+  });
+
+  window.addEventListener('unhandledrejection', (evt: PromiseRejectionEvent) => {
+    const reason = evt?.reason;
+    const message =
+      reason instanceof Error
+        ? reason.message
+        : typeof reason === 'string'
+          ? reason
+          : 'Unhandled promise rejection';
+    const statusCode = (reason as { status?: number } | null)?.status ?? null;
+    const entry = pushDiagnosticEvent({
+      category: 'UNHANDLED_REJECTION',
+      message,
+      status_code: statusCode,
+    });
+    if (shouldPostTelemetry(statusCode, null)) {
+      postTelemetrySilently(entry);
     }
   });
 }
@@ -97,7 +160,7 @@ export function useDiagnosticsCollector() {
   attachGlobalDiagnosticListeners();
 
   function clearDiagnosticBuffer() {
-    uiDiagnosticBuffer.value = [];
+    clearDiagnosticsBuffer();
   }
 
   async function reportDiagnosticEventToBackend(item: UiDiagnosticEventItem) {

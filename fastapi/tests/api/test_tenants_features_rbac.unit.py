@@ -373,7 +373,9 @@ async def test_tenant_admin_can_complete_initial_onboarding_once(
         assert res_onboard.status_code == 200, res_onboard.text
         data_onboard = res_onboard.json()
         assert data_onboard["onboarding_completed"] is True
+        assert data_onboard["bgp_looking_glass_enabled"] is False
         assert t.onboarding_completed is True
+        assert t.bgp_looking_glass_enabled is False
 
         # 2. Intento ulterior una vez onboarding_completed=True -> HTTP 403 Forbidden
         res_second = await async_client.patch(

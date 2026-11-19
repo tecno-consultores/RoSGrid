@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef, triggerRef } from 'vue';
 import type { RouterItem, RouterTabItem } from '@/types';
+import { registerTenantResetHandler } from './sessionResetRegistry';
 
 export const MAX_OPEN_TABS = 5;
 
@@ -32,11 +33,13 @@ export const useWebFigStore = defineStore('webfig', () => {
   const safeModeLiveVerified = ref<boolean>(false);
   const safeModeVerifyLatencyMs = ref<number | null>(null);
   const isSafeModeBusy = ref<boolean>(false);
+  const safeModeError = ref<string | null>(null);
   const safeModeRevertedNotice = ref<string>('');
   const isMakerCheckerPending = ref<boolean>(false);
   const makerCheckerMessage = ref<string>('');
   const makerCheckerApprovalId = ref<string | null>(null);
   let safeModeTimer: ReturnType<typeof setInterval> | null = null;
+  let isConfirmingSafeMode = false;
 
   function setCurrentRouter(router: RouterItem | null): void {
     currentRouter.value = router;
@@ -97,6 +100,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     isMakerCheckerPending.value = false;
     makerCheckerMessage.value = '';
     makerCheckerApprovalId.value = null;
+    safeModeError.value = null;
     safeModeRevertedNotice.value = '';
     safeModeLiveVerified.value = false;
     safeModeVerifyLatencyMs.value = null;
@@ -128,6 +132,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     safeModeRollbackCli.value = '';
     safeModeLiveVerified.value = false;
     safeModeVerifyLatencyMs.value = null;
+    safeModeError.value = null;
     if (safeModeTimer) {
       clearInterval(safeModeTimer);
       safeModeTimer = null;
@@ -137,17 +142,31 @@ export const useWebFigStore = defineStore('webfig', () => {
   async function confirmSafeModeChanges(): Promise<void> {
     const rid = currentRouter.value?.id;
     isSafeModeBusy.value = true;
+    safeModeError.value = null;
+    isConfirmingSafeMode = true;
     try {
       if (rid) {
         const { http } = await import('@/api/httpClient');
         await http.post(`/api/v1/routers/${rid}/webfig/system/safemode/confirm`);
       }
-    } catch {
-      // Cierre resiliente local
-    } finally {
-      isSafeModeBusy.value = false;
       stopSafeMode();
       emitWebFigForceRefresh();
+    } catch (err: unknown) {
+      const httpMod = await import('@/api/httpClient');
+      const extractor = (httpMod as { extractApiErrorMessage?: (e: unknown, fb: string) => string })
+        .extractApiErrorMessage;
+      const fallback = 'No se pudieron confirmar los cambios de Safe Mode.';
+      safeModeError.value =
+        typeof extractor === 'function'
+          ? extractor(err, fallback)
+          : err instanceof Error
+            ? err.message
+            : fallback;
+      console.error('Error al confirmar cambios de Safe Mode:', err);
+      throw err;
+    } finally {
+      isConfirmingSafeMode = false;
+      isSafeModeBusy.value = false;
     }
   }
 
@@ -261,6 +280,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     }) as EventListener);
 
     window.addEventListener('rosgrid:mutation-failed', () => {
+      if (isConfirmingSafeMode) return;
       stopSafeMode();
     });
   }
@@ -275,6 +295,14 @@ export const useWebFigStore = defineStore('webfig', () => {
     dismissMakerCheckerPending();
   }
 
+  function resetState(): void {
+    clearRouterWorkspace();
+    isSafeModeBusy.value = false;
+    safeModeError.value = null;
+  }
+
+  registerTenantResetHandler(resetState);
+
   return {
     currentRouter,
     openRouterTabs,
@@ -287,6 +315,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     safeModeLiveVerified,
     safeModeVerifyLatencyMs,
     isSafeModeBusy,
+    safeModeError,
     safeModeRevertedNotice,
     isMakerCheckerPending,
     makerCheckerMessage,
@@ -304,5 +333,6 @@ export const useWebFigStore = defineStore('webfig', () => {
     dismissMakerCheckerPending,
     handleMutationResponse,
     clearRouterWorkspace,
+    resetState,
   };
 });

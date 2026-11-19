@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Configuración global con validación estricta y normalización canónica Unicode NFKC.
 
+import base64
+import binascii
 import tomllib
 from pathlib import Path
 
@@ -61,17 +63,28 @@ class Settings(BaseSettings):
     def ENVIRONMENT(self) -> str:
         return self.ROSGRID_ENV
 
-    def _validate_production_secrets(self) -> None:
-        if self.ROSGRID_ENV.strip().lower() != "production":
-            return
-        if (
-            not self.ROSGRID_MASTER_VAULT_KEY
-            or self.ROSGRID_MASTER_VAULT_KEY == _DEFAULT_QA_VAULT_KEY
-            or len(self.ROSGRID_MASTER_VAULT_KEY.strip()) < 32
-        ):
+    def _validate_master_vault_key(self) -> None:
+        raw_key = (self.ROSGRID_MASTER_VAULT_KEY or "").strip()
+        if not raw_key or self.ROSGRID_MASTER_VAULT_KEY == _DEFAULT_QA_VAULT_KEY or len(raw_key) < 32:
             raise ValueError(
                 "Seguridad Crítica: ROSGRID_MASTER_VAULT_KEY no puede usar el valor QA por defecto ni medir <32 caracteres en ROSGRID_ENV=production."
             )
+        try:
+            decoded = base64.b64decode(raw_key, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(
+                "Seguridad Crítica: ROSGRID_MASTER_VAULT_KEY debe ser Base64 válido de exactamente 32 bytes."
+            ) from exc
+        if len(decoded) != 32:
+            raise ValueError(
+                "Seguridad Crítica: ROSGRID_MASTER_VAULT_KEY debe decodificar exactamente 32 bytes (256 bits)."
+            )
+
+    def _validate_production_secrets(self) -> None:
+        env = self.ROSGRID_ENV.strip().lower()
+        if env in {"development", "local", "test", "qa"} or env.startswith(("test_", "qa_")):
+            return
+        self._validate_master_vault_key()
         if (
             not self.ROSGRID_JWT_SECRET_KEY
             or self.ROSGRID_JWT_SECRET_KEY == _DEFAULT_QA_JWT_SECRET
@@ -167,9 +180,7 @@ class Settings(BaseSettings):
     ROSGRID_TRUSTED_PROXIES: list[str] = [
         "127.0.0.0/8",
         "::1/128",
-        "10.0.0.0/8",
         "172.16.0.0/12",
-        "192.168.0.0/16",
     ]
 
     @property

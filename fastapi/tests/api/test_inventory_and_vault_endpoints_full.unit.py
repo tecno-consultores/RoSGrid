@@ -425,8 +425,12 @@ async def test_reveal_and_rotate_credentials(test_router_full: Router, fake_requ
             assert rot.status == "SUCCESS"
             assert rot.router_id == test_router_full.id
             assert rot.last_rotated_at is not None
+            import time
+
+            fresh_code = pyotp.TOTP(totp_secret).at(int(time.time()) + 30)
+            rev_after_payload = VaultRevealRequest(totp_code=fresh_code, reason="Post-rotation audit inspection")
             rev_after = await reveal_credentials(
-                test_router_full.id, reveal_payload, fake_request, fake_response, claims, db
+                test_router_full.id, rev_after_payload, fake_request, fake_response, claims, db
             )
             assert rev_after.previous_password == "admin_password"
             assert rev_after.current_password != "admin_password"

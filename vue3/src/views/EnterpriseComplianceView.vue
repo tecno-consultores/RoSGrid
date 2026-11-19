@@ -357,8 +357,13 @@
         : `DHCP Snooping desactivado en ${res.data.bridge_name} bajo Safe Mode (60s).`;
       selectedBridgeForSnooping.value = null;
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } }; message?: string };
-      errorMessage.value = e.response?.data?.detail || e.message || 'Error al configurar DHCP Snooping';
+      const e = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+      errorMessage.value =
+        e.detail || e.response?.data?.detail || e.message || 'Error al configurar DHCP Snooping';
     } finally {
       actionLoading.value = false;
     }
@@ -456,6 +461,18 @@
   const isTogglingCapsman = ref(false);
   const isReprovisioning = ref(false);
 
+  function extractComplianceError(rawErr: unknown, fallback: string): string {
+    if (rawErr && typeof rawErr === 'object') {
+      const err = rawErr as {
+        detail?: string;
+        response?: { data?: { detail?: string; message?: string } };
+        message?: string;
+      };
+      return err.detail || err.response?.data?.detail || err.response?.data?.message || err.message || fallback;
+    }
+    return fallback;
+  }
+
   async function handleToggleCapsman(enabled: boolean) {
     if (!selectedRouterId.value) return;
     isTogglingCapsman.value = true;
@@ -468,8 +485,7 @@
       successMessage.value = res.data?.message || 'Estado de CAPsMAN conmutado exitosamente.';
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err.response?.data?.detail || err.message || 'Error al conmutar CAPsMAN.';
+      errorMessage.value = extractComplianceError(rawErr, 'Error al conmutar CAPsMAN.');
     } finally {
       isTogglingCapsman.value = false;
     }
@@ -483,8 +499,7 @@
       successMessage.value = res.data?.message || 'Señal de reprovisionamiento enviada a la flota de APs.';
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err.response?.data?.detail || err.message || 'Error al reprovisionar flota de APs.';
+      errorMessage.value = extractComplianceError(rawErr, 'Error al reprovisionar flota de APs.');
     } finally {
       isReprovisioning.value = false;
     }
@@ -513,9 +528,7 @@
         : `SSID ${ssid.name} habilitado exitosamente.`;
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err.response?.data?.detail || err.message || 'Error al alternar estado del SSID.';
+      errorMessage.value = extractComplianceError(rawErr, 'Error al alternar estado del SSID.');
     }
   }
 
@@ -526,8 +539,7 @@
       successMessage.value = `Configuración ${ssid.name} eliminada.`;
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err.response?.data?.detail || err.message || 'Error al eliminar SSID.';
+      errorMessage.value = extractComplianceError(rawErr, 'Error al eliminar SSID.');
     }
   }
 
@@ -538,8 +550,7 @@
       successMessage.value = `Cliente ${client.mac_address} expulsado exitosamente.`;
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err.response?.data?.detail || err.message || 'Error al expulsar cliente.';
+      errorMessage.value = extractComplianceError(rawErr, 'Error al expulsar cliente.');
     }
   }
 
@@ -689,7 +700,9 @@
   async function loadTrafficAnomalies() {
     if (!selectedRouterId.value) return;
     try {
-      const res = await http.get<WebFigDynamic>(`/api/v1/traffic-flow/anomalies?router_id=${selectedRouterId.value}`);
+      const res = await http.get<{ items?: WebFigDynamic[] }>(
+        `/api/v1/traffic-flow/anomalies?router_id=${selectedRouterId.value}`,
+      );
       trafficAnomalies.value = res.data?.items || [];
     } catch {
       trafficAnomalies.value = [];
@@ -2144,11 +2157,15 @@
                 </p>
 
                 <div style="display: flex; gap: 0.5rem; align-items: center;">
+                  <label for="input-manual-trusted-port" class="sr-only">
+                    {{ t('enterprise.modal_snooping_add_trunk_label', 'Nombre de interfaz trunk confiable') }}
+                  </label>
                   <input
                     id="input-manual-trusted-port"
                     v-model="snoopingForm.manual_trusted_port"
                     type="text"
                     class="tactical-input"
+                    :aria-label="t('enterprise.modal_snooping_add_trunk_label', 'Nombre de interfaz trunk confiable')"
                     :placeholder="t('enterprise.modal_snooping_add_trunk_placeholder', 'Nombre de interfaz (ej. sfp-sfpplus1)')"
                   />
                   <button type="button" class="tactical-btn btn-secondary" @click="addManualTrustedPort">
@@ -2432,7 +2449,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="a in trafficAnomalies" :key="a.ip_address || a.ip">
+                <tr v-for="a in trafficAnomalies" :key="String(a.ip_address || a.ip || '')">
                   <td class="font-mono text-cyan">{{ a.ip_address || a.ip }}</td>
                   <td class="font-mono">{{ a.connection_count ?? a.conns_count ?? a.conns ?? '—' }}</td>
                   <td class="font-mono">
@@ -2447,7 +2464,7 @@
                       type="button"
                       class="btn-rg btn-rg--amber btn-sm"
                       :disabled="isMitigatingTraffic"
-                      @click="handleMitigateAnomaly(a.ip_address || a.ip)"
+                      @click="handleMitigateAnomaly(String(a.ip_address || a.ip || ''))"
                     >
                       🛡️ FastDrop
                     </button>

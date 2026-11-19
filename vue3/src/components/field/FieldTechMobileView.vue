@@ -435,7 +435,12 @@
     isPinging.value = true;
     pingResult.value = null;
     try {
-      const res = await http.post<WebFigDynamic>('/api/v1/diagnostics/endpoint-360', {
+      const res = await http.post<{
+        overall_health?: string;
+        ping_64?: { avg_rtt_ms?: number; packet_loss_pct?: number };
+        ping_1472?: { packet_loss_pct?: number };
+        disconnection_logs?: unknown[];
+      }>('/api/v1/diagnostics/endpoint-360', {
         router_id: routerId,
         target_ip: targetIp,
         duration_seconds: 5,
@@ -580,7 +585,7 @@
     <div v-if="!isIspEnabled" class="non-isp-blocker">
       <div class="blocker-card">
         <span class="blocker-icon">🏢</span>
-        <h2 class="blocker-title">{{ t('field_tech.non_isp_warning_title') }}</h2>
+        <h1 class="blocker-title">{{ t('field_tech.non_isp_warning_title') }}</h1>
         <p class="blocker-desc">{{ t('field_tech.non_isp_warning_desc') }}</p>
         <button
           type="button"
@@ -1032,20 +1037,30 @@
                   </div>
                   <div class="form-row">
                     <div class="form-group flex-1">
+                      <label for="cust-lat-input" class="sr-only">
+                        {{ t('field_tech.latitude', 'Latitud') }}
+                      </label>
                       <input
+                        id="cust-lat-input"
                         v-model.number="customerForm.latitude"
                         type="number"
                         step="0.000001"
                         class="rg-input font-mono"
+                        :aria-label="t('field_tech.latitude', 'Latitud')"
                         placeholder="Latitud"
                       />
                     </div>
                     <div class="form-group flex-1">
+                      <label for="cust-lng-input" class="sr-only">
+                        {{ t('field_tech.longitude', 'Longitud') }}
+                      </label>
                       <input
+                        id="cust-lng-input"
                         v-model.number="customerForm.longitude"
                         type="number"
                         step="0.000001"
                         class="rg-input font-mono"
+                        :aria-label="t('field_tech.longitude', 'Longitud')"
                         placeholder="Longitud"
                       />
                     </div>

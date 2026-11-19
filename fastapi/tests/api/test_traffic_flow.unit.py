@@ -19,6 +19,7 @@ from src.api.v1.traffic_flow import (
 )
 from src.models.core import SystemRoleEnum
 from src.schemas.traffic_flow import TrafficMitigationRequest
+from tests.conftest import make_asserting_audit_mock
 
 
 def test_is_valid_anomaly_source_ip_rejects_unroutable_and_special() -> None:
@@ -218,7 +219,7 @@ async def test_mitigate_traffic_anomaly_success_fast_drop() -> None:
     with (
         patch("src.api.v1.traffic_flow.get_router_and_client", return_value=(mock_router, mock_client)),
         patch("src.api.v1.traffic_flow.execute_safe_mutation", return_value={"ret": "*1"}),
-        patch("src.api.v1.traffic_flow.write_audit_log", new_callable=AsyncMock) as mock_audit,
+        patch("src.api.v1.traffic_flow.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         payload = TrafficMitigationRequest(
             router_id=router_id,
@@ -264,7 +265,7 @@ async def test_mitigate_traffic_anomaly_success_blackhole() -> None:
     with (
         patch("src.api.v1.traffic_flow.get_router_and_client", return_value=(mock_router, mock_client)),
         patch("src.api.v1.traffic_flow.execute_safe_mutation", return_value={"ret": "*2"}),
-        patch("src.api.v1.traffic_flow.write_audit_log", new_callable=AsyncMock) as mock_audit,
+        patch("src.api.v1.traffic_flow.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         payload = TrafficMitigationRequest(
             router_id=router_id,

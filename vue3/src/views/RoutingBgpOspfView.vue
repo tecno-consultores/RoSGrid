@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -62,8 +62,8 @@
   const lgMode = ref<'route' | 'advertised'>('route');
   const lgDstPrefix = ref('1.1.1.0/24');
   const lgPeerName = ref('');
-  const lgRouteResult = ref<WebFigDynamic>(null);
-  const lgAdvResult = ref<WebFigDynamic>(null);
+  const lgRouteResult = ref<WebFigDynamic | null>(null);
+  const lgAdvResult = ref<WebFigDynamic | null>(null);
   const isLgLoading = ref(false);
 
   // Modales
@@ -164,50 +164,50 @@
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'bgp') {
         const [res, tplRes, advRes] = await Promise.all([
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/sessions${query}`),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/templates${query}`).catch(() => ({ data: [] })),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/advertisements${query}`).catch(() => ({ data: [] })),
+          http.get<BgpSessionItem[] | { sessions?: BgpSessionItem[]; peers?: BgpSessionItem[]; items?: BgpSessionItem[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/sessions${query}`),
+          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/templates${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/advertisements${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
-        const data: WebFigDynamic = res.data;
+        const data = res.data;
         bgpSessions.value = Array.isArray(data) ? data : data?.sessions || data?.peers || data?.items || [];
         bgpTemplates.value = Array.isArray(tplRes.data) ? tplRes.data : [];
         bgpAdvertisements.value = Array.isArray(advRes.data) ? advRes.data : [];
       } else if (activeTab.value === 'ospf') {
         const [res, instRes, areasRes, ifTplRes] = await Promise.all([
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/neighbors${query}`),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/instances${query}`).catch(() => ({ data: [] })),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/areas${query}`).catch(() => ({ data: [] })),
-          http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/interface-templates${query}`).catch(() => ({ data: [] })),
+          http.get<OspfNeighborItem[] | { items?: OspfNeighborItem[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/neighbors${query}`),
+          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/instances${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/areas${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/interface-templates${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
         ospfNeighbors.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
         ospfInstances.value = Array.isArray(instRes.data) ? instRes.data : [];
         ospfAreas.value = Array.isArray(areasRes.data) ? areasRes.data : [];
         ospfInterfaceTemplates.value = Array.isArray(ifTplRes.data) ? ifTplRes.data : [];
       } else if (activeTab.value === 'routes') {
-        const res = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/ip/routes${query}`);
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/ip/routes${query}`);
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         staticRoutes.value = items.map((r: WebFigDynamic) => ({
           ...r,
-          id: r.id || r['.id'],
-          dst_address: r.dst_address || r['dst-address'] || '0.0.0.0/0',
-          gateway: r.gateway || '',
+          id: String(r.id || r['.id'] || ''),
+          dst_address: String(r.dst_address || r['dst-address'] || '0.0.0.0/0'),
+          gateway: String(r.gateway || ''),
           distance: Number(r.distance || 1),
-          routing_table: r.routing_table || r['routing-table'] || 'main',
-          check_gateway: r.check_gateway || r['check-gateway'] || 'none',
+          routing_table: String(r.routing_table || r['routing-table'] || 'main'),
+          check_gateway: String(r.check_gateway || r['check-gateway'] || 'none'),
           disabled: r.disabled === 'true' || r.disabled === true,
           active: r.active === 'true' || r.active === true,
           dynamic: r.dynamic === 'true' || r.dynamic === true,
         }));
       } else if (activeTab.value === 'policy-routing') {
-        const resT = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/tables${query}`);
+        const resT = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/tables${query}`);
         routingTables.value = Array.isArray(resT.data) ? resT.data : resT.data?.items || [];
-        const resR = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/rules${query}`);
+        const resR = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/rules${query}`);
         routingRules.value = Array.isArray(resR.data) ? resR.data : resR.data?.items || [];
       } else if (activeTab.value === 'filters') {
-        const resF = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules${query}`);
+        const resF = await http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules${query}`);
         routingFilters.value = Array.isArray(resF.data) ? resF.data : [];
       } else if (activeTab.value === 'bfd') {
-        const resBfd = await http.get<WebFigDynamic>(`/api/v1/routers/${routerId.value}/webfig/routing/bfd/sessions${query}`);
+        const resBfd = await http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bfd/sessions${query}`);
         bfdSessions.value = Array.isArray(resBfd.data) ? resBfd.data : [];
       }
     } catch (rawErr: unknown) {
@@ -410,7 +410,7 @@
     if (!confirm(`¿Eliminar la conexión BGP "${peer.name}"?`)) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(peer.id || peer['.id'])}`,
+        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(String(peer.id || peer['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -458,7 +458,7 @@
     if (!confirm(`¿Eliminar la tabla FIB "${tbl.name}"?`)) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(tbl.id || tbl['.id'])}`,
+        `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(String(tbl.id || tbl['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -508,7 +508,7 @@
     if (!confirm(`¿Eliminar la regla PBR hacia tabla "${rule.table}"?`)) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(rule.id || rule['.id'])}`,
+        `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(String(rule.id || rule['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -580,18 +580,40 @@
     }
   }
 
+  let isRefreshBound = false;
+
   const handleWebFigRefresh = (ev: Event) => {
     const detail = (ev as CustomEvent)?.detail;
     loadRoutingData(Boolean(detail?.forceRefresh ?? true));
   };
 
+  function bindWebFigRefresh() {
+    if (isRefreshBound || typeof window === 'undefined') return;
+    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = true;
+  }
+
+  function unbindWebFigRefresh() {
+    if (!isRefreshBound || typeof window === 'undefined') return;
+    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    isRefreshBound = false;
+  }
+
   onMounted(() => {
     loadRoutingData();
-    window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    bindWebFigRefresh();
+  });
+
+  onActivated(() => {
+    bindWebFigRefresh();
+  });
+
+  onDeactivated(() => {
+    unbindWebFigRefresh();
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    unbindWebFigRefresh();
   });
 </script>
 
@@ -804,7 +826,7 @@
           <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">📑 Templates BGP Registrados ({{ bgpTemplates.length }})</h4>
           <div v-if="bgpTemplates.length === 0" style="color: #64748b; font-size: 0.85rem;">No hay templates configurados en el router.</div>
           <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="t in bgpTemplates" :key="t.name || t['.id']" class="font-mono">
+            <li v-for="t in bgpTemplates" :key="String(t.name || t['.id'] || '')" class="font-mono">
               <strong>{{ t.name }}</strong> (AS: {{ t['as'] || t.as || 'default' }})
             </li>
           </ul>
@@ -813,7 +835,7 @@
           <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">📡 Prefijos Anunciados (Advertisements) ({{ bgpAdvertisements.length }})</h4>
           <div v-if="bgpAdvertisements.length === 0" style="color: #64748b; font-size: 0.85rem;">No hay anuncios activos registrados.</div>
           <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="adv in bgpAdvertisements" :key="adv.prefix || adv['.id']" class="font-mono">
+            <li v-for="adv in bgpAdvertisements" :key="String(adv.prefix || adv['.id'] || '')" class="font-mono">
               <strong>{{ adv.dst || adv.prefix }}</strong> &rarr; Peer: {{ adv.peer || 'all' }}
             </li>
           </ul>
@@ -835,7 +857,7 @@
           <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">⚙️ Instancias OSPF ({{ ospfInstances.length }})</h4>
           <div v-if="ospfInstances.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin instancias explícitas.</div>
           <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="inst in ospfInstances" :key="inst.name || inst['.id']" class="font-mono">
+            <li v-for="inst in ospfInstances" :key="String(inst.name || inst['.id'] || '')" class="font-mono">
               <strong>{{ inst.name }}</strong> (Router-ID: {{ inst['router-id'] || inst.router_id || 'auto' }})
             </li>
           </ul>
@@ -845,7 +867,7 @@
           <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">🗺️ Áreas OSPF ({{ ospfAreas.length }})</h4>
           <div v-if="ospfAreas.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin áreas adicionales.</div>
           <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="area in ospfAreas" :key="area.name || area['.id']" class="font-mono">
+            <li v-for="area in ospfAreas" :key="String(area.name || area['.id'] || '')" class="font-mono">
               <strong>{{ area.name }}</strong> (ID: {{ area['area-id'] || area.area_id || '0.0.0.0' }})
             </li>
           </ul>
@@ -855,7 +877,7 @@
           <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">🔌 Interface Templates ({{ ospfInterfaceTemplates.length }})</h4>
           <div v-if="ospfInterfaceTemplates.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin plantillas de interfaz.</div>
           <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="it in ospfInterfaceTemplates" :key="it.interfaces || it['.id']" class="font-mono">
+            <li v-for="it in ospfInterfaceTemplates" :key="String(it.interfaces || it['.id'] || '')" class="font-mono">
               <strong>{{ it.interfaces || 'all' }}</strong> (Área: {{ it.area || 'backbone' }})
             </li>
           </ul>
@@ -888,7 +910,7 @@
           <tr v-if="routingFilters.length === 0">
             <td colspan="4" class="text-center text-subtle">No hay reglas de filtros de ruteo configuradas.</td>
           </tr>
-          <tr v-for="f in routingFilters" :key="f.id || f['.id']">
+          <tr v-for="f in routingFilters" :key="String(f.id || f['.id'] || '')">
             <td class="font-mono font-bold text-cyan">{{ f.chain || 'main' }}</td>
             <td class="font-mono">{{ f.rule }}</td>
             <td>
@@ -901,7 +923,7 @@
                 type="button"
                 class="btn-icon btn-danger"
                 title="Eliminar regla de filtro"
-                @click="handleDeleteFilterRule(f.id || f['.id'])"
+                @click="handleDeleteFilterRule(String(f.id || f['.id'] || ''))"
               >
                 🗑
               </button>
@@ -932,12 +954,12 @@
           <tr v-if="bfdSessions.length === 0">
             <td colspan="5" class="text-center text-subtle">No hay sesiones BFD activas registradas en el router.</td>
           </tr>
-          <tr v-for="b in bfdSessions" :key="b.id || b['.id']">
+          <tr v-for="b in bfdSessions" :key="String(b.id || b['.id'] || '')">
             <td class="font-mono font-bold text-cyan">{{ b.address || b['dest-address'] || '—' }}</td>
             <td class="font-mono">{{ b.interface || '—' }}</td>
             <td>
               <span class="badge" :class="b.state === 'up' ? 'badge-success' : 'badge-danger'">
-                {{ (b.state || 'UNKNOWN').toUpperCase() }}
+                {{ String(b.state || 'UNKNOWN').toUpperCase() }}
               </span>
             </td>
             <td class="font-mono text-muted">{{ b['tx-interval'] || b.tx_interval || '—' }} / {{ b['rx-interval'] || b.rx_interval || '—' }}</td>
@@ -1024,7 +1046,7 @@
             <tr v-if="routingTables.length === 0">
               <td colspan="4" class="empty-cell">No hay tablas FIB personalizadas.</td>
             </tr>
-            <tr v-for="t in routingTables" :key="t.id || t['.id']">
+            <tr v-for="t in routingTables" :key="String(t.id || t['.id'] || '')">
               <td class="font-bold text-cyan">{{ t.name }}</td>
               <td>{{ t.fib === 'true' || t.fib === true ? 'Sí' : 'No' }}</td>
               <td>{{ t.disabled === 'true' || t.disabled === true ? 'Sí' : 'No' }}</td>
@@ -1052,7 +1074,7 @@
             <tr v-if="routingRules.length === 0">
               <td colspan="4" class="empty-cell">No hay reglas PBR definidas.</td>
             </tr>
-            <tr v-for="rule in routingRules" :key="rule.id || rule['.id']">
+            <tr v-for="rule in routingRules" :key="String(rule.id || rule['.id'] || '')">
               <td class="font-mono text-cyan">{{ rule['src-address'] || rule.src_address || 'any' }}</td>
               <td>{{ rule.action }}</td>
               <td class="font-bold">{{ rule.table }}</td>

@@ -8,6 +8,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1011,41 +1012,45 @@ async def test_runner_worker_heartbeat_loop_monitoring() -> None:
 
 
 @pytest.mark.asyncio
-async def test_main_workers_runner_writes_real_heartbeat_with_production_defaults(
-    tmp_path: Any,
-) -> None:
-    """Prueba Anti-Silo: arranca main_workers_runner con loops opcionales reales desactivados y verifica el archivo de healthcheck."""
-    heartbeat_file = tmp_path / "worker_heartbeat"
+async def test_main_workers_runner_writes_real_heartbeat_with_production_defaults() -> None:
+    """Prueba Anti-Silo: arranca main_workers_runner con Settings() reales y verifica /tmp/worker_heartbeat."""
+    from src.core.config import Settings
+
+    prod_defaults = Settings()
+    assert prod_defaults.ROSGRID_TELEMETRY_BEACON_ENABLED is False
+    assert isinstance(prod_defaults.ROSGRID_VERSION_CHECK_ENABLED, bool)
+    heartbeat_file = Path("/tmp/worker_heartbeat")
+    heartbeat_file.unlink(missing_ok=True)
 
     async def _blocking_forever_worker(*_args: Any, **_kwargs: Any) -> None:
         await asyncio.Event().wait()
 
-    with (
-        patch("src.workers.runner.WORKER_HEARTBEAT_PATH", heartbeat_file),
-        patch("src.workers.runner.health_monitor_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.alert_dispatcher_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.nightly_backup_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.vault_rotation_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.syslog_collector_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.subscriber_status_poller_worker_loop", side_effect=_blocking_forever_worker),
-        patch("src.workers.runner.session_lifecycle_worker_loop", side_effect=_blocking_forever_worker),
-        # Loops opcionales REALES sin AsyncMock bajo defaults de producción (opt-in false):
-        patch("src.workers.telemetry_beacon_worker.settings.ROSGRID_TELEMETRY_BEACON_ENABLED", False),
-        patch("src.workers.version_check_worker.settings.ROSGRID_VERSION_CHECK_ENABLED", False),
-        patch("src.workers.runner.close_redis_client", new_callable=AsyncMock),
-    ):
-        runner_task = asyncio.create_task(main_workers_runner())
-        # Cede múltiples ticks al event loop para que los workers opcionales retornen ANTES/DURANTE el heartbeat
-        await asyncio.sleep(0.05)
+    try:
+        with (
+            patch("src.workers.runner.health_monitor_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.alert_dispatcher_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.nightly_backup_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.vault_rotation_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.syslog_collector_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.subscriber_status_poller_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.runner.session_lifecycle_worker_loop", side_effect=_blocking_forever_worker),
+            patch("src.workers.telemetry_beacon_worker.settings", prod_defaults),
+            patch("src.workers.version_check_worker.settings", prod_defaults),
+            patch("src.workers.runner.close_redis_client", new_callable=AsyncMock),
+        ):
+            runner_task = asyncio.create_task(main_workers_runner())
+            await asyncio.sleep(0.05)
 
-        assert heartbeat_file.exists(), (
-            "El archivo /tmp/worker_heartbeat debe crearse en el arranque con los defaults de producción"
-        )
-        content = heartbeat_file.read_text(encoding="utf-8").strip()
-        assert content.isdigit() and int(content) > 0
+            assert heartbeat_file.exists(), (
+                "El archivo /tmp/worker_heartbeat debe crearse en el arranque con los defaults de producción"
+            )
+            content = heartbeat_file.read_text(encoding="utf-8").strip()
+            assert content.isdigit() and int(content) > 0
 
-        runner_task.cancel()
-        try:
-            await runner_task
-        except asyncio.CancelledError:
-            pass
+            runner_task.cancel()
+            try:
+                await runner_task
+            except asyncio.CancelledError:
+                pass
+    finally:
+        heartbeat_file.unlink(missing_ok=True)

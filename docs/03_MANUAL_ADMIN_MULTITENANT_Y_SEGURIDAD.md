@@ -235,7 +235,7 @@ En la barra de navegación superior (`RgResponsiveShell.vue`), cada operador aut
 
 ## 7. Gobernanza Modular y Panel de Feature Flags por Tenant
 
-Para permitir que cada empresa u organización active únicamente las capacidades requeridas según su modelo de negocio (ej. ISP de fibra/inalámbrico vs. Empresa Corporativa con flota SD-WAN), RoSGrid implementa una matriz de **16 Feature Flags granulares** gestionados de forma centralizada por el `SUPERADMIN_GLOBAL`.
+Para permitir que cada empresa u organización active únicamente las capacidades requeridas según su modelo de negocio (ej. ISP de fibra/inalámbrico vs. Empresa Corporativa con flota SD-WAN), RoSGrid implementa una matriz de **19 Feature Flags booleanos granulares** (más los parámetros operativos `mass_outage_threshold`, `default_locale` y las coordenadas de sede `hq_latitude` / `hq_longitude`) gestionados de forma centralizada por el `SUPERADMIN_GLOBAL`.
 
 ```mermaid
 graph TD
@@ -257,17 +257,22 @@ graph TD
 | | `bgp_looking_glass_enabled` | `false` | Consola interna de consulta de rutas BGP y prefijos anunciados. |
 | | `sfp_ddm_telemetry_enabled` | `true` | Lectura de telemetría óptica DDM (temperatura, potencia TX/RX SFP). |
 | | `ipfix_analytics_enabled` | `false` | Colectores y analítica de flujos de tráfico IPFIX / NetFlow. |
+| | `l2_topology_enabled` | `true` | Descubrimiento continuo de adyacencias físicas Layer 2 (MNDP/LLDP/PoE) y mapa `/topology/l2`. |
 | **Seguridad & Compliance** | `enforce_maker_checker` | `true` | Obligatoriedad de doble aprobación para cambios de alto impacto. |
 | | `auto_safemode_enforced` | `true` | Safe Mode (Dead Man's Switch) de 60s obligatorio en mutaciones WebFig. |
 | | `ai_mcp_integration_enabled` | `true` | Exposición del endpoint MCP protegido (`/api/v1/mcp`) para agentes IA. |
 | | `nightly_backups_enabled` | `true` | Ejecución del worker de respaldos automáticos nocturnos `.rsc` y binarios. |
 | | `outbound_webhooks_enabled` | `true` | Despacho de webhooks firmados HMAC-SHA256 ante eventos críticos de red. |
-| | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik. |
+| | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik (28 directivas). |
+| | `rogue_dhcp_enabled` | `true` | Inspección de DHCP Snooping en bridges L2 y detección/aislamiento de servidores DHCP intrusos. |
+| **Telemetría & CVEs** | `syslog_collector_enabled` | `true` | Receptor BSD RFC 3164 en UDP `5514` (`514`) y RingBuffer en vivo por router en KeyDB. |
+| | `cve_scanner_enabled` | `true` | Matriz de vulnerabilidades RouterOS v7 (`/api/v1/inventory/cves`) con fuentes MikroTik + NIST NVD v2.0. |
+| | `prometheus_fleet_exporter_enabled` | `true` | Exportador OpenMetrics de flota MikroTik en `GET /api/v1/metrics/fleet`. |
 | **Suite Corporativa** | `config_drift_monitoring_enabled` | `false` | Detección de desviaciones contra la plantilla maestra (*Golden Baseline*). |
 | | `sdwan_orchestrator_enabled` | `false` | Orquestación de topologías Hub & Spoke con túneles WireGuard y OSPF. |
-| | `capsman_wifi_enabled` | `false` | Gestión centralizada de controladoras WiFi MikroTik CAPsMAN. |
+| | `capsman_wifi_enabled` | `false` | Gestión centralizada de controladoras WiFi MikroTik CAPsMAN / WiFiWave2. |
 | | `sla_tracker_enabled` | `false` | Monitor de cumplimiento de acuerdos de nivel de servicio (SLA) de enlaces. |
-| **Gobernanza & Umbrales** | `mass_outage_threshold` | `10` | Cantidad mínima de abonados caídos simultáneamente para declarar corte masivo. |
+| **Parámetros de Tenant** | `mass_outage_threshold` | `10` | Cantidad mínima de abonados caídos simultáneamente para declarar corte masivo. |
 | | `default_locale` | `"es"` | Idioma base del tenant (`es` / `en`). |
 
 ### 7.2 Operación desde la Consola Web
@@ -341,7 +346,7 @@ flowchart TD
 
 ### 8.5 Límite Estricto de Carga de Archivos de Inventario (2 MB)
 
-- La importación masiva de routers mediante archivo CSV (`POST /api/v1/inventory/routers/import-csv`) valida el tamaño del flujo en el primer chunk y aborta con HTTP `413 Payload Too Large` si supera **2 MB**, previniendo ataques de denegación de servicio por agotamiento de memoria RAM en el contenedor backend.
+- La importación masiva de routers mediante archivo CSV (`POST /api/v1/inventory/import-csv/dry-run` y `POST /api/v1/inventory/import-csv/commit`) valida el tamaño del flujo en el primer chunk y aborta con HTTP `413 Payload Too Large` si supera **2 MB**, previniendo ataques de denegación de servicio por agotamiento de memoria RAM en el contenedor backend.
 
 ### 8.6 Desacoplamiento de Middleware Anti-CSRF y Ámbito de Protección
 
@@ -410,11 +415,11 @@ Las capacidades y módulos de RoSGrid (tales como BGP Looking Glass, Topología 
 
 ### 10.1 Punto de Entrada en la Tabla de Empresas
 En lugar de dispersar las flags en un menú global inconexo, el punto de control reside donde se administran las entidades empresariales (`/tenants` — `TenantsManagementView.vue`):
-- **Badge Resumen:** `[ 12/16 Módulos ]` que refleja al instante el grado de activación de la empresa.
+- **Badge Resumen:** `[ 12/19 Módulos ]` que refleja al instante el grado de activación de la empresa.
 - **Botón Descriptivo:** `[ ⚙️ Módulos ]` que abre la sub-pantalla completa de alta densidad en `/admin/tenants/:tenantId/modules` (`TenantModulesStudioView.vue`).
 
 ### 10.2 Cuadrantes Tácticos y Arquetipos en 1 Clic
-El estudio táctico de módulos organiza las 16 capacidades en 4 cuadrantes funcionales:
+El estudio táctico de módulos organiza las **19 capacidades** en 4 cuadrantes funcionales:
 1. **🌐 Núcleo de Red & Servicios ISP:** Abonados FTTH, BGP Looking Glass, Wi-Fi CAPsMAN, Túneles SD-WAN WireGuard.
 2. **🛡️ Ciberseguridad & Gobernanza:** CIS Hardening, Config Drift, Rogue DHCP, Maker-Checker (4 ojos), Safe Mode forzado (60s).
 3. **📡 Telemetría & Observabilidad:** Syslog en tiempo real (5514), Telemetría SFP DDM, Exportador Prometheus, Analítica IPFIX.

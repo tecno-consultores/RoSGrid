@@ -6,10 +6,12 @@
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { ActiveSessionItem, SystemRole } from '@/types';
 
   const authStore = useAuthStore();
   const nocEventsStore = useNocEventsStore();
+  const { t } = useI18n();
 
   const isOperator = computed(() => {
     const r = authStore.currentRole;
@@ -109,7 +111,10 @@
       if (sessions.value.length === 0) {
         sessions.value = [];
       }
-      errorMessage.value = 'Error al actualizar el listado de sesiones activas.';
+      errorMessage.value = t(
+        'active_sessions.err_load',
+        'Error al actualizar el listado de sesiones activas.',
+      );
     } finally {
       isLoading.value = false;
     }
@@ -117,10 +122,10 @@
 
   function parseUserAgent(ua: string, isMcp?: boolean): string {
     if (isMcp || ua.includes('MCP') || ua.includes('Daemon')) {
-      return '🤖 Agente IA (MCP)';
+      return t('active_sessions.ua_mcp', '🤖 Agente IA (MCP)');
     }
     if (ua.includes('iPhone') || ua.includes('Android') || ua.includes('Mobile')) {
-      return '📱 Móvil / Tablet';
+      return t('active_sessions.ua_mobile', '📱 Móvil / Tablet');
     }
     if (ua.includes('Linux')) {
       return '🐧 Linux PC';
@@ -131,18 +136,21 @@
     if (ua.includes('Macintosh')) {
       return '🍎 macOS';
     }
-    return '💻 Navegador Web';
+    return t('active_sessions.ua_browser', '💻 Navegador Web');
   }
 
   function openRevokeModal(session: ActiveSessionItem, allDevices = false) {
     sessionToRevoke.value = session;
     revokeAllForUser.value = allDevices;
     if (session.is_service_account || session.role === 'SERVICE_ACCOUNT') {
-      revokeReason.value = 'Revocación de credenciales del Agente MCP (Kill-Switch)';
+      revokeReason.value = t(
+        'active_sessions.reason_mcp',
+        'Revocación de credenciales del Agente MCP (Kill-Switch)',
+      );
     } else {
       revokeReason.value = allDevices
-        ? 'Comportamiento sospechoso o bloqueo de cuenta'
-        : 'Cierre forzado de sesión';
+        ? t('active_sessions.reason_all', 'Comportamiento sospechoso o bloqueo de cuenta')
+        : t('active_sessions.reason_single', 'Cierre forzado de sesión');
     }
     isRevokeModalOpen.value = true;
   }
@@ -156,13 +164,17 @@
       if (revokeAllForUser.value) {
         await http.delete(`/api/v1/sessions/user/${sessionToRevoke.value.user_id}/all`);
         sessions.value = sessions.value.filter((s) => s.user_id !== sessionToRevoke.value?.user_id);
-        successMessage.value = `Todas las sesiones de @${sessionToRevoke.value.username} han sido revocadas.`;
+        successMessage.value = t('active_sessions.msg_revoked_all', {
+          username: sessionToRevoke.value.username,
+        });
       } else {
         await http.delete(`/api/v1/sessions/${sessionToRevoke.value.session_id}`);
         sessions.value = sessions.value.filter(
           (s) => s.session_id !== sessionToRevoke.value?.session_id,
         );
-        successMessage.value = `Sesión ${sessionToRevoke.value.session_id} revocada exitosamente.`;
+        successMessage.value = t('active_sessions.msg_revoked_single', {
+          sessionId: sessionToRevoke.value.session_id,
+        });
       }
 
       isRevokeModalOpen.value = false;
@@ -170,15 +182,31 @@
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.detail || error.message || 'Error al ejecutar la orden Kill-Switch.';
+        error.detail ||
+        error.response?.data?.detail ||
+        error.message ||
+        t('active_sessions.err_revoke', 'Error al ejecutar la orden Kill-Switch.');
     } finally {
       isRevoking.value = false;
     }
   }
 
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && isRevokeModalOpen.value) {
+      isRevokeModalOpen.value = false;
+    }
+  }
+
   onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
     loadActiveSessions();
     nocEventsStore.connectEventsWebSocket();
     // Sondeo de respaldo cada 30 segundos
@@ -188,6 +216,9 @@
   });
 
   onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
     if (pollInterval) {
       clearInterval(pollInterval);
     }
@@ -198,9 +229,11 @@
   <div class="sessions-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">Sesiones Activas y Kill-Switch en Tiempo Real</h1>
+        <h1 class="view-title">
+          {{ t('active_sessions.view_title', 'Sesiones Activas y Kill-Switch en Tiempo Real') }}
+        </h1>
         <p class="view-subtitle">
-          Supervisión de sesiones abiertas en KeyDB y contención instantánea de acceso operativo.
+          {{ t('active_sessions.view_subtitle', 'Supervisión de sesiones abiertas en KeyDB y contención instantánea de acceso operativo.') }}
         </p>
       </div>
 
@@ -208,11 +241,11 @@
         <button
           type="button"
           class="btn-refresh"
-          aria-label="Actualizar listado de sesiones"
+          :aria-label="t('active_sessions.btn_refresh_aria', 'Actualizar listado de sesiones')"
           :disabled="isLoading"
           @click="loadActiveSessions"
         >
-          🔄 Refrescar
+          {{ t('active_sessions.btn_refresh', '🔄 Refrescar') }}
         </button>
       </div>
     </header>
@@ -232,7 +265,7 @@
         :class="{ 'filter-tab--active': currentFilter === 'ALL' }"
         @click="currentFilter = 'ALL'"
       >
-        🌐 Todas las Sesiones ({{ sessions.length }})
+        {{ t('active_sessions.filter_all', { count: sessions.length }) }}
       </button>
       <button
         type="button"
@@ -240,7 +273,7 @@
         :class="{ 'filter-tab--active': currentFilter === 'HUMAN' }"
         @click="currentFilter = 'HUMAN'"
       >
-        👤 Operadores Humanos ({{ humanSessionsCount }})
+        {{ t('active_sessions.filter_human', { count: humanSessionsCount }) }}
       </button>
       <button
         type="button"
@@ -248,20 +281,20 @@
         :class="{ 'filter-tab--active': currentFilter === 'MCP' }"
         @click="currentFilter = 'MCP'"
       >
-        🤖 Agentes IA MCP ({{ mcpSessionsCount }})
+        {{ t('active_sessions.filter_mcp', { count: mcpSessionsCount }) }}
       </button>
     </div>
 
     <div class="table-container">
-      <table class="rg-table" aria-label="Tabla de sesiones activas en KeyDB">
+      <table class="rg-table" :aria-label="t('active_sessions.table_aria', 'Tabla de sesiones activas en KeyDB')">
         <thead>
           <tr>
-            <th scope="col">Operador / Agente IA</th>
-            <th scope="col">Origen IP y Dispositivo</th>
-            <th scope="col">Actividad en Vivo (MikroTik / MCP)</th>
-            <th scope="col">Última Acción</th>
-            <th scope="col">Inicio de Sesión</th>
-            <th scope="col" class="col-actions">Acciones Kill-Switch</th>
+            <th scope="col">{{ t('active_sessions.col_user', 'Operador / Agente IA') }}</th>
+            <th scope="col">{{ t('active_sessions.col_origin', 'Origen IP y Dispositivo') }}</th>
+            <th scope="col">{{ t('active_sessions.col_activity', 'Actividad en Vivo (MikroTik / MCP)') }}</th>
+            <th scope="col">{{ t('active_sessions.col_last_action', 'Última Acción') }}</th>
+            <th scope="col">{{ t('active_sessions.col_login_time', 'Inicio de Sesión') }}</th>
+            <th scope="col" class="col-actions">{{ t('active_sessions.col_actions', 'Acciones Kill-Switch') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -272,7 +305,7 @@
                 <span
                   v-if="s.is_service_account"
                   class="badge-mcp-tag"
-                  title="Agente IA conectado vía MCP"
+                  :title="t('active_sessions.mcp_tag_title', 'Agente IA conectado vía MCP')"
                 >
                   🤖 MCP
                 </span>
@@ -283,9 +316,9 @@
                 <span
                   v-if="s.issued_by_username"
                   class="badge-lineage"
-                  title="Administrador que emitió el token"
+                  :title="t('active_sessions.issuer_title', 'Administrador que emitió el token')"
                 >
-                  Por: @{{ s.issued_by_username }}
+                  {{ t('active_sessions.by_prefix', 'Por:') }} @{{ s.issued_by_username }}
                 </span>
               </div>
             </td>
@@ -300,7 +333,7 @@
             </td>
             <td class="cell-activity">
               <span v-if="s.is_service_account" class="mcp-live-indicator">
-                ⚡ Invocaciones JSON-RPC 2.0 (/api/v1/mcp)
+                {{ t('active_sessions.mcp_live', '⚡ Invocaciones JSON-RPC 2.0 (/api/v1/mcp)') }}
               </span>
               <template v-else-if="s.current_router_name">
                 <router-link
@@ -311,10 +344,10 @@
                 </router-link>
                 <span class="view-path">{{ s.current_view_path }}</span>
               </template>
-              <span v-else class="text-idle">En espera / Navegando inventario</span>
+              <span v-else class="text-idle">{{ t('active_sessions.idle_text', 'En espera / Navegando inventario') }}</span>
             </td>
             <td class="cell-time">
-              hace <strong>{{ s.seconds_since_active }}s</strong>
+              {{ t('active_sessions.ago_prefix', 'hace') }} <strong>{{ s.seconds_since_active }}s</strong>
             </td>
             <td class="cell-time">
               {{ new Date(s.created_at).toLocaleTimeString() }}
@@ -327,34 +360,34 @@
                   :class="{ 'btn-kill-session--mcp': s.is_service_account }"
                   :aria-label="
                     s.is_service_account
-                      ? 'Revocar Token MCP de este agente'
-                      : 'Revocar esta sesión individual'
+                      ? t('active_sessions.aria_revoke_mcp', 'Revocar Token MCP de este agente')
+                      : t('active_sessions.aria_revoke_single', 'Revocar esta sesión individual')
                   "
                   @click="openRevokeModal(s, false)"
                 >
-                  {{ s.is_service_account ? '🛑 Revocar Token' : 'Revocar' }}
+                  {{ s.is_service_account ? t('active_sessions.btn_revoke_mcp', '🛑 Revocar Token') : t('active_sessions.btn_revoke', 'Revocar') }}
                 </button>
                 <button
                   v-if="!s.is_service_account"
                   type="button"
                   class="btn-kill-user"
-                  aria-label="Expulsar de todos los dispositivos y bloquear"
+                  :aria-label="t('active_sessions.aria_kick_all', 'Expulsar de todos los dispositivos y bloquear')"
                   @click="openRevokeModal(s, true)"
                 >
-                  Expulsar Todo
+                  {{ t('active_sessions.btn_kick_all', 'Expulsar Todo') }}
                 </button>
               </div>
-              <span v-else class="text-readonly">Solo Lectura</span>
+              <span v-else class="text-readonly">{{ t('active_sessions.read_only', 'Solo Lectura') }}</span>
             </td>
           </tr>
           <tr v-if="filteredSessions.length === 0 && !isLoading">
             <td colspan="6" class="cell-empty">
               {{
                 currentFilter === 'MCP'
-                  ? 'No hay agentes MCP activos registrados en KeyDB.'
+                  ? t('active_sessions.empty_mcp', 'No hay agentes MCP activos registrados en KeyDB.')
                   : currentFilter === 'HUMAN'
-                    ? 'No hay operadores humanos conectados en este momento.'
-                    : 'No hay sesiones activas registradas en KeyDB.'
+                    ? t('active_sessions.empty_human', 'No hay operadores humanos conectados en este momento.')
+                    : t('active_sessions.empty_all', 'No hay sesiones activas registradas en KeyDB.')
               }}
             </td>
           </tr>
@@ -367,12 +400,16 @@
       <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-kill-title">
         <header class="modal-header">
           <h2 id="modal-kill-title" class="modal-title">
-            {{ revokeAllForUser ? '⚠️ Kill-Switch Total de Usuario' : 'Revocar Sesión Individual' }}
+            {{
+              revokeAllForUser
+                ? t('active_sessions.modal_title_all', '⚠️ Kill-Switch Total de Usuario')
+                : t('active_sessions.modal_title_single', 'Revocar Sesión Individual')
+            }}
           </h2>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar modal"
+            :aria-label="t('active_sessions.modal_close_aria', 'Cerrar modal')"
             @click="isRevokeModalOpen = false"
           >
             ✕
@@ -381,39 +418,38 @@
 
         <div class="modal-body">
           <p class="warning-text">
-            Esta acción invalidará de inmediato las llaves de sesión en KeyDB y cerrará la interfaz
-            en vivo del técnico.
+            {{ t('active_sessions.modal_warning', 'Esta acción invalidará de inmediato las llaves de sesión en KeyDB y cerrará la interfaz en vivo del técnico.') }}
           </p>
 
           <div v-if="sessionToRevoke" class="target-info">
             <div>
-              Operador: <strong>@{{ sessionToRevoke.username }}</strong>
+              {{ t('active_sessions.operator_label', 'Operador:') }} <strong>@{{ sessionToRevoke.username }}</strong>
             </div>
             <div>
-              IP de Origen: <code>{{ sessionToRevoke.ip_address }}</code>
+              {{ t('active_sessions.origin_ip_label', 'IP de Origen:') }} <code>{{ sessionToRevoke.ip_address }}</code>
             </div>
             <div v-if="sessionToRevoke.current_router_name">
-              Router Actual: <strong>{{ sessionToRevoke.current_router_name }}</strong>
+              {{ t('active_sessions.current_router_label', 'Router Actual:') }} <strong>{{ sessionToRevoke.current_router_name }}</strong>
             </div>
           </div>
 
           <div class="form-group">
             <label for="revoke-reason" class="form-label">
-              Motivo de Revocación (Quedará registrado en Auditoría WORM):
+              {{ t('active_sessions.reason_label', 'Motivo de Revocación (Quedará registrado en Auditoría WORM):') }}
             </label>
             <input
               id="revoke-reason"
               v-model="revokeReason"
               type="text"
               class="form-input"
-              placeholder="ej. Sesión sospechosa fuera de horario"
+              :placeholder="t('active_sessions.reason_placeholder', 'ej. Sesión sospechosa fuera de horario')"
             />
           </div>
         </div>
 
         <footer class="modal-footer">
           <button type="button" class="btn-cancel" @click="isRevokeModalOpen = false">
-            Cancelar
+            {{ t('common.cancel', 'Cancelar') }}
           </button>
           <button
             type="button"
@@ -423,10 +459,10 @@
           >
             {{
               isRevoking
-                ? 'Revocando...'
+                ? t('active_sessions.revoking_btn', 'Revocando...')
                 : revokeAllForUser
-                  ? 'Confirmar Expulsión Total'
-                  : 'Confirmar Revocación'
+                  ? t('active_sessions.confirm_kick_all_btn', 'Confirmar Expulsión Total')
+                  : t('active_sessions.confirm_revoke_btn', 'Confirmar Revocación')
             }}
           </button>
         </footer>

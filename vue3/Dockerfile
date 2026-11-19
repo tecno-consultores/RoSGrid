@@ -6,10 +6,12 @@ FROM sinfallas/base-node-ionic:26 AS builder
 
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml .npmrc ./
+ENV HOME=/tmp pnpm_config_store_dir=/tmp/.pnpm-store
+
+COPY --chown=10001:10001 package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN pnpm install --frozen-lockfile
 
-COPY . .
+COPY --chown=10001:10001 . .
 RUN pnpm run build
 
 # --- Etapa 2: Servidor Nginx Endurecido (Non-Root) ---
@@ -25,8 +27,10 @@ LABEL org.opencontainers.image.title="RoSGrid Frontend UI" \
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Ajustar permisos para ejecución sin root (Cumplimiento Trivy DS002)
-RUN chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx /etc/nginx/conf.d && \
+# Ajustar permisos para ejecución sin root (Cumplimiento Trivy DS002 / contenido estático solo lectura)
+RUN chmod -R a+rX /usr/share/nginx/html /etc/nginx/conf.d && \
+    mkdir -p /var/cache/nginx /var/log/nginx && \
+    chown -R nginx:nginx /var/cache/nginx /var/log/nginx && \
     touch /var/run/nginx.pid && \
     chown -R nginx:nginx /var/run/nginx.pid
 

@@ -9,6 +9,7 @@ import RgTenantSwitcher from './RgTenantSwitcher.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 import { useNocEventsStore } from '@/stores/useNocEventsStore';
+import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 
 describe('RgTenantSwitcher.vue — Conmutador Rápido de Contexto de Tenant', () => {
@@ -114,5 +115,45 @@ describe('RgTenantSwitcher.vue — Conmutador Rápido de Contexto de Tenant', ()
     expect(switchSpy).toHaveBeenCalledWith('t-2');
     expect(fetchRoutersSpy).toHaveBeenCalledWith(true);
     expect(fetchAuditSpy).toHaveBeenCalledWith(true);
+  });
+
+  it('coloca role="listbox" exclusivamente en <ul> y traduce aria-label del buscador en es/en', async () => {
+    const { setLocale } = useI18n();
+    setLocale('es');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-super',
+      username: 'super',
+      email: 'super@example.com',
+      role: 'SUPERADMIN_GLOBAL',
+      tenant_id: 't-1',
+      tenant_slug: 'tenant-1',
+      totp_enabled: false,
+    });
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [{ id: 't-1', name: 'Empresa Alpha', slug: 'tenant-1', status: 'ACTIVE' }],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RgTenantSwitcher);
+    await wrapper.find('.tenant-switcher-btn').trigger('click');
+    await flushPromises();
+
+    const popover = wrapper.find('.tenant-switcher-popover');
+    expect(popover.exists()).toBe(true);
+    expect(popover.attributes('role')).toBeUndefined();
+
+    const listEl = wrapper.find('ul.tenant-items-list');
+    expect(listEl.exists()).toBe(true);
+    expect(listEl.attributes('role')).toBe('listbox');
+
+    const searchInput = wrapper.find('.search-input');
+    expect(searchInput.attributes('aria-label')).toContain('Buscar organización');
+
+    setLocale('en');
+    await wrapper.vm.$nextTick();
+    expect(searchInput.attributes('aria-label')).toContain('Search organization');
+    setLocale('es');
   });
 });

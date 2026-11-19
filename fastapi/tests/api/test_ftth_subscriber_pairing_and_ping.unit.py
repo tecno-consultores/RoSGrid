@@ -31,11 +31,13 @@ from src.models.ipam import (
     OpticalBox,
     SubscriberDevice,
 )
-from tests.conftest import FakeAsyncRedis
+from tests.conftest import FakeAsyncRedis, make_asserting_audit_mock
+
+_audit_validator = make_asserting_audit_mock()
 
 
-async def fake_audit(**kwargs: Any) -> None:
-    pass
+async def fake_audit(**kwargs: Any) -> Any:
+    return await _audit_validator(**kwargs)
 
 
 class MockResult:

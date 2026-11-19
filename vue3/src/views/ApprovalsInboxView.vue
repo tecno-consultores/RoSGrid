@@ -50,17 +50,26 @@
         '/api/v1/operations/approvals',
       );
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
-      requests.value = raw.map((item: WebFigDynamic) => ({
-        ...item,
-        id: String(item.id),
-        requested_by: String(item.requested_by || ''),
-        requested_by_username: item.requested_by_username || '—',
-        requested_by_role: item.requested_by_role || '—',
-        router_id: item.router_id ? String(item.router_id) : 'N/A',
-        router_name: item.router_name || item.summary || '—',
-        justification: item.justification || item.requester_justification || item.summary || '—',
-        status: item.status === 'PENDING' ? 'AWAITING_APPROVAL' : (item.status?.startsWith('APPROVED') ? 'APPROVED' : item.status),
-      }));
+      requests.value = raw.map((item: WebFigDynamic) => {
+        const rawStatus = String(item.status || 'AWAITING_APPROVAL');
+        const normalizedStatus =
+          rawStatus === 'PENDING'
+            ? 'AWAITING_APPROVAL'
+            : rawStatus.startsWith('APPROVED')
+              ? 'APPROVED'
+              : (rawStatus as ApprovalRequestItem['status']);
+        return {
+          ...(item as unknown as ApprovalRequestItem),
+          id: String(item.id || ''),
+          requested_by: String(item.requested_by || ''),
+          requested_by_username: String(item.requested_by_username || '—'),
+          requested_by_role: String(item.requested_by_role || '—') as ApprovalRequestItem['requested_by_role'],
+          router_id: item.router_id ? String(item.router_id) : 'N/A',
+          router_name: String(item.router_name || item.summary || '—'),
+          justification: String(item.justification || item.requester_justification || item.summary || '—'),
+          status: normalizedStatus,
+        };
+      });
       const pendingCount = requests.value.filter((r) => r.status === 'AWAITING_APPROVAL').length;
       if (typeof nocStore.setPendingApprovalsCount === 'function') {
         nocStore.setPendingApprovalsCount(pendingCount);
@@ -95,8 +104,8 @@
         review_comment: reviewComment.value || 'Aprobado y ejecutado por Supervisor/Administrador',
       });
       request.status = 'APPROVED';
-      if (res.data?.execution_result) {
-        request.execution_result = res.data.execution_result;
+      if (res.data?.execution_result && typeof res.data.execution_result === 'object') {
+        request.execution_result = res.data.execution_result as Record<string, unknown>;
       }
       actionMessage.value = `Solicitud ${request.id} aprobada y ejecutada en la flota MikroTik.`;
       reviewComment.value = '';

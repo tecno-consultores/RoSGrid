@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
@@ -15,7 +14,24 @@ import BulkOperationsAndUpdatesView from './BulkOperationsAndUpdatesView.vue';
 import NocWallboardView from './NocWallboardView.vue';
 import ImmutableAuditLogsView from './ImmutableAuditLogsView.vue';
 
-let mockRouteParams: Record<string, WebFigDynamic> = { routerId: 'r-01' };
+let mockRouteParams: Record<string, string> = { routerId: 'r-01' };
+
+interface BulkOpsTestVm {
+  wizardStep: number;
+  onSelectTemplate: (id: string) => void;
+  fleetRouters: Array<{
+    id: string;
+    latest_version?: string;
+    update_available?: boolean;
+    upgraded_in_session?: boolean;
+    ros_version?: string;
+    selected?: boolean;
+  }>;
+  triggerRosUpdate: (r: unknown) => Promise<void>;
+  triggerFleetPoeUpdate: () => Promise<void>;
+  updateSuccess: string;
+  previewPayload: string;
+}
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -1153,10 +1169,10 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     const wrapper = mount(BulkOperationsAndUpdatesView);
     await flushPromises();
 
-    (wrapper.vm as unknown as WebFigDynamic).wizardStep = 2;
+    (wrapper.vm as unknown as BulkOpsTestVm).wizardStep = 2;
     await flushPromises();
 
-    (wrapper.vm as unknown as WebFigDynamic).onSelectTemplate('tpl-15');
+    (wrapper.vm as unknown as BulkOpsTestVm).onSelectTemplate('tpl-15');
     await flushPromises();
 
     expect(wrapper.find('#channel-update-discovery-box').exists()).toBe(true);
@@ -1242,20 +1258,21 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       headers: new Headers(),
     });
 
-    const firstRouter = (wrapper.vm as unknown as WebFigDynamic).fleetRouters.find((r: WebFigDynamic) => r.id === 'r-chr-fail');
+    const bulkVm = wrapper.vm as unknown as BulkOpsTestVm;
+    const firstRouter = bulkVm.fleetRouters.find((r) => r.id === 'r-chr-fail')!;
     firstRouter.latest_version = '7.25.1';
     firstRouter.update_available = true;
 
-    await (wrapper.vm as unknown as WebFigDynamic).triggerRosUpdate(firstRouter);
+    await bulkVm.triggerRosUpdate(firstRouter);
     await flushPromises();
 
-    expect((wrapper.vm as unknown as WebFigDynamic).updateSuccess).toContain('Error al actualizar caps1 (caps): Timeout descargando NPK');
+    expect(bulkVm.updateSuccess).toContain('Error al actualizar caps1 (caps): Timeout descargando NPK');
     expect(firstRouter.upgraded_in_session).toBeFalsy();
     expect(firstRouter.ros_version).toBe('7.25');
     expect(wrapper.find('.alert--error').exists()).toBe(true);
 
     // 2. Simular actualización masiva mixta (1 éxito, 1 fallo)
-    const secondRouter = (wrapper.vm as unknown as WebFigDynamic).fleetRouters.find((r: WebFigDynamic) => r.id === 'r-chr-ok');
+    const secondRouter = bulkVm.fleetRouters.find((r) => r.id === 'r-chr-ok')!;
     secondRouter.latest_version = '7.25.1';
     secondRouter.update_available = true;
     firstRouter.selected = true;
@@ -1283,10 +1300,10 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       headers: new Headers(),
     });
 
-    await (wrapper.vm as unknown as WebFigDynamic).triggerFleetPoeUpdate();
+    await bulkVm.triggerFleetPoeUpdate();
     await flushPromises();
 
-    expect((wrapper.vm as unknown as WebFigDynamic).updateSuccess).toContain('Error en actualización masiva (1/2 iniciados)');
+    expect(bulkVm.updateSuccess).toContain('Error en actualización masiva (1/2 iniciados)');
     expect(secondRouter.upgraded_in_session).toBe(true);
     expect(secondRouter.ros_version).toBe('7.25.1');
     expect(firstRouter.upgraded_in_session).toBeFalsy();
@@ -1346,15 +1363,16 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     await flushPromises();
 
     // Ir al Paso 2 y seleccionar la plantilla HUSO_HORARIO_SISTEMA
-    (wrapper.vm as unknown as WebFigDynamic).wizardStep = 2;
-    (wrapper.vm as unknown as WebFigDynamic).onSelectTemplate('tpl-tz');
+    const tzVm = wrapper.vm as unknown as BulkOpsTestVm;
+    tzVm.wizardStep = 2;
+    tzVm.onSelectTemplate('tpl-tz');
     await flushPromises();
 
     const tzSelect = wrapper.find('select#tpl-var-time_zone_name');
     const autoSelect = wrapper.find('select#tpl-var-time_zone_autodetect');
     expect(tzSelect.exists()).toBe(true);
     expect(autoSelect.exists()).toBe(true);
-    expect((wrapper.vm as unknown as WebFigDynamic).previewPayload).toContain(
+    expect(tzVm.previewPayload).toContain(
       '/system clock set time-zone-autodetect=no time-zone-name=America/Caracas',
     );
 
@@ -1362,7 +1380,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     await tzSelect.setValue('UTC');
     await tzSelect.trigger('change');
     await flushPromises();
-    expect((wrapper.vm as unknown as WebFigDynamic).previewPayload).toContain(
+    expect(tzVm.previewPayload).toContain(
       '/system clock set time-zone-autodetect=no time-zone-name=UTC',
     );
   });

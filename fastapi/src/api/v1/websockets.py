@@ -148,8 +148,8 @@ async def _verify_ws_router_permission(claims: dict[str, Any], router_id: uuid.U
                     raise PermissionError("Router no encontrado en el tenant actual")
         except PermissionError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            raise PermissionError("No se pudo verificar pertenencia de tenant del router en BD") from exc
 
     if role in _GLOBAL_ACCESS_ROLES or claims.get("all_r", False):
         return
@@ -214,6 +214,26 @@ async def _handle_telemetry_msg(ws: WebSocket, channel: str, raw_data: str, sid:
     return True
 
 
+async def _is_ws_session_alive(redis: Any, tenant_id: uuid.UUID, session_id: str) -> bool:
+    """Revalida existencia de la sesión activa en Redis dentro del loop WebSocket (CC = 4)."""
+    exists_fn = getattr(redis, "exists", None)
+    if not callable(exists_fn):
+        return True
+    try:
+        res = exists_fn(f"rg:{tenant_id}:sess:{session_id}")
+        alive = await res if inspect.isawaitable(res) else res
+    except Exception:
+        return False
+    return bool(alive)
+
+
+async def _poll_ws_iteration(ws: WebSocket, redis: Any, tenant_id: uuid.UUID, session_id: str, tick: int) -> bool:
+    if tick % 25 == 0 and not await _is_ws_session_alive(redis, tenant_id, session_id):
+        await ws.close(code=4401, reason="Sesión expirada o revocada por Kill-Switch")
+        return False
+    return True
+
+
 @router.websocket("/routers/{router_id}/live-telemetry")
 async def router_live_telemetry_ws(ws: WebSocket, router_id: uuid.UUID) -> None:
     """Canal WebSocket para telemetría efímera en vivo (estilo WinBox) con Cero Almacenamiento."""
@@ -252,7 +272,11 @@ async def router_live_telemetry_ws(ws: WebSocket, router_id: uuid.UUID) -> None:
     await pubsub.subscribe(telem_ch, event_ch)
 
     try:
+        tick = 0
         while True:
+            tick += 1
+            if not await _poll_ws_iteration(ws, redis, tenant_id, session_id, tick):
+                break
             msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if msg and msg.get("data"):
                 raw_str = msg["data"] if isinstance(msg["data"], str) else msg["data"].decode("utf-8")
@@ -295,7 +319,11 @@ async def tenant_events_ws(ws: WebSocket) -> None:
     await pubsub.subscribe(event_ch)
 
     try:
+        tick = 0
         while True:
+            tick += 1
+            if not await _poll_ws_iteration(ws, redis, tenant_id, session_id, tick):
+                break
             msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if msg and msg.get("data"):
                 raw_str = msg["data"] if isinstance(msg["data"], str) else msg["data"].decode("utf-8")

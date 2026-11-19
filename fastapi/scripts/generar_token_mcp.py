@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from src.core.config import settings
 from src.core.crypto import hash_password
+from src.db.session import set_tenant_context
 from src.models.core import SystemRoleEnum, Tenant, User
 from src.redis_layer.client import get_redis_client
 
@@ -39,7 +40,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--username", help="Nombre de usuario del Service Account (ej: mcp-agent)", required=True)
     parser.add_argument("--tenant-slug", help="Slug de la organización (opcional)", default=None)
-    parser.add_argument("--expiry-days", help="Días de validez del token (default: 365 días)", type=int, default=365)
+    parser.add_argument(
+        "--expiry-days", help="Días de validez del token (default: 90 días, max: 365)", type=int, default=90
+    )
     parser.add_argument(
         "--allowed-cidrs",
         help="Lista de CIDRs separados por coma autorizados para el SERVICE_ACCOUNT",
@@ -60,9 +63,7 @@ async def _resolve_or_provision_service_account(
     allowed_cidrs: str | None,
 ) -> tuple[User, Tenant]:
     cidrs_list = (
-        [c.strip() for c in allowed_cidrs.split(",") if c.strip()]
-        if allowed_cidrs
-        else list(DEFAULT_MCP_CIDRS)
+        [c.strip() for c in allowed_cidrs.split(",") if c.strip()] if allowed_cidrs else list(DEFAULT_MCP_CIDRS)
     )
 
     stmt = select(User).where(User.username == username)
@@ -226,43 +227,50 @@ async def generate_mcp_token(
 
 async def main() -> None:
     args = parse_args()
+    if args.expiry_days < 1 or args.expiry_days > 365:
+        print("[ERROR] --expiry-days debe estar entre 1 y 365.", file=sys.stderr)
+        sys.exit(1)
     engine = create_async_engine(settings.ROSGRID_DATABASE_URL, echo=False)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async with session_factory() as session:
-        token, tslug, role, sid = await generate_mcp_token(
-            session=session,
-            username=args.username,
-            tenant_slug=args.tenant_slug,
-            expiry_days=args.expiry_days,
-            allowed_cidrs=args.allowed_cidrs,
-        )
+    try:
+        async with session_factory() as session:
+            await set_tenant_context(session, None, is_superadmin=True)
+            token, tslug, role, sid = await generate_mcp_token(
+                session=session,
+                username=args.username,
+                tenant_slug=args.tenant_slug,
+                expiry_days=args.expiry_days,
+                allowed_cidrs=args.allowed_cidrs,
+            )
 
-        if args.raw_token:
-            print(token)
-            return
+            if args.raw_token:
+                print(token)
+                return
 
-        print("==============================================================================")
-        print("      🤖 Token de Servicio MCP Generado Exitosamente para Agente IA          ")
-        print("==============================================================================")
-        print(f"  • Usuario (SERVICE_ACCOUNT): {args.username}")
-        print(f"  • Organización (Tenant):     {tslug}")
-        print(f"  • Rol Validado:              {role}")
-        print(f"  • ID de Sesión en KeyDB:     {sid}")
-        print(f"  • Vigencia:                  {args.expiry_days} días")
-        print("------------------------------------------------------------------------------")
-        print("Cabecera HTTP requerida para invocar POST /api/v1/mcp:")
-        print(f"Authorization: Bearer {token}")
-        print("------------------------------------------------------------------------------")
-        print("Ejemplo de configuración en Claude Desktop (claude_desktop_config.json):")
-        print('  "rosgrid": {')
-        print('    "command": "npx",')
-        print('    "args": ["-y", "@modelcontextprotocol/server-fetch", "http://localhost:8000/api/v1/mcp"],')
-        print('    "env": {')
-        print(f'      "AUTHORIZATION": "Bearer {token}"')
-        print("    }")
-        print("  }")
-        print("==============================================================================")
+            print("==============================================================================")
+            print("      🤖 Token de Servicio MCP Generado Exitosamente para Agente IA          ")
+            print("==============================================================================")
+            print(f"  • Usuario (SERVICE_ACCOUNT): {args.username}")
+            print(f"  • Organización (Tenant):     {tslug}")
+            print(f"  • Rol Validado:              {role}")
+            print(f"  • ID de Sesión en KeyDB:     {sid}")
+            print(f"  • Vigencia:                  {args.expiry_days} días")
+            print("------------------------------------------------------------------------------")
+            print("Cabecera HTTP requerida para invocar POST /api/v1/mcp:")
+            print(f"Authorization: Bearer {token}")
+            print("------------------------------------------------------------------------------")
+            print("Ejemplo de configuración en Claude Desktop (claude_desktop_config.json):")
+            print('  "rosgrid": {')
+            print('    "command": "npx",')
+            print('    "args": ["-y", "@modelcontextprotocol/server-fetch", "http://localhost:8000/api/v1/mcp"],')
+            print('    "env": {')
+            print(f'      "AUTHORIZATION": "Bearer {token}"')
+            print("    }")
+            print("  }")
+            print("==============================================================================")
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

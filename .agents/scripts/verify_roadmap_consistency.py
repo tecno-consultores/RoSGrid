@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 """verify_roadmap_consistency.py — Validador de Consistencia ROADMAP.md y ACTIVE_TASK.md.
@@ -13,8 +13,9 @@ Audita de forma bidireccional y determinista:
    - Que un hito sin tareas completadas NO figure como Completado / 100%.
    - Que el encabezado de sección (## ✅ vs ## ⏳ vs ## 🚧) coincida con el estado.
 2. Coherencia operativa en .agents/ACTIVE_TASK.md:
-   - Que el archivo exista y declare un estado formal (COMPLETED vs IN_PROGRESS).
-   - Que si está marcado como COMPLETED (100%), no contenga casillas pendientes '- [ ]'.
+   - Que el archivo exista, no supere 40 líneas y declare un estado formal
+     (CERTIFIED_CLEAN / COMPLETED vs IN_PROGRESS).
+   - Que si está marcado como COMPLETED (100%) o CERTIFIED_CLEAN, no contenga '- [ ]'.
    - Que si está IN_PROGRESS, tenga tareas o fases declaradas.
 
 Ejecución determinista estática en < 1 segundo (sin dependencias externas).
@@ -22,15 +23,16 @@ Ejecución determinista estática en < 1 segundo (sin dependencias externas).
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
-def parse_roadmap_table(content: str) -> List[Dict[str, Any]]:
+def parse_roadmap_table(content: str) -> list[dict[str, Any]]:
     """Extrae las filas de la tabla de resumen de hitos en ROADMAP.md."""
-    hitos: List[Dict[str, Any]] = []
+    hitos: list[dict[str, Any]] = []
 
     # Busca la tabla de resumen (ej. | **Hito 1** | ... | Estado | Progreso |)
     # Patrón flexible que detecta filas de tabla con 'Hito X' o '**Hito X**'
@@ -73,9 +75,9 @@ def parse_roadmap_table(content: str) -> List[Dict[str, Any]]:
     return hitos
 
 
-def parse_roadmap_sections(content: str) -> Dict[str, Dict[str, Any]]:
+def parse_roadmap_sections(content: str) -> dict[str, dict[str, Any]]:
     """Extrae las secciones de hitos y cuenta sus casillas [x] y [ ]."""
-    sections: Dict[str, Dict[str, Any]] = {}
+    sections: dict[str, dict[str, Any]] = {}
 
     # Divide por encabezados de segundo nivel: ## [icon] Hito X: ...
     section_header_pattern = re.compile(
@@ -84,10 +86,10 @@ def parse_roadmap_sections(content: str) -> Dict[str, Dict[str, Any]]:
     )
 
     lines = content.splitlines()
-    current_hito: Optional[str] = None
+    current_hito: str | None = None
     current_header_icon: str = ""
     current_title: str = ""
-    current_lines: List[str] = []
+    current_lines: list[str] = []
 
     for line in lines:
         header_match = section_header_pattern.match(line.strip())
@@ -120,8 +122,8 @@ def parse_roadmap_sections(content: str) -> Dict[str, Dict[str, Any]]:
 
 
 def _analyze_section_tasks(
-    hito_num: str, header_icon: str, title: str, lines: List[str]
-) -> Dict[str, Any]:
+    hito_num: str, header_icon: str, title: str, lines: list[str]
+) -> dict[str, Any]:
     """Cuenta casillas de verificación dentro del cuerpo de una sección de hito."""
     total_tasks = 0
     completed_tasks = 0
@@ -151,7 +153,7 @@ def _analyze_section_tasks(
     }
 
 
-def validate_roadmap_consistency(roadmap_path: Path) -> List[str]:
+def validate_roadmap_consistency(roadmap_path: Path) -> list[str]:
     """Comprueba la consistencia entre la tabla de resumen y las secciones de ROADMAP.md."""
     if not roadmap_path.is_file():
         return [f"Archivo no encontrado: {roadmap_path}"]
@@ -169,7 +171,7 @@ def validate_roadmap_consistency(roadmap_path: Path) -> List[str]:
     if not table_hitos:
         return []
 
-    errors: List[str] = []
+    errors: list[str] = []
 
     for t_hito in table_hitos:
         num = t_hito["hito_num"]
@@ -231,33 +233,54 @@ def validate_roadmap_consistency(roadmap_path: Path) -> List[str]:
     return errors
 
 
-def validate_active_task(active_task_path: Path) -> List[str]:
-    """Valida la estructura y coherencia del archivo .agents/ACTIVE_TASK.md."""
+def validate_active_task(active_task_path: Path) -> list[str]:
+    """Valida la estructura, límite <= 40 líneas y coherencia de .agents/ACTIVE_TASK.md."""
     if not active_task_path.is_file():
-        # Si no existe, es opcional en repos sin agentes activos, pero advertimos
         return []
 
     content = active_task_path.read_text(encoding="utf-8")
     lines = content.splitlines()
+    errors: list[str] = []
+
+    if len(lines) > 40:
+        errors.append(
+            f".agents/ACTIVE_TASK.md excede el presupuesto máximo de 40 líneas ({len(lines)} líneas)."
+        )
 
     state_match = None
     for line in lines:
-        match = re.search(r"\*{0,2}Estado\*{0,2}\s*:\s*(.+)$", line, re.IGNORECASE)
+        match = re.search(r"\*{0,2}(?:Estado|Status)\*{0,2}\s*:\s*(.+)$", line, re.IGNORECASE)
         if match:
             state_match = match.group(1).strip()
             break
 
     if not state_match:
-        return [
-            ".agents/ACTIVE_TASK.md carece del campo obligatorio '**Estado:**' (ej. 'IN_PROGRESS (XX%)' o 'COMPLETED (100%)')."
-        ]
+        errors.append(
+            ".agents/ACTIVE_TASK.md carece del campo obligatorio '**Estado:**' "
+            "(ej. 'IN_PROGRESS (XX%)', 'COMPLETED (100%)' o 'CERTIFIED_CLEAN')."
+        )
+        return errors
 
-    is_completed = "completed" in state_match.lower() or "100%" in state_match
+    state_low = state_match.lower()
+    is_completed = (
+        "completed" in state_low
+        or "certified_clean" in state_low
+        or "100%" in state_match
+    )
+    is_in_progress = "in_progress" in state_low
+
+    if not (is_completed or is_in_progress):
+        errors.append(
+            f".agents/ACTIVE_TASK.md declara un estado no reconocido '{state_match}' "
+            "(debe ser IN_PROGRESS, COMPLETED o CERTIFIED_CLEAN)."
+        )
+
     pending_tasks = [
         line.strip() for line in lines if re.match(r"^-\s*\[\s*\]", line.strip())
     ]
-
-    errors: List[str] = []
+    completed_tasks = [
+        line.strip() for line in lines if re.match(r"^-\s*\[x\]", line.strip(), re.IGNORECASE)
+    ]
 
     if is_completed and pending_tasks:
         errors.append(
@@ -265,10 +288,24 @@ def validate_active_task(active_task_path: Path) -> List[str]:
             f"casillas pendientes sin marcar '- [ ]'. Debe completarlas o actualizar el estado a IN_PROGRESS."
         )
 
+    if is_in_progress and not (pending_tasks or completed_tasks):
+        errors.append(
+            ".agents/ACTIVE_TASK.md figura como IN_PROGRESS pero no declara tareas ni fases ('- [ ]' / '- [x]')."
+        )
+
     return errors
 
 
-def main() -> int:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Valida consistencia de ROADMAP.md y .agents/ACTIVE_TASK.md."
+    )
+    parser.add_argument("--exit-skipped-code", type=int, default=0)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
     repo_root = Path(__file__).resolve().parent.parent.parent
 
     print("══════════════════════════════════════════════════════════════════════")
@@ -278,16 +315,20 @@ def main() -> int:
     roadmap_path = repo_root / "ROADMAP.md"
     active_task_path = repo_root / ".agents" / "ACTIVE_TASK.md"
 
-    roadmap_errors: List[str] = []
+    if not roadmap_path.is_file() and not active_task_path.is_file():
+        print("⚠️ SKIPPED [Governance Sync]: Sin ROADMAP.md ni ACTIVE_TASK.md en el workspace.")
+        return int(args.exit_skipped_code)
+
+    roadmap_errors: list[str] = []
     if roadmap_path.is_file():
         print(f"\n🔍 Auditando consistencia en {roadmap_path.relative_to(repo_root)}...")
         roadmap_errors = validate_roadmap_consistency(roadmap_path)
     else:
         print("\nℹ️ No se detectó ROADMAP.md; omitiendo comprobación de hoja de ruta.")
 
-    active_task_errors: List[str] = []
+    active_task_errors: list[str] = []
     if active_task_path.is_file():
-        print(f"🔍 Auditando estado y casillas en {active_task_path.relative_to(repo_root)}...")
+        print(f"🔍 Auditando estado, presupuesto y casillas en {active_task_path.relative_to(repo_root)}...")
         active_task_errors = validate_active_task(active_task_path)
     else:
         print("ℹ️ No se detectó .agents/ACTIVE_TASK.md; omitiendo comprobación de tarea activa.")

@@ -43,6 +43,7 @@ from src.schemas.webfig_ops import (
     PppProfileUpdateRequest,
     PppSecretUpdateRequest,
 )
+from tests.conftest import make_asserting_audit_mock
 
 
 @pytest.fixture
@@ -527,7 +528,7 @@ async def test_maintenance_windows_auto_expiration_and_worm_audit_log() -> None:
     mock_result.scalars.return_value = mock_scalars
     mock_session.execute.return_value = mock_result
 
-    with patch("src.api.v1.maintenance.write_audit_log", new_callable=AsyncMock) as mock_audit:
+    with patch("src.api.v1.maintenance.write_audit_log", make_asserting_audit_mock()) as mock_audit:
         purged_count = await api_maint.purge_expired_maintenance_windows(
             mock_session,
             tenant_id=tenant_id,
@@ -552,7 +553,7 @@ async def test_maintenance_windows_auto_expiration_and_worm_audit_log() -> None:
     mock_db.execute.return_value = mock_result_list
 
     claims = {"tid": str(tenant_id), "sub": str(user_id), "rol": "TENANT_ADMIN"}
-    with patch("src.api.v1.maintenance.write_audit_log", new_callable=AsyncMock) as mock_audit_list:
+    with patch("src.api.v1.maintenance.write_audit_log", make_asserting_audit_mock()) as mock_audit_list:
         returned = await api_maint.list_maintenance_windows(
             router_id=None,
             is_active=None,

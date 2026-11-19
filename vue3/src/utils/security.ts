@@ -118,13 +118,25 @@ export function escapeHtml(value: unknown): string {
 }
 
 /**
- * Purga etiquetas de ejecución (<script>, <iframe>, <object>) y manejadores de eventos inline (on*=)
- * de fragmentos HTML controlados (ej. plantillas de popups cartográficos cuyos valores interpolados
- * ya fueron escapados mediante escapeHtml).
+ * Purga etiquetas peligrosas (<script>, <iframe>, <object>, <embed>, <svg>, <math>)
+ * y manejadores de eventos inline (on*= incluso tras /) de fragmentos HTML controlados
+ * (ej. plantillas de popups cartográficos cuyos valores interpolados ya fueron escapados mediante escapeHtml).
  */
 export function sanitizeHtml(htmlFragment: string): string {
-  return htmlFragment
-    .replaceAll(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replaceAll(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replaceAll(/javascript\s*:/gi, '');
+  if (!htmlFragment || typeof htmlFragment !== 'string') {
+    return '';
+  }
+  let current = htmlFragment;
+  for (let i = 0; i < 10; i++) {
+    const next = current
+      .replaceAll(/<(script|iframe|object|embed|svg|math)\b[\s\S]*?<\/\1\s*>/gi, '')
+      .replaceAll(/<\/?(?:script|iframe|object|embed|svg|math)\b[^>]*>/gi, '')
+      .replaceAll(/(?:\s+|\/+)on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replaceAll(/(?:javascript|vbscript)\s*:/gi, '');
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current;
 }

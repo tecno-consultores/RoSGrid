@@ -14,6 +14,30 @@ export interface ApiResponse<T = unknown> {
   isMakerCheckerIntercepted?: boolean;
 }
 
+function extractDetailFromPayload(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const record = data as Record<string, unknown>;
+  if ('detail' in record) {
+    const d = record.detail;
+    if (typeof d === 'string' && d.trim()) {
+      return d;
+    }
+    if (Array.isArray(d)) {
+      const joined = (d as Array<Record<string, unknown>>)
+        .map((item) => (typeof item?.msg === 'string' ? item.msg : JSON.stringify(item)))
+        .join(', ');
+      if (joined) return joined;
+    }
+  }
+  if (typeof record.message === 'string' && record.message.trim()) {
+    return record.message;
+  }
+  if (typeof record.error === 'string' && record.error.trim()) {
+    return record.error;
+  }
+  return undefined;
+}
+
 export class ApiError extends Error {
   public readonly detail?: string;
 
@@ -23,26 +47,47 @@ export class ApiError extends Error {
     public readonly data: unknown,
     message?: string,
   ) {
-    let detailMsg: string | undefined;
-    if (data && typeof data === 'object' && 'detail' in (data as Record<string, unknown>)) {
-      const d = (data as Record<string, unknown>).detail;
-      if (typeof d === 'string') {
-        detailMsg = d;
-      } else if (Array.isArray(d)) {
-        detailMsg = (d as Array<Record<string, unknown>>)
-          .map((item) => (typeof item?.msg === 'string' ? item.msg : JSON.stringify(item)))
-          .join(', ');
-      }
-    }
+    const detailMsg = extractDetailFromPayload(data);
     super(message || detailMsg || `HTTP ${status}: ${statusText}`);
     this.name = 'ApiError';
     this.detail = detailMsg;
   }
 }
 
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  if (typeof err === 'string') {
+    return err.trim() || fallback;
+  }
+  if (err instanceof ApiError) {
+    if (err.detail && err.detail.trim()) return err.detail;
+    const dataDetail = extractDetailFromPayload(err.data);
+    if (dataDetail) return dataDetail;
+    return err.message?.trim() || fallback;
+  }
+  if (typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    const direct = extractDetailFromPayload(record);
+    if (direct) return direct;
+    const dataNested = extractDetailFromPayload(record.data);
+    if (dataNested) return dataNested;
+    if (record.response && typeof record.response === 'object') {
+      const resp = record.response as Record<string, unknown>;
+      const respData = extractDetailFromPayload(resp.data);
+      if (respData) return respData;
+    }
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers Interceptores
 // ---------------------------------------------------------------------------
+
+let fallbackMemoryCsrfToken: string | null = null;
 
 export function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;
@@ -70,11 +115,29 @@ function getSafeLocalStorage(): Storage | null {
 
 function readStoredCsrfToken(): string | null {
   const storage = getSafeLocalStorage();
-  if (!storage) return null;
+  if (!storage) return fallbackMemoryCsrfToken;
   try {
     return storage.getItem('rosgrid_csrf');
   } catch {
-    return null;
+    return fallbackMemoryCsrfToken;
+  }
+}
+
+function syncRefreshedCsrfToken(token: string): void {
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      storage.setItem('rosgrid_csrf', token);
+    } catch {
+      fallbackMemoryCsrfToken = token;
+    }
+  } else {
+    fallbackMemoryCsrfToken = token;
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('rosgrid:csrf-refreshed', { detail: { csrfToken: token } }),
+    );
   }
 }
 
@@ -116,6 +179,8 @@ function isMutableMethod(method?: string): boolean {
   return m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE';
 }
 
+const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+
 function buildHeaders(method: string, options: RequestOptions, csrfToken?: string | null): Headers {
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
@@ -125,10 +190,10 @@ function buildHeaders(method: string, options: RequestOptions, csrfToken?: strin
     headers.set('Accept', 'application/json');
   }
   if (isMutableMethod(method)) {
-    const token = csrfToken || readCsrfCookie() || readStoredCsrfToken();
+    const token = csrfToken || readStoredCsrfToken() || readCsrfCookie();
     if (token) headers.set('X-CSRF-Token', token);
-    if (!headers.has('Idempotency-Key')) {
-      headers.set('Idempotency-Key', options.idempotencyKey || generateUuidV7());
+    if (!headers.has(IDEMPOTENCY_HEADER)) {
+      headers.set(IDEMPOTENCY_HEADER, options.idempotencyKey || generateUuidV7());
     }
   }
   return headers;
@@ -186,15 +251,21 @@ async function executeRefreshTokenRotation(): Promise<boolean> {
       credentials: 'include',
       headers: { Accept: 'application/json' },
     });
-    const storage = getSafeLocalStorage();
-    if (res.ok && storage && typeof res.json === 'function') {
-      try {
-        const body = await res.json();
-        if (body?.csrf_token) {
-          storage.setItem('rosgrid_csrf', String(body.csrf_token));
+    if (res.ok) {
+      let rotatedToken: string | null = null;
+      if (typeof res.json === 'function') {
+        try {
+          const body = (await res.json()) as { csrf_token?: unknown } | null;
+          if (body?.csrf_token) {
+            rotatedToken = String(body.csrf_token);
+          }
+        } catch {
+          // Ignora si la respuesta no contiene JSON
         }
-      } catch {
-        // Ignora si la respuesta no contiene JSON
+      }
+      const nextToken = rotatedToken || readCsrfCookie();
+      if (nextToken) {
+        syncRefreshedCsrfToken(nextToken);
       }
     }
     return res.ok;
@@ -219,6 +290,7 @@ function notifyMakerChecker(payload: unknown): void {
 }
 
 export function clearPersistedSessionStorage(): void {
+  fallbackMemoryCsrfToken = null;
   const storage = getSafeLocalStorage();
   if (storage) {
     try {
@@ -265,6 +337,7 @@ export async function request<T = unknown>(
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
   const headers = buildHeaders(method, options);
+  const effectiveIdempotencyKey = headers.get(IDEMPOTENCY_HEADER) || options.idempotencyKey;
 
   const init: RequestInit = {
     ...options,
@@ -298,7 +371,16 @@ export async function request<T = unknown>(
   if (response.status === 401 && !isAuthEndpoint && !options.skipAuthRefresh) {
     const refreshed = await requestTokenRefresh();
     if (refreshed) {
-      return request<T>(url, { ...options, skipAuthRefresh: true });
+      const retryHeaders = options.headers ? new Headers(options.headers) : undefined;
+      if (retryHeaders) {
+        retryHeaders.delete('X-CSRF-Token');
+      }
+      return request<T>(url, {
+        ...options,
+        ...(retryHeaders ? { headers: retryHeaders } : {}),
+        ...(effectiveIdempotencyKey ? { idempotencyKey: effectiveIdempotencyKey } : {}),
+        skipAuthRefresh: true,
+      });
     }
     triggerSessionExpiredRedirect();
     throw new ApiError(401, 'Unauthorized', null, 'Sesión expirada o revocada');

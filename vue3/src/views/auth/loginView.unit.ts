@@ -8,6 +8,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import LoginView from '../LoginView.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { http } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 
 const mockPush = vi.fn();
 let mockQuery: Record<string, string> = {};
@@ -674,6 +675,22 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
         r.find('#bootstrap-admin-pass-confirm').exists(),
     );
     expect(passRow).toBeDefined();
+  });
+
+  it('soporta cambio de idioma a inglés en textos de marca y formulario', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { needs_bootstrap: false },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(LoginView);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Multi-Tenant Management for MikroTik RouterOS v7+ Fleets');
+
+    setLocale('es');
   });
 });
 

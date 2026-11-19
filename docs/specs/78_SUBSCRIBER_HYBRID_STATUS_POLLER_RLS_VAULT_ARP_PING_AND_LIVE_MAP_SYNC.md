@@ -17,7 +17,7 @@
 
 ## 1. Diagnóstico Forense de las 4 Fallas en `subscriber_status_poller.py`
 
-Al inspeccionar el worker de monitoreo automático de clientes en segundo plano ([`fastapi/src/workers/subscriber_status_poller.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/subscriber_status_poller.py)), se identificaron **4 defectos críticos** que impedían detectar cambios de estado reales (`ONLINE` $\leftrightarrow$ `OFFLINE`) en despliegues FTTH con DHCP, PPPoE e IP Estática:
+Al inspeccionar el worker de monitoreo automático de clientes en segundo plano ([`fastapi/src/workers/subscriber_status_poller.py`](../../fastapi/src/workers/subscriber_status_poller.py)), se identificaron **4 defectos críticos** que impedían detectar cambios de estado reales (`ONLINE` $\leftrightarrow$ `OFFLINE`) en despliegues FTTH con DHCP, PPPoE e IP Estática:
 
 1. **Exclusión Mutua Errónea `if is_isp_mode:` entre `/ppp/active` y `/ip/dhcp-server/lease` (Líneas 62–85):**
    - Cuando `isp_module_enabled == True`, `_poll_single_router_sessions` ejecutaba **únicamente `client.get("/ppp/active")`** y omitía por completo `/ip/dhcp-server/lease`.
@@ -30,7 +30,7 @@ Al inspeccionar el worker de monitoreo automático de clientes en segundo plano 
    - `poll_tenant_subscribers_cycle` y `subscriber_status_poller_worker_loop` abrían `async_session_maker()` sin invocar `await set_tenant_context(session, tenant_id)` ni `await set_tenant_context(session, None, is_superadmin=True)`.
    - Además, `select(Router)` no incluía `.options(selectinload(Router.vault))` y `select(SubscriberDevice)` no incluía `.options(selectinload(SubscriberDevice.ipv4_address))`. Al acceder a `router.vault` (en `_create_client_from_vault`) o a `dev.assigned_ipv4` (propiedad que lee `dev.ipv4_address`), SQLAlchemy `AsyncSession` disparaba `MissingGreenlet`.
 4. **Falta de Actualización Reactiva en la Tabla de IPAM (`/ipam`) al Recibir `DEVICE_STATUS_CHANGED` por WebSocket:**
-   - Aunque `UnifiedNetworkMap.vue` escucha `nocEventsStore.lastDeviceStatusEvent`, el store [`useIpamStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useIpamStore.ts) no actualizaba `customerServices` al llegar el evento WebSocket `DEVICE_STATUS_CHANGED`, dejando el badge de estado en `/ipam` desactualizado hasta recargar la vista.
+   - Aunque `UnifiedNetworkMap.vue` escucha `nocEventsStore.lastDeviceStatusEvent`, el store [`useIpamStore.ts`](../../vue3/src/stores/useIpamStore.ts) no actualizaba `customerServices` al llegar el evento WebSocket `DEVICE_STATUS_CHANGED`, dejando el badge de estado en `/ipam` desactualizado hasta recargar la vista.
 
 ---
 
@@ -38,7 +38,7 @@ Al inspeccionar el worker de monitoreo automático de clientes en segundo plano 
 
 ### Paso 1: Añadir Parámetros de Sondeo Híbrido en `fastapi/src/core/config.py`
 
-En [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/core/config.py) (líneas 70–75), declarar `ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS` y `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED`:
+En [`fastapi/src/core/config.py`](../../fastapi/src/core/config.py) (líneas 70–75), declarar `ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS` y `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED`:
 
 #### `Target` en `fastapi/src/core/config.py`:
 ```python
@@ -62,7 +62,7 @@ En [`fastapi/src/core/config.py`](file:///home/sinfallas/Dropbox/git/tecno-consu
 
 ### Paso 2: Refactorizar `fastapi/src/workers/subscriber_status_poller.py` (Sondeo Dual PPPoE + DHCP + ARP/ICMP, Contexto RLS, `selectinload` y Soporte BNG)
 
-Reemplazar el contenido de [`fastapi/src/workers/subscriber_status_poller.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/subscriber_status_poller.py) manteniendo 100% de compatibilidad con las firmas y pruebas existentes en `test_subscriber_status_poller.unit.py` y garantizando complejidad ciclomática Radon Grado A (`CC <= 4`):
+Reemplazar el contenido de [`fastapi/src/workers/subscriber_status_poller.py`](../../fastapi/src/workers/subscriber_status_poller.py) manteniendo 100% de compatibilidad con las firmas y pruebas existentes en `test_subscriber_status_poller.unit.py` y garantizando complejidad ciclomática Radon Grado A (`CC <= 4`):
 
 #### `Target` en `fastapi/src/workers/subscriber_status_poller.py`:
 ```python
@@ -592,7 +592,7 @@ async def subscriber_status_poller_worker_loop() -> None:
 
 ### Paso 3: Propagación Reactiva del Evento `DEVICE_STATUS_CHANGED` hacia `useIpamStore.ts` (`vue3/src/stores/useNocEventsStore.ts` y `vue3/src/stores/useIpamStore.ts`)
 
-1. En [`vue3/src/stores/useNocEventsStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useNocEventsStore.ts) (líneas 30–40), emitir además el `CustomEvent` de navegador `rosgrid:device-status-changed` cuando llega `DEVICE_STATUS_CHANGED` por WebSocket:
+1. En [`vue3/src/stores/useNocEventsStore.ts`](../../vue3/src/stores/useNocEventsStore.ts) (líneas 30–40), emitir además el `CustomEvent` de navegador `rosgrid:device-status-changed` cuando llega `DEVICE_STATUS_CHANGED` por WebSocket:
 
 #### `Target` en `vue3/src/stores/useNocEventsStore.ts`:
 ```typescript
@@ -628,7 +628,7 @@ async def subscriber_status_poller_worker_loop() -> None:
       }
 ```
 
-2. En [`vue3/src/stores/useIpamStore.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/stores/useIpamStore.ts) (antes del `return {` final en la línea 224), escuchar `rosgrid:device-status-changed` para actualizar en vivo `last_reachability_status` y `last_seen_at` en `customerServices`:
+2. En [`vue3/src/stores/useIpamStore.ts`](../../vue3/src/stores/useIpamStore.ts) (antes del `return {` final en la línea 224), escuchar `rosgrid:device-status-changed` para actualizar en vivo `last_reachability_status` y `last_seen_at` en `customerServices`:
 
 #### `Target` en `vue3/src/stores/useIpamStore.ts`:
 ```typescript
@@ -663,7 +663,7 @@ async def subscriber_status_poller_worker_loop() -> None:
 
 ### Paso 4: Ampliar Pruebas Unitarias en `fastapi/tests/workers/test_subscriber_status_poller.unit.py`
 
-En [`fastapi/tests/workers/test_subscriber_status_poller.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/workers/test_subscriber_status_poller.unit.py), agregar pruebas que certifiquen:
+En [`fastapi/tests/workers/test_subscriber_status_poller.unit.py`](../../fastapi/tests/workers/test_subscriber_status_poller.unit.py), agregar pruebas que certifiquen:
 1. `test_poller_isp_mode_falls_back_to_dhcp_leases_for_dhcp_subscribers`: cuando `is_isp_mode=True` y un abonado usa DHCP (no aparece en `/ppp/active`, pero sí en `/ip/dhcp-server/lease` con su MAC `48:8F:5A:11:22:33`), el poller consulta `/ip/dhcp-server/lease` y lo marca `ONLINE`.
 2. `test_poller_icmp_probe_marks_unbound_or_powered_off_dhcp_device_offline`: cuando `verify_icmp=True` y `client.post("/ping", ...)` devuelve `[{"received": 0, "status": "timeout"}]` porque la ONU fue apagada aunque el lease DHCP aún no había vencido, el poller marca al abonado como `OFFLINE` y publica `DEVICE_STATUS_CHANGED`.
 

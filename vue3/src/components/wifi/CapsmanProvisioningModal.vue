@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
@@ -54,6 +54,18 @@ function toggleBand(band: string) {
   }
 }
 
+function extractWifiError(rawErr: unknown, fallback: string): string {
+  if (rawErr && typeof rawErr === 'object') {
+    const err = rawErr as {
+      detail?: string;
+      message?: string;
+      response?: { data?: { detail?: string; message?: string } };
+    };
+    return err.detail || err.response?.data?.detail || err.response?.data?.message || err.message || fallback;
+  }
+  return fallback;
+}
+
 async function fetchRules() {
   isLoading.value = true;
   errorMsg.value = '';
@@ -63,11 +75,10 @@ async function fetchRules() {
     );
     rules.value = res.data || [];
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value =
-      err.response?.data?.detail ||
-      err.message ||
-      t('wifi.fetch_prov_error', 'Error al consultar reglas de aprovisionamiento.');
+    errorMsg.value = extractWifiError(
+      rawErr,
+      t('wifi.fetch_prov_error', 'Error al consultar reglas de aprovisionamiento.'),
+    );
   } finally {
     isLoading.value = false;
   }
@@ -112,11 +123,10 @@ async function handleCreateRule() {
     await fetchRules();
     emit('updated');
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value =
-      err.response?.data?.detail ||
-      err.message ||
-      t('wifi.create_prov_error', 'Error creando regla de aprovisionamiento.');
+    errorMsg.value = extractWifiError(
+      rawErr,
+      t('wifi.create_prov_error', 'Error creando regla de aprovisionamiento.'),
+    );
   } finally {
     isCreating.value = false;
   }
@@ -131,17 +141,31 @@ async function handleDeleteRule(provId: string) {
     await fetchRules();
     emit('updated');
   } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-    errorMsg.value =
-      err.response?.data?.detail ||
-      err.message ||
-      t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.');
+    errorMsg.value = extractWifiError(
+      rawErr,
+      t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.'),
+    );
+  }
+}
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.show) {
+    emit('close');
   }
 }
 
 onMounted(() => {
   if (props.show && props.routerId) {
     fetchRules();
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleEscapeKey);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleEscapeKey);
   }
 });
 </script>

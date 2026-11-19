@@ -4,39 +4,50 @@
 <script setup lang="ts">
   import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
   import { useApiHeartbeatStore } from '@/stores/useApiHeartbeatStore';
+  import { useI18n } from '@/composables/useI18n';
 
   const heartbeatStore = useApiHeartbeatStore();
+  const { t } = useI18n();
 
   const isPopoverOpen = ref(false);
   const badgeContainerRef = ref<HTMLElement | null>(null);
 
+  function getServiceStatusLabel(serviceState?: string): string {
+    if (serviceState === 'connected') {
+      return t('health_badge.svc_connected', 'CONECTADO');
+    }
+    return serviceState || t('health_badge.unknown', 'DESCONOCIDO');
+  }
+
   const statusLabel = computed(() => {
     switch (heartbeatStore.status) {
       case 'online':
-        return heartbeatStore.latencyMs !== null ? `${heartbeatStore.latencyMs}ms` : 'ONLINE';
+        return heartbeatStore.latencyMs !== null
+          ? `${heartbeatStore.latencyMs}ms`
+          : t('health_badge.status_online', 'ONLINE');
       case 'offline':
-        return 'OFFLINE';
+        return t('health_badge.status_offline', 'OFFLINE');
       case 'degraded':
-        return 'DEGRADADO';
+        return t('health_badge.status_degraded', 'DEGRADADO');
       case 'checking':
-        return 'PING...';
+        return t('health_badge.status_checking', 'PING...');
       default:
-        return 'DESCONOCIDO';
+        return t('health_badge.unknown', 'DESCONOCIDO');
     }
   });
 
   const statusAriaText = computed(() => {
     switch (heartbeatStore.status) {
       case 'online':
-        return `Backend API Operativo. Latencia: ${heartbeatStore.latencyMs ?? 0} milisegundos`;
+        return t('health_badge.aria_online', { latency: heartbeatStore.latencyMs ?? 0 });
       case 'offline':
-        return 'Backend API Fuera de Línea. No hay conexión con el servidor';
+        return t('health_badge.aria_offline', 'Backend API Fuera de Línea. No hay conexión con el servidor');
       case 'degraded':
-        return 'Backend API Degradado. Servicios dependientes no disponibles';
+        return t('health_badge.aria_degraded', 'Backend API Degradado. Servicios dependientes no disponibles');
       case 'checking':
-        return 'Comprobando conectividad con el backend';
+        return t('health_badge.aria_checking', 'Comprobando conectividad con el backend');
       default:
-        return 'Estado de conexión desconocido';
+        return t('health_badge.aria_unknown', 'Estado de conexión desconocido');
     }
   });
 
@@ -85,7 +96,7 @@
     ref="badgeContainerRef"
     class="rg-health-badge-container"
     role="region"
-    aria-label="Indicador de salud y disponibilidad del API"
+    :aria-label="t('health_badge.region_aria', 'Indicador de salud y disponibilidad del API')"
   >
     <button
       id="api-health-badge"
@@ -97,10 +108,10 @@
       ]"
       role="status"
       aria-live="polite"
-      :aria-label="`${statusAriaText}. Haga clic para ver detalles o reintentar ping.`"
+      :aria-label="`${statusAriaText}. ${t('health_badge.click_for_details', 'Haga clic para ver detalles o reintentar ping.')}`"
       :aria-expanded="isPopoverOpen"
       aria-haspopup="dialog"
-      :title="`${statusAriaText}. Clic para detalles.`"
+      :title="`${statusAriaText}. ${t('health_badge.title_hint', 'Clic para detalles.')}`"
       @click="togglePopover"
     >
       <span class="status-dot" :class="`status-dot--${heartbeatStore.status}`" aria-hidden="true">
@@ -122,7 +133,7 @@
         <div class="popover-header">
           <span id="health-popover-title" class="popover-title">
             <span class="popover-icon" aria-hidden="true">⚡</span>
-            Telemetría Backend
+            {{ t('health_badge.popover_title', 'Telemetría Backend') }}
           </span>
           <div class="popover-actions">
             <span
@@ -134,7 +145,7 @@
             <button
               type="button"
               class="btn-popover-close"
-              aria-label="Cerrar panel de telemetría"
+              :aria-label="t('health_badge.close_aria', 'Cerrar panel de telemetría')"
               @click="closePopover"
             >
               ✕
@@ -144,7 +155,7 @@
 
         <div class="popover-body font-mono">
           <div class="metric-row">
-            <span class="metric-label">Latencia:</span>
+            <span class="metric-label">{{ t('health_badge.latency_label', 'Latencia:') }}</span>
             <span class="metric-value" :class="{ 'text-success': heartbeatStore.isOnline }">
               {{ heartbeatStore.latencyMs !== null ? `${heartbeatStore.latencyMs} ms` : 'N/A' }}
             </span>
@@ -156,7 +167,11 @@
               class="metric-value"
               :class="heartbeatStore.isOnline ? 'text-success' : 'text-danger'"
             >
-              {{ heartbeatStore.isOnline ? 'RESPONDIENDO (200 OK)' : 'SIN RESPUESTA' }}
+              {{
+                heartbeatStore.isOnline
+                  ? t('health_badge.core_ok', 'RESPONDIENDO (200 OK)')
+                  : t('health_badge.core_down', 'SIN RESPUESTA')
+              }}
             </span>
           </div>
 
@@ -166,22 +181,22 @@
               class="metric-value"
               :class="heartbeatStore.services?.database === 'connected' ? 'text-success' : 'text-warning'"
             >
-              {{ heartbeatStore.services?.database === 'connected' ? 'CONECTADO' : (heartbeatStore.services?.database || 'DESCONOCIDO') }}
+              {{ getServiceStatusLabel(heartbeatStore.services?.database) }}
             </span>
           </div>
 
           <div class="metric-row">
-            <span class="metric-label">KeyDB Caché:</span>
+            <span class="metric-label">{{ t('health_badge.keydb_label', 'KeyDB Caché:') }}</span>
             <span
               class="metric-value"
               :class="heartbeatStore.services?.redis === 'connected' ? 'text-success' : 'text-warning'"
             >
-              {{ heartbeatStore.services?.redis === 'connected' ? 'CONECTADO' : (heartbeatStore.services?.redis || 'DESCONOCIDO') }}
+              {{ getServiceStatusLabel(heartbeatStore.services?.redis) }}
             </span>
           </div>
 
           <div v-if="heartbeatStore.lastError" class="metric-error">
-            <span class="error-label">Diagnóstico:</span>
+            <span class="error-label">{{ t('health_badge.diagnostic_label', 'Diagnóstico:') }}</span>
             <span class="error-msg">{{ heartbeatStore.lastError }}</span>
           </div>
         </div>
@@ -191,12 +206,16 @@
             type="button"
             class="btn-ping-action"
             :disabled="heartbeatStore.isChecking"
-            aria-label="Ejecutar comprobación de salud del API ahora"
+            :aria-label="t('health_badge.ping_aria', 'Ejecutar comprobación de salud del API ahora')"
             @click="handleManualCheck"
           >
             <span v-if="heartbeatStore.isChecking" class="btn-spinner" aria-hidden="true">⏳</span>
             <span v-else class="btn-icon" aria-hidden="true">🔄</span>
-            {{ heartbeatStore.isChecking ? 'Verificando...' : 'Reintentar Ping Ahora' }}
+            {{
+              heartbeatStore.isChecking
+                ? t('health_badge.verifying_btn', 'Verificando...')
+                : t('health_badge.retry_btn', 'Reintentar Ping Ahora')
+            }}
           </button>
         </div>
       </div>

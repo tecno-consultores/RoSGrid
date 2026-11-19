@@ -1,9 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+
 services:
   rosgrid-db:
-    image: postgres:17-alpine
+    image: postgres:17.2-alpine
     container_name: rosgrid_db
     hostname: rosgrid_db
+    pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       POSTGRES_DB: "${POSTGRES_DB:-rosgrid}"
@@ -20,10 +37,18 @@ services:
       - rosgrid_internal_net
 
   rosgrid-redis:
-    image: eqalpha/keydb:alpine
+    image: eqalpha/keydb:6.3.4
     container_name: rosgrid_redis
     hostname: rosgrid_redis
+    pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
@@ -39,12 +64,28 @@ services:
       - 512mb
       - --maxmemory-policy
       - volatile-lru
+      - --protected-mode
+      - "yes"
+      - --tcp-keepalive
+      - "300"
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - FLUSHDB
+      - ""
+      - --rename-command
+      - CONFIG
+      - ""
+      - --rename-command
+      - DEBUG
+      - ""
       - --requirepass
       - "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
     volumes:
       - rosgrid_redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "keydb-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" keydb-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -54,10 +95,14 @@ services:
   # --- PERFIL OPCIONAL DE ALTO RENDIMIENTO PARA GRANDES FLOTAS ISP (>300 ROUTERS / 16GB+ RAM): DRAGONFLYDB ---
   # Para activarlo en servidores dedicados, reemplaza el bloque rosgrid-redis anterior por:
   # rosgrid-redis:
-  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
   #   container_name: rosgrid_redis
   #   hostname: rosgrid_redis
   #   restart: "${restart:-unless-stopped}"
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   cap_drop:
+  #     - ALL
   #   environment:
   #     TZ: "${TZDATA:-America/Caracas}"
   #     REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
@@ -72,7 +117,7 @@ services:
   #   volumes:
   #     - rosgrid_redis_data:/data
   #   healthcheck:
-  #     test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+  #     test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
   #     interval: 10s
   #     timeout: 5s
   #     retries: 5
@@ -80,10 +125,10 @@ services:
   #     - rosgrid_internal_net
 
   rosgrid-api:
-    image: sinfallas/rosgrid-backend:latest
+    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.3.0}"
     container_name: rosgrid_api
     hostname: rosgrid_api
-    pull_policy: always
+    pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
     depends_on:
       rosgrid-db:
@@ -93,9 +138,9 @@ services:
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       ROSGRID_ENV: "${ROSGRID_ENV:-production}"
-      ROSGRID_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}"
-      ROSGRID_SYNC_DATABASE_URL: "postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}"
-      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0"
+      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:?Debes definir ROSGRID_MASTER_VAULT_KEY}"
       ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:?Debes definir ROSGRID_JWT_SECRET_KEY}"
       ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:?Debes definir ROSGRID_CSRF_HMAC_SECRET}"
@@ -104,9 +149,14 @@ services:
       ROSGRID_BACKUP_RETENTION_DAYS: "${ROSGRID_BACKUP_RETENTION_DAYS:-30}"
       ROSGRID_MCP_ENABLED: "${ROSGRID_MCP_ENABLED:-false}"
       ROSGRID_MCP_RATE_LIMIT_PER_MIN: "${ROSGRID_MCP_RATE_LIMIT_PER_MIN:-30}"
-      ROSGRID_CORS_ORIGINS: "${ROSGRID_CORS_ORIGINS:-*}"
+      ROSGRID_CORS_ORIGINS: "${ROSGRID_CORS_ORIGINS:-http://localhost:8085}"
       ROSGRID_CROSS_ORIGIN_COOKIES: "${ROSGRID_CROSS_ORIGIN_COOKIES:-false}"
       ROSGRID_TELEMETRY_BEACON_ENABLED: "${ROSGRID_TELEMETRY_BEACON_ENABLED:-false}"
+      ROSGRID_TELEMETRY_BEACON_URL: "${ROSGRID_TELEMETRY_BEACON_URL:-https://rosgrid.net/api/telemetry/heartbeat}"
+      ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS: "${ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS:-21600}"
+      ROSGRID_VERSION_CHECK_ENABLED: "${ROSGRID_VERSION_CHECK_ENABLED:-true}"
+      ROSGRID_GITHUB_RELEASES_API_URL: "${ROSGRID_GITHUB_RELEASES_API_URL:-https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest}"
+      ROSGRID_VERSION_CHECK_INTERVAL_SECONDS: "${ROSGRID_VERSION_CHECK_INTERVAL_SECONDS:-21600}"
       ROSGRID_CVE_NVD_API_URL: "${ROSGRID_CVE_NVD_API_URL:-https://services.nvd.nist.gov/rest/json/cves/2.0}"
       ROSGRID_CVE_NVD_API_KEY: "${ROSGRID_CVE_NVD_API_KEY:-}"
       ROSGRID_CVE_NVD_SYNC_ENABLED: "${ROSGRID_CVE_NVD_SYNC_ENABLED:-true}"
@@ -123,13 +173,14 @@ services:
       ROSGRID_USER_IDLE_TIMEOUT_SECONDS: "${ROSGRID_USER_IDLE_TIMEOUT_SECONDS:-900}"
       ROSGRID_PASSWORD_HISTORY_GENERATIONS: "${ROSGRID_PASSWORD_HISTORY_GENERATIONS:-5}"
       ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS: "${ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS:-5}"
-      ROSGRID_TELEMETRY_BEACON_URL: "${ROSGRID_TELEMETRY_BEACON_URL:-https://rosgrid.net/api/telemetry/heartbeat}"
-      ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS: "${ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS:-21600}"
       ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-}"
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
       interval: 10s
@@ -141,10 +192,10 @@ services:
       - rosgrid_internal_net
 
   rosgrid-worker:
-    image: sinfallas/rosgrid-backend:latest
+    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.3.0}"
     container_name: rosgrid_worker
     hostname: rosgrid_worker
-    pull_policy: always
+    pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
     depends_on:
       rosgrid-api:
@@ -152,8 +203,9 @@ services:
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       ROSGRID_ENV: "${ROSGRID_ENV:-production}"
-      ROSGRID_DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}"
-      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0"
+      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:?Debes definir ROSGRID_MASTER_VAULT_KEY}"
       ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:?Debes definir ROSGRID_JWT_SECRET_KEY}"
       ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:?Debes definir ROSGRID_CSRF_HMAC_SECRET}"
@@ -161,6 +213,17 @@ services:
       ROSGRID_SAFEMODE_ROLLBACK_SECONDS: "${ROSGRID_SAFEMODE_ROLLBACK_SECONDS:-60}"
       ROSGRID_BACKUP_RETENTION_DAYS: "${ROSGRID_BACKUP_RETENTION_DAYS:-30}"
       ROSGRID_TELEMETRY_BEACON_ENABLED: "${ROSGRID_TELEMETRY_BEACON_ENABLED:-false}"
+      ROSGRID_TELEMETRY_BEACON_URL: "${ROSGRID_TELEMETRY_BEACON_URL:-https://rosgrid.net/api/telemetry/heartbeat}"
+      ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS: "${ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS:-21600}"
+      ROSGRID_VERSION_CHECK_ENABLED: "${ROSGRID_VERSION_CHECK_ENABLED:-true}"
+      ROSGRID_GITHUB_RELEASES_API_URL: "${ROSGRID_GITHUB_RELEASES_API_URL:-https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest}"
+      ROSGRID_VERSION_CHECK_INTERVAL_SECONDS: "${ROSGRID_VERSION_CHECK_INTERVAL_SECONDS:-21600}"
+      ROSGRID_CVE_NVD_API_URL: "${ROSGRID_CVE_NVD_API_URL:-https://services.nvd.nist.gov/rest/json/cves/2.0}"
+      ROSGRID_CVE_NVD_API_KEY: "${ROSGRID_CVE_NVD_API_KEY:-}"
+      ROSGRID_CVE_NVD_SYNC_ENABLED: "${ROSGRID_CVE_NVD_SYNC_ENABLED:-true}"
+      ROSGRID_CVE_NVD_RESULTS_PER_PAGE: "${ROSGRID_CVE_NVD_RESULTS_PER_PAGE:-200}"
+      ROSGRID_DIAGNOSTIC_LOG_RING_SIZE: "${ROSGRID_DIAGNOSTIC_LOG_RING_SIZE:-1000}"
+      ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS: "${ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS:-5}"
       ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS: "${ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS:-180}"
       ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED: "${ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED:-true}"
       ROSGRID_SYSLOG_PORT: "${ROSGRID_SYSLOG_PORT:-5514}"
@@ -170,13 +233,14 @@ services:
       ROSGRID_USER_IDLE_TIMEOUT_SECONDS: "${ROSGRID_USER_IDLE_TIMEOUT_SECONDS:-900}"
       ROSGRID_PASSWORD_HISTORY_GENERATIONS: "${ROSGRID_PASSWORD_HISTORY_GENERATIONS:-5}"
       ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS: "${ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS:-5}"
-      ROSGRID_TELEMETRY_BEACON_URL: "${ROSGRID_TELEMETRY_BEACON_URL:-https://rosgrid.net/api/telemetry/heartbeat}"
-      ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS: "${ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS:-21600}"
       ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-}"
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 256
+    mem_limit: 768m
+    cpus: 1.0
     volumes:
       - rosgrid_backups_storage:/var/lib/rosgrid/backups
     ports:
@@ -192,11 +256,18 @@ services:
       - rosgrid_internal_net
 
   rosgrid-ui:
-    image: sinfallas/rosgrid-frontend:latest
+    image: "sinfallas/rosgrid-frontend:${ROSGRID_IMAGE_TAG:-1.3.0}"
     container_name: rosgrid_ui
     hostname: rosgrid_ui
-    pull_policy: always
+    pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
     depends_on:
       rosgrid-api:
         condition: service_healthy
@@ -206,6 +277,11 @@ services:
       - rosgrid_nginx_logs:/var/log/nginx
     ports:
       - "${ROSGRID_WEB_PORT:-8085}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - rosgrid_internal_net
 

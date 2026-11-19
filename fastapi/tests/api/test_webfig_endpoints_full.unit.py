@@ -452,7 +452,12 @@ async def test_webfig_ppp_and_queues_endpoints(fake_client_and_router: tuple[Rou
 async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
-    claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
+    claims = {
+        "tid": str(r.tenant_id),
+        "sub": str(uuid.uuid4()),
+        "preferred_username": "admin",
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
     fake_req = MagicMock()
     fake_req.client.host = "127.0.0.1"
     fake_req.headers.get.return_value = "TestAgent"
@@ -461,7 +466,7 @@ async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, 
         patch("src.api.v1.webfig_system_tools.get_router_and_client", return_value=(r, client)),
         patch("src.api.v1.webfig_system_tools.cached_mikrotik_get", return_value=[{"name": "admin"}]),
         patch("src.api.v1.webfig_system_tools.execute_safe_mutation", return_value={"ret": "*1"}),
-        patch("src.api.v1.webfig_system_tools.write_audit_log", new_callable=AsyncMock) as mock_sys_audit,
+        patch("src.api.v1.webfig_system_tools.write_audit_log", make_asserting_audit_mock()) as mock_sys_audit,
         patch("src.api.v1.webfig_system_tools.get_redis_client", return_value=AsyncMock()),
     ):
         client.get.return_value = {"cpu-load": 10, "free-memory": 500000}

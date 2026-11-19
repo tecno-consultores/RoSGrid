@@ -149,7 +149,7 @@ flowchart TB
     end
 
     subgraph "Nginx & Reverse Proxy"
-        Nginx[Nginx 1.27 Alpine Non-Root :8080]
+        Nginx[Nginx 1.27 Alpine Non-Root :8080 / Host :8085 ROSGRID_WEB_PORT]
         HttpService -->|/api/*| Nginx
         RingBuffer -.->|/ws/*| Nginx
     end

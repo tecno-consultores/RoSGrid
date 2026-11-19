@@ -197,7 +197,9 @@ async def test_revert_config_drift_executes_safemode_and_worm_audit(
     with (
         patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)),
         patch("src.api.v1.compliance.execute_safe_mutation", AsyncMock(return_value={"applied": 5})) as mock_safe,
-        patch("src.api.v1.compliance.write_audit_log", AsyncMock(return_value=mock_audit_entry)) as mock_audit,
+        patch(
+            "src.api.v1.compliance.write_audit_log", make_asserting_audit_mock(return_value=mock_audit_entry)
+        ) as mock_audit,
     ):
         payload = ConfigDriftRevertRequest(router_id=router_id)
         res = await revert_config_drift(payload=payload, request=mock_request, db=db, claims=sample_claims)
@@ -242,7 +244,9 @@ async def test_audit_router_cis_benchmark_score_and_auto_hardening(
     with (
         patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)),
         patch("src.api.v1.compliance.execute_safe_mutation", AsyncMock(return_value={"status": "ok"})) as mock_safe,
-        patch("src.api.v1.compliance.write_audit_log", AsyncMock(return_value=mock_audit_entry)) as mock_audit,
+        patch(
+            "src.api.v1.compliance.write_audit_log", make_asserting_audit_mock(return_value=mock_audit_entry)
+        ) as mock_audit,
     ):
         harden_payload = CisAutoHardenRequest(router_id=router_id, directive_codes_to_apply=["CIS-1.1", "CIS-1.3"])
         harden_res = await auto_harden_router(

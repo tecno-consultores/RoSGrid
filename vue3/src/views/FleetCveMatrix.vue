@@ -76,9 +76,16 @@ async function loadCveSummary(): Promise<void> {
       }, 7000);
     }
   } catch (err: unknown) {
-    const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+    const errorObj = err as {
+      detail?: string;
+      response?: { data?: { detail?: string } };
+      message?: string;
+    };
     errorMessage.value =
-      errorObj.response?.data?.detail || errorObj.message || 'Error al cargar la matriz de vulnerabilidades.';
+      errorObj.detail ||
+      errorObj.response?.data?.detail ||
+      errorObj.message ||
+      'Error al cargar la matriz de vulnerabilidades.';
   } finally {
     loading.value = false;
   }
@@ -95,9 +102,16 @@ async function syncCveDatabase(): Promise<void> {
       `Catálogo actualizado manualmente (${res.data.total_cves} CVEs). Caché renovado por 24 horas.`;
     await loadCveSummary();
   } catch (err: unknown) {
-    const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+    const errorObj = err as {
+      detail?: string;
+      response?: { data?: { detail?: string } };
+      message?: string;
+    };
     errorMessage.value =
-      errorObj.response?.data?.detail || errorObj.message || 'Fallo al sincronizar base de datos CVE.';
+      errorObj.detail ||
+      errorObj.response?.data?.detail ||
+      errorObj.message ||
+      'Fallo al sincronizar base de datos CVE.';
   } finally {
     syncing.value = false;
     if (successMessage.value) {

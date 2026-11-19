@@ -133,3 +133,58 @@ def test_classify_critical_operations_backup_restore_and_users() -> None:
 def test_classify_non_critical_operation() -> None:
     assert classify_critical_mikrotik_operation("GET", "/rest/system/resource") is None
     assert classify_critical_mikrotik_operation("PATCH", "/rest/system/identity", {"name": "Core-R1"}) is None
+
+
+def test_classify_delete_patch_routes_and_firewall_empty_payload() -> None:
+    """DELETE/PATCH sobre rutas y firewall filter sin discriminadores se clasifican como críticos."""
+    for ep in (
+        "/rest/ip/route/*1",
+        "/rest/ipv6/route/*2",
+    ):
+        assert (
+            classify_critical_mikrotik_operation("DELETE", ep) == CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
+        )
+        assert (
+            classify_critical_mikrotik_operation("PATCH", ep, {})
+            == CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
+        )
+    for fw_ep in (
+        "/rest/ip/firewall/filter/*3",
+        "/rest/ipv6/firewall/filter/*4",
+    ):
+        assert (
+            classify_critical_mikrotik_operation("DELETE", fw_ep)
+            == CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE
+        )
+        assert (
+            classify_critical_mikrotik_operation("PATCH", fw_ep, {})
+            == CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE
+        )
+
+
+def test_verify_router_access_enforces_granular_flags() -> None:
+    """verify_router_access evalúa los 6 flags granulares de UserRouterPermission."""
+    for action, flag in (
+        ("REBOOT_SHUTDOWN", "can_reboot"),
+        ("MANUAL_BACKUP_DIFF_GIT", "can_trigger_backup"),
+        ("LIVE_DIAGNOSTICS", "can_execute_diagnostics"),
+        ("WEBFIG_L2_RPC_COMMANDS", "can_execute_l2_rpc"),
+        ("WEBFIG_L2_BULK_OPS", "can_bulk_edit_l2"),
+        ("WEBFIG_L2_EXPORT_RSC", "can_export_l2_rsc"),
+    ):
+        perm = SimpleNamespace(
+            can_read=True,
+            can_write=True,
+            can_reboot=True,
+            can_trigger_backup=True,
+            can_execute_diagnostics=True,
+            can_execute_l2_rpc=True,
+            can_bulk_edit_l2=True,
+            can_export_l2_rsc=True,
+            bypass_maker_checker=True,
+        )
+        setattr(perm, flag, False)
+        assert verify_router_access(SystemRoleEnum.SUPPORT_L2, False, perm, action) == DENY
+
+        setattr(perm, flag, True)
+        assert verify_router_access(SystemRoleEnum.SUPPORT_L2, False, perm, action) == ALLOW

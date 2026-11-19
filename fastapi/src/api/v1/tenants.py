@@ -11,10 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_roles
 from src.api.v1.audit import serialize_audit_log_record
-from src.core.audit import audit_actor_from_claims, write_audit_log
-from src.core.crypto import hash_password
+from src.core.audit import write_audit_log
+from src.core.crypto import hash_password_async
 from src.db.session import get_db_session, set_tenant_context
 from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
 from src.models.inventory import Router
@@ -161,11 +161,16 @@ async def update_tenant_features(
 
     before_state = extract_tenant_features(tenant)
 
-    update_data = body.model_dump(exclude_unset=True, exclude_none=True)
+    if is_initial_tenant_onboarding:
+        # Durante el wizard inicial, TENANT_ADMIN solo puede marcar onboarding_completed=True
+        update_data = {"onboarding_completed": True}
+    else:
+        update_data = body.model_dump(exclude_unset=True, exclude_none=True)
 
     # Persistencia duradera de onboarding_completed en PostgreSQL (Spec 69) + espejo en KeyDB
     onboarding_completed_val: bool = bool(update_data.get("onboarding_completed", True))
-    update_data["onboarding_completed"] = onboarding_completed_val
+    if "onboarding_completed" in update_data or is_initial_tenant_onboarding:
+        update_data["onboarding_completed"] = onboarding_completed_val
     try:
         redis = get_redis_client()
         await redis.set(f"rg:{tenant_id}:onboarding_completed", "true" if onboarding_completed_val else "false")
@@ -176,7 +181,7 @@ async def update_tenant_features(
         if hasattr(tenant, field):
             setattr(tenant, field, value)
 
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant.id
     await write_audit_log(
         session=db,
@@ -229,6 +234,7 @@ async def get_tenant_features_audit(
 @router.post("/{tenant_id}/onboarding-complete", response_model=TenantFeaturesResponse)
 async def complete_tenant_onboarding(
     tenant_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantFeaturesResponse:
@@ -239,7 +245,18 @@ async def complete_tenant_onboarding(
         raise HTTPException(status_code=403, detail="No autorizado para configurar esta empresa")
 
     tenant = await _load_tenant_or_404(db, tenant_id)
+    prev_onboarding = bool(getattr(tenant, "onboarding_completed", False))
     tenant.onboarding_completed = True
+    actor = build_audit_actor(claims, request)
+    actor["tenant_id"] = tenant.id
+    await write_audit_log(
+        session=db,
+        **actor,
+        event_category="GOVERNANCE",
+        event_action="TENANT_ONBOARDING_COMPLETED",
+        before_state={"onboarding_completed": prev_onboarding},
+        after_state={"onboarding_completed": True},
+    )
     await db.commit()
     await db.refresh(tenant)
     try:
@@ -256,6 +273,7 @@ async def complete_tenant_onboarding(
 @router.post("", response_model=TenantResponse, status_code=status.HTTP_201_CREATED)
 async def create_tenant(
     body: CreateTenantRequest,
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantResponse:
@@ -294,11 +312,21 @@ async def create_tenant(
         username=body.admin_username,
         email=body.admin_email,
         full_name=body.admin_full_name or body.admin_username,
-        password_hash=hash_password(body.admin_password),
+        password_hash=await hash_password_async(body.admin_password),
         role=SystemRoleEnum.TENANT_ADMIN,
         has_all_routers_access=True,
     )
     db.add(admin_user)
+    actor = build_audit_actor(claims, request)
+    actor["tenant_id"] = new_tenant.id
+    await write_audit_log(
+        session=db,
+        **actor,
+        event_category="GOVERNANCE",
+        event_action="TENANT_CREATED",
+        status_code=201,
+        after_state={"tenant_id": str(new_tenant.id), "slug": new_tenant.slug, "admin_username": admin_user.username},
+    )
     await db.commit()
     await db.refresh(new_tenant)
 
@@ -350,7 +378,7 @@ async def update_tenant(
     update_data = body.model_dump(exclude_unset=True)
     before_state = await _apply_tenant_updates(db, tenant, update_data)
 
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant.id
     await write_audit_log(
         session=db,

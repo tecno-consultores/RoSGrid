@@ -318,8 +318,10 @@
       });
 
       const marker = L.marker(pos, { icon });
-      marker.on('click', (ev) => {
-        L.DomEvent.stopPropagation(ev);
+      attachMarkerKeyboardSupport(marker, (ev) => {
+        if (ev) {
+          L.DomEvent.stopPropagation(ev);
+        }
         activeRouter.value = r;
         activeLocationGroup.value = null;
         activeBox.value = null;
@@ -328,6 +330,27 @@
       });
       spiderLayer.addLayer(marker);
     }
+  }
+
+  function attachMarkerKeyboardSupport(
+    marker: L.Marker,
+    onActivate: (ev?: L.LeafletMouseEvent) => void,
+  ): void {
+    marker.on('click', (ev) => onActivate(ev));
+    marker.on('add', () => {
+      const rootEl = typeof marker.getElement === 'function' ? marker.getElement() : undefined;
+      if (!rootEl) return;
+      const targetEl = (rootEl.querySelector('[role="button"]') as HTMLElement | null) || rootEl;
+      if (targetEl.dataset.keyboardBound === 'true') return;
+      targetEl.dataset.keyboardBound = 'true';
+      targetEl.addEventListener('keydown', (ev: KeyboardEvent) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onActivate();
+        }
+      });
+    });
   }
 
   function selectRouterFromGroup(r: RouterItem): void {
@@ -545,7 +568,7 @@
           });
 
           const marker = L.marker([grp.lat, grp.lng], { icon });
-          marker.on('click', () => {
+          attachMarkerKeyboardSupport(marker, () => {
             clearSpiderLayer();
             activeRouter.value = r;
             activeLocationGroup.value = null;
@@ -575,7 +598,7 @@
           });
 
           const marker = L.marker([grp.lat, grp.lng], { icon });
-          marker.on('click', () => {
+          attachMarkerKeyboardSupport(marker, () => {
             activeLocationGroup.value = grp;
             activeRouter.value = null;
             activeBox.value = null;
@@ -637,7 +660,7 @@
         });
 
         const marker = L.marker([lat, lng], { icon });
-        marker.on('click', () => {
+        attachMarkerKeyboardSupport(marker, () => {
           activeBox.value = b;
           activeRouter.value = null;
           activeLocationGroup.value = null;
@@ -716,7 +739,7 @@
         });
 
         const marker = L.marker([lat, lng], { icon });
-        marker.on('click', async () => {
+        attachMarkerKeyboardSupport(marker, async () => {
           activeSubscriber.value = s;
           activeRouter.value = null;
           activeLocationGroup.value = null;

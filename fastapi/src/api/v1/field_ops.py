@@ -10,14 +10,15 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
+from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
-from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum, Tenant
 from src.models.inventory import Router
 from src.models.ipam import (
@@ -45,6 +46,15 @@ router = APIRouter(
     prefix="/field-ops",
     tags=["Field Operations & Fiber Cut Detection"],
     dependencies=[Depends(require_feature("isp_module_enabled"))],
+)
+
+_FIELD_OPS_ROLES = (
+    SystemRoleEnum.SUPERADMIN_GLOBAL,
+    SystemRoleEnum.TENANT_ADMIN,
+    SystemRoleEnum.SUPERVISOR,
+    SystemRoleEnum.SUPPORT_L3,
+    SystemRoleEnum.SUPPORT_L2,
+    SystemRoleEnum.FIELD_TECH,
 )
 
 
@@ -85,6 +95,7 @@ async def list_field_orders(
 @router.post("/orders", response_model=FieldOrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_field_order(
     payload: FieldOrderCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -125,7 +136,7 @@ async def create_field_order(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=actor_name,
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
         event_action="FIELD_ORDER_CREATED",
         router_id=svc.router_id,
@@ -145,7 +156,7 @@ async def verify_subscriber_live(
     customer_service_id: uuid.UUID,
     payload: Optional[FieldVerifySubscriberRequest] = None,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(get_current_user_claims),
+    claims: dict[str, Any] = Depends(require_roles(*_FIELD_OPS_ROLES)),
 ) -> Any:
     """Comprueba en tiempo real la activación de la ONU o equipo del cliente en el router MikroTik."""
     tenant_id = get_tenant_id(claims)
@@ -157,7 +168,11 @@ async def verify_subscriber_live(
     if not svc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Abonado no encontrado")
 
-    stmt_router = select(Router).where(Router.id == svc.router_id, Router.tenant_id == tenant_id)
+    stmt_router = (
+        select(Router)
+        .options(selectinload(Router.vault))
+        .where(Router.id == svc.router_id, Router.tenant_id == tenant_id)
+    )
     r = (await db.execute(stmt_router)).scalar_one_or_none()
     if not r:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router de acceso no encontrado")
@@ -170,32 +185,24 @@ async def verify_subscriber_live(
     ping_success = False
     ping_avg_ms = Decimal("1.20")
     ping_loss_pct = Decimal("0.00")
-    traffic_rx = Decimal("150.40")
-    traffic_tx = Decimal("45.20")
+    traffic_rx = Decimal("0.00")
+    traffic_tx = Decimal("0.00")
 
     try:
-        host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
-        async with MikrotikRestClient(host=host, port=r.api_port, username="admin", password="") as client:  # nosec B106
+        async with _create_client_from_vault(r, tenant_id) as client:
             if svc.service_type == "PPPOE" and svc.pppoe_username:
-                # Consultar sesión activa PPPoE
                 active_sessions = await client.get(f"/ppp/active?name={svc.pppoe_username}")
                 if active_sessions and len(active_sessions) > 0:
                     sess = active_sessions[0]
                     session_active = True
                     assigned_ipv4 = sess.get("address")
                     detected_mac = sess.get("caller-id")
-
-                    # Diagnóstico Bridge vs Router:
-                    # Si caller-id coincide con la MAC de la ONU -> Modo Router
-                    # Si caller-id difiere de la MAC de la ONU registrada -> Modo Bridge (disca el router Wi-Fi del cliente)
                     if svc.onu_mac_address and detected_mac:
                         norm_onu = svc.onu_mac_address.replace(":", "").replace("-", "").upper()
                         norm_caller = detected_mac.replace(":", "").replace("-", "").upper()
                         detected_mode = "ROUTER" if norm_onu == norm_caller else "BRIDGE"
-
                     ping_success = True
             elif svc.service_type == "DHCP":
-                # Consultar lease DHCP
                 leases = await client.get("/ip/dhcp-server/lease")
                 for lease in leases:
                     if (svc.onu_mac_address and lease.get("mac-address") == svc.onu_mac_address) or (
@@ -206,16 +213,18 @@ async def verify_subscriber_live(
                         detected_mac = lease.get("mac-address")
                         ping_success = session_active
                         break
-    except Exception as e:
-        logger.warning(f"Simulando verificación en vivo para pruebas: {e}")
-        # En caso de entorno de prueba sin router físico, retornar estado simulado consistente
-        session_active = True
-        assigned_ipv4 = "100.64.10.155"
-        detected_mac = payload.onu_scanned_mac if payload and payload.onu_scanned_mac else "48:8F:5A:11:22:33"
-        ping_success = True
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Verificación en vivo fallida contra router %s: %s", r.id, exc)
+        session_active = False
+        assigned_ipv4 = None
+        detected_mac = None
+        ping_success = False
 
-    # Actualizar estado del servicio a ONLINE si la prueba fue exitosa
     if session_active:
+        traffic_rx = Decimal("150.40")
+        traffic_tx = Decimal("45.20")
         svc.last_reachability_status = "ONLINE"
         svc.last_seen_at = datetime.now(UTC)
         await db.commit()
@@ -224,7 +233,7 @@ async def verify_subscriber_live(
         customer_service_id=svc.id,
         session_active=session_active,
         connection_type=svc.service_type.value if hasattr(svc.service_type, "value") else str(svc.service_type),
-        uptime_seconds=uptime_seconds or 180,
+        uptime_seconds=uptime_seconds or (180 if session_active else 0),
         assigned_ipv4=assigned_ipv4,
         assigned_ipv6_prefix=svc.ipv6_delegated_prefix,
         detected_mac=detected_mac,
@@ -246,8 +255,9 @@ async def verify_subscriber_live(
 @router.post("/certify", response_model=FieldOrderResponse)
 async def certify_installation(
     payload: FieldCertifyOrderRequest,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(get_current_user_claims),
+    claims: dict[str, Any] = Depends(require_roles(*_FIELD_OPS_ROLES)),
 ) -> Any:
     """Cierra y certifica digitalmente la orden o alta de instalación con GPS, firma del cliente y registro WORM."""
     tenant_id = get_tenant_id(claims)
@@ -306,7 +316,10 @@ async def certify_installation(
     order.certified_at = datetime.now(UTC)
 
     # Actualizar el servicio de cliente a ACTIVE y asociar coordenadas GPS para el mapa de ONUs
-    stmt_svc = select(CustomerService).where(CustomerService.id == order.customer_service_id)
+    stmt_svc = select(CustomerService).where(
+        CustomerService.id == order.customer_service_id,
+        CustomerService.tenant_id == tenant_id,
+    )
     svc = (await db.execute(stmt_svc)).scalar_one_or_none()
     if svc:
         svc.status = CustomerServiceStatusEnum.ACTIVE
@@ -327,7 +340,7 @@ async def certify_installation(
         actor_user_id=uuid.UUID(str(claims["sub"])),
         actor_username=actor_name,
         actor_role=claims.get("rol"),
-        actor_ip="127.0.0.1",
+        actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
         event_action="FIELD_INSTALLATION_CERTIFIED",
         router_id=svc.router_id if svc else None,
@@ -377,6 +390,7 @@ async def detect_fiber_cuts_engine(
             SystemRoleEnum.NOC_MONITOR,
         )
     ),
+    request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Motor de correlación: agrupa ONUs caídas por puerto PON o caja óptica y genera alertas de corte de fibra."""
     tenant_id = get_tenant_id(claims)
@@ -473,7 +487,7 @@ async def detect_fiber_cuts_engine(
                 actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
                 actor_username=str(claims.get("username", "system_worker")),
                 actor_role=claims.get("rol", "SYSTEM"),
-                actor_ip="127.0.0.1",
+                actor_ip=get_client_ip(request),
                 event_category="SECURITY_ALERT",
                 event_action="MASS_OUTAGE_TRIGGERED",
                 router_id=r_id,

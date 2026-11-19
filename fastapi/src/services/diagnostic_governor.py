@@ -160,9 +160,9 @@ class DiagnosticGovernor:
         try:
             inflight = await redis.incr(inflight_key)
             if inflight == 1:
-                await redis.expire(inflight_key, 10)
+                await redis.expire(inflight_key, 30)
             if inflight > cls.MAX_CONCURRENT_PER_ROUTER:
-                await redis.decr(inflight_key)
+                await cls._release_inflight_slot(redis, inflight_key)
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="El router MikroTik se encuentra atendiendo diagnósticos concurrentes (máximo 3 en paralelo). Reintente en breve.",
@@ -178,9 +178,40 @@ class DiagnosticGovernor:
         finally:
             if acquired:
                 try:
-                    await redis.decr(inflight_key)
+                    await cls._release_inflight_slot(redis, inflight_key)
                 except Exception as e:
                     logger.debug(f"Error liberando slot in-flight: {e}")
+
+    @staticmethod
+    async def _release_inflight_slot(redis: Any, inflight_key: str) -> None:
+        """Libera de forma atómica y acotada (nunca negativa) un slot in-flight en KeyDB."""
+        lua_release = (
+            "local cur = tonumber(redis.call('GET', KEYS[1]) or '0') "
+            "if cur <= 1 then redis.call('DEL', KEYS[1]) return 0 end "
+            "return redis.call('DECR', KEYS[1])"
+        )
+        if getattr(type(redis), "__module__", "").startswith("redis.") and hasattr(redis, "register_script"):
+            try:
+                script_fn = redis.register_script(lua_release)
+                res = await script_fn(keys=[inflight_key])
+                if isinstance(res, int):
+                    return
+            except (AttributeError, NotImplementedError, TypeError):
+                pass
+        raw_val = await redis.get(inflight_key)
+        if raw_val is None:
+            return
+        try:
+            current = int(raw_val)
+        except (TypeError, ValueError):
+            current = 0
+        if current <= 1:
+            if hasattr(redis, "delete"):
+                await redis.delete(inflight_key)
+            return
+        new_val = await redis.decr(inflight_key)
+        if isinstance(new_val, int) and new_val <= 0 and hasattr(redis, "delete"):
+            await redis.delete(inflight_key)
 
     @classmethod
     async def record_router_failure(cls, tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:

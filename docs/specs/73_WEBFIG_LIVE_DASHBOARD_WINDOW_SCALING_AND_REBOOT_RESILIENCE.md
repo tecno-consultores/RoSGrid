@@ -9,29 +9,29 @@
 - **Complejidad Ciclomática Máxima:** Grado A (`CC <= 4` por función)
 - **Cobertura Objetivo:** `>= 95%` (Backend Pytest + Frontend Vitest + Karate Labs BDD)
 - **Ámbito:**
-  - Frontend: [`vue3/src/views/RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue), [`vue3/src/views/webfigViews.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/webfigViews.unit.ts)
-  - Backend: [`fastapi/src/schemas/webfig_ops.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/webfig_ops.py), [`fastapi/src/api/v1/webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py), [`fastapi/src/mikrotik/client.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/client.py), [`fastapi/tests/api/test_webfig_endpoints_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_webfig_endpoints_full.unit.py)
-  - Contratos BDD: [`fastapi/test/api_test.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/test/api_test.feature), [`vue3/test/ui_business_flow.feature`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/test/ui_business_flow.feature) y réplicas en `docs/examples/`
-- **Referencias Cruzadas:** Especificaciones [08](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/08_MIKROTIK_REST_V7_CLIENT_TOFU_AND_SAFEMODE.md), [14](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/14_BACKEND_ENDPOINTS_WEBFIG_L1_PPP_QUEUES_SYSTEM_TOOLS.md), [22](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/22_FRONTEND_VIEWS_WEBFIG_CONSOLE_RINGBUFFER_AND_LAYERS.md), [60](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/60_ORPHAN_API_ENDPOINTS_AUDIT_AND_FRONTEND_PARITY.md) y [67](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/67_WEBFIG_ROUTER_IDENTITY_CHANGE_SAFEMODE_DB_SYNC_AND_UI_REACTIVITY.md).
+  - Frontend: [`vue3/src/views/RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue), [`vue3/src/views/webfigViews.unit.ts`](../../vue3/src/views/webfigViews.unit.ts)
+  - Backend: [`fastapi/src/schemas/webfig_ops.py`](../../fastapi/src/schemas/webfig_ops.py), [`fastapi/src/api/v1/webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py), [`fastapi/src/mikrotik/client.py`](../../fastapi/src/mikrotik/client.py), [`fastapi/tests/api/test_webfig_endpoints_full.unit.py`](../../fastapi/tests/api/test_webfig_endpoints_full.unit.py)
+  - Contratos BDD: [`fastapi/test/api_test.feature`](../../fastapi/test/api_test.feature), [`vue3/test/ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) y réplicas en `docs/examples/`
+- **Referencias Cruzadas:** Especificaciones [08](08_MIKROTIK_REST_V7_CLIENT_TOFU_AND_SAFEMODE.md), [14](14_BACKEND_ENDPOINTS_WEBFIG_L1_PPP_QUEUES_SYSTEM_TOOLS.md), [22](22_FRONTEND_VIEWS_WEBFIG_CONSOLE_RINGBUFFER_AND_LAYERS.md), [60](60_ORPHAN_API_ENDPOINTS_AUDIT_AND_FRONTEND_PARITY.md) y [67](67_WEBFIG_ROUTER_IDENTITY_CHANGE_SAFEMODE_DB_SYNC_AND_UI_REACTIVITY.md).
 
 ---
 
 ## 1. Diagnóstico Forense de las Causas Raíz
 
-Durante las pruebas operativas en el entorno local de producción (`docker-compose.prod.local.yml`) sobre el router `r1` (`c791ee0f-0be2-4cea-9b87-d7af60843be6` en `/routers/:routerId/webfig/live`), se identificaron dos defectos funcionales en la vista **Dashboard & Telemetría en Vivo** ([`RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue)):
+Durante las pruebas operativas en el entorno local de producción (`docker-compose.prod.local.yml`) sobre el router `r1` (`c791ee0f-0be2-4cea-9b87-d7af60843be6` en `/routers/:routerId/webfig/live`), se identificaron dos defectos funcionales en la vista **Dashboard & Telemetría en Vivo** ([`RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue)):
 
 ### 1.1. Defecto 1: Escala Fija en las Gráficas de Telemetría al Cambiar entre `2m (60 pts)`, `15m (450 pts)`, `1h (1800 pts)` y `3h (5400 pts)`
 
-1. **Causa Raíz 1A — Paso horizontal (`stepX`) calculado sobre `points.length` en lugar de la capacidad nominal de la ventana seleccionada ([`drawAreaChart` L154](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L154) y [`drawTrafficChart` L202](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L202)):**
+1. **Causa Raíz 1A — Paso horizontal (`stepX`) calculado sobre `points.length` en lugar de la capacidad nominal de la ventana seleccionada ([`drawAreaChart` L154](../../vue3/src/views/RouterLiveDashboardView.vue#L154) y [`drawTrafficChart` L202](../../vue3/src/views/RouterLiveDashboardView.vue#L202)):**
    - Tanto `drawAreaChart` como `drawTrafficChart` calculaban el espaciado horizontal de cada muestra mediante:
      ```ts
      const stepX = width / Math.max(1, points.length - 1);
      ```
-   - En [`useTelemetryRingBuffer.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/composables/useTelemetryRingBuffer.ts#L98-L103), `windowPoints` retorna `all.length <= limit ? all : all.slice(all.length - limit)`.
+   - En [`useTelemetryRingBuffer.ts`](../../vue3/src/composables/useTelemetryRingBuffer.ts#L98-L103), `windowPoints` retorna `all.length <= limit ? all : all.slice(all.length - limit)`.
    - Cuando el buffer en memoria acumula menos puntos que la ventana más pequeña (por ejemplo, `29` puntos recién conectado al router), las 4 ventanas (`2m = 60`, `15m = 450`, `1h = 1800`, `3h = 5400`) devuelven exactamente el mismo arreglo de `29` puntos.
    - Al dividir `width` entre `points.length - 1` (`28`) en lugar de dividirlo entre la capacidad de la ventana seleccionada (`windowCapacity = WINDOW_POINTS_MAP[currentWindow.value]`), los `29` puntos se estiraban siempre al 100% del ancho del `<canvas>`, produciendo exactamente el mismo dibujo sin importar qué intervalo temporal seleccionara el operador.
 
-2. **Causa Raíz 1B — Piso rígido de `1 Mbps` (`1000000` bps) en `drawTrafficChart` ([L198-L200](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L198-L200)) y ausencia de etiquetas de referencia en los ejes X e Y:**
+2. **Causa Raíz 1B — Piso rígido de `1 Mbps` (`1000000` bps) en `drawTrafficChart` ([L198-L200](../../vue3/src/views/RouterLiveDashboardView.vue#L198-L200)) y ausencia de etiquetas de referencia en los ejes X e Y:**
    - `drawTrafficChart` forzaba un mínimo fijo de `1,000,000` bps (`1 Mbps`):
      ```ts
      const maxRx = Math.max(...points.map((p) => p.rxBps || 0), 1000000);
@@ -41,13 +41,13 @@ Durante las pruebas operativas en el entorno local de producción (`docker-compo
 
 ### 1.2. Defecto 2: Error `HTTP 422 Unprocessable Content` (`"Los datos proporcionados no cumplen con los requisitos de validación."`) al pulsar `⚠️ Reiniciar Router`
 
-1. **Causa Raíz 2A — Petición `POST` sin cuerpo JSON en [`handleRebootRouter` (`RouterLiveDashboardView.vue` L380)](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue#L380):**
+1. **Causa Raíz 2A — Petición `POST` sin cuerpo JSON en [`handleRebootRouter` (`RouterLiveDashboardView.vue` L380)](../../vue3/src/views/RouterLiveDashboardView.vue#L380):**
    - El frontend ejecutaba:
      ```ts
      await http.post(`/api/v1/routers/${routerId.value}/webfig/system/reboot`);
      ```
      sin enviar cuerpo JSON (`input: None`).
-   - En el backend, [`reboot_router` (`webfig_system_tools.py` L350-L353)](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py#L350-L353) declaraba `payload: SystemRebootRequest` como obligatorio y [`SystemRebootRequest` (`webfig_ops.py` L172-L173)](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/webfig_ops.py#L172-L173) exigía `reason: str = Field(..., min_length=3, max_length=255)`.
+   - En el backend, [`reboot_router` (`webfig_system_tools.py` L350-L353)](../../fastapi/src/api/v1/webfig_system_tools.py#L350-L353) declaraba `payload: SystemRebootRequest` como obligatorio y [`SystemRebootRequest` (`webfig_ops.py` L172-L173)](../../fastapi/src/schemas/webfig_ops.py#L172-L173) exigía `reason: str = Field(..., min_length=3, max_length=255)`.
    - Traza exacta registrada en `rosgrid_api_local`:
      ```text
      Error de validación Pydantic en POST /api/v1/routers/c791ee0f-0be2-4cea-9b87-d7af60843be6/webfig/system/reboot:
@@ -55,9 +55,9 @@ Durante las pruebas operativas en el entorno local de producción (`docker-compo
      INFO: 172.18.0.1:0 - "POST /api/v1/routers/c791ee0f-0be2-4cea-9b87-d7af60843be6/webfig/system/reboot HTTP/1.1" 422 Unprocessable Content
      ```
 
-2. **Causa Raíz 2B — Desconexión TCP inmediata de RouterOS v7 al ejecutar `/rest/system/reboot` ([`webfig_system_tools.py` L405-L407](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py#L405-L407) y [`client.py` L147-L158](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/client.py#L147-L158)):**
+2. **Causa Raíz 2B — Desconexión TCP inmediata de RouterOS v7 al ejecutar `/rest/system/reboot` ([`webfig_system_tools.py` L405-L407](../../fastapi/src/api/v1/webfig_system_tools.py#L405-L407) y [`client.py` L147-L158](../../fastapi/src/mikrotik/client.py#L147-L158)):**
    - Cuando un equipo MikroTik RouterOS v7 real recibe `POST /rest/system/reboot`, inicia el apagado del sistema de inmediato y a menudo cierra abruptamente el socket TCP/TLS antes de enviar los bytes finales de la respuesta HTTP (`httpx.RemoteProtocolError: Server disconnected without sending a response`, `MikrotikConnectionError` o `MikrotikTimeoutError`).
-   - En [`MikrotikRestClient._raw_send`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/client.py#L155-L158), solo se capturaban `httpx.TimeoutException` y `httpx.NetworkError` (dejando escapar `httpx.RemoteProtocolError`, que hereda de `httpx.TransportError`), y `reboot_router` no capturaba el corte esperado de conexión durante `/system/reboot`.
+   - En [`MikrotikRestClient._raw_send`](../../fastapi/src/mikrotik/client.py#L155-L158), solo se capturaban `httpx.TimeoutException` y `httpx.NetworkError` (dejando escapar `httpx.RemoteProtocolError`, que hereda de `httpx.TransportError`), y `reboot_router` no capturaba el corte esperado de conexión durante `/system/reboot`.
 
 ```mermaid
 sequenceDiagram
@@ -92,7 +92,7 @@ sequenceDiagram
 
 ## 2. Instrucciones Exactas de Implementación (Flash-Ready `Target` / `Replacement`)
 
-### 2.1. Backend: Valor por Defecto en `SystemRebootRequest` ([`fastapi/src/schemas/webfig_ops.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/schemas/webfig_ops.py#L172-L173))
+### 2.1. Backend: Valor por Defecto en `SystemRebootRequest` ([`fastapi/src/schemas/webfig_ops.py`](../../fastapi/src/schemas/webfig_ops.py#L172-L173))
 
 **Target (`fastapi/src/schemas/webfig_ops.py` líneas 172-174):**
 ```python
@@ -112,7 +112,7 @@ class SystemRebootRequest(StrictBaseModel):
 
 ---
 
-### 2.2. Backend: Captura de `httpx.HTTPError` en `MikrotikRestClient._raw_send` ([`fastapi/src/mikrotik/client.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/mikrotik/client.py#L147-L159))
+### 2.2. Backend: Captura de `httpx.HTTPError` en `MikrotikRestClient._raw_send` ([`fastapi/src/mikrotik/client.py`](../../fastapi/src/mikrotik/client.py#L147-L159))
 
 Envolver `httpx.TransportError` / `httpx.HTTPError` (incluyendo `httpx.RemoteProtocolError` cuando el router corta el socket al reiniciar) dentro de `MikrotikConnectionError`:
 
@@ -150,7 +150,7 @@ Envolver `httpx.TransportError` / `httpx.HTTPError` (incluyendo `httpx.RemotePro
 
 ---
 
-### 2.3. Backend: Body Opcional con Valor por Defecto y Tolerancia a Corte TCP en `reboot_router` ([`fastapi/src/api/v1/webfig_system_tools.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/webfig_system_tools.py#L10-L25))
+### 2.3. Backend: Body Opcional con Valor por Defecto y Tolerancia a Corte TCP en `reboot_router` ([`fastapi/src/api/v1/webfig_system_tools.py`](../../fastapi/src/api/v1/webfig_system_tools.py#L10-L25))
 
 1. Importar `Body` desde `fastapi` y `MikrotikConnectionError`, `MikrotikTimeoutError` desde `src.mikrotik.client`.
 2. Permitir `payload: SystemRebootRequest | None = Body(default=None)` en `reboot_router` y capturar `(MikrotikConnectionError, MikrotikTimeoutError)` al enviar `await client.post("/system/reboot")` (ya que `get_router_and_client` y la verificación TOFU previa ya validaron el router, o podemos verificar `ensure_ssl_verified` antes del `post`).
@@ -335,7 +335,7 @@ async def reboot_router(
 
 ---
 
-### 2.4. Frontend: Escala Proporcional Real por Ventana (`windowCapacity`), Etiquetas de Ejes X/Y y Payload de Reinicio en [`vue3/src/views/RouterLiveDashboardView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/RouterLiveDashboardView.vue)
+### 2.4. Frontend: Escala Proporcional Real por Ventana (`windowCapacity`), Etiquetas de Ejes X/Y y Payload de Reinicio en [`vue3/src/views/RouterLiveDashboardView.vue`](../../vue3/src/views/RouterLiveDashboardView.vue)
 
 1. Definir el mapa de etiquetas de escala temporal para el eje X (`WINDOW_AXIS_LABELS`) según la ventana activa (`2m`, `15m`, `1h`, `3h`).
 2. En `drawCanvasCharts()`, obtener `windowKey = currentWindow.value` y `windowCapacity = WINDOW_POINTS_MAP[windowKey] || 450`, y pasarlos a `drawAreaChart` y `drawTrafficChart`.
@@ -883,10 +883,10 @@ async def reboot_router(
 
 ## 3. Plan de Aseguramiento Level-11X (Pytest, Vitest y Karate Labs BDD)
 
-1. **Pruebas Unitarias Backend ([`fastapi/tests/api/test_webfig_endpoints_full.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_webfig_endpoints_full.unit.py)):**
+1. **Pruebas Unitarias Backend ([`fastapi/tests/api/test_webfig_endpoints_full.unit.py`](../../fastapi/tests/api/test_webfig_endpoints_full.unit.py)):**
    - Verificar que `reboot_router` acepte `payload=None` (sin cuerpo JSON) aplicando el motivo por defecto `"Reinicio manual desde consola WebFig Live"`.
    - Verificar que si `client.post("/system/reboot")` lanza `MikrotikConnectionError` o `MikrotikTimeoutError` (desconexión abrupta del router durante el inicio de booteo), `reboot_router` devuelva `{"status": "REBOOT_INITIATED", "reason": ...}` sin lanzar HTTP 502.
-2. **Pruebas Unitarias Frontend ([`vue3/src/views/webfigViews.unit.ts`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/webfigViews.unit.ts)):**
+2. **Pruebas Unitarias Frontend ([`vue3/src/views/webfigViews.unit.ts`](../../vue3/src/views/webfigViews.unit.ts)):**
    - Verificar que al cambiar entre las ventanas `2m`, `15m`, `1h` y `3h` en `RouterLiveDashboardView.vue` con menos de 60 puntos en memoria (ej. 10 puntos), `#cpu-chart-scale-tag` y `#traffic-chart-scale-tag` actualicen su escala (`10/60 pts`, `10/450 pts`, `10/1800 pts`, `10/5400 pts`) y las coordenadas `lineTo` del `<canvas>` cambien proporcionalmente a `windowCapacity`.
    - Verificar que al pulsar `#btn-reboot-router` y confirmar los diálogos, `http.post` se invoque con `('/api/v1/routers/r-1/webfig/system/reboot', { reason: 'Reinicio manual desde Dashboard WebFig Live' })`.
 3. **Escenarios BDD Karate Labs:**

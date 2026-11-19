@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import { useI18n, type SupportedLocale } from '@/composables/useI18n';
+
 export interface Layer2TemplatePreset {
   id: string;
   label: string;
@@ -98,8 +100,51 @@ export const LAYER2_PRESETS_CATALOG: Record<string, Layer2TemplatePreset[]> = {
   ],
 };
 
-export function getPresetsForRosPath(rosPath: string): Layer2TemplatePreset[] {
+const PRESET_TRANSLATIONS_EN: Record<string, { label: string; description: string }> = {
+  'cert-ca-root': {
+    label: '🏛️ Corporate Internal Root CA (RSA 4096 / 10 years)',
+    description: 'Root Certificate Authority for IPSec tunnels and API-SSL.',
+  },
+  'cert-api-ssl-node': {
+    label: '🔒 API-SSL Node Certificate (ECDSA P-256 / 1 year)',
+    description: 'Lightweight server certificate for Zero-Trust REST HTTPS management.',
+  },
+  'snmp-v3-aes-sha': {
+    label: '🛡️ Private SNMPv3 (AES-128 + SHA1 Read-Only)',
+    description: 'Hardened profile for NOC monitoring without cleartext community strings.',
+  },
+  'mpls-jumbo-core': {
+    label: '🚀 MPLS Core Link (MTU 1530)',
+    description: 'MPLS-enabled interface with headroom for VPLS/L3VPN labels.',
+  },
+  'ipsec-ikev2-gcm': {
+    label: '🔐 Suite-B IKEv2 Profile (SHA256 + AES-256 + modp2048)',
+    description: 'Hardened Phase 1 profile compatible with corporate sites and cloud gateways.',
+  },
+  'container-netshoot': {
+    label: '🐳 Alpine Netshoot Diagnostic Probe',
+    description: 'Isolated OCI container on veth for network troubleshooting from the router.',
+  },
+};
+
+export const LAYER2_PRESETS_CATALOG_EN: Record<string, Layer2TemplatePreset[]> = Object.fromEntries(
+  Object.entries(LAYER2_PRESETS_CATALOG).map(([rosPath, items]) => [
+    rosPath,
+    items.map((preset) => {
+      // eslint-disable-next-line security/detect-object-injection
+      const enMeta = PRESET_TRANSLATIONS_EN[preset.id];
+      return enMeta ? { ...preset, label: enMeta.label, description: enMeta.description } : preset;
+    }),
+  ]),
+);
+
+export function getPresetsForRosPath(
+  rosPath: string,
+  locale?: SupportedLocale,
+): Layer2TemplatePreset[] {
   const clean = rosPath.replace(/^\/+|\/+$/g, '');
-  const found = Object.entries(LAYER2_PRESETS_CATALOG).find(([k]) => k === clean);
+  const activeLocale = locale ?? useI18n().currentLocale.value;
+  const catalog = activeLocale === 'en' ? LAYER2_PRESETS_CATALOG_EN : LAYER2_PRESETS_CATALOG;
+  const found = Object.entries(catalog).find(([k]) => k === clean);
   return found ? found[1] : [];
 }

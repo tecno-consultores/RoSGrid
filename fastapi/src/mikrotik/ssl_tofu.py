@@ -18,7 +18,11 @@ class SSLTrustStatus(str, enum.Enum):
     FINGERPRINT_MISMATCH = "FINGERPRINT_MISMATCH"
 
 
-class MikrotikSSLError(Exception):
+class MikrotikClientError(Exception):
+    """Excepción base para errores del cliente REST de RouterOS."""
+
+
+class MikrotikSSLError(MikrotikClientError):
     """Excepción base para errores de conexión o verificación SSL con MikroTik."""
 
 
@@ -69,7 +73,10 @@ async def extract_peer_ssl_fingerprint(host: str, port: int, timeout: float = 5.
         return compute_der_sha256_fingerprint(der_cert)
     finally:
         writer.close()
-        await writer.wait_closed()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+        except Exception:
+            pass
 
 
 def evaluate_ssl_fingerprint(

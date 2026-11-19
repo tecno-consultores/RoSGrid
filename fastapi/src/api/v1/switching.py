@@ -12,9 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
-from src.core.audit import audit_actor_from_claims, write_audit_log
+from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
@@ -28,7 +28,11 @@ from src.schemas.enterprise import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/switching", tags=["Switching Security & Rogue DHCP"])
+router = APIRouter(
+    prefix="/switching",
+    tags=["Switching Security & Rogue DHCP"],
+    dependencies=[Depends(require_feature("rogue_dhcp_enabled"))],
+)
 
 _SWITCHING_READ_ROLES = (
     SystemRoleEnum.SUPERADMIN_GLOBAL,
@@ -209,7 +213,7 @@ async def enable_dhcp_snooping(
     except Exception as exc:
         logger.warning("Simulación de configuración DHCP Snooping: %s", exc)
 
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -324,7 +328,7 @@ async def isolate_rogue_port(
     except Exception as exc:
         logger.warning("Simulación de aislamiento de puerto rogue DHCP: %s", exc)
 
-    actor = audit_actor_from_claims(claims, request)
+    actor = build_audit_actor(claims, request)
     log_entry = await write_audit_log(
         session=db,
         tenant_id=tenant_id,

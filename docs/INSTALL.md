@@ -16,10 +16,13 @@ Este documento detalla los requisitos técnicos y el procedimiento paso a paso p
 | **Almacenamiento** | 20 GB SSD (NVMe recomendado) | 80 GB+ NVMe (para retención de backups `.rsc` y bitácora WORM con índice `BRIN`) |
 | **Motor de Contenedores** | Docker Engine `>= 24.0` + Docker Compose `v2.20+` | Docker Engine `>= 26.0` + Docker Compose `v2.27+` |
 
-### 1.2 Requisitos en los Equipos MikroTik
+### 1.2 Requisitos en los Equipos MikroTik y Puertos de Red
 
 - **Versión de Sistema Operativo:** **RouterOS v7.13 o superior** (arquitecturas `ARM`, `ARM64`, `TILE`, `x86` o `CHR`). *Nota: RouterOS v6 no es compatible por carecer de API REST nativa `/rest/*`.*
 - **Conectividad de Red:** El contenedor `rosgrid-api` y `rosgrid-worker` deben alcanzar la IP de gestión de cada MikroTik por el puerto **TCP `443`** (o el puerto personalizado asignado a `/ip/service/www-ssl`).
+- **Puertos Expuestos en el Servidor RoSGrid:**
+  - **`8085/TCP`** (`ROSGRID_WEB_PORT=8085` mapeado hacia `:8080` interno de Nginx non-root): Acceso a la Consola Web y `/api/v1/mcp`.
+  - **`5514/UDP`** (y mapeo `514:5514/UDP` vía `ROSGRID_SYSLOG_PORT=5514`): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
 - **Reloj Sincronizado (NTP):** Tanto el servidor host de RoSGrid como los operadores deben tener la hora sincronizada vía NTP para la validación de códigos **2FA TOTP (RFC 6238)**.
 
 ---
@@ -48,7 +51,21 @@ sed -i "s|ROSGRID_CSRF_HMAC_SECRET=.*|ROSGRID_CSRF_HMAC_SECRET=$(openssl rand -b
 # Por defecto utiliza la API pública sin llave (5 req/30s). Con API Key sube a 50 req/30s:
 # sed -i "s|# ROSGRID_CVE_NVD_API_KEY=.*|ROSGRID_CVE_NVD_API_KEY=tu_api_key_nvd_registrada|" .env
 
-# 5. Opcional: Parámetros de Diagnóstico y SIEM del ISP
+# 5. Opcional: Puerto Web, Telemetría Prometheus, Workers, Version Check y Parámetros STIG
+# ROSGRID_WEB_PORT=8085
+# ROSGRID_SYSLOG_PORT=5514
+# ROSGRID_PROMETHEUS_SCRAPE_TOKEN=$(openssl rand -hex 24)
+# ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS=180
+# ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED=true
+# ROSGRID_VERSION_CHECK_ENABLED=true
+# ROSGRID_GITHUB_RELEASES_API_URL=https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest
+# ROSGRID_VERSION_CHECK_INTERVAL_SECONDS=21600
+# ROSGRID_MAX_LOGIN_ATTEMPTS=3
+# ROSGRID_LOGIN_LOCKOUT_SECONDS=900
+# ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS=600
+# ROSGRID_USER_IDLE_TIMEOUT_SECONDS=900
+# ROSGRID_PASSWORD_HISTORY_GENERATIONS=5
+# ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS=5
 # ROSGRID_DIAGNOSTIC_LOG_RING_SIZE=1000
 # ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS=5
 
@@ -86,7 +103,7 @@ flowchart TD
     UpProd --> PGWait["PostgreSQL 17 + KeyDB Healthy"]
     PGWait --> AutoMigrate["FastAPI: Migraciones Automáticas (pg_advisory_lock)"]
     AutoMigrate --> Bootstrap["Bootstrap Superadmin (/dev/tty o Web /bootstrap)"]
-    Bootstrap --> Ready["✅ RoSGrid Listo en http://localhost:8080"]
+    Bootstrap --> Ready["✅ RoSGrid Listo en http://localhost:8085"]
 ```
 
 ### Método Asistido Rápido (Recomendado — Turnkey en 1 Comando)
@@ -190,7 +207,12 @@ Si tu operación requiere el motor *Shared-Nothing* sobre `io_uring` de **Dragon
       dragonfly
       --proactor_threads=4
       --maxmemory=2gb
-      --requirepass=${REDIS_PASSWORD} --alsologtostderr networks: - rosgrid_internal_net healthcheck: test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep PONG"]
+      --requirepass=${REDIS_PASSWORD}
+      --alsologtostderr
+    networks:
+      - rosgrid_internal_net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -252,5 +274,9 @@ Para profundizar en la configuración y operación de cada subsistema:
 - [05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR de seguridad y grafos Mermaid.
 - [06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Especificación técnica de endpoints REST y WebSockets.
 - [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Conexión de agentes autónomos IA (Hermes Agent / Claude).
-- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de pruebas locales y suite de 26 contratos de integración.
-- [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (28 casos E2E).
+- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de pruebas locales y suite de 28 contratos de integración.
+- [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (88 casos E2E).
+- [10_REPORTE_INVESTIGACION_PYTHON_3_15.md](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Migración a Python 3.15 (`sinfallas/base-python-uv:3.15`).
+- [11_REPORTE_INVESTIGACION_NODE_26.md](./11_REPORTE_INVESTIGACION_NODE_26.md) — Migración a Node.js 26 LTS (`sinfallas/base-node-ionic:26`).
+- [12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md](./12_DISENO_TOPOLOGIA_L2_SYSLOG_Y_AUTOMATIZACION.md) — Topología física L2, Syslog UDP `5514`, matriz CVE y PoE-Aware updates.
+- [13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md](./13_MANUAL_MAPA_RED_BIMODAL_Y_OPERACIONES_CAMPO.md) — Mapa bimodal de red, cajas NAP FTTH y operaciones de campo.

@@ -137,12 +137,6 @@ def extract_backend_routes(repo_root: str) -> List[Tuple[str, str, str]]:
     """Extrae las rutas y métodos registrados en FastAPI."""
     api_dir = os.path.join(repo_root, "fastapi", "src", "api")
     v1_dir = os.path.join(api_dir, "v1")
-    
-    # Mapeo de routers a prefijos desde router.py
-    router_py = os.path.join(api_dir, "router.py")
-    # Buscar inclusión de routers y prefixes
-    subrouter_prefixes: Dict[str, str] = {}
-    
     routes: List[Tuple[str, str, str]] = []  # (METHOD, full_path, file_origin)
     
     # 1. Rutas fijas de main.py
@@ -319,7 +313,7 @@ def main() -> int:
         print(f"\n❌ Se detectaron {len(unmatched_frontend)} llamada(s) en frontend hacia endpoints inexistentes (404/405):")
         for verb, url, rel_file, line_no in unmatched_frontend:
             print(f"   - [{verb}] {url} en {rel_file}:{line_no}")
-        print("\nDirectiva Incumplida: Terminal ↔ Frontend Parity (.agents/rules/frontend_parity_and_closure.md)")
+        print("\nDirectiva Incumplida: Terminal ↔ Frontend Parity (.agents/rules/domain_rosgrid_rules.md)")
         return 1
 
     print("✔ [1/2] Paridad Frontend -> Backend: Cero llamadas 404/405 detectadas en Vue 3.")

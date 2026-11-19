@@ -186,4 +186,48 @@ describe('useInventoryStore — Inventario Flota MikroTik (shallowRef)', () => {
     expect(store.routers[1].operational_status).toBe('OFFLINE');
     getSpy.mockRestore();
   });
+
+  it('limpia routers ante 401/403 en fetchRouters, respeta Maker-Checker en deleteRouter y soporta resetState', async () => {
+    const store = useInventoryStore();
+    store.setRouters(sampleRouters);
+    const { http, ApiError } = await import('@/api/httpClient');
+
+    const getSpy = vi
+      .spyOn(http, 'get')
+      .mockRejectedValueOnce(new ApiError(403, 'Forbidden', { detail: 'No autorizado' }));
+    await store.fetchRouters();
+    expect(store.routers).toEqual([]);
+    getSpy.mockRestore();
+
+    store.setRouters(sampleRouters);
+    const delSpy = vi
+      .spyOn(http, 'delete')
+      .mockResolvedValueOnce({
+        status: 202,
+        headers: new Headers(),
+        data: { status: 'INTERCEPTED_FOR_APPROVAL' },
+        isMakerCheckerIntercepted: true,
+      })
+      .mockResolvedValueOnce({
+        status: 204,
+        headers: new Headers(),
+        data: undefined,
+        isMakerCheckerIntercepted: false,
+      });
+
+    const intercepted = await store.deleteRouter('r-01');
+    expect(intercepted.isMakerCheckerIntercepted).toBe(true);
+    expect(store.routers.some((r) => r.id === 'r-01')).toBe(true);
+
+    await store.deleteRouter('r-01');
+    expect(store.routers.some((r) => r.id === 'r-01')).toBe(false);
+    delSpy.mockRestore();
+
+    store.searchQuery = 'RB5009';
+    store.filterRole = 'CORE';
+    store.resetState();
+    expect(store.routers).toEqual([]);
+    expect(store.searchQuery).toBe('');
+    expect(store.filterRole).toBeNull();
+  });
 });

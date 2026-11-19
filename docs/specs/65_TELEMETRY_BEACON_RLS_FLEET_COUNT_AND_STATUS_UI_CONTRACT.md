@@ -25,7 +25,7 @@ incluso inmediatamente después de presionar **`📡 Emitir Latido Ahora`** y re
 La inspección del código fuente y del estado en KeyDB demostró **tres causas raíz exactas**:
 
 ### 1.1. Causa Raíz A — Ceguera por PostgreSQL Row-Level Security (`FORCE RLS`) en `_count_active_routers_safe()`
-En [`fastapi/src/workers/telemetry_beacon_worker.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/telemetry_beacon_worker.py#L47-L57):
+En [`fastapi/src/workers/telemetry_beacon_worker.py`](../../fastapi/src/workers/telemetry_beacon_worker.py#L47-L57):
 ```python
 async def _count_active_routers_safe() -> int:
     try:
@@ -38,12 +38,12 @@ async def _count_active_routers_safe() -> int:
 Como la tabla `routers` tiene habilitado **`FORCE ROW LEVEL SECURITY`** en PostgreSQL 17, abrir una sesión de `async_session_maker()` sin invocar previamente `await set_tenant_context(session, None, is_superadmin=True)` provoca que la política RLS filtre el 100% de las filas. En consecuencia, `_count_active_routers_safe()` devuelve **`0`** en lugar de **`7`**, reportando `fleet_bucket: "0"` en vez de `"1-10"`.
 
 ### 1.2. Causa Raíz B — Omisión de `fleet_bucket` y `router_count` en KeyDB (`_persist_beacon_state` y `get_telemetry_beacon_status`)
-En [`fastapi/src/workers/telemetry_beacon_worker.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/workers/telemetry_beacon_worker.py#L60-L106):
+En [`fastapi/src/workers/telemetry_beacon_worker.py`](../../fastapi/src/workers/telemetry_beacon_worker.py#L60-L106):
 - `_persist_beacon_state()` guarda en el hash `rg:system:telemetry_beacon_state` únicamente `instance_id`, `last_sent_at`, `last_status` y `beacon_url`, **sin persistir `fleet_bucket` ni `router_count`**.
 - `get_telemetry_beacon_status()` (`GET /api/v1/system/telemetry-beacon/status`) retorna un diccionario que **no contiene `fleet_bucket` ni `router_count`**, ni incluye el alias `last_heartbeat_at`.
 
 ### 1.3. Causa Raíz C — Desajuste de Nombres de Campos en `TenantsManagementView.vue`
-En [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L125-L191):
+En [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L125-L191):
 - La plantilla renderiza:
   ```html
   Flota: <strong>{{ beaconStatus?.fleet_bucket || '0' }} routers</strong> |
@@ -154,7 +154,7 @@ En [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dro
 
 ### Paso 2.2: Alinear `TenantsManagementView.vue` para Mostrar `router_count` / `fleet_bucket`, `last_sent_at` y `last_status`
 
-En [`vue3/src/views/admin/TenantsManagementView.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/views/admin/TenantsManagementView.vue#L125-L195):
+En [`vue3/src/views/admin/TenantsManagementView.vue`](../../vue3/src/views/admin/TenantsManagementView.vue#L125-L195):
 1. Ampliar el tipado de `beaconStatus`:
    ```ts
    const beaconStatus = ref<{

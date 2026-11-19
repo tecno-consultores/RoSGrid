@@ -6,9 +6,9 @@ Este documento contiene las instrucciones corporativas de Nivel 11X que DEBES se
 
 ## 1. Reglas Estrictas de Ejecución (Docker Efímero y Caché)
 **NUNCA** debes instruir la construcción de imágenes locales (`docker build`) ni construir comandos manuales de `docker compose run`. Todo se ejecuta de forma efímera y segura a través del `Makefile` proporcionado, utilizando los cachés de volumen persistentes:
-*   Para la API, pruebas lógicas, contratos, profiling y estrés: `sinfallas/base-python-uv:<tag>`.
+*   Para la API, pruebas lógicas, contratos, profiling y estrés: `sinfallas/base-python-uv:3.15` (junto con `postgres:17.2-alpine` y `eqalpha/keydb:6.3.4`).
 *   Para pruebas BDD de caja negra: `sinfallas/karatelabs:latest`.
-*   Para Seguridad Dinámica (DAST): `owasp/zap2docker-stable:latest`.
+*   Para Seguridad Dinámica (DAST): `zaproxy/zap-stable:latest`.
 *   Para Ingeniería del Caos y Observabilidad: `gaiaadm/pumba:latest` y `prom/prometheus:latest`.
 *   Para Optimización de Contexto IA (MCP): `sinfallas/remote-graphify:latest`.
 
@@ -69,7 +69,8 @@ En lugar de construir comandos complejos de Docker, **DEBES** instruir al usuari
 **Paso 0: Ingestión de Contexto (Obligatorio para la IA antes de programar)**
 Extrae la topología del código y levanta tu servidor de contexto:
 ```bash
-docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify bash -c "uvx graphifyy extract"
+docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
+docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
 docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
 # (El Agente IA se conecta a http://localhost:8080/sse)
 ```

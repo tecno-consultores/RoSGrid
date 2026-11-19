@@ -30,30 +30,50 @@
   const auditLogs = ref<AuditLogItem[]>([]);
   const selectedLog = ref<AuditLogItem | null>(null);
 
+  function pickStringField(
+    item: WebFigDynamic,
+    keys: string[],
+    fallback: string,
+  ): string {
+    for (const k of keys) {
+      // eslint-disable-next-line security/detect-object-injection
+      const v = item[k];
+      if (v !== undefined && v !== null && v !== '') {
+        return String(v);
+      }
+    }
+    return fallback;
+  }
+
+  function mapRawAuditLog(item: WebFigDynamic): AuditLogItem {
+    const routerName = pickStringField(item, ['router_display_name', 'router_name'], '');
+    return {
+      id: pickStringField(item, ['id'], ''),
+      actor_id: pickStringField(item, ['actor_user_id', 'actor_id'], ''),
+      actor_username: pickStringField(item, ['actor_username'], 'sistema'),
+      actor_role: pickStringField(item, ['actor_role'], 'SUPERADMIN_GLOBAL') as AuditLogItem['actor_role'],
+      action_category: pickStringField(item, ['event_category', 'action_category'], 'GENERAL'),
+      action_name: pickStringField(item, ['event_action', 'action_name'], 'OPERACION'),
+      router_id: item.router_id ? String(item.router_id) : undefined,
+      router_name: routerName || undefined,
+      source_ip: pickStringField(item, ['actor_ip', 'source_ip'], '127.0.0.1'),
+      http_status: Number(item.status_code ?? item.http_status ?? 200),
+      id_key: pickStringField(item, ['idempotency_key', 'id_key'], ''),
+      before_state: item.before_state as Record<string, unknown> | undefined,
+      after_state: item.after_state as Record<string, unknown> | undefined,
+      prev_record_hash: pickStringField(item, ['prev_record_hash'], ''),
+      record_sha256_hash: pickStringField(item, ['record_sha256_hash'], ''),
+      created_at: pickStringField(item, ['created_at'], new Date().toISOString()),
+    };
+  }
+
   async function loadAuditLogs() {
     loading.value = true;
     error.value = null;
     try {
       const res = await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>('/api/v1/audit/logs');
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
-      auditLogs.value = raw.map((item: WebFigDynamic) => ({
-        id: String(item.id),
-        actor_id: String(item.actor_user_id || item.actor_id || ''),
-        actor_username: item.actor_username || 'sistema',
-        actor_role: item.actor_role || 'SUPERADMIN_GLOBAL',
-        action_category: item.event_category || item.action_category || 'GENERAL',
-        action_name: item.event_action || item.action_name || 'OPERACION',
-        router_id: item.router_id ? String(item.router_id) : undefined,
-        router_name: item.router_display_name || item.router_name,
-        source_ip: item.actor_ip || item.source_ip || '127.0.0.1',
-        http_status: item.status_code ?? item.http_status ?? 200,
-        id_key: item.idempotency_key || item.id_key || '',
-        before_state: item.before_state,
-        after_state: item.after_state,
-        prev_record_hash: item.prev_record_hash || '',
-        record_sha256_hash: item.record_sha256_hash || '',
-        created_at: item.created_at || new Date().toISOString(),
-      }));
+      auditLogs.value = raw.map(mapRawAuditLog);
     } catch {
       if (auditLogs.value.length === 0) {
         auditLogs.value = [];

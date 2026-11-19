@@ -140,5 +140,24 @@ describe('Security Utilities (XSS and Prototype Pollution Defense)', () => {
       expect(cleaned).not.toContain('javascript:');
       expect(cleaned).toContain('<div class="popup">');
     });
+
+    it('blocks iframe, object, embed, svg, math tags and on* handlers after slash', () => {
+      const payloads = [
+        '<iframe src="https://evil.test"></iframe>',
+        '<object data="evil.swf"></object>',
+        '<embed src="evil.swf">',
+        '<svg onload="alert(1)"><circle/></svg>',
+        '<math><mtext>x</mtext></math>',
+        '<img/onerror=alert(1)>',
+        '<a href="vbscript:msgbox(1)">x</a>',
+      ];
+      for (const payload of payloads) {
+        const cleaned = sanitizeHtml(payload);
+        expect(cleaned).not.toMatch(/<(iframe|object|embed|svg|math)\b/i);
+        expect(cleaned).not.toMatch(/onerror\s*=/i);
+        expect(cleaned).not.toMatch(/onload\s*=/i);
+        expect(cleaned).not.toMatch(/vbscript\s*:/i);
+      }
+    });
   });
 });

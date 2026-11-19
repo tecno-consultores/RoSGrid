@@ -3,9 +3,10 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import type { WebFigDynamic } from '@/types';
 import { useVersionCheckStore } from './useVersionCheckStore';
 import { useAuthStore } from './useAuthStore';
+import { http } from '@/api/httpClient';
+import type { UserInfo } from '@/types';
 
 vi.mock('@/api/httpClient', () => ({
   http: {
@@ -13,6 +14,16 @@ vi.mock('@/api/httpClient', () => ({
     post: vi.fn(),
   },
 }));
+
+const BASE_USER: UserInfo = {
+  id: '1',
+  username: 'tester',
+  email: 'tester@rosgrid.local',
+  tenant_id: 't-1',
+  tenant_slug: 'demo',
+  role: 'NOC_MONITOR',
+  totp_enabled: false,
+};
 
 describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)', () => {
   beforeEach(() => {
@@ -35,27 +46,21 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
     store.updateAvailable = true;
 
-    // Rol NOC_MONITOR -> false
-    auth.user = { id: '1', role: 'NOC_MONITOR' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'NOC_MONITOR' };
     expect(store.canSeeUpdateNotice).toBe(false);
 
-    // Rol FIELD_TECH -> false
-    auth.user = { id: '1', role: 'FIELD_TECH' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'FIELD_TECH' };
     expect(store.canSeeUpdateNotice).toBe(false);
 
-    // Rol SUPERVISOR -> true
-    auth.user = { id: '1', role: 'SUPERVISOR' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'SUPERVISOR' };
     expect(store.canSeeUpdateNotice).toBe(true);
 
-    // Rol TENANT_ADMIN -> true
-    auth.user = { id: '1', role: 'TENANT_ADMIN' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'TENANT_ADMIN' };
     expect(store.canSeeUpdateNotice).toBe(true);
 
-    // Rol SUPERADMIN_GLOBAL -> true
-    auth.user = { id: '1', role: 'SUPERADMIN_GLOBAL' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'SUPERADMIN_GLOBAL' };
     expect(store.canSeeUpdateNotice).toBe(true);
 
-    // Si updateAvailable es false, ningún rol lo ve
     store.updateAvailable = false;
     expect(store.canSeeUpdateNotice).toBe(false);
   });
@@ -64,17 +69,17 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     const store = useVersionCheckStore();
     const auth = useAuthStore();
 
-    auth.user = { id: '1', role: 'SUPERVISOR' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'SUPERVISOR' };
     expect(store.canTriggerManualCheck).toBe(false);
 
-    auth.user = { id: '1', role: 'TENANT_ADMIN' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'TENANT_ADMIN' };
     expect(store.canTriggerManualCheck).toBe(true);
 
-    auth.user = { id: '1', role: 'SUPERADMIN_GLOBAL' } as WebFigDynamic;
+    auth.user = { ...BASE_USER, role: 'SUPERADMIN_GLOBAL' };
     expect(store.canTriggerManualCheck).toBe(true);
   });
 
-  it('applyStatus actualiza reactivamente el estado', () => {
+  it('applyStatus actualiza reactivamente el estado y resetState lo reinicia', () => {
     const store = useVersionCheckStore();
     store.applyStatus({
       enabled: true,
@@ -92,12 +97,18 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     expect(store.latestVersion).toBe('1.4.0');
     expect(store.updateAvailable).toBe(true);
     expect(store.releaseName).toBe('v1.4.0 Release');
+
+    store.resetState();
+    expect(store.latestVersion).toBeNull();
+    expect(store.updateAvailable).toBe(false);
+    expect(store.lastStatus).toBe('pending');
   });
 
   it('fetchVersionStatus llama al endpoint GET de forma fail-silent', async () => {
     const store = useVersionCheckStore();
-    const { http } = await import('@/api/httpClient');
-    (http.get as WebFigDynamic).mockResolvedValueOnce({
+    vi.mocked(http.get).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
       data: {
         enabled: true,
         current_version: '1.3.0',
@@ -118,8 +129,9 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
   it('refreshVersionCheck llama al endpoint POST de refresh', async () => {
     const store = useVersionCheckStore();
-    const { http } = await import('@/api/httpClient');
-    (http.post as WebFigDynamic).mockResolvedValueOnce({
+    vi.mocked(http.post).mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
       data: {
         enabled: true,
         current_version: '1.3.0',

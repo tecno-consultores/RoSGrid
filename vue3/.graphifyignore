@@ -2,4 +2,13 @@
 node_modules/
 dist/
 coverage/
+playwright-report/
+test-results/
+lhci-reports/
+.stryker-tmp/
+graphify-out/
+pnpm-lock.yaml
+*.png
+*.ico
+*.svg
 .git/

@@ -2,7 +2,8 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
 
   const props = withDefaults(
     defineProps<{
@@ -13,8 +14,8 @@
       autoPurgeSeconds?: number;
     }>(),
     {
-      title: 'Autenticación Step-Up Requerida',
-      description: 'Ingresa tu código 2FA TOTP de 6 dígitos para autorizar esta acción sensible.',
+      title: '',
+      description: '',
       revealedSecret: null,
       autoPurgeSeconds: 30,
     },
@@ -25,6 +26,20 @@
     (e: 'close'): void;
     (e: 'secret-purged'): void;
   }>();
+
+  const { t } = useI18n();
+
+  const effectiveTitle = computed(
+    () => props.title || t('stepup_2fa.default_title', 'Autenticación Step-Up Requerida'),
+  );
+  const effectiveDescription = computed(
+    () =>
+      props.description ||
+      t(
+        'stepup_2fa.default_desc',
+        'Ingresa tu código 2FA TOTP de 6 dígitos para autorizar esta acción sensible.',
+      ),
+  );
 
   const totpCode = ref<string>('');
   const inputRef = ref<HTMLInputElement | null>(null);
@@ -100,7 +115,22 @@
     }
   }
 
+  function handleEscapeKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && props.isOpen) {
+      emit('close');
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
   onUnmounted(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
     stopCountdown();
   });
 </script>
@@ -109,19 +139,26 @@
   <div v-if="isOpen" class="rg-modal-backdrop" @click.self="emit('close')">
     <div class="rg-stepup-modal" role="dialog" aria-modal="true" aria-labelledby="stepup-title">
       <header class="modal-header">
-        <h2 id="stepup-title" class="modal-title">{{ title }}</h2>
-        <button type="button" class="btn-close" aria-label="Cerrar modal" @click="emit('close')">
+        <h2 id="stepup-title" class="modal-title">{{ effectiveTitle }}</h2>
+        <button
+          type="button"
+          class="btn-close"
+          :aria-label="t('stepup_2fa.close_aria', 'Cerrar modal')"
+          @click="emit('close')"
+        >
           ✕
         </button>
       </header>
 
       <div class="modal-body">
-        <p class="modal-desc">{{ description }}</p>
+        <p class="modal-desc">{{ effectiveDescription }}</p>
 
         <!-- Etapa 1: Ingreso de código TOTP -->
         <form v-if="!revealedSecret" @submit.prevent="handleSubmit">
           <div class="form-group">
-            <label for="totp-input" class="form-label">Código 2FA TOTP (6 dígitos):</label>
+            <label for="totp-input" class="form-label">
+              {{ t('stepup_2fa.totp_label', 'Código 2FA TOTP (6 dígitos):') }}
+            </label>
             <input
               id="totp-input"
               ref="inputRef"
@@ -137,7 +174,7 @@
           </div>
           <div class="form-actions">
             <button type="submit" class="btn-submit" :disabled="totpCode.trim().length !== 6">
-              Verificar y Autorizar
+              {{ t('stepup_2fa.verify_btn', 'Verificar y Autorizar') }}
             </button>
           </div>
         </form>
@@ -149,16 +186,16 @@
             <button
               type="button"
               class="btn-copy"
-              aria-label="Copiar credencial al portapapeles"
+              :aria-label="t('stepup_2fa.copy_aria', 'Copiar credencial al portapapeles')"
               @click="handleCopy"
             >
-              {{ isCopied ? '✓ Copiado' : 'Copiar' }}
+              {{ isCopied ? t('stepup_2fa.copied_btn', '✓ Copiado') : t('stepup_2fa.copy_btn', 'Copiar') }}
             </button>
           </div>
 
           <div class="purge-timer-box">
             <div class="timer-label">
-              <span>Autodestrucción de memoria en:</span>
+              <span>{{ t('stepup_2fa.purge_label', 'Autodestrucción de memoria en:') }}</span>
               <strong>{{ remainingSeconds }}s</strong>
             </div>
             <div

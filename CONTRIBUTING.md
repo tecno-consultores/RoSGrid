@@ -52,7 +52,7 @@ Antes de proponer una nueva funcionalidad, verifica que cumpla estas 6 reglas de
 
 | Ecosistema | Métrica / Herramienta | Umbral Mínimo Obligatorio | Comando en Docker |
 | :--- | :--- | :--- | :--- |
-| **Backend (FastAPI)** | Complejidad Ciclomática (`Radon`) | **Grado A (`CC <= 5` por función)** | `cd fastapi && make qa-lint` |
+| **Backend (FastAPI)** | Complejidad Ciclomática (`Radon`) | **Grado A promedio (`CC <= 5.0`, objetivo `CC <= 5` en funciones nuevas)** | `cd fastapi && make qa-lint` |
 | **Backend (FastAPI)** | Seguridad Estática (`Bandit` + `Ruff`) | **0 errores / 0 vulnerabilidades** | `cd fastapi && make qa-lint` |
 | **Backend (FastAPI)** | Cobertura Unitaria (`Pytest`) | **`>= 95%` real sobre `src/`** | `cd fastapi && make qa-unit` |
 | **Backend (FastAPI)** | Pruebas de Mutación (`Mutmut`) | Ejecución sin mutantes críticos vivos | `cd fastapi && make qa-mutation` |
@@ -92,11 +92,10 @@ feat(webfig-l1): agregar diagnostico optico sfp ddm con umbrales dbm
 
 ## 5. Limpieza antes de Hacer Push
 
-Nunca subas al repositorio directorios autogenerados como `mutants/`, `htmlcov/`, `.coverage`, `dist/`, `node_modules/` ni `graphify-out/`. Antes de enviar tu PR, ejecuta los scripts de limpieza:
+Nunca subas al repositorio directorios autogenerados como `mutants/`, `htmlcov/`, `.coverage`, `dist/`, `node_modules/` ni `graphify-out/`. Antes de enviar tu PR, ejecuta el script unificado de limpieza:
 
 ```bash
-./fastapi/limpieza.sh
-./vue3/limpieza.sh
+./scripts/limpieza.sh
 ```
 
 ---

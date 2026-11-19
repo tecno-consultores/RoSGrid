@@ -3,7 +3,7 @@
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Optional
 
@@ -109,7 +109,7 @@ class IPAMVrf(Base):
     description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     prefixes: Mapped[list["IPAMPrefix"]] = relationship(
@@ -152,7 +152,7 @@ class IPAMPrefix(Base):
     description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     vrf: Mapped["IPAMVrf"] = relationship("IPAMVrf", back_populates="prefixes")
@@ -196,7 +196,7 @@ class IPAMAddress(Base):
     soft_lock_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     prefix_rel: Mapped["IPAMPrefix"] = relationship("IPAMPrefix", back_populates="addresses")
@@ -230,7 +230,7 @@ class BandwidthProfile(Base):
     queue_type: Mapped[str] = mapped_column(String(64), nullable=False, default="pcq-download-default")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     subscriber_devices: Mapped[list["SubscriberDevice"]] = relationship(
@@ -263,7 +263,7 @@ class OpticalBox(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     subscribers: Mapped[list["SubscriberDevice"]] = relationship("SubscriberDevice", back_populates="optical_box_rel")
@@ -329,7 +329,7 @@ class SubscriberDevice(Base):
     longitude: Mapped[Optional[Decimal]] = mapped_column(Numeric(9, 6), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     ipv4_address: Mapped[Optional["IPAMAddress"]] = relationship("IPAMAddress")
@@ -414,7 +414,7 @@ class FieldInstallationOrder(Base):
     certified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )
 
     subscriber_device: Mapped["SubscriberDevice"] = relationship("SubscriberDevice", back_populates="field_orders")
@@ -447,5 +447,5 @@ class FiberCutIncident(Base):
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), onupdate=datetime.now
+        DateTime(timezone=True), server_default=text("now()"), onupdate=lambda: datetime.now(UTC)
     )

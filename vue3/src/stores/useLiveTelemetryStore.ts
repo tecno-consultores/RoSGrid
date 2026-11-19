@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia';
 import { computed, shallowRef, triggerRef } from 'vue';
 import type { TelemetryPoint } from '@/types';
+import { registerTenantResetHandler } from './sessionResetRegistry';
 
 export const MAX_POINTS = 5400; // 3 horas de telemetría a 1 tick cada 2s
 
@@ -57,10 +58,17 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
     triggerRef(telemetryPoints);
   }
 
+  function resetState(): void {
+    resetChartsBuffer();
+  }
+
+  registerTenantResetHandler(resetState);
+
   return {
     telemetryPoints,
     latestPoint,
     pushTelemetryPoint,
     resetChartsBuffer,
+    resetState,
   };
 });

@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RgStepUp2FAModal from './RgStepUp2FAModal.vue';
+import { useI18n } from '@/composables/useI18n';
 
 describe('RgStepUp2FAModal.vue — Step-Up 2FA Modal & 30s Auto-Purge', () => {
   beforeEach(() => {
@@ -113,5 +114,24 @@ describe('RgStepUp2FAModal.vue — Step-Up 2FA Modal & 30s Auto-Purge', () => {
     });
     await formModal.setProps({ isOpen: true });
     formModal.unmount();
+  });
+
+  it('cierra el modal con Escape y soporta traducción al inglés', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const wrapper = mount(RgStepUp2FAModal, {
+      props: { isOpen: true },
+    });
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('Step-Up Authentication Required');
+    expect(wrapper.text()).toContain('2FA TOTP Code (6 digits):');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toHaveLength(1);
+
+    setLocale('es');
+    wrapper.unmount();
   });
 });

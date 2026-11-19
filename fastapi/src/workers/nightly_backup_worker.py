@@ -14,10 +14,10 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import selectinload
 
 from src.api.v1.backups import export_router_rsc
-from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
 from src.db.session import async_session_maker
+from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
 from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import Router, RouterAdminStateEnum
 from src.models.operations import RouterBackup

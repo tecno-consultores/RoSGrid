@@ -11,9 +11,11 @@ from src.models.inventory import (
     RouterNetworkRoleEnum,
     RouterTag,
     SSLTrustStatusEnum,
+    TenantCustomRole,
 )
 from src.models.ipam import (
     AuthBackendEnum,
+    BandwidthProfile,
     CustomerService,
     CustomerServiceStatusEnum,
     CustomerServiceTypeEnum,
@@ -29,6 +31,8 @@ from src.models.ipam import (
     IPPrefixRoleEnum,
     IPPrefixStatusEnum,
     ONUModeEnum,
+    SubscriberDevice,
+    SubscriberDeviceStatusEnum,
 )
 from src.models.operations import (
     AlertChannelTypeEnum,
@@ -53,6 +57,7 @@ __all__ = [
     "ApprovalStatusEnum",
     "AuditLog",
     "AuthBackendEnum",
+    "BandwidthProfile",
     "Base",
     "BulkJob",
     "BulkJobItem",
@@ -86,8 +91,11 @@ __all__ = [
     "SSLTrustStatusEnum",
     "SdwanSpokeTunnel",
     "SlaProbeMetric",
+    "SubscriberDevice",
+    "SubscriberDeviceStatusEnum",
     "SystemRoleEnum",
     "Tenant",
+    "TenantCustomRole",
     "TenantStatusEnum",
     "User",
     "UserRouterPermission",

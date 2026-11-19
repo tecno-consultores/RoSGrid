@@ -15,15 +15,15 @@ El documento presenta la auditoría forense de extremo a extremo y el plan de im
 
 ## 2. Diagnóstico Forense de Causa Raíz
 
-La inspección del modelo ORM ([`fastapi/src/models/core.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/models/core.py)), el router de organizaciones ([`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py)), el flujo de sesión ([`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py)) y la configuración de contenedores ([`docker-compose.prod.local.yml`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docker-compose.prod.local.yml)) reveló **3 causas raíz encadenadas**:
+La inspección del modelo ORM ([`fastapi/src/models/core.py`](../../fastapi/src/models/core.py)), el router de organizaciones ([`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py)), el flujo de sesión ([`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py)) y la configuración de contenedores ([`docker-compose.prod.local.yml`](../../docker-compose.prod.local.yml)) reveló **3 causas raíz encadenadas**:
 
 ### 2.1 Causa Raíz #1: `onboarding_completed` se guardaba únicamente en KeyDB volátil (`--appendonly no`) y NO existía como columna en PostgreSQL (`public.tenants`)
-- En [`docker-compose.prod.local.yml`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docker-compose.prod.local.yml#L36-L42) (así como en `docker-compose.yml` y `docker-compose.prod.yml`), el contenedor `rosgrid-redis` (`eqalpha/keydb:alpine`) opera por diseño como motor 100% en memoria RAM sin persistencia en disco:
+- En [`docker-compose.prod.local.yml`](../../docker-compose.prod.local.yml#L36-L42) (así como en `docker-compose.yml` y `docker-compose.prod.yml`), el contenedor `rosgrid-redis` (`eqalpha/keydb:alpine`) opera por diseño como motor 100% en memoria RAM sin persistencia en disco:
   ```yaml
   --appendonly "no"
   --save ""
   ```
-- Mientras que los otros 21 Feature Flags del tenant (`isp_module_enabled`, `bgp_looking_glass_enabled`, `rogue_dhcp_enabled`, etc.) sí son columnas booleanas reales en la tabla `public.tenants` de PostgreSQL ([`fastapi/src/models/core.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/models/core.py#L65-L89)), **`onboarding_completed` fue implementado como un flag exclusivamente efímero en KeyDB** (`rg:{tenant_id}:onboarding_completed`) en [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py#L138-L146):
+- Mientras que los otros 21 Feature Flags del tenant (`isp_module_enabled`, `bgp_looking_glass_enabled`, `rogue_dhcp_enabled`, etc.) sí son columnas booleanas reales en la tabla `public.tenants` de PostgreSQL ([`fastapi/src/models/core.py`](../../fastapi/src/models/core.py#L65-L89)), **`onboarding_completed` fue implementado como un flag exclusivamente efímero en KeyDB** (`rg:{tenant_id}:onboarding_completed`) en [`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py#L138-L146):
   ```python
   # Manejo de flag efímero de onboarding_completed en KeyDB
   if "onboarding_completed" in update_data:
@@ -33,12 +33,12 @@ La inspección del modelo ORM ([`fastapi/src/models/core.py`](file:///home/sinfa
 - **Efecto al apagar y encender los contenedores:**
   1. Al detener y volver a iniciar los contenedores (`docker compose down && docker compose up -d` o `docker compose restart`), PostgreSQL conserva intactos el tenant, el usuario y sus 21 Feature Flags en el volumen `rosgrid_pg_data_local`.
   2. Sin embargo, KeyDB arranca con la memoria RAM limpia (`0 keys`), por lo que la clave `rg:{tenant_id}:onboarding_completed` desaparece.
-  3. Cuando el usuario existente inicia sesión, [`App.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/App.vue#L36) invoca `authStore.fetchTenantFeatures()` -> `GET /api/v1/tenants/{tid}/features`.
+  3. Cuando el usuario existente inicia sesión, [`App.vue`](../../vue3/src/App.vue#L36) invoca `authStore.fetchTenantFeatures()` -> `GET /api/v1/tenants/{tid}/features`.
   4. `extract_tenant_features(tenant)` lee `getattr(tenant, "onboarding_completed", None)` -> `None` y aplica el valor por defecto `TENANT_FEATURE_DEFAULTS["onboarding_completed"] = False`.
-  5. Al consultar `await redis.get(f"rg:{tenant_id}:onboarding_completed")` y recibir `None`, el endpoint devuelve `"onboarding_completed": false` y [`App.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/App.vue#L29) (`shouldShowOnboarding`) vuelve a desplegar el modal `<TenantOnboardingModal />`.
+  5. Al consultar `await redis.get(f"rg:{tenant_id}:onboarding_completed")` y recibir `None`, el endpoint devuelve `"onboarding_completed": false` y [`App.vue`](../../vue3/src/App.vue#L29) (`shouldShowOnboarding`) vuelve a desplegar el modal `<TenantOnboardingModal />`.
 
 ### 2.2 Causa Raíz #2: `_extract_tenant_features` en `fastapi/src/api/v1/auth.py` omitía `onboarding_completed`
-- En [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L386-L419), la función auxiliar `_extract_tenant_features(tenant: Tenant)` que construye el diccionario `user.features` durante `/api/v1/auth/2fa/verify` y `/api/v1/auth/switch-tenant` listaba 21 claves pero **omitía `"onboarding_completed"`**.
+- En [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L386-L419), la función auxiliar `_extract_tenant_features(tenant: Tenant)` que construye el diccionario `user.features` durante `/api/v1/auth/2fa/verify` y `/api/v1/auth/switch-tenant` listaba 21 claves pero **omitía `"onboarding_completed"`**.
 
 ### 2.3 Causa Raíz #3: Evidencia en `rosgrid_db_local` de Re-Ejecución Forzada del Onboarding
 - En la base de datos local `rosgrid_db_local`, la tabla `audit_logs` demostró que el tenant `sistemas` (`d451f498-99c1-433e-a23f-4245015fcea0`) ya había guardado sus Feature Flags de onboarding a las `10:40:51` (`TENANT_FEATURE_FLAGS_UPDATED`), pero tras el reinicio de contenedores a las `13:49:25` (`LOGIN_SUCCESSFUL`) el modal volvió a mostrarse y obligó a enviar un segundo `TENANT_FEATURE_FLAGS_UPDATED` a las `13:49:28`.
@@ -55,7 +55,7 @@ La inspección del modelo ORM ([`fastapi/src/models/core.py`](file:///home/sinfa
 
 ### Paso 1: Añadir la Columna `onboarding_completed` al Modelo ORM `Tenant` (`fastapi/src/models/core.py`)
 
-Editar [`fastapi/src/models/core.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/models/core.py#L83-L92):
+Editar [`fastapi/src/models/core.py`](../../fastapi/src/models/core.py#L83-L92):
 
 **`Target`:**
 ```python
@@ -145,9 +145,9 @@ def downgrade() -> None:
 
 ### Paso 3: Persistir y Leer `onboarding_completed` en PostgreSQL + Caché Secundaria en KeyDB (`fastapi/src/api/v1/tenants.py`)
 
-Editar `get_tenant_features`, `update_tenant_features` y `complete_tenant_onboarding` en [`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py#L92-L180):
+Editar `get_tenant_features`, `update_tenant_features` y `complete_tenant_onboarding` en [`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py#L92-L180):
 
-1. En `get_tenant_features` y `update_tenant_features` ([`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py#L103-L180)):
+1. En `get_tenant_features` y `update_tenant_features` ([`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py#L103-L180)):
 
 **`Target`:**
 ```python
@@ -302,7 +302,7 @@ async def update_tenant_features(
     return TenantFeaturesResponse.model_validate(response_dict)
 ```
 
-2. En `complete_tenant_onboarding` ([`fastapi/src/api/v1/tenants.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/tenants.py#L238-L260)):
+2. En `complete_tenant_onboarding` ([`fastapi/src/api/v1/tenants.py`](../../fastapi/src/api/v1/tenants.py#L238-L260)):
 
 **`Target`:**
 ```python
@@ -339,7 +339,7 @@ async def update_tenant_features(
 
 ### Paso 4: Incluir `onboarding_completed` en `_extract_tenant_features` durante Login (`fastapi/src/api/v1/auth.py`)
 
-Editar [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/src/api/v1/auth.py#L403-L415):
+Editar [`fastapi/src/api/v1/auth.py`](../../fastapi/src/api/v1/auth.py#L403-L415):
 
 **`Target`:**
 ```python
@@ -366,7 +366,7 @@ Editar [`fastapi/src/api/v1/auth.py`](file:///home/sinfallas/Dropbox/git/tecno-c
 
 ### Paso 5: Sincronizar la Respuesta Canónica en `TenantOnboardingModal.vue` (`vue3/src/components/common/TenantOnboardingModal.vue`)
 
-Editar [`vue3/src/components/common/TenantOnboardingModal.vue`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/vue3/src/components/common/TenantOnboardingModal.vue#L85-L93):
+Editar [`vue3/src/components/common/TenantOnboardingModal.vue`](../../vue3/src/components/common/TenantOnboardingModal.vue#L85-L93):
 
 **`Target`:**
 ```typescript
@@ -396,7 +396,7 @@ Editar [`vue3/src/components/common/TenantOnboardingModal.vue`](file:///home/sin
 
 ### Paso 6: Pruebas Unitarias y de Contratos BDD (Pirámide QA 11X)
 
-En [`fastapi/tests/api/test_cis_policies_and_onboarding.unit.py`](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/fastapi/tests/api/test_cis_policies_and_onboarding.unit.py#L248-L258), añadir el paso 4 que simula el apagado y encendido de contenedores (`mock_redis.get.return_value = None`) y verifica que `get_tenant_features` sigue devolviendo `onboarding_completed is True` desde PostgreSQL:
+En [`fastapi/tests/api/test_cis_policies_and_onboarding.unit.py`](../../fastapi/tests/api/test_cis_policies_and_onboarding.unit.py#L248-L258), añadir el paso 4 que simula el apagado y encendido de contenedores (`mock_redis.get.return_value = None`) y verifica que `get_tenant_features` sigue devolviendo `onboarding_completed is True` desde PostgreSQL:
 
 **`Target`:**
 ```python

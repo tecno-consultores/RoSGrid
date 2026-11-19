@@ -261,7 +261,7 @@ flowchart TB
 #### Paso 1: Configurar el Token de Scraping en `.env` de `RoSGrid`
 ```dotenv
 # Token Bearer dedicado para que Prometheus extraiga métricas de /api/v1/metrics/fleet
-ROSGRID_PROMETHEUS_SCRAPE_TOKEN=rg_prom_scrape_9f8e7d6c5b4a3f2e1d0c
+ROSGRID_PROMETHEUS_SCRAPE_TOKEN=<TU_PROMETHEUS_SCRAPE_TOKEN>
 ```
 
 #### Paso 2: Configuración Completa de `prometheus.yml`
@@ -284,7 +284,7 @@ scrape_configs:
     metrics_path: '/api/v1/metrics/fleet'
     authorization:
       type: Bearer
-      credentials: 'rg_prom_scrape_9f8e7d6c5b4a3f2e1d0c'
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-backend:8000']
         labels:

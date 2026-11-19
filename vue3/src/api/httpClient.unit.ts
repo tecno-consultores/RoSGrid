@@ -10,6 +10,7 @@ import {
   http,
   ApiError,
   resolveUrl,
+  extractApiErrorMessage,
 } from './httpClient';
 
 function createMockResponse(data: unknown, status = 200, statusText = 'OK', isJson = true) {
@@ -320,8 +321,118 @@ describe('httpClient — Zero Trust & Interceptores', () => {
         envRef.VITE_API_BASE_URL = 'http://api.backend:8000';
         expect(resolveUrl('/health')).toBe('http://api.backend:8000/health');
       } finally {
-        envRef.VITE_API_BASE_URL = original;
+        if (original === undefined) {
+          delete envRef.VITE_API_BASE_URL;
+        } else {
+          envRef.VITE_API_BASE_URL = original;
+        }
       }
+    });
+  });
+
+  describe('401 Refresh Idempotency & CSRF Sync + extractApiErrorMessage', () => {
+    it('preserva la misma Idempotency-Key y sincroniza el CSRF rotado tras refresh 401', async () => {
+      document.cookie = 'rg_csrf=stale-cookie-csrf; Path=/';
+      window.localStorage.setItem('rosgrid_csrf', 'old-stored-csrf');
+      const capturedKeys: Array<string | null> = [];
+      const capturedCsrfs: Array<string | null> = [];
+      let callCount = 0;
+
+      global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === '/api/v1/auth/refresh') {
+          return Promise.resolve(
+            createMockResponse({ csrf_token: 'rotated-csrf-token-999' }, 200),
+          );
+        }
+        const headers = init?.headers as Headers;
+        capturedKeys.push(headers.get('Idempotency-Key'));
+        capturedCsrfs.push(headers.get('X-CSRF-Token'));
+        callCount++;
+        if (callCount === 1) {
+          return Promise.resolve(createMockResponse({ detail: 'expired' }, 401, 'Unauthorized'));
+        }
+        return Promise.resolve(createMockResponse({ ok: true }, 200));
+      });
+
+      const csrfEventSpy = vi.fn();
+      window.addEventListener('rosgrid:csrf-refreshed', csrfEventSpy);
+
+      const res = await http.post('/api/v1/inventory/routers', { display_name: 'R1' });
+      expect(res.status).toBe(200);
+      expect(capturedKeys).toHaveLength(2);
+      expect(capturedKeys[0]).toBeTruthy();
+      expect(capturedKeys[1]).toBe(capturedKeys[0]);
+      expect(capturedCsrfs[0]).toBe('old-stored-csrf');
+      expect(capturedCsrfs[1]).toBe('rotated-csrf-token-999');
+      expect(window.localStorage.getItem('rosgrid_csrf')).toBe('rotated-csrf-token-999');
+      expect(csrfEventSpy).toHaveBeenCalledOnce();
+
+      window.removeEventListener('rosgrid:csrf-refreshed', csrfEventSpy);
+    });
+
+    it('extractApiErrorMessage normaliza ApiError, objetos FastAPI, Error, string y fallback', () => {
+      expect(
+        extractApiErrorMessage(
+          new ApiError(422, 'Unprocessable', { detail: 'Campo inválido' }),
+          'Fallback',
+        ),
+      ).toBe('Campo inválido');
+      expect(
+        extractApiErrorMessage({ response: { data: { detail: 'Error anidado' } } }, 'Fallback'),
+      ).toBe('Error anidado');
+      expect(extractApiErrorMessage(new Error('Network down'), 'Fallback')).toBe('Network down');
+      expect(extractApiErrorMessage('Error plano', 'Fallback')).toBe('Error plano');
+      expect(extractApiErrorMessage(null, 'Fallback seguro')).toBe('Fallback seguro');
+      expect(
+        extractApiErrorMessage(
+          new ApiError(422, 'Validation', { detail: [{ msg: 'campo A' }, { code: 'B' }] }),
+          'Fallback',
+        ),
+      ).toContain('campo A');
+      expect(extractApiErrorMessage({ message: 'msg directa' }, 'Fallback')).toBe('msg directa');
+      expect(extractApiErrorMessage({ error: 'err directa' }, 'Fallback')).toBe('err directa');
+      expect(extractApiErrorMessage({ data: { message: 'en data' } }, 'Fallback')).toBe('en data');
+      expect(extractApiErrorMessage('   ', 'Fallback vacío')).toBe('Fallback vacío');
+      expect(extractApiErrorMessage(new Error('   '), 'Fallback error')).toBe('Fallback error');
+      expect(extractApiErrorMessage(new ApiError(400, 'Bad Request', {}), 'Fallback')).toBe(
+        'HTTP 400: Bad Request',
+      );
+    });
+
+    it('soporta put/patch/delete, FormData, HTTP 202 Maker-Checker, errores de red y rechazo SSRF en resolveUrl', async () => {
+      document.cookie = 'rg_csrf=csrf-ok; Path=/';
+      const mcSpy = vi.fn();
+      window.addEventListener('rosgrid:maker-checker-intercepted', mcSpy);
+
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          createMockResponse({ status: 'INTERCEPTED_FOR_APPROVAL', approval_id: 'ap-1' }, 202),
+        )
+        .mockResolvedValueOnce(createMockResponse({ updated: true }, 200))
+        .mockResolvedValueOnce(createMockResponse('', 204, 'No Content', false))
+        .mockRejectedValueOnce(new Error('socket hangup'));
+
+      const form = new FormData();
+      form.append('file', 'data');
+      const rPut = await http.put('/api/v1/inventory/routers/1', form);
+      expect(rPut.isMakerCheckerIntercepted).toBe(true);
+      expect(mcSpy).toHaveBeenCalledOnce();
+
+      const rPatch = await http.patch('/api/v1/operations/notification-channels/1', { name: 'NOC-new' });
+      expect(rPatch.status).toBe(200);
+
+      const rDel = await http.delete('/api/v1/inventory/routers/1');
+      expect(rDel.status).toBe(204);
+
+      await expect(http.get('/api/v1/inventory/routers')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 0,
+      });
+
+      expect(() => resolveUrl('https://evil.example.com/steal')).toThrow('Origen externo no autorizado');
+      expect(() => resolveUrl('http://[::invalid')).toThrow('URL absoluta inválida en httpClient');
+      window.removeEventListener('rosgrid:maker-checker-intercepted', mcSpy);
     });
   });
 });

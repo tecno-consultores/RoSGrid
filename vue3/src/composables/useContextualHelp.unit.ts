@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ref } from 'vue';
 import { useContextualHelp } from './useContextualHelp';
+import { useI18n } from './useI18n';
 import {
   HELP_CATALOG,
   formatHelpEntryAsMarkdown,
@@ -30,6 +31,7 @@ describe('useContextualHelp & helpCatalog — Ayuda Contextual en Pantalla (Hito
   beforeEach(() => {
     mockRoutePath.value = '/inventory';
     mockRouteName.value = 'RouterInventory';
+    useI18n().setLocale('es');
     const help = useContextualHelp();
     help.closeHelp();
   });
@@ -138,5 +140,20 @@ describe('useContextualHelp & helpCatalog — Ayuda Contextual en Pantalla (Hito
     expect(md).toContain('Motor Universal Capa 2');
     expect(writeTextSpy).toHaveBeenCalledWith(md);
     expect(help.isMarkdownCopied.value).toBe(true);
+  });
+
+  it('resuelve entradas, lista de tópicos y Markdown en inglés cuando currentLocale cambia a en', () => {
+    const { setLocale } = useI18n();
+    const help = useContextualHelp();
+
+    setLocale('en');
+    expect(help.currentHelpEntry.value.title).toContain('Router Inventory');
+    expect(help.allHelpTopics.value.some((topic) => topic.title.includes('Global Command Center'))).toBe(true);
+
+    const fwEn = getHelpEntryByKey('FirewallRules', 'en');
+    expect(fwEn.title).toContain('Firewall');
+    const mdEn = formatHelpEntryAsMarkdown(fwEn, 'en');
+    expect(mdEn).toContain('## Key Actions Step by Step');
+    expect(mdEn).toContain('## Governance, Safe Mode (60s) & Zero-Trust Security');
   });
 });

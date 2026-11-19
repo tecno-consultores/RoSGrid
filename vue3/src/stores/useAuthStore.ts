@@ -6,6 +6,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import type { SystemRole, TenantFeatureFlags, UserInfo } from '@/types';
 import { http } from '@/api/httpClient';
+import { runTenantResetHandlers } from './sessionResetRegistry';
 
 export const defaultTenantFeatures: TenantFeatureFlags = {
   isp_module_enabled: true,
@@ -106,6 +107,12 @@ export const useAuthStore = defineStore('auth', () => {
     window.addEventListener('rosgrid:session-expired', () => {
       clearAuth();
     });
+
+    window.addEventListener('rosgrid:csrf-refreshed', ((event: CustomEvent<{ csrfToken?: string }>) => {
+      if (event.detail?.csrfToken) {
+        csrfToken.value = event.detail.csrfToken;
+      }
+    }) as EventListener);
   }
 
   const isAuthenticated = computed<boolean>(() => user.value !== null);
@@ -161,6 +168,7 @@ export const useAuthStore = defineStore('auth', () => {
         // Ignora fallos de storage cuota
       }
     }
+    runTenantResetHandlers();
   }
 
   function updateTenantFeatures(features: Partial<TenantFeatureFlags>): void {
@@ -653,6 +661,7 @@ export const useAuthStore = defineStore('auth', () => {
       }>('/api/v1/auth/switch-tenant', { target_tenant_id: targetTenantId });
 
       if (res.data?.user) {
+        runTenantResetHandlers();
         setAuth(res.data.user, res.data.csrf_token, res.data.session_id);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(

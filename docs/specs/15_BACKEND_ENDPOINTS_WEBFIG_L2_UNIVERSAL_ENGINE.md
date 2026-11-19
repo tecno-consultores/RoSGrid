@@ -242,7 +242,7 @@
 
 ## **3. Extensiones Next-Gen del Motor Universal de Capa 2 (Hito 27.16 — Spec 54)**
 
-> **Referencia Canónica:** Véase [docs/specs/54_WEBFIG_L2_UNIVERSAL_ENGINE_NEXTGEN_RPC_INSPECT_QUERY_BULK_AND_PROFILES.md](file:///home/sinfallas/Dropbox/git/tecno-consultores/RoSGrid/docs/specs/54_WEBFIG_L2_UNIVERSAL_ENGINE_NEXTGEN_RPC_INSPECT_QUERY_BULK_AND_PROFILES.md) para el detalle integral de esquemas Pydantic, flujos de seguridad y componentes UI.
+> **Referencia Canónica:** Véase [docs/specs/54_WEBFIG_L2_UNIVERSAL_ENGINE_NEXTGEN_RPC_INSPECT_QUERY_BULK_AND_PROFILES.md](54_WEBFIG_L2_UNIVERSAL_ENGINE_NEXTGEN_RPC_INSPECT_QUERY_BULK_AND_PROFILES.md) para el detalle integral de esquemas Pydantic, flujos de seguridad y componentes UI.
 
 1. **`GET /api/v1/routers/{router_id}/webfig/layer2/rpc-catalog/{ros_path:path}` y Catálogo de Verbos RPC (`L2_RPC_ACTIONS_CATALOG`):**
    - Expone los verbos RPC seguros soportados por cada submenú (`add-acme`, `sign`, `export-certificate`, `create-certificate-request`, `make-static`, `start`, `stop`, `run`, `kill-connections`) con validación de argumentos, soporte por menú o por fila (`.id`) y ejecución bajo Safe Mode (60s) / Maker-Checker (`HTTP 202`).

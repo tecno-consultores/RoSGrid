@@ -1451,5 +1451,5 @@ export interface SubscriberDevicePingResponse {
 
 
 
-export type WebFigDynamic = ReturnType<typeof JSON.parse>;
+export type WebFigDynamic = Record<string, unknown>;
 export type WebFigRecord = Record<string, WebFigDynamic>;

@@ -60,6 +60,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       title: 'Consola WebFig — RoSGrid',
+      titleKey: 'routes.webfig',
     },
     children: [
       {
@@ -73,7 +74,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Dashboard en Vivo — RoSGrid',
+          titleEn: 'Live Dashboard — RoSGrid',
           tabLabel: 'Dashboard en Vivo',
+          tabLabelEn: 'Live Dashboard',
           tabIcon: '📊',
         },
       },
@@ -84,7 +87,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Interfaces y SFP DDM — RoSGrid',
+          titleEn: 'Interfaces & SFP DDM — RoSGrid',
           tabLabel: 'Interfaces & SFP',
+          tabLabelEn: 'Interfaces & SFP',
           tabIcon: '🔌',
         },
       },
@@ -95,7 +100,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Bridge y Switching Capa 2 — RoSGrid',
+          titleEn: 'Bridge & Layer 2 Switching — RoSGrid',
           tabLabel: 'Bridge',
+          tabLabelEn: 'Bridge',
           tabIcon: '🌉',
         },
       },
@@ -106,7 +113,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'WireGuard VPN — RoSGrid',
+          titleEn: 'WireGuard VPN — RoSGrid',
           tabLabel: 'WireGuard',
+          tabLabelEn: 'WireGuard',
           tabIcon: '🛡️',
         },
       },
@@ -117,7 +126,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Módulo IP & DHCP — RoSGrid',
+          titleEn: 'IP & DHCP Module — RoSGrid',
           tabLabel: 'IP & DHCP',
+          tabLabelEn: 'IP & DHCP',
           tabIcon: '🔢',
         },
       },
@@ -128,7 +139,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Pila Dual IPv6 — RoSGrid',
+          titleEn: 'IPv6 Dual-Stack — RoSGrid',
           tabLabel: 'IPv6',
+          tabLabelEn: 'IPv6',
           tabIcon: '🌐',
         },
       },
@@ -139,7 +152,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Reglas de Firewall — RoSGrid',
+          titleEn: 'Firewall Rules — RoSGrid',
           tabLabel: 'Firewall',
+          tabLabelEn: 'Firewall',
           tabIcon: '🛡️',
         },
       },
@@ -150,7 +165,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Routing v7 BGP / OSPF — RoSGrid',
+          titleEn: 'Routing v7 BGP / OSPF — RoSGrid',
           tabLabel: 'Routing',
+          tabLabelEn: 'Routing',
           tabIcon: '🌐',
         },
       },
@@ -161,7 +178,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'PPPoE y Colas — RoSGrid',
+          titleEn: 'PPPoE & Queues — RoSGrid',
           tabLabel: 'PPP & Colas',
+          tabLabelEn: 'PPP & Queues',
           tabIcon: '⚡',
         },
       },
@@ -172,7 +191,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Herramientas y Diagnóstico — RoSGrid',
+          titleEn: 'Live Tools & Diagnostics — RoSGrid',
           tabLabel: 'Herramientas',
+          tabLabelEn: 'Tools',
           tabIcon: '🛠️',
         },
       },
@@ -183,7 +204,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Recurso Capa 2 — RoSGrid',
+          titleEn: 'Layer 2 Resource — RoSGrid',
           tabLabel: 'Capa 2',
+          tabLabelEn: 'Layer 2',
           tabIcon: '⚙️',
         },
       },
@@ -194,7 +217,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Respaldos y Comparador Diff — RoSGrid',
+          titleKey: 'routes.diff_backups',
           tabLabel: 'Respaldos',
+          tabLabelEn: 'Backups',
           tabIcon: '💾',
           requiredFeature: 'nightly_backups_enabled',
         },
@@ -206,7 +231,9 @@ const routes: RouteRecordRaw[] = [
         meta: {
           requiresAuth: true,
           title: 'Syslog Live — RoSGrid',
+          titleEn: 'Live Syslog — RoSGrid',
           tabLabel: 'Syslog Live',
+          tabLabelEn: 'Live Syslog',
           tabIcon: '📜',
         },
       },
@@ -389,9 +416,13 @@ function syncWebFigTab(to: RouteLocationNormalized): void {
     return;
   }
   const webFigStore = useWebFigStore();
+  const { currentLocale } = useI18n();
   const routerId = String(to.params.routerId || '');
   const tabId = String(to.name);
-  const label = String(to.meta.tabLabel || to.name);
+  const label =
+    currentLocale.value === 'en' && to.meta.tabLabelEn
+      ? String(to.meta.tabLabelEn)
+      : String(to.meta.tabLabel || to.name);
   const icon = String(to.meta.tabIcon || '📄');
   const isDashboard = tabId === 'RouterLiveDashboard';
 
@@ -406,13 +437,19 @@ function syncWebFigTab(to: RouteLocationNormalized): void {
 }
 
 function resolveBaseRouteTitle(to: RouteLocationNormalized): string {
-  const titleKey = to.meta.titleKey as string | undefined;
-  if (titleKey) {
-    const { t } = useI18n();
-    return `${t(titleKey)} — RoSGrid`;
+  const { currentLocale, t } = useI18n();
+  const leafMeta = to.matched[to.matched.length - 1]?.meta ?? to.meta;
+  const hasLeafTitle = Boolean(leafMeta.titleKey || leafMeta.title || leafMeta.titleEn);
+  const meta = hasLeafTitle ? leafMeta : to.meta;
+
+  if (meta.titleKey) {
+    return `${t(String(meta.titleKey))} — RoSGrid`;
   }
-  if (to.meta.title) {
-    return String(to.meta.title);
+  if (currentLocale.value === 'en' && meta.titleEn) {
+    return String(meta.titleEn);
+  }
+  if (meta.title) {
+    return String(meta.title);
   }
   return typeof document !== 'undefined' ? document.title : 'RoSGrid';
 }
@@ -441,6 +478,12 @@ function updateDocumentTitleWithRouterContext(to: RouteLocationNormalized): void
   const routerIp = matchedRouter.ip_address || '';
   const prefix = routerIp ? `[${routerName} · ${routerIp}] ` : `[${routerName}] `;
   document.title = `${prefix}${baseTitle}`;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('rosgrid:locale-changed', () => {
+    updateDocumentTitleWithRouterContext(router.currentRoute.value);
+  });
 }
 
 router.beforeEach((to, _from, next) => {

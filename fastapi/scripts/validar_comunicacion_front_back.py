@@ -17,7 +17,7 @@ import uuid
 import httpx
 
 API_BASE = os.getenv("ROSGRID_TEST_API_URL", "http://127.0.0.1:8000")  # NOSONAR
-UI_BASE = os.getenv("ROSGRID_TEST_UI_URL", "http://rosgrid_ui_local:80")  # NOSONAR
+UI_BASE = os.getenv("ROSGRID_TEST_UI_URL", "http://rosgrid_ui_local:8080")  # NOSONAR
 
 DEFAULT_ADMIN_USER = os.getenv("ROSGRID_ADMIN_USER", "admin_local")
 DEFAULT_ADMIN_PASS = os.getenv("ROSGRID_ADMIN_PASSWORD", "ClaveSegura123!")
@@ -52,7 +52,11 @@ async def check_health(client: httpx.AsyncClient) -> None:
     """Valida liveness del backend FastAPI."""
     try:
         r = await client.get("/health")
-        log_test("GET /health (Backend Liveness)", r.status_code == 200 and r.json().get("status") == "healthy", f"HTTP {r.status_code}")
+        log_test(
+            "GET /health (Backend Liveness)",
+            r.status_code == 200 and r.json().get("status") == "healthy",
+            f"HTTP {r.status_code}",
+        )
     except Exception as e:
         log_test("GET /health (Backend Liveness)", False, str(e))
 
@@ -95,7 +99,11 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
                 next_step = body.get("next_step")
                 challenge_id = body.get("challenge_id")
                 if next_step in ("VERIFY_2FA_TOTP", "ENROLL_2FA_REQUIRED"):
-                    log_test(f"{AUTH_LOGIN_ENDPOINT} (Desafío 2FA Emitido)", True, f"Paso: {next_step} (Challenge: {challenge_id[:8]}...)")
+                    log_test(
+                        f"{AUTH_LOGIN_ENDPOINT} (Desafío 2FA Emitido)",
+                        True,
+                        f"Paso: {next_step} (Challenge: {challenge_id[:8]}...)",
+                    )
                 elif body.get("access_token"):
                     access_token = body.get("access_token")
                     log_test(AUTH_LOGIN_ENDPOINT, True, "Autenticado directamente")
@@ -125,7 +133,11 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
             role=role_str,
             all_routers=bool(target_user.has_all_routers_access),
         )
-        log_test("Token JWT + Sesión KeyDB de Prueba Generado In-Process", True, f"Usuario: {target_user.username} ({role_str})")
+        log_test(
+            "Token JWT + Sesión KeyDB de Prueba Generado In-Process",
+            True,
+            f"Usuario: {target_user.username} ({role_str})",
+        )
 
     return (access_token or "", target_tenant_slug)
 
@@ -147,7 +159,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         if r_routers.status_code == 200:
             routers_data = r_routers.json()
             is_valid_list = isinstance(routers_data, list)
-            log_test("GET /api/v1/inventory/routers (Inventario Real)", is_valid_list, f"Recibidos {len(routers_data)} routers reales (Sin routers mock hardcodeados)")
+            log_test(
+                "GET /api/v1/inventory/routers (Inventario Real)",
+                is_valid_list,
+                f"Recibidos {len(routers_data)} routers reales (Sin routers mock hardcodeados)",
+            )
             if is_valid_list and len(routers_data) > 0:
                 existing_router_id = routers_data[0].get("id")
         else:
@@ -161,7 +177,9 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         if r_sess.status_code == 200:
             sess_data = r_sess.json()
             items = sess_data.get("items", []) if isinstance(sess_data, dict) else sess_data
-            log_test("GET /api/v1/sessions/active (Sesiones Reales KeyDB)", True, f"{len(items)} sesiones activas reportadas")
+            log_test(
+                "GET /api/v1/sessions/active (Sesiones Reales KeyDB)", True, f"{len(items)} sesiones activas reportadas"
+            )
         else:
             log_test("GET /api/v1/sessions/active", False, f"HTTP {r_sess.status_code}")
     except Exception as e:
@@ -173,7 +191,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         if r_audit.status_code == 200:
             audit_data = r_audit.json()
             items = audit_data.get("items", []) if isinstance(audit_data, dict) else audit_data
-            log_test("GET /api/v1/audit/logs (Auditoría Forense WORM)", True, f"{len(items)} registros WORM reales en PostgreSQL")
+            log_test(
+                "GET /api/v1/audit/logs (Auditoría Forense WORM)",
+                True,
+                f"{len(items)} registros WORM reales en PostgreSQL",
+            )
         else:
             log_test("GET /api/v1/audit/logs", False, f"HTTP {r_audit.status_code}")
     except Exception as e:
@@ -184,7 +206,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         r_maint = await client.get("/api/v1/maintenance/windows", headers=auth_headers)
         if r_maint.status_code == 200:
             m_items = r_maint.json()
-            log_test("GET /api/v1/maintenance/windows (Ventanas Mantenimiento)", isinstance(m_items, list), f"{len(m_items)} ventanas registradas")
+            log_test(
+                "GET /api/v1/maintenance/windows (Ventanas Mantenimiento)",
+                isinstance(m_items, list),
+                f"{len(m_items)} ventanas registradas",
+            )
         else:
             log_test("GET /api/v1/maintenance/windows", False, f"HTTP {r_maint.status_code}")
     except Exception as e:
@@ -207,7 +233,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         r_tpl = await client.get("/api/v1/operations/templates", headers=auth_headers)
         if r_tpl.status_code == 200:
             tpls = r_tpl.json()
-            log_test("GET /api/v1/operations/templates (Golden Configs)", isinstance(tpls, list), f"{len(tpls)} plantillas en base de datos")
+            log_test(
+                "GET /api/v1/operations/templates (Golden Configs)",
+                isinstance(tpls, list),
+                f"{len(tpls)} plantillas en base de datos",
+            )
         else:
             log_test("GET /api/v1/operations/templates", False, f"HTTP {r_tpl.status_code}")
     except Exception as e:
@@ -216,7 +246,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
     # 10. GET /api/v1/operations/approvals
     try:
         r_appr = await client.get("/api/v1/operations/approvals", headers=auth_headers)
-        log_test("GET /api/v1/operations/approvals (Bandeja Maker-Checker)", r_appr.status_code == 200, "Respuesta OK de solicitudes")
+        log_test(
+            "GET /api/v1/operations/approvals (Bandeja Maker-Checker)",
+            r_appr.status_code == 200,
+            "Respuesta OK de solicitudes",
+        )
     except Exception as e:
         log_test("GET /api/v1/operations/approvals", False, str(e))
 
@@ -251,20 +285,34 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         if r_csv.status_code == 200:
             csv_res = r_csv.json()
             valid_count = csv_res.get("valid_rows_count", 0)
-            log_test("POST /api/v1/inventory/import-csv/dry-run (CSV Parser)", True, f"Validados: {valid_count}/{csv_res.get('total_rows', 0)}")
+            log_test(
+                "POST /api/v1/inventory/import-csv/dry-run (CSV Parser)",
+                True,
+                f"Validados: {valid_count}/{csv_res.get('total_rows', 0)}",
+            )
             if valid_count > 0:
                 files_commit = {"file": ("routers.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
                 commit_headers = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
-                r_commit = await client.post("/api/v1/inventory/import-csv/commit", headers=commit_headers, files=files_commit)
+                r_commit = await client.post(
+                    "/api/v1/inventory/import-csv/commit", headers=commit_headers, files=files_commit
+                )
                 if r_commit.status_code == 200:
                     commit_data = r_commit.json()
                     imported_count = commit_data.get("imported_count", 0)
                     created_ids = commit_data.get("created_router_ids", [])
                     if created_ids:
                         created_test_router_id = str(created_ids[0])
-                    log_test("POST /api/v1/inventory/import-csv/commit (Transaccional en PostgreSQL)", True, f"Importados: {imported_count} routers (Rol L1 registrado)")
+                    log_test(
+                        "POST /api/v1/inventory/import-csv/commit (Transaccional en PostgreSQL)",
+                        True,
+                        f"Importados: {imported_count} routers (Rol L1 registrado)",
+                    )
                 else:
-                    log_test("POST /api/v1/inventory/import-csv/commit", False, f"HTTP {r_commit.status_code}: {r_commit.text}")
+                    log_test(
+                        "POST /api/v1/inventory/import-csv/commit",
+                        False,
+                        f"HTTP {r_commit.status_code}: {r_commit.text}",
+                    )
         else:
             log_test("POST /api/v1/inventory/import-csv/dry-run", False, f"HTTP {r_csv.status_code}: {r_csv.text}")
     except Exception as e:
@@ -277,7 +325,11 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
             roles_data = r_roles.json()
             custom_roles = roles_data.get("custom_roles", [])
             has_l1 = any(r.get("role_name") == "L1" for r in custom_roles)
-            log_test("GET /api/v1/inventory/network-roles (Catálogo PostgreSQL tenant_custom_roles)", True, f"Total roles personalizados: {len(custom_roles)} (L1 verificado: {has_l1})")
+            log_test(
+                "GET /api/v1/inventory/network-roles (Catálogo PostgreSQL tenant_custom_roles)",
+                True,
+                f"Total roles personalizados: {len(custom_roles)} (L1 verificado: {has_l1})",
+            )
         else:
             log_test("GET /api/v1/inventory/network-roles", False, f"HTTP {r_roles.status_code}")
     except Exception as e:
@@ -286,15 +338,20 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
     return existing_router_id, created_test_router_id
 
 
-
-async def verify_user_lifecycle_and_maker_checker(client: httpx.AsyncClient, auth_headers: dict[str, str], tenant_slug: str = "isp-local") -> None:
+async def verify_user_lifecycle_and_maker_checker(
+    client: httpx.AsyncClient, auth_headers: dict[str, str], tenant_slug: str = "isp-local"
+) -> None:
     """Valida el ciclo de vida completo de usuarios: bootstrap-status, auto-registro, bloqueo 403, aprobación, toggle y rechazo seguro WORM."""
     # 13. GET /api/v1/auth/bootstrap-status
     try:
         r_boot = await client.get("/api/v1/auth/bootstrap-status")
         if r_boot.status_code == 200:
             boot_data = r_boot.json()
-            log_test("GET /api/v1/auth/bootstrap-status", True, f"HTTP 200 (Registro Habilitado: {boot_data.get('registration_enabled')})")
+            log_test(
+                "GET /api/v1/auth/bootstrap-status",
+                True,
+                f"HTTP 200 (Registro Habilitado: {boot_data.get('registration_enabled')})",
+            )
         else:
             log_test("GET /api/v1/auth/bootstrap-status", False, f"HTTP {r_boot.status_code}")
     except Exception as e:
@@ -316,7 +373,11 @@ async def verify_user_lifecycle_and_maker_checker(client: httpx.AsyncClient, aut
         if r_reg.status_code == 201:
             reg_data = r_reg.json()
             test_operator_id = reg_data.get("user_id")
-            log_test("POST /api/v1/auth/register (Auto-Registro Pendiente)", True, f"HTTP 201 (Usuario: {reg_payload['username']})")
+            log_test(
+                "POST /api/v1/auth/register (Auto-Registro Pendiente)",
+                True,
+                f"HTTP 201 (Usuario: {reg_payload['username']})",
+            )
         else:
             log_test("POST /api/v1/auth/register", False, f"HTTP {r_reg.status_code}: {r_reg.text}")
     except Exception as e:
@@ -348,7 +409,9 @@ async def verify_user_lifecycle_and_maker_checker(client: httpx.AsyncClient, aut
         try:
             approve_headers = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
             approve_payload = {"role": "SUPPORT_L2", "has_all_routers_access": True}
-            r_appr_u = await client.put(f"/api/v1/users/{test_operator_id}/approve", headers=approve_headers, json=approve_payload)
+            r_appr_u = await client.put(
+                f"/api/v1/users/{test_operator_id}/approve", headers=approve_headers, json=approve_payload
+            )
             if r_appr_u.status_code == 200:
                 appr_data = r_appr_u.json()
                 log_test(
@@ -357,7 +420,11 @@ async def verify_user_lifecycle_and_maker_checker(client: httpx.AsyncClient, aut
                     f"HTTP 200 (Rol: {appr_data.get('role')})",
                 )
             else:
-                log_test(f"PUT /api/v1/users/{test_operator_id}/approve", False, f"HTTP {r_appr_u.status_code}: {r_appr_u.text}")
+                log_test(
+                    f"PUT /api/v1/users/{test_operator_id}/approve",
+                    False,
+                    f"HTTP {r_appr_u.status_code}: {r_appr_u.text}",
+                )
         except Exception as e:
             log_test(f"PUT /api/v1/users/{test_operator_id}/approve", False, str(e))
 
@@ -397,13 +464,21 @@ async def verify_router_specific_endpoints(
 ) -> None:
     """Valida los endpoints específicos de un router: backups, redescubrimiento TOFU e interfaces vivas."""
     if not router_id:
-        log_test("Pruebas por Router Específico (/backups, /discover, /webfig/interfaces)", True, "Omitido limpiamente (No hay routers)")
+        log_test(
+            "Pruebas por Router Específico (/backups, /discover, /webfig/interfaces)",
+            True,
+            "Omitido limpiamente (No hay routers)",
+        )
         return
 
     # Backups
     try:
         r_bks = await client.get(f"/api/v1/routers/{router_id}/backups", headers=auth_headers)
-        log_test(f"GET /api/v1/routers/{router_id}/backups (Respaldos Git Diff)", r_bks.status_code == 200, f"HTTP {r_bks.status_code}")
+        log_test(
+            f"GET /api/v1/routers/{router_id}/backups (Respaldos Git Diff)",
+            r_bks.status_code == 200,
+            f"HTTP {r_bks.status_code}",
+        )
     except Exception as e:
         log_test(f"GET /api/v1/routers/{router_id}/backups", False, str(e))
 
@@ -414,7 +489,11 @@ async def verify_router_specific_endpoints(
         if r_disc.status_code in (200, 202):
             disc_data = r_disc.json()
             board = disc_data.get("board_name") or disc_data.get("model_name") or "MikroTik"
-            log_test(f"POST /api/v1/routers/{router_id}/discover (Botón TOFU UI)", True, f"HTTP {r_disc.status_code} (Hardware: {board})")
+            log_test(
+                f"POST /api/v1/routers/{router_id}/discover (Botón TOFU UI)",
+                True,
+                f"HTTP {r_disc.status_code} (Hardware: {board})",
+            )
         else:
             log_test(f"POST /api/v1/routers/{router_id}/discover", False, f"HTTP {r_disc.status_code}: {r_disc.text}")
     except Exception as e:
@@ -460,7 +539,9 @@ async def verify_router_specific_endpoints(
             f"HTTP {r_masq.status_code} (Cero 404/500)",
         )
         if r_masq.status_code in (200, 201):
-            created_id = (r_masq.json() or {}).get("ret") or (r_masq.json() or {}).get(".id") or (r_masq.json() or {}).get("id")
+            created_id = (
+                (r_masq.json() or {}).get("ret") or (r_masq.json() or {}).get(".id") or (r_masq.json() or {}).get("id")
+            )
             if created_id:
                 await client.delete(
                     f"/api/v1/routers/{router_id}/webfig/firewall/ip/nat/{created_id}",
@@ -539,7 +620,9 @@ async def verify_router_specific_endpoints(
         try:
             delete_headers = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
             async with httpx.AsyncClient(base_url=API_BASE, timeout=15.0) as clean_client:
-                r_del = await clean_client.delete(f"/api/v1/inventory/routers/{test_router_to_clean}", headers=delete_headers)
+                r_del = await clean_client.delete(
+                    f"/api/v1/inventory/routers/{test_router_to_clean}", headers=delete_headers
+                )
                 log_test(
                     "DELETE /api/v1/inventory/routers (Higiene y Limpieza de Equipos de Prueba)",
                     r_del.status_code == 204,
@@ -548,13 +631,18 @@ async def verify_router_specific_endpoints(
         except Exception as e:
             log_test("DELETE /api/v1/inventory/routers", False, f"{type(e).__name__}: {repr(e)}")
     else:
-        log_test("DELETE /api/v1/inventory/routers (Protección de Equipos Reales)", True, "Omitido limpiamente (No se borran routers reales del inventario)")
-
+        log_test(
+            "DELETE /api/v1/inventory/routers (Protección de Equipos Reales)",
+            True,
+            "Omitido limpiamente (No se borran routers reales del inventario)",
+        )
 
 
 async def verify_nginx_frontend_and_csp() -> None:
     """Valida la disponibilidad de la UI Nginx y la cabecera CSP para teselas de OpenStreetMap."""
-    print(f"\n{Colors.CYAN}{Colors.BOLD}--- Verificación de Nginx Frontend y CSP para Teselas de OpenStreetMap ---{Colors.RESET}")
+    print(
+        f"\n{Colors.CYAN}{Colors.BOLD}--- Verificación de Nginx Frontend y CSP para Teselas de OpenStreetMap ---{Colors.RESET}"
+    )
     # Endpoints internos y locales para liveness de UI en Docker
     ui_urls = [
         "http://rosgrid_ui_local:8080/",  # NOSONAR
@@ -586,9 +674,15 @@ async def verify_nginx_frontend_and_csp() -> None:
 
 async def run_suite():
     """Ejecuta toda la suite coordinando cada bloque temático."""
-    print(f"\n{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}")
-    print(f"{Colors.CYAN}{Colors.BOLD}   SUITE DE INTEGRACIÓN Y COMUNICACIÓN FRONTEND ↔ BACKEND — RoSGrid   {Colors.RESET}")
-    print(f"{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}\n")
+    print(
+        f"\n{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}"
+    )
+    print(
+        f"{Colors.CYAN}{Colors.BOLD}   SUITE DE INTEGRACIÓN Y COMUNICACIÓN FRONTEND ↔ BACKEND — RoSGrid   {Colors.RESET}"
+    )
+    print(
+        f"{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}\n"
+    )
 
     async with httpx.AsyncClient(base_url=API_BASE, timeout=15.0, follow_redirects=True) as client:
         await check_health(client)
@@ -600,14 +694,22 @@ async def run_suite():
         existing_router_id, created_test_router_id = await verify_core_resources(client, auth_headers)
         await verify_user_lifecycle_and_maker_checker(client, auth_headers, tenant_slug=tenant_slug)
         target_router_id = existing_router_id or created_test_router_id
-        await verify_router_specific_endpoints(client, auth_headers, target_router_id, test_router_to_clean=created_test_router_id)
+        await verify_router_specific_endpoints(
+            client, auth_headers, target_router_id, test_router_to_clean=created_test_router_id
+        )
 
     await verify_nginx_frontend_and_csp()
 
     # Resumen Final
-    print(f"\n{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}")
-    print(f"  {Colors.BOLD}Resultados:{Colors.RESET} {Colors.GREEN}{passed_tests} Pruebas Pasadas{Colors.RESET} | {Colors.RED}{failed_tests} Fallidas{Colors.RESET}")
-    print(f"{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}\n")
+    print(
+        f"\n{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}"
+    )
+    print(
+        f"  {Colors.BOLD}Resultados:{Colors.RESET} {Colors.GREEN}{passed_tests} Pruebas Pasadas{Colors.RESET} | {Colors.RED}{failed_tests} Fallidas{Colors.RESET}"
+    )
+    print(
+        f"{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}\n"
+    )
 
     if failed_tests > 0:
         sys.exit(1)

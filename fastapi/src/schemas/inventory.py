@@ -3,8 +3,6 @@
 
 """Esquemas Pydantic v2 para Inventario MikroTik, CSV, Bóveda Step-Up y Mantenimiento."""
 
-import ipaddress
-import socket
 import unicodedata
 import uuid
 from datetime import date, datetime
@@ -14,6 +12,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.core.ssrf import verify_router_host_ssrf as _verify_host_ssrf
 from src.models.inventory import (
     RouterAdminStateEnum,
     SSLTrustStatusEnum,
@@ -54,64 +53,6 @@ class NetworkRolesListResponse(StrictBaseModel):
     custom_roles: list[CustomNetworkRoleItem]
 
 
-_BLOCKED_ROUTER_HOSTS = {
-    "localhost",
-    "localtest.me",
-    "rosgrid-db",
-    "rosgrid-redis",
-    "rosgrid-api",
-    "rosgrid-worker",
-    "rosgrid-keydb",
-    "rosgrid-ui",
-}
-
-_BLOCKED_DOMAIN_SUFFIXES = (
-    ".local",
-    ".internal",
-    ".localhost",
-    ".localtest.me",
-    ".nip.io",
-    ".sslip.io",
-    ".xip.io",
-)
-
-
-def _check_ip_ssrf(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, host: str) -> None:
-    if ip.is_loopback:
-        raise ValueError(f"Dirección loopback no permitida para routers: '{host}'")
-    if ip.is_link_local:
-        raise ValueError(f"Dirección link-local / metadatos cloud no permitida para routers: '{host}'")
-    if ip.is_unspecified or ip.is_multicast:
-        raise ValueError(f"Dirección no especificada o multicast no permitida para routers: '{host}'")
-
-
-def _verify_host_ssrf(host: str, *, resolve_dns: bool = False) -> None:
-    host_lower = host.lower().strip(".")
-    norm_host = host_lower.replace("_", "-")
-    if norm_host in _BLOCKED_ROUTER_HOSTS or host_lower.endswith(_BLOCKED_DOMAIN_SUFFIXES):
-        raise ValueError(f"Host de infraestructura interna no permitido para routers: '{host}'")
-
-    try:
-        ip = ipaddress.ip_address(host_lower)
-        _check_ip_ssrf(ip, host)
-        return
-    except ValueError as err:
-        if "no permitida" in str(err):
-            raise err
-
-    if resolve_dns:
-        try:
-            infos = socket.getaddrinfo(host_lower, None)
-            for info in infos:
-                resolved_ip_str = str(info[4][0])
-                resolved_ip = ipaddress.ip_address(resolved_ip_str)
-                _check_ip_ssrf(resolved_ip, host)
-        except ValueError:
-            raise
-        except OSError:
-            pass
-
-
 def validate_router_target_url(v: str | None) -> str | None:
     """Valida la URL/IP destino del router bloqueando SSRF hacia loopback, metadatos e infra interna."""
     if not v or not v.strip():
@@ -131,7 +72,7 @@ class CreateRouterRequest(StrictBaseModel):
     api_base_url: str = Field(..., min_length=5, max_length=255)
     api_port: int = Field(default=443, ge=1, le=65535)
     api_username: str = Field(default="rosgrid_api_admin", min_length=1, max_length=64)
-    api_password: str = Field(..., min_length=1)
+    api_password: str = Field(..., min_length=1, max_length=256)
     network_role: str = Field(..., min_length=2, max_length=64)
     admin_state: RouterAdminStateEnum = RouterAdminStateEnum.PRODUCTION
     physical_location: str = Field(..., min_length=2, max_length=255)
@@ -266,7 +207,7 @@ class CsvCommitRowItem(StrictBaseModel):
     api_base_url: str = Field(..., min_length=5, max_length=255)
     api_port: int = Field(default=443, ge=1, le=65535)
     api_username: str = Field(default="rosgrid_api_admin", min_length=1, max_length=64)
-    api_password: str = Field(..., min_length=1)
+    api_password: str = Field(..., min_length=1, max_length=256)
     network_role: str = Field(default="EDGE_BGP", min_length=2, max_length=64)
     admin_state: RouterAdminStateEnum = RouterAdminStateEnum.PRODUCTION
     physical_location: str = Field(..., min_length=2, max_length=255)

@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
 
   export interface TemplateVariable {
@@ -51,6 +51,8 @@
   const requiresSafemode = ref(true);
   const variables = ref<TemplateVariable[]>([]);
   const steps = ref<TemplateStep[]>([]);
+  const stepJsonDrafts = ref<string[]>([]);
+  const stepJsonErrors = ref<string[]>([]);
   const rawJsonMode = ref(false);
   const rawJsonText = ref('');
   const selectedPresetKey = ref('');
@@ -73,6 +75,16 @@
     { value: 'CUSTOM', label: 'Personalizada' },
   ];
 
+  function formatStepPayloadDraft(payload: TemplateStep['payload']): string {
+    if (payload === undefined || payload === null) return '{}';
+    return typeof payload === 'object' ? JSON.stringify(payload, null, 2) : String(payload);
+  }
+
+  function syncDraftsFromSteps() {
+    stepJsonDrafts.value = steps.value.map((st) => formatStepPayloadDraft(st.payload));
+    stepJsonErrors.value = steps.value.map(() => '');
+  }
+
   function loadPredefinedPreset(presetKey: string) {
     selectedPresetKey.value = presetKey;
     const preset = PREDEFINED_TEMPLATES.find((p) => p.name === presetKey);
@@ -84,6 +96,7 @@
     requiresSafemode.value = preset.requires_safemode;
     variables.value = JSON.parse(JSON.stringify(preset.variables_schema));
     steps.value = JSON.parse(JSON.stringify(preset.rest_steps_template));
+    syncDraftsFromSteps();
     rawJsonText.value = JSON.stringify(steps.value, null, 2);
     errorMessage.value = '';
     successMessage.value = `Plantilla predefinida "${preset.name}" cargada correctamente.`;
@@ -99,7 +112,6 @@
       requiresSafemode.value = props.templateToEdit.requires_safemode ?? true;
       variables.value = JSON.parse(JSON.stringify(props.templateToEdit.variables_schema || []));
       steps.value = JSON.parse(JSON.stringify(props.templateToEdit.rest_steps_template || []));
-      rawJsonText.value = JSON.stringify(steps.value, null, 2);
     } else {
       name.value = '';
       category.value = 'NETWORK';
@@ -116,8 +128,9 @@
       steps.value = [
         { method: 'PATCH', endpoint: 'ip/dns', payload: { servers: '{{ param_valor }}' } },
       ];
-      rawJsonText.value = JSON.stringify(steps.value, null, 2);
     }
+    syncDraftsFromSteps();
+    rawJsonText.value = JSON.stringify(steps.value, null, 2);
     rawJsonMode.value = false;
     errorMessage.value = '';
     successMessage.value = '';
@@ -161,14 +174,43 @@
       endpoint: 'ip/dns',
       payload: {},
     });
+    stepJsonDrafts.value.push('{}');
+    stepJsonErrors.value.push('');
     syncStepsToRaw();
     updatePreview();
   }
 
   function removeStep(index: number) {
     steps.value.splice(index, 1);
+    stepJsonDrafts.value.splice(index, 1);
+    stepJsonErrors.value.splice(index, 1);
     syncStepsToRaw();
     updatePreview();
+  }
+
+  function onStepPayloadInput(index: number, rawValue: string) {
+    stepJsonDrafts.value[index] = rawValue;
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      steps.value[index].payload = {};
+      stepJsonErrors.value[index] = '';
+      syncStepsToRaw();
+      updatePreview();
+      return;
+    }
+    try {
+      const parsed = JSON.parse(rawValue);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        steps.value[index].payload = parsed as Record<string, string | number | boolean>;
+        stepJsonErrors.value[index] = '';
+        syncStepsToRaw();
+        updatePreview();
+      } else {
+        stepJsonErrors.value[index] = 'El payload debe ser un objeto JSON válido (ej. { "key": "val" }).';
+      }
+    } catch {
+      stepJsonErrors.value[index] = 'Sintaxis JSON inválida en el payload de este paso.';
+    }
   }
 
   function syncStepsToRaw() {
@@ -180,6 +222,7 @@
       const parsed = JSON.parse(rawJsonText.value);
       if (Array.isArray(parsed)) {
         steps.value = parsed;
+        syncDraftsFromSteps();
         errorMessage.value = '';
       } else {
         errorMessage.value = 'El JSON de pasos debe ser un arreglo de objetos.';
@@ -233,6 +276,10 @@
     if (rawJsonMode.value) {
       syncRawToSteps();
       if (errorMessage.value) return;
+    } else if (stepJsonErrors.value.some(Boolean)) {
+      errorMessage.value = 'Corrige los errores de sintaxis JSON en los pasos antes de guardar.';
+      activeTab.value = 'steps';
+      return;
     }
 
     if (steps.value.length === 0) {
@@ -268,9 +315,16 @@
         emit('close');
       }, 700);
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      const errorObj = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       errorMessage.value =
-        errorObj.response?.data?.detail || errorObj.message || 'Error al guardar la plantilla.';
+        errorObj.detail ||
+        errorObj.response?.data?.detail ||
+        errorObj.message ||
+        'Error al guardar la plantilla.';
     } finally {
       isSubmitting.value = false;
     }
@@ -279,6 +333,24 @@
   function handleClose() {
     emit('close');
   }
+
+  function handleEscapeKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && props.isOpen && !isSubmitting.value) {
+      handleClose();
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>
@@ -537,10 +609,13 @@
 
           <!-- Modo JSON Crudo -->
           <div v-if="rawJsonMode" class="raw-json-container">
+            <label for="tpl-raw-json" class="form-label">Estructura JSON de Pasos REST:</label>
             <textarea
+              id="tpl-raw-json"
               v-model="rawJsonText"
               class="form-control textarea mono-editor"
               rows="10"
+              aria-label="Estructura JSON de pasos REST RouterOS v7"
               placeholder="[ { 'method': 'PATCH', 'endpoint': 'ip/dns', 'payload': { ... } } ]"
               @input="updatePreview"
             ></textarea>
@@ -558,7 +633,7 @@
                   type="button"
                   class="btn-icon-danger"
                   title="Eliminar paso"
-                  aria-label="Eliminar paso"
+                  :aria-label="`Eliminar paso ${idx + 1}`"
                   @click="removeStep(idx)"
                 >
                   🗑️
@@ -567,11 +642,15 @@
 
               <div class="form-row">
                 <div class="form-group flex-1">
-                  <label class="form-label">Método REST:</label>
+                  <label :for="`step-method-${idx}`" class="form-label">Método REST:</label>
                   <select
+                    :id="`step-method-${idx}`"
                     v-model="st.method"
                     class="form-control form-control--mono"
-                    @change="updatePreview"
+                    @change="
+                      syncStepsToRaw();
+                      updatePreview();
+                    "
                   >
                     <option value="PATCH">PATCH (Actualizar propiedad)</option>
                     <option value="POST">POST (Crear recurso / Ejecutar script)</option>
@@ -581,39 +660,42 @@
                 </div>
 
                 <div class="form-group flex-2">
-                  <label class="form-label">Endpoint RouterOS (/rest/...):</label>
+                  <label :for="`step-endpoint-${idx}`" class="form-label"
+                    >Endpoint RouterOS (/rest/...):</label
+                  >
                   <input
+                    :id="`step-endpoint-${idx}`"
                     v-model="st.endpoint"
                     type="text"
                     class="form-control form-control--mono"
                     placeholder="ej. ip/dns, system/ntp/client, snmp"
-                    @input="updatePreview"
+                    @input="
+                      syncStepsToRaw();
+                      updatePreview();
+                    "
                   />
                 </div>
               </div>
 
               <div class="form-group">
-                <label class="form-label">Payload JSON (parámetros y variables):</label>
+                <label :for="`step-payload-${idx}`" class="form-label"
+                  >Payload JSON (parámetros y variables):</label
+                >
                 <textarea
-                  :value="
-                    typeof st.payload === 'object'
-                      ? JSON.stringify(st.payload, null, 2)
-                      : String(st.payload || '')
-                  "
+                  :id="`step-payload-${idx}`"
+                  :value="stepJsonDrafts[idx] ?? ''"
                   class="form-control textarea mono-editor-sm"
+                  :class="{ 'form-control--invalid': Boolean(stepJsonErrors[idx]) }"
                   rows="3"
+                  :aria-invalid="Boolean(stepJsonErrors[idx])"
                   placeholder="{ 'servers': '{{ dns_servers }}' }"
                   @input="
-                    (e) => {
-                      try {
-                        st.payload = JSON.parse((e.target as HTMLTextAreaElement).value);
-                      } catch {
-                        // Se mantiene como texto provisional
-                      }
-                      updatePreview();
-                    }
+                    (e) => onStepPayloadInput(idx, (e.target as HTMLTextAreaElement).value)
                   "
                 ></textarea>
+                <p v-if="stepJsonErrors[idx]" class="step-json-error" role="alert">
+                  ⚠️ {{ stepJsonErrors[idx] }}
+                </p>
               </div>
             </div>
           </div>
@@ -1145,5 +1227,15 @@
     border-color: #38bdf8;
     outline: none;
     box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.25);
+  }
+
+  .form-control--invalid {
+    border-color: #ef4444;
+  }
+
+  .step-json-error {
+    margin: 0.35rem 0 0 0;
+    font-size: 0.78rem;
+    color: #fca5a5;
   }
 </style>

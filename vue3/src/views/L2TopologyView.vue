@@ -6,10 +6,12 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { http } from '@/api/httpClient';
 import { useI18n } from '@/composables/useI18n';
+import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
 import type { L2TopologyResponse, TopologyNode, TopologyEdge } from '@/types';
 
 const router = useRouter();
 const { t } = useI18n();
+const themeStore = useThemeAndLayoutStore();
 
 const loading = ref(false);
 const errorMessage = ref<string | null>(null);
@@ -41,8 +43,16 @@ async function loadTopology(forceRefresh = false): Promise<void> {
     initNodePositions();
     requestDraw();
   } catch (err: unknown) {
-    const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-    errorMessage.value = errorObj.response?.data?.detail || errorObj.message || 'Error al cargar la topología física Layer 2.';
+    const errorObj = err as {
+      detail?: string;
+      response?: { data?: { detail?: string } };
+      message?: string;
+    };
+    errorMessage.value =
+      errorObj.detail ||
+      errorObj.response?.data?.detail ||
+      errorObj.message ||
+      'Error al cargar la topología física Layer 2.';
   } finally {
     loading.value = false;
   }
@@ -114,19 +124,31 @@ function requestDraw(): void {
   animationFrameId = requestAnimationFrame(drawCanvas);
 }
 
+const THEME_STATUS_WARNING = '--rg-status-warning';
+
+function getThemeToken(tokenName: string, fallback: string): string {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+    return fallback;
+  }
+  const value = getComputedStyle(document.documentElement).getPropertyValue(tokenName).trim();
+  return value || fallback;
+}
+
 function drawEdgePoeBadge(
   ctx: CanvasRenderingContext2D,
   watts: number,
   midX: number,
   midY: number,
 ): void {
-  ctx.fillStyle = '#111827';
+  const bgSurface = getThemeToken('--rg-bg-surface', '#111827');
+  const warnText = getThemeToken(THEME_STATUS_WARNING, '#FACC15');
+  ctx.fillStyle = bgSurface;
   ctx.fillRect(midX - 28, midY - 10, 56, 18);
-  ctx.strokeStyle = '#FACC15';
+  ctx.strokeStyle = warnText;
   ctx.lineWidth = 1;
   ctx.strokeRect(midX - 28, midY - 10, 56, 18);
 
-  ctx.fillStyle = '#FACC15';
+  ctx.fillStyle = warnText;
   ctx.font = '10px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -150,10 +172,14 @@ function drawTopologyEdge(
   ctx.lineTo(dx, dy);
 
   if (edge.is_poe_delivering) {
-    ctx.strokeStyle = isSelected ? '#38BDF8' : '#FACC15';
+    ctx.strokeStyle = isSelected
+      ? getThemeToken('--rg-status-info', '#38BDF8')
+      : getThemeToken(THEME_STATUS_WARNING, '#FACC15');
     ctx.lineWidth = isSelected ? 3.5 : 2.5;
   } else {
-    ctx.strokeStyle = isSelected ? '#22D3EE' : '#334155';
+    ctx.strokeStyle = isSelected
+      ? getThemeToken('--rg-accent-cyan', '#22D3EE')
+      : getThemeToken('--rg-border-panel', '#334155');
     ctx.lineWidth = isSelected ? 3 : 1.5;
   }
   ctx.stroke();
@@ -173,43 +199,54 @@ function drawTopologyNode(
   const isOnline = node.status === 'ONLINE';
   const radius = node.is_pse ? 32 : 28;
 
+  const surfaceColor = getThemeToken('--rg-bg-surface', '#111827');
+  const canvasColor = getThemeToken('--rg-bg-canvas', '#0B0F19');
+  const cyanColor = getThemeToken('--rg-accent-cyan', '#22D3EE');
+  const warningColor = getThemeToken(THEME_STATUS_WARNING, '#F59E0B');
+  const borderColor = getThemeToken('--rg-border-panel', '#334155');
+  const onlineColor = getThemeToken('--rg-status-online', '#10B981');
+  const criticalColor = getThemeToken('--rg-status-critical', '#EF4444');
+  const textPrimary = getThemeToken('--rg-text-primary', '#F8FAFC');
+  const textSecondary = getThemeToken('--rg-text-secondary', '#E2E8F0');
+  const textMuted = getThemeToken('--rg-text-muted', '#94A3B8');
+
   if (isSelected) {
     ctx.beginPath();
     ctx.arc(x, y, radius + 6, 0, 2 * Math.PI);
-    ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+    ctx.fillStyle = getThemeToken('--rg-accent-subtle', 'rgba(34, 211, 238, 0.25)');
     ctx.fill();
   }
 
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, 2 * Math.PI);
-  ctx.fillStyle = '#111827';
+  ctx.fillStyle = surfaceColor;
   ctx.fill();
 
-  ctx.strokeStyle = isSelected ? '#22D3EE' : node.is_pse ? '#F59E0B' : '#1E293B';
+  ctx.strokeStyle = isSelected ? cyanColor : node.is_pse ? warningColor : borderColor;
   ctx.lineWidth = node.is_pse ? 2.5 : 2;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(x + radius * 0.7, y - radius * 0.7, 5, 0, 2 * Math.PI);
-  ctx.fillStyle = isOnline ? '#10B981' : '#EF4444';
+  ctx.fillStyle = isOnline ? onlineColor : criticalColor;
   ctx.fill();
-  ctx.strokeStyle = '#0B0F19';
+  ctx.strokeStyle = canvasColor;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = node.is_pse ? '#F59E0B' : '#E2E8F0';
+  ctx.fillStyle = node.is_pse ? warningColor : textSecondary;
   ctx.font = '14px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(node.is_pse ? '⚡' : '🔀', x, y - 2);
 
-  ctx.fillStyle = '#F8FAFC';
+  ctx.fillStyle = textPrimary;
   ctx.font = 'bold 11px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText(node.ros_identity || node.display_name, x, y + radius + 4);
 
-  ctx.fillStyle = '#94A3B8';
+  ctx.fillStyle = textMuted;
   ctx.font = '9px "JetBrains Mono", monospace';
   ctx.fillText(node.ip_address, x, y + radius + 18);
 }
@@ -262,7 +299,7 @@ function drawCanvas(): void {
 
 function drawTacticalGrid(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   const gridSize = 40;
-  ctx.strokeStyle = 'rgba(30, 41, 59, 0.4)';
+  ctx.strokeStyle = getThemeToken('--rg-border-grid', 'rgba(30, 41, 59, 0.4)');
   ctx.lineWidth = 0.5;
 
   const startX = -panOffset.value.x / zoomLevel.value;
@@ -416,7 +453,7 @@ onBeforeUnmount(() => {
   }
 });
 
-watch([searchQuery, onlyPoeFilter], () => {
+watch([searchQuery, onlyPoeFilter, () => themeStore.theme], () => {
   requestDraw();
 });
 </script>

@@ -2,12 +2,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import type { WebFigDynamic } from '@/types';
 import { defineStore } from 'pinia';
 import { ref, shallowRef, triggerRef } from 'vue';
 import type { NocEventItem } from '@/types';
 import { formatEventMessage } from '@/utils/eventFormatter';
 import { useAuthStore } from './useAuthStore';
+import { registerTenantResetHandler } from './sessionResetRegistry';
+
+interface RawAuditLogEntry {
+  id?: string | number;
+  event_action?: string;
+  event_category?: string;
+  router_id?: string;
+  router_display_name?: string;
+  status_code?: number;
+  actor_username?: string;
+  created_at?: string;
+}
+
+function generateEventFallbackId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `evt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export const useNocEventsStore = defineStore('nocEvents', () => {
   const isConnected = ref<boolean>(false);
@@ -43,14 +66,20 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
         };
         lastDeviceStatusEvent.value = statusDetail;
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('rosgrid:device-status-changed', { detail: statusDetail }));
+          window.dispatchEvent(
+            new CustomEvent('rosgrid:device-status-changed', { detail: statusDetail }),
+          );
         }
       }
 
       // Intercepción del Kill-Switch en vivo (solo si aplica a la sesión/usuario actual)
       if (eventName === 'SESSION_KILLED') {
-        const p = payload?.payload && typeof payload.payload === 'object' ? payload.payload : payload;
-        if (p?.killed_by === 'SUPERADMIN_TENANT_SWITCH' || payload?.killed_by === 'SUPERADMIN_TENANT_SWITCH') {
+        const p =
+          payload?.payload && typeof payload.payload === 'object' ? payload.payload : payload;
+        if (
+          p?.killed_by === 'SUPERADMIN_TENANT_SWITCH' ||
+          payload?.killed_by === 'SUPERADMIN_TENANT_SWITCH'
+        ) {
           return;
         }
         const authStore = useAuthStore();
@@ -87,17 +116,21 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
       if (eventName === 'APPROVAL_NEEDED' || eventName === 'MAKER_CHECKER_REQUESTED') {
         pendingApprovalsCount.value += 1;
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('rosgrid:maker-checker-updated', { detail: payload }));
+          window.dispatchEvent(
+            new CustomEvent('rosgrid:maker-checker-updated', { detail: payload }),
+          );
         }
       } else if (eventName === 'MAKER_CHECKER_RESOLVED') {
         pendingApprovalsCount.value = Math.max(0, pendingApprovalsCount.value - 1);
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('rosgrid:maker-checker-updated', { detail: payload }));
+          window.dispatchEvent(
+            new CustomEvent('rosgrid:maker-checker-updated', { detail: payload }),
+          );
         }
       }
 
       const eventItem: NocEventItem = {
-        id: payload.id || crypto.randomUUID(),
+        id: payload.id || generateEventFallbackId(),
         eventName,
         routerId: payload.router_id,
         routerDisplayName: payload.router_display_name,
@@ -188,24 +221,27 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
   async function fetchRecentAuditLogs(force = false): Promise<void> {
     try {
       const { http } = await import('@/api/httpClient');
-      const res = await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>('/api/v1/audit/logs');
+      const res = await http.get<{ items?: RawAuditLogEntry[] } | RawAuditLogEntry[]>(
+        '/api/v1/audit/logs',
+      );
       const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
       if (items.length > 0 && (recentEvents.value.length === 0 || force)) {
-        const mapped: NocEventItem[] = items.slice(0, 20).map((log: WebFigDynamic) => ({
-          id: String(log.id),
-          eventName: log.event_action || log.event_category || 'AUDIT_LOG',
-          routerId: log.router_id,
-          routerDisplayName: log.router_display_name || undefined,
-          severity:
-            log.status_code >= 400 || log.event_action?.includes('OUTAGE') || log.event_action?.includes('FAILED')
-              ? 'WARNING'
-              : 'INFO',
-          message: formatEventMessage(
-            log.event_action || log.event_category || 'AUDIT_LOG',
-            log.actor_username,
-          ),
-          timestampIso: log.created_at || new Date().toISOString(),
-        }));
+        const mapped: NocEventItem[] = items.slice(0, 20).map((log) => {
+          const action = String(log.event_action || log.event_category || 'AUDIT_LOG');
+          const statusCode = typeof log.status_code === 'number' ? log.status_code : 0;
+          return {
+            id: String(log.id ?? generateEventFallbackId()),
+            eventName: action,
+            routerId: log.router_id,
+            routerDisplayName: log.router_display_name || undefined,
+            severity:
+              statusCode >= 400 || action.includes('OUTAGE') || action.includes('FAILED')
+                ? 'WARNING'
+                : 'INFO',
+            message: formatEventMessage(action, log.actor_username),
+            timestampIso: log.created_at || new Date().toISOString(),
+          };
+        });
         recentEvents.value = mapped;
         triggerRef(recentEvents);
       }
@@ -223,6 +259,15 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
     activeAlertsCount.value = 0;
     triggerRef(recentEvents);
   }
+
+  function resetState(): void {
+    disconnectEventsWebSocket();
+    clearEvents();
+    pendingApprovalsCount.value = 0;
+    lastDeviceStatusEvent.value = null;
+  }
+
+  registerTenantResetHandler(resetState);
 
   if (typeof window !== 'undefined') {
     window.addEventListener('rosgrid:tenant-switched', () => {
@@ -247,6 +292,7 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
     disconnectEventsWebSocket,
     fetchRecentAuditLogs,
     clearEvents,
+    resetState,
     lastDeviceStatusEvent,
   };
 });

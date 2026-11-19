@@ -17,10 +17,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.core.crypto import decrypt_aes_gcm
 from src.mikrotik.client import MikrotikClientError, MikrotikRestClient
 from src.mikrotik.safemode import build_rollback_command, execute_with_safemode
 from src.mikrotik.ssl_tofu import MikrotikSSLError
+from src.mikrotik.vault_client import MissingRouterVaultError, create_client_from_vault
 from src.models.core import SystemRoleEnum, UserRouterPermission
 from src.models.inventory import Router, SSLTrustStatusEnum
 from src.models.operations import (
@@ -88,36 +88,10 @@ async def _check_router_permission(
 
 
 def _create_client_from_vault(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
-    if not r.vault:
-        raise HTTPException(status_code=400, detail="El router no tiene credenciales en bóveda")
-
-    aad = f"{tenant_id}:{r.id}".encode()
-    cur_pass = decrypt_aes_gcm(
-        r.vault.current_password_ciphertext,
-        r.vault.current_password_iv,
-        r.vault.current_password_tag,
-        aad,
-    ).decode("utf-8")
-
-    prev_pass: str | None = None
-    if r.vault.previous_password_ciphertext and r.vault.previous_password_iv and r.vault.previous_password_tag:
-        prev_pass = decrypt_aes_gcm(
-            r.vault.previous_password_ciphertext,
-            r.vault.previous_password_iv,
-            r.vault.previous_password_tag,
-            aad,
-        ).decode("utf-8")
-
-    host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
-    return MikrotikRestClient(
-        host=host,
-        port=r.api_port,
-        username=r.vault.api_username,
-        password=cur_pass,
-        previous_password=prev_pass,
-        ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
-        timeout=4.0,
-    )
+    try:
+        return create_client_from_vault(r, tenant_id)
+    except MissingRouterVaultError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def get_router_and_client(

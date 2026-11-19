@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useI18n } from './useI18n';
 
 const storageMock = (() => {
@@ -167,5 +167,21 @@ describe('useI18n — Composable de Internacionalización Reactivo', () => {
         expect(translated).not.toBe(item.es);
       }
     }
+  });
+
+  it('expone currentLocale, sincroniza document.documentElement.lang, emite evento de cambio de título y protege $ en interpolaciones', () => {
+    const { currentLocale, setLocale, t } = useI18n();
+    expect(document.documentElement.lang).toBe(currentLocale.value);
+
+    const localeSpy = vi.fn();
+    window.addEventListener('rosgrid:locale-changed', localeSpy);
+    setLocale('en');
+    expect(currentLocale.value).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(localeSpy).toHaveBeenCalledOnce();
+    window.removeEventListener('rosgrid:locale-changed', localeSpy);
+
+    const interpolated = t('dashboard.tools.wallboard_alerts_badge', { count: '$& $1 $$' });
+    expect(interpolated).toContain('$& $1 $$');
   });
 });

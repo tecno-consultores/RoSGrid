@@ -11,7 +11,13 @@ if [[ "${EUID}" -eq 0 ]]; then
 	exit 1
 fi
 
-VERSION="1.3.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+VERSION="$(awk -F'"' '/^version =/{print $2; exit}' "${REPO_ROOT}/fastapi/pyproject.toml")"
+VERSION="${VERSION:-1.3.0}"
+BINFMT_IMAGE="${BINFMT_IMAGE:-tonistiigi/binfmt:qemu-v9.2.2}"
 SKIP_VALIDATION=false
 
 # Procesar argumentos
@@ -22,7 +28,7 @@ for arg in "$@"; do
 			;;
 		-h|--help)
 			echo "Uso: ./scripts/build.sh [VERSION] [--skip-validation]"
-			echo "Ejemplo: ./scripts/build.sh 1.3.0"
+			echo "Ejemplo: ./scripts/build.sh ${VERSION}"
 			exit 0
 			;;
 		*)
@@ -32,10 +38,6 @@ for arg in "$@"; do
 			;;
 	esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-cd "${REPO_ROOT}"
 
 CURRENT_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
@@ -57,7 +59,7 @@ else
 fi
 
 echo -e "\n[Paso 1] Preparando emuladores multi-arquitectura con binfmt y buildx..."
-docker run --privileged --rm tonistiigi/binfmt --install all
+docker run --privileged --rm "${BINFMT_IMAGE}" --install all
 docker buildx rm container-builder 2>/dev/null || true
 docker buildx create --name container-builder --driver docker-container --bootstrap --use
 

@@ -1,44 +1,96 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+
 services:
+  uv-cache-init:
+    image: sinfallas/base-python-uv:3.15
+    pull_policy: if_not_present
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    volumes:
+      - uv-cache:/tmp/uv-cache
+    command: ["chmod", "-R", "a+rwX", "/tmp/uv-cache"]
+
   api:
     image: sinfallas/base-python-uv:3.15
     container_name: fastapi_api
     hostname: fastapi_api
     pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
     environment:
-      TZ: 'America/Caracas'
-      UV_CACHE_DIR: /root/.cache/uv
-      ROSGRID_ENV: 'qa_test'
-      ROSGRID_MASTER_VAULT_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='
-      ROSGRID_JWT_SECRET_KEY: 'qa_jwt_secret_key_for_ephemeral_testing_only'
-      ROSGRID_CSRF_HMAC_SECRET: 'qa_csrf_hmac_secret_for_ephemeral_testing_only'
-      ROSGRID_REDIS_URL: 'redis://rosgrid-redis:6379/0'
-      ROSGRID_MCP_ENABLED: 'true'
+      HOME: /tmp
+      TZ: "America/Caracas"
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_PROJECT_ENVIRONMENT: /tmp/venv
+      ROSGRID_ENV: "qa_test"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
+      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
+      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
+      ROSGRID_REDIS_URL: "redis://:cambiar_en_entorno_local@rosgrid-redis:6379/0"
+      ROSGRID_MCP_ENABLED: "true"
     depends_on:
+      uv-cache-init:
+        condition: service_completed_successfully
       rosgrid-db:
         condition: service_healthy
       rosgrid-redis:
         condition: service_healthy
     volumes:
       - .:/app
-      - uv-cache:/root/.cache/uv
+      - uv-cache:/tmp/uv-cache
     working_dir: /app
     ports:
-      - "8000:8000"
-    cap_add:
-      - SYS_PTRACE
-    security_opt:
-      - seccomp:unconfined
-    command: bash -c "uv pip install --system -e '.[dev]' && alembic upgrade head && uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload"
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    command: bash -c "uv sync --frozen --all-extras -q && uv run --frozen alembic upgrade head && uv run --frozen uvicorn src.main:app --host 0.0.0.0 --port 8000"
 
   rosgrid-db:
-    image: postgres:17-alpine
+    image: postgres:17.2-alpine
     container_name: fastapi_qa_db
     hostname: rosgrid_db
-    restart: unless-stopped
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
     environment:
       POSTGRES_DB: rosgrid
       POSTGRES_USER: rosgrid_user
       POSTGRES_PASSWORD: cambiar_en_entorno_local
+    tmpfs:
+      - /var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rosgrid_user -d rosgrid"]
       interval: 3s
@@ -46,19 +98,51 @@ services:
       retries: 10
 
   rosgrid-redis:
-    image: eqalpha/keydb:alpine
+    image: eqalpha/keydb:6.3.4
     container_name: fastapi_qa_redis
     hostname: rosgrid-redis
-    restart: unless-stopped
-    command: >
-      keydb-server
-      --server-threads 2
-      --appendonly no
-      --save ""
-      --maxmemory 256mb
-      --maxmemory-policy volatile-lru
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      REDIS_PASSWORD: cambiar_en_entorno_local
+    command:
+      - keydb-server
+      - --server-threads
+      - "2"
+      - --appendonly
+      - "no"
+      - --save
+      - ""
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-lru
+      - --protected-mode
+      - "yes"
+      - --tcp-keepalive
+      - "300"
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - FLUSHDB
+      - ""
+      - --rename-command
+      - CONFIG
+      - ""
+      - --rename-command
+      - DEBUG
+      - ""
+      - --requirepass
+      - cambiar_en_entorno_local
     healthcheck:
-      test: ["CMD-SHELL", "keydb-cli ping | grep PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" keydb-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -68,64 +152,118 @@ services:
     container_name: fastapi_qa_backend
     hostname: fastapi_qa_backend
     pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
+    depends_on:
+      uv-cache-init:
+        condition: service_completed_successfully
+      rosgrid-db:
+        condition: service_healthy
+      rosgrid-redis:
+        condition: service_healthy
     environment:
-      TZ: 'America/Caracas'
-      UV_PYTHON_DOWNLOADS: 'true'
-      UV_CACHE_DIR: /root/.cache/uv
-      ROSGRID_ENV: 'qa_unit'
-      ROSGRID_MASTER_VAULT_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='
-      ROSGRID_JWT_SECRET_KEY: 'qa_jwt_secret_key_for_ephemeral_testing_only'
-      ROSGRID_CSRF_HMAC_SECRET: 'qa_csrf_hmac_secret_for_ephemeral_testing_only'
-      ROSGRID_REDIS_URL: 'redis://rosgrid-redis:6379/0'
+      HOME: /tmp
+      TZ: "America/Caracas"
+      UV_PYTHON_DOWNLOADS: "false"
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_PROJECT_ENVIRONMENT: /tmp/venv
+      COVERAGE_FILE: /tmp/.coverage
+      PYTHONPATH: /app/src
+      ROSGRID_ENV: "qa_unit"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
+      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
+      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
+      ROSGRID_REDIS_URL: "redis://:cambiar_en_entorno_local@rosgrid-redis:6379/0"
     volumes:
       - .:/app
-      - uv-cache:/root/.cache/uv
+      - uv-cache:/tmp/uv-cache
     working_dir: /app
-    cap_add:
-      - SYS_PTRACE
     command: bash -c "echo 'Contenedor QA Backend (Python 3.15) listo para Lint, Pytest y Mutmut'; sleep infinity"
 
   karatelabs:
-    image: sinfallas/karatelabs:latest
+    image: sinfallas/karatelabs:1.5.1
     container_name: fastapi_karate
     hostname: fastapi_karate
-    pull_policy: always
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     volumes:
-      - ./test:/app/src/test/java/examples/test
+      - ./test:/app/src/test/java/examples/test:ro
     command: bash -c "echo 'Contenedor Karate listo. Usa docker compose run --rm karatelabs mvn clean test'; sleep infinity"
 
   zap:
-    image: zaproxy/zap-stable:latest
+    image: zaproxy/zap-stable:2.15.0
     container_name: fastapi_zap
     hostname: fastapi_zap
-    pull_policy: always
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      HOME: /tmp
     depends_on:
-      - api
-    user: root
+      api:
+        condition: service_healthy
     volumes:
       - .:/zap/wrk/:rw
     command: bash -c "echo 'Contenedor ZAP listo.'; sleep infinity"
 
   pumba:
-    image: gaiaadm/pumba:latest
+    image: gaiaadm/pumba:0.10.1
     container_name: fastapi_pumba
     hostname: fastapi_pumba
+    pull_policy: if_not_present
     profiles:
       - chaos
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
-      - api
-    command: netem --tc-image gaiadocker/iproute2 --duration 1m delay --time 500 --jitter 50 re2:^fastapi_api$
+      api:
+        condition: service_healthy
+    command: netem --tc-image gaiadocker/iproute2:latest --duration 1m delay --time 500 --jitter 50 re2:^fastapi_api$
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.55.1
     container_name: fastapi_prometheus
     hostname: fastapi_prometheus
+    pull_policy: if_not_present
     profiles:
       - chaos
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 0.5
     entrypoint:
       - /bin/sh
       - -c
@@ -141,47 +279,38 @@ services:
         " > /tmp/prometheus.yml
         /bin/prometheus --config.file=/tmp/prometheus.yml
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   stress_test:
     image: sinfallas/base-python-uv:3.15
     container_name: fastapi_chaos_locust
     hostname: fastapi_chaos_locust
+    pull_policy: if_not_present
     profiles:
       - chaos
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     environment:
-      UV_CACHE_DIR: /root/.cache/uv
+      HOME: /tmp
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_PROJECT_ENVIRONMENT: /tmp/venv
     volumes:
       - .:/app
-      - uv-cache:/root/.cache/uv
+      - uv-cache:/tmp/uv-cache
     working_dir: /app
-    command: bash -c "uv pip install --system -e '.[dev]' && echo 'Esperando asimilación del caos...' && sleep 5 && locust -f locustfile.py --headless -u 200 -r 20 -t 1m --host http://api:8000 --html chaos-report.html"
-
-  graphify:
-    image: sinfallas/remote-graphify:latest
-    container_name: fastapi_graphify
-    hostname: fastapi_graphify
-    profiles:
-      - graphify
-    restart: always
-    command: graphify-mcp /app/graphify-out/graph.json --transport http --host 0.0.0.0 --port 8080
-    ports:
-      - "8080:8080"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      - GRAPHIFY_OLLAMA_KEEP_ALIVE=10
-    volumes:
-      - .:/app
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "1m"
-        max-file: "1"
+    command: bash -c "uv sync --frozen --all-extras -q && echo 'Esperando asimilación del caos...' && sleep 5 && uv run --frozen locust -f locustfile.py --headless -u 200 -r 20 -t 1m --host http://api:8000 --html /tmp/chaos-report.html"
 
 networks:
   default:
