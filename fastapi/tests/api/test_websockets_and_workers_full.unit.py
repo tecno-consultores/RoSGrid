@@ -12,12 +12,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
+from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from src.api.v1.websockets import (
+    _cancel_task_quietly,
+    _close_ws_pubsub,
     _extract_ws_claims,
+    _process_tenant_event_msg,
     _verify_ws_origin,
     _verify_ws_router_permission,
+    _watch_ws_disconnect,
     router_live_telemetry_ws,
     tenant_events_ws,
 )
@@ -282,6 +287,61 @@ async def test_tenant_events_ws_endpoint() -> None:
         await tenant_events_ws(ws)
         ws.accept.assert_awaited_once()
         ws.send_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ws_disconnect_watcher_and_pubsub_cleanup_resilience() -> None:
+    # 1. _watch_ws_disconnect skips non-WebSocket mocks cleanly
+    ev_mock = asyncio.Event()
+    await _watch_ws_disconnect(AsyncMock(), ev_mock)
+    assert not ev_mock.is_set()
+
+    # 2. _watch_ws_disconnect detects websocket.disconnect frame on real WebSocket subclass
+    class FakeRealWs(WebSocket):
+        def __init__(self, events: list[dict[str, str]]) -> None:
+            self._events = list(events)
+
+        async def receive(self) -> dict[str, str]:
+            if not self._events:
+                raise WebSocketDisconnect(code=1000)
+            return self._events.pop(0)
+
+    ev_disconnect = asyncio.Event()
+    ws_real = FakeRealWs([{"type": "websocket.receive"}, {"type": "websocket.disconnect"}])
+    await _watch_ws_disconnect(ws_real, ev_disconnect)
+    assert ev_disconnect.is_set()
+
+    ev_exc = asyncio.Event()
+    ws_empty = FakeRealWs([])
+    await _watch_ws_disconnect(ws_empty, ev_exc)
+    assert ev_exc.is_set()
+
+    # 3. _close_ws_pubsub still calls aclose() even when unsubscribe() raises RuntimeError
+    fake_pubsub = MagicMock()
+    fake_pubsub.unsubscribe = AsyncMock(side_effect=RuntimeError("socket broken"))
+    fake_pubsub.aclose = AsyncMock()
+    await _close_ws_pubsub(fake_pubsub, "rg:pubsub:events:1")
+    fake_pubsub.aclose.assert_awaited_once()
+
+    # 4. _cancel_task_quietly handles None and active sleeping tasks cleanly
+    await _cancel_task_quietly(None)
+    sleeper = asyncio.create_task(asyncio.sleep(10))
+    await _cancel_task_quietly(sleeper)
+    assert sleeper.done()
+
+    # 5. _process_tenant_event_msg closes only target session Kill-Switch & forwards normal frames
+    ws_kill = AsyncMock()
+    kill_payload = json.dumps({"event_name": "SESSION_KILLED", "payload": {"target_session_id": "s-1"}})
+    assert await _process_tenant_event_msg(ws_kill, kill_payload, "s-1", "u-1") is False
+    ws_kill.close.assert_awaited_once()
+
+    ws_other = AsyncMock()
+    assert await _process_tenant_event_msg(ws_other, kill_payload, "s-other", "u-1") is True
+    ws_other.close.assert_not_awaited()
+
+    ws_send_err = AsyncMock()
+    ws_send_err.send_text = AsyncMock(side_effect=RuntimeError("closed"))
+    assert await _process_tenant_event_msg(ws_send_err, '{"event_name":"PING"}', "s-1", "u-1") is False
 
 
 @pytest.mark.asyncio

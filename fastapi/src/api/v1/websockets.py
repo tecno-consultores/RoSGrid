@@ -8,6 +8,7 @@ import inspect
 import json
 import logging
 import uuid
+from contextlib import suppress
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -234,6 +235,87 @@ async def _poll_ws_iteration(ws: WebSocket, redis: Any, tenant_id: uuid.UUID, se
     return True
 
 
+async def _watch_ws_disconnect(ws: WebSocket, disconnected: asyncio.Event) -> None:
+    """Detecta desconexiones del cliente sin bloquear el bucle de suscripción Pub/Sub."""
+    if not isinstance(ws, WebSocket):
+        return
+    try:
+        while not disconnected.is_set():
+            event = await ws.receive()
+            if isinstance(event, dict) and event.get("type") == "websocket.disconnect":
+                disconnected.set()
+                return
+    except (WebSocketDisconnect, RuntimeError):
+        disconnected.set()
+
+
+async def _cancel_task_quietly(task: asyncio.Task[None] | None) -> None:
+    """Cancela una tarea auxiliar sin propagar CancelledError ni excepciones residuales."""
+    if task is None:
+        return
+    task.cancel()
+    with suppress(asyncio.CancelledError, Exception):
+        await task
+
+
+async def _close_ws_pubsub(pubsub: Any, *channels: str) -> None:
+    """Desuscribe canales y libera siempre la conexión Pub/Sub hacia el pool."""
+    with suppress(Exception):
+        if channels:
+            unsub_res = pubsub.unsubscribe(*channels)
+            if inspect.isawaitable(unsub_res):
+                await unsub_res
+    with suppress(Exception):
+        aclose_fn = getattr(pubsub, "aclose", None)
+        close_fn = getattr(pubsub, "close", None)
+        target_fn = (
+            aclose_fn
+            if callable(aclose_fn) and inspect.iscoroutinefunction(aclose_fn)
+            else (close_fn if callable(close_fn) else aclose_fn)
+        )
+        if callable(target_fn):
+            close_res = target_fn()
+            if inspect.isawaitable(close_res):
+                await close_res
+
+
+async def _cleanup_telemetry_subscription(
+    redis: Any,
+    subs_key: str,
+    sess_key: str,
+    conn_id: str,
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+) -> None:
+    """Limpia marcadores de suscripción del router en KeyDB al cerrar el WebSocket."""
+    with suppress(Exception):
+        await redis.srem(subs_key, conn_id)
+        await redis.hdel(sess_key, "current_router_id")
+        remaining = await redis.scard(subs_key)
+        if remaining <= 0:
+            cancel_poller_task(tenant_id, router_id)
+
+
+async def _process_tenant_event_msg(ws: WebSocket, raw_str: str, session_id: str, user_id: str) -> bool:
+    """Evalúa un evento global de tenant y verifica Kill-Switch antes de reenviarlo."""
+    try:
+        ev = json.loads(raw_str)
+        is_kill, is_target = _classify_session_kill_event(ev, session_id, user_id)
+        if is_kill:
+            if is_target:
+                await ws.send_text(raw_str)
+                await ws.close(code=4401, reason="Sesión revocada por Kill-Switch")
+                return False
+            return True
+    except Exception as exc:
+        logger.debug("Error checking kill switch event: %s", exc)
+    try:
+        await ws.send_text(raw_str)
+        return True
+    except Exception:
+        return False
+
+
 @router.websocket("/routers/{router_id}/live-telemetry")
 async def router_live_telemetry_ws(ws: WebSocket, router_id: uuid.UUID) -> None:
     """Canal WebSocket para telemetría efímera en vivo (estilo WinBox) con Cero Almacenamiento."""
@@ -268,32 +350,35 @@ async def router_live_telemetry_ws(ws: WebSocket, router_id: uuid.UUID) -> None:
             await exp_res
     ensure_poller_active(tenant_id, router_id)
 
-    pubsub = redis.pubsub()
-    await pubsub.subscribe(telem_ch, event_ch)
+    pubsub: Any = None
+    disconnected = asyncio.Event()
+    disconnect_task: asyncio.Task[None] | None = None
 
     try:
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(telem_ch, event_ch)
+        disconnect_task = asyncio.create_task(_watch_ws_disconnect(ws, disconnected))
         tick = 0
-        while True:
+        while not disconnected.is_set():
             tick += 1
             if not await _poll_ws_iteration(ws, redis, tenant_id, session_id, tick):
                 break
-            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.5)
+            if disconnected.is_set():
+                break
             if msg and msg.get("data"):
                 raw_str = msg["data"] if isinstance(msg["data"], str) else msg["data"].decode("utf-8")
                 keep_going = await _handle_telemetry_msg(ws, msg.get("channel", ""), raw_str, session_id, user_id)
                 if not keep_going:
                     break
             await asyncio.sleep(0.01)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         logger.debug("WebSocket live-telemetry disconnected: conn=%s", conn_id)
     finally:
-        await pubsub.unsubscribe(telem_ch, event_ch)
-        await pubsub.close()
-        await redis.srem(subs_key, conn_id)
-        await redis.hdel(sess_key, "current_router_id")
-        remaining = await redis.scard(subs_key)
-        if remaining <= 0:
-            cancel_poller_task(tenant_id, router_id)
+        await _cancel_task_quietly(disconnect_task)
+        if pubsub is not None:
+            await _close_ws_pubsub(pubsub, telem_ch, event_ch)
+        await _cleanup_telemetry_subscription(redis, subs_key, sess_key, conn_id, tenant_id, router_id)
 
 
 @router.websocket("/tenant/events")
@@ -315,36 +400,30 @@ async def tenant_events_ws(ws: WebSocket) -> None:
 
     redis = get_redis_client()
     event_ch = f"rg:pubsub:events:{tenant_id}"
-    pubsub = redis.pubsub()
-    await pubsub.subscribe(event_ch)
+    pubsub: Any = None
+    disconnected = asyncio.Event()
+    disconnect_task: asyncio.Task[None] | None = None
 
     try:
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(event_ch)
+        disconnect_task = asyncio.create_task(_watch_ws_disconnect(ws, disconnected))
         tick = 0
-        while True:
+        while not disconnected.is_set():
             tick += 1
             if not await _poll_ws_iteration(ws, redis, tenant_id, session_id, tick):
                 break
-            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.5)
+            if disconnected.is_set():
+                break
             if msg and msg.get("data"):
                 raw_str = msg["data"] if isinstance(msg["data"], str) else msg["data"].decode("utf-8")
-                try:
-                    ev = json.loads(raw_str)
-                    is_kill, is_target = _classify_session_kill_event(ev, session_id, user_id)
-                    if is_kill:
-                        if is_target:
-                            await ws.send_text(raw_str)
-                            await ws.close(code=4401, reason="Sesión revocada por Kill-Switch")
-                            break
-                        continue
-                except Exception as exc:
-                    logger.debug("Error checking kill switch event: %s", exc)
-                try:
-                    await ws.send_text(raw_str)
-                except Exception:
+                if not await _process_tenant_event_msg(ws, raw_str, session_id, user_id):
                     break
             await asyncio.sleep(0.01)
     except (WebSocketDisconnect, RuntimeError):
         logger.debug("WebSocket tenant_events disconnected: session=%s", session_id)
     finally:
-        await pubsub.unsubscribe(event_ch)
-        await pubsub.close()
+        await _cancel_task_quietly(disconnect_task)
+        if pubsub is not None:
+            await _close_ws_pubsub(pubsub, event_ch)

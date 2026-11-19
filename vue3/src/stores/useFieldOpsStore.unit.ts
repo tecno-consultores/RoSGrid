@@ -6,7 +6,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useFieldOpsStore } from './useFieldOpsStore';
 import { http } from '@/api/httpClient';
-import type { FiberCutIncident, FieldOrder, FieldVerifyResult, OpticalBoxItem } from '@/types';
+import type {
+  FiberCutIncident,
+  FieldOrder,
+  FieldVerifyResult,
+  OperationalStatusResponse,
+  OpticalBoxItem,
+} from '@/types';
 
 vi.mock('@/api/httpClient', () => ({
   http: {
@@ -18,7 +24,7 @@ vi.mock('@/api/httpClient', () => ({
 describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   const sampleOrders: FieldOrder[] = [
@@ -186,5 +192,94 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
     expect(store.orders).toEqual([]);
     expect(store.opticalBoxes).toEqual([]);
     expect(store.activeVerification).toBeNull();
+  });
+
+  it('createOrder inserta orden nueva y certifyInstallation actualiza existente o agrega nueva', async () => {
+    const store = useFieldOpsStore();
+    const createdOrder: FieldOrder = {
+      ...sampleOrders[0],
+      id: 'ord-created-01',
+      status: 'ASSIGNED',
+    };
+    const updatedOrder: FieldOrder = {
+      ...createdOrder,
+      status: 'CERTIFIED',
+      onu_scanned_serial: 'HWTC99887766',
+    };
+    const insertedCertifiedOrder: FieldOrder = {
+      ...sampleOrders[1],
+      id: 'ord-inserted-02',
+      customer_service_id: 'svc-99',
+    };
+
+    vi.mocked(http.post)
+      .mockResolvedValueOnce({ status: 201, headers: new Headers(), data: createdOrder })
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: updatedOrder })
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: insertedCertifiedOrder });
+
+    const resCreate = await store.createOrder({
+      customer_service_id: 'svc-01',
+      notes: 'Orden inicial',
+    });
+    expect(resCreate.id).toBe('ord-created-01');
+    expect(store.orders).toHaveLength(1);
+
+    const resUpdate = await store.certifyInstallation({
+      order_id: 'ord-created-01',
+      onu_scanned_serial: 'HWTC99887766',
+    });
+    expect(resUpdate.status).toBe('CERTIFIED');
+    expect(store.orders).toHaveLength(1);
+    expect(store.orders[0].status).toBe('CERTIFIED');
+
+    const resInsert = await store.certifyInstallation({
+      order_id: 'ord-inserted-02',
+      customer_service_id: 'svc-99',
+      onu_scanned_serial: 'ZTEG11223344',
+    });
+    expect(resInsert.id).toBe('ord-inserted-02');
+    expect(store.orders).toHaveLength(2);
+    expect(store.orders[0].id).toBe('ord-inserted-02');
+  });
+
+  it('fetchOperationalStatus y detectFiberCuts manejan éxito, 202 Maker-Checker y error de red', async () => {
+    const store = useFieldOpsStore();
+    const statusPayload: OperationalStatusResponse = {
+      device_id: 'dev-100',
+      is_locked: true,
+      is_locked_by_other: false,
+      technician_name: 'tecnico_campo',
+      action: 'INSTALL',
+      message: 'En sitio',
+      root_cause: null,
+    };
+
+    vi.mocked(http.get)
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: statusPayload })
+      .mockRejectedValueOnce(new Error('device timeout'));
+
+    const statusOk = await store.fetchOperationalStatus('dev-100');
+    expect(statusOk?.is_locked).toBe(true);
+    expect(await store.fetchOperationalStatus('dev-100')).toBeNull();
+
+    vi.mocked(http.post)
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: sampleIncidents })
+      .mockResolvedValueOnce({
+        status: 202,
+        headers: new Headers(),
+        isMakerCheckerIntercepted: true,
+        data: { status: 'INTERCEPTED_FOR_APPROVAL' },
+      })
+      .mockRejectedValueOnce(new Error('Falla enlace OLT'));
+
+    await store.detectFiberCuts(3);
+    expect(store.incidents).toHaveLength(1);
+
+    const mcIncidents = await store.detectFiberCuts(4);
+    expect(mcIncidents).toHaveLength(1);
+
+    const errIncidents = await store.detectFiberCuts(5);
+    expect(errIncidents).toEqual([]);
+    expect(store.error).toBe('Falla enlace OLT');
   });
 });

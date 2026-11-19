@@ -2,8 +2,8 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 29 COMPLETADOS (`100%`) y Hito 30 al `96%` (`30.1` al `30.43` / `Spec 115` certificados para `v1.3.0`; `30.44` / `Spec 116` diseñado en `/grill-me`, pendiente de aprobación para implementación).
-- **Fase Siguiente en Planificación:** Ejecución del Hito `30.44` (`Spec 116` — Karate UI BDD `133/133` full-stack) tras aprobación del usuario y cierre final en Docker Hub (`./scripts/build.sh`).
+- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (`100%`, incluyendo subhitos `30.1` al `30.44` / `Spec 116` certificados para `v1.3.0`).
+- **Fase Siguiente en Planificación:** Cierre final y publicación inmutable de imágenes en Docker Hub (`./scripts/build.sh`).
 - **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
 
 ---
@@ -42,11 +42,11 @@
 | **Hito 27** | WebFig v7 Táctico Total, 28 Directivas CIS, RBAC 30×11 y Observabilidad Dual | `Specs 46–55` | ✅ Completado | `100%` |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | `Specs 56–70, 73–78` | ✅ Completado | `100%` |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | `Specs 71–72` | ✅ Completado | `100%` |
-| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–116` | 🚧 En Progreso | `96%` |
+| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–116` | ✅ Completado | `100%` |
 
 ---
 
-## 🚧 HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 116`)
+## ✅ HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 116`)
 
 > **Archivos Guía:** `docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md` al `docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md`
 
@@ -245,11 +245,11 @@
   - [x] **30.42.3 Bloque 3: Restauración de Semitransparencia Real (Glass HUD) en Wallboard NOC:** Tokens `--rg-hud-glass-*` en 3 temas (`dark`, `light`, `noc-high-contrast`), desenfoque táctico `blur(5px) saturate(130%)` sin eclipsar mapa OSM, Escenario Karate BDD 132 y pruebas unitarias anti-regresión.
   - [x] **30.42.4 Bloque 4: Herramienta MCP #23 (`rosgrid_get_platform_diagnostics`):** Herramienta de solo lectura para agentes IA que resume estado operativo, CPU/RAM, Redis, workers y últimos logs filtrados por tenant con sanitización de secretos obligatoria, sincronización del catálogo a 23 herramientas en frontend, `SKILL.md` (ambos) y docs.
 - [x] **30.43 Remediación Integral de Auditoría de Repositorio (`Spec 115`):** Endurecimiento integral de código, Dockerfiles non-root (`10001:10001`), Nginx, empaquetado privado npm/Python, seguridad MCP/SSRF/WORM/SafeMode/WebSockets, WCAG 2.1 AA, i18n (`1867` claves en paridad), documentación/espejos `docs/`, SBOM `v1.3.0` y grafos AST Graphify.
-- [ ] **30.44** **Rehabilitación Full-Stack de Karate UI BDD (`ui_business_flow.feature` `133/133`) con Chromium Sidecar CDP y Simulador HTTPS/TOFU RouterOS v7 (`docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md` — Diseño Aprobado, Pendiente de Implementación):**
-  - [ ] **30.44.1 Topología `docker-compose.e2e.yml` y Comandos `make qa-ui-smoke` / `make qa-ui` (`Makefile`):** Orquestar PG17 + KeyDB + FastAPI (`local-test`) + Nginx (`local-test`) + `chrome-sidecar` (`playwright:v1.43.0-jammy` CDP `:9222` con proxy `Host` y `--enable-automation`) + `karatelabs-ui` (`parallel(1)`).
-  - [ ] **30.44.2 Simulador HTTPS/TOFU RouterOS v7 y Seeder Multi-Tenant (`scripts/e2e/`):** Micro-servicio Python `/rest/*` sobre `sinfallas/rosgrid-backend:local-test` con certificado TLS efímero `cryptography` y pinning SHA-256 sembrado junto a los UUIDs y entidades de dominio esperadas.
-  - [ ] **30.44.3 Helper de Sesión Real `vue3/test/auth_session.feature` y Alineación Completa de Selectores/Textos (`vue3/test/ui_business_flow.feature` + espejo `docs/examples/vue3/test/`):** Autenticación `callonce` por API + cookies `rg_at`/`rg_csrf`, etiquetas de dominio (`@smoke`, etc.) y actualización de los `133` escenarios sin pérdida de cobertura.
-  - [ ] **30.44.4 Certificación Full-Stack `133/133` y Regresiones 11X:** Validación `133 passed, 0 failed`, corrección de posibles hallazgos reales con pruebas unitarias (`>= 95%`), sincronización de `TESTING.md`/`CHANGELOG.md`, refresco Graphify AST y `certify_task_completion.sh --strict` `10/10`.
+- [x] **30.44** **Rehabilitación Full-Stack de Karate UI BDD (`ui_business_flow.feature` `133/133`) con Chromium Sidecar CDP y Simulador HTTPS/TOFU RouterOS v7 (`docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md` — Completado y Certificado `133/133`):**
+  - [x] **30.44.1 Topología `docker-compose.e2e.yml` y Comandos `make qa-ui-smoke` / `make qa-ui` (`Makefile`):** Orquestación PG17 + KeyDB + FastAPI (`local-test`) + Nginx (`local-test`) + `chrome-sidecar` (`playwright:v1.43.0-jammy` CDP `:9222` con `scripts/e2e/chrome_cdp_proxy.mjs` keepalive y cierre de targets residuales) + `karatelabs-ui` (`scripts/e2e/SequentialUiTest.java`, `parallel(1)`).
+  - [x] **30.44.2 Simulador HTTPS/TOFU RouterOS v7 y Seeder Multi-Tenant (`scripts/e2e/`):** Micro-servicio `mikrotik_mock_server.py` (`/rest/*` + certificado TLS X.509 SHA-256 TOFU) y `seed_e2e_db.py` (UUIDs canónicos, `isp-demo`/`isp-branch-e2e`, plantillas iniciales, NAPs, abonados y políticas/directivas).
+  - [x] **30.44.3 Helper de Sesión Real `vue3/test/auth_session.feature` y Alineación Completa (`vue3/test/ui_business_flow.feature` + espejo `docs/examples/vue3/test/`):** Autenticación `callonce` + 2FA TOTP RFC 6238 (`totp_rfc6238.js`, `browser_auth.js`), etiquetas de dominio y validación de los `133` escenarios sin pérdida de cobertura (`diff -rq` 0 diferencias).
+  - [x] **30.44.4 Certificación Full-Stack `133/133` y Regresiones 11X:** Validación `qa-ui-smoke` (`15/15`) y `qa-ui` (`133/133`), corrección de fuga de conexiones Redis/KeyDB PubSub en WebSockets (`fastapi/src/api/v1/websockets.py`, `client.py`), Backend `846 passed` (`95.08%`), Frontend `89/665` (`95.08%`), `lint`, Trivy `0 HIGH/CRITICAL`, `0` secretos, Graphify AST y `certify_task_completion.sh --strict` `10/10`.
 
 ---
 

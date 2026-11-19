@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (incluyendo Subhitos `30.1` al `30.42` — `Spec 114`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros.
+**Estado Actual:** Hitos 0 al 30 (incluyendo Subhitos `30.1` al `30.44` — `Spec 116`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros.
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -96,6 +96,10 @@ make test-frontend
 # Ejecutar ambas suites unitarias + auditoría Trivy
 make test
 make audit
+
+# Ejecutar E2E Karate UI BDD full-stack (@smoke 15/15 y suite completa 133/133 via docker-compose.e2e.yml)
+./scripts/make-docker.sh qa-ui-smoke
+./scripts/make-docker.sh qa-ui
 ```
 
 ---
@@ -110,11 +114,11 @@ make audit
 | **Hito 23–27** | Topología L2, Syslog UDP, CVEs, Fixtures Trimodales, DAG B2B y WebFig v7 Total | >= 95% | 6 Routers Reales Evaluados + 28 Directivas CIS | ✅ Certificado |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | >= 95% | STIG V6R5 + OWASP v4.2 + CycloneDX SBOM | ✅ Certificado |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | >= 95% | Zero-Leak Bundle + Multi-Protocol SIEM | ✅ Certificado |
-| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust y Remediación Integral (`Spec 114`) | >= 95% | RLS Multi-Tx + WORM Seq + WCAG 2.1 AA + CI/CD SHA | ✅ **Certificado** |
+| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust y Karate UI E2E `133/133` (`Specs 114–116`) | >= 95% | RLS Multi-Tx + WORM Seq + WCAG 2.1 AA + Karate `133/133` | ✅ **Certificado** |
 
 ---
 
-## 5. Desglose de Certificación — Hito 30 (`Specs 79 a 114`)
+## 5. Desglose de Certificación — Hito 30 (`Specs 79 a 116`)
 
 14. **Hito 30.1: Unificación del Isotipo de Alta Definición (`512×512` Mesh + Glow) en `RgBrandLogo.vue` para Cabecera Global y Login (`docs/specs/79`):**
     - **Frontend Vue 3 (`RgBrandLogo.vue`, `RgResponsiveShell.vue`, `RgBrandLogo.unit.ts`):**
@@ -288,3 +292,15 @@ make audit
       - **Playwright E2E + Axe WCAG 2.1 AA en vivo (`vue3/e2e/`):** **`10 passed, 0 failed`** (`7/7` rutas críticas con `0` violaciones WCAG 2.1 AA y `3/3` flujos funcionales E2E tras corregir prioridad LIFO en `page.route()` y los 6 hallazgos de accesibilidad/contraste en Vue 3).
       - **Estado documentado de Karate UI BDD (`vue3/test/ui_business_flow.feature` — 133 escenarios):** Bloqueo estructural de entorno en la imagen `sinfallas/karatelabs:1.5.1` (y `:latest`), que no incluye binario `/usr/bin/google-chrome`/Chromium, sumado a la ausencia de servicio backend/autenticación activa en `vue3/docker-compose.qa.yml` y deriva de textos heredados respecto a la UI i18n actual (planificado para refactor en hito dedicado).
       - **23 herramientas MCP** verificadas y paridad exacta byte a byte entre `.agents/skills/rosgrid-noc-operator/SKILL.md` y `fastapi/src/api/v1/SKILL.md`.
+
+34. **Hito 30.44: Rehabilitación Full-Stack de Karate UI BDD (`133/133`) con Chromium Sidecar CDP, Mock HTTPS/TOFU RouterOS v7 y Corrección de Fuga PubSub en WebSockets (`docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md`):**
+    - **Infraestructura E2E y CDP (`docker-compose.e2e.yml`, `Makefile`, `scripts/e2e/chrome_cdp_proxy.mjs`, `scripts/e2e/SequentialUiTest.java`, `scripts/e2e/mikrotik_mock_server.py`, `scripts/e2e/seed_e2e_db.py`):**
+      - Stack efímero de 9 servicios en Compose con Chromium CDP `:9222` (`mcr.microsoft.com/playwright:v1.43.0-jammy`), pestaña keepalive `data:text/html` y cierre explícito de targets residuales antes de crear pestaña limpia `about:blank`, simulador RouterOS v7 (`/rest/*` + huella TLS X.509 SHA-256 TOFU) y sembrado determinista multi-tenant (`isp-demo` / `isp-branch-e2e`).
+      - Validación viva mediante `./scripts/make-docker.sh qa-ui-smoke`: **`15 passed, 0 failed`** (`BUILD SUCCESS`).
+      - Validación viva en frío mediante `./scripts/make-docker.sh qa-ui`: **`scenarios: 133 | passed: 133 | failed: 0`** (`BUILD SUCCESS`) sobre [`vue3/test/ui_business_flow.feature`](vue3/test/ui_business_flow.feature), con helpers [`auth_session.feature`](vue3/test/auth_session.feature), [`browser_auth.js`](vue3/test/browser_auth.js) y [`totp_rfc6238.js`](vue3/test/totp_rfc6238.js) y paridad exacta en `docs/examples/vue3/test/` (`diff -rq` 0 diferencias).
+    - **Corrección Real de Producción y Regresiones Unitarias (`fastapi/src/api/v1/websockets.py`, `fastapi/src/redis_layer/client.py`, `vue3/src/composables/useTabLifecycleCoordinator.unit.ts`, `vue3/src/stores/useFieldOpsStore.unit.ts`):**
+      - Mitigación de fuga de conexiones Redis/KeyDB PubSub ante desconexiones WebSocket mediante `_watch_ws_disconnect`, `_cancel_task_quietly`, `_close_ws_pubsub` (`pubsub.aclose()` garantizado), `_cleanup_telemetry_subscription`, `max_connections=256` y `health_check_interval=30` (`MaxConnectionsError = 0` en vivo).
+    - **Métricas Vigentes Certificadas (Hito 30.44 / Spec 116):**
+      - **Backend (`./scripts/make-docker.sh test-backend`):** **`846 passed, 2 deselected`**, cobertura **`95.08%`** (`20617` sentencias / `1015` sin cubrir), `ruff check` (`0` issues), `ruff format --check` (`205` archivos) y `mypy` (`126` archivos, `0` errores).
+      - **Frontend (`./scripts/make-docker.sh test-frontend`):** **`89` archivos / `665 passed`** (`0` fallos), cobertura **`95.08% lines`** / **`95.08% statements`** / `79.61% branches` / `57.56% functions`, `vue-tsc --noEmit` (`0` errores) y `eslint --max-warnings 0` (`0` warnings).
+      - **Seguridad y AST:** `./scripts/auditar-infra.sh` (`Trivy HIGH/CRITICAL = 0`), `./scripts/verificar-secretos.sh` (`0` secretos en `356` archivos) y Graphify AST actualizado (`5582` nodos / `19843` aristas backend; `3062` nodos / `5502` aristas frontend).

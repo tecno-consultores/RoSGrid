@@ -16,6 +16,8 @@ def get_redis_client() -> aioredis.Redis:
             settings.ROSGRID_REDIS_URL,
             decode_responses=True,
             socket_timeout=5.0,
+            max_connections=256,
+            health_check_interval=30,
         )
     return _redis_client
 

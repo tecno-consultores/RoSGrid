@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+# Stack E2E Full-Stack Determinista (Spec 116 / Hito 30.44): PostgreSQL 17 + KeyDB + FastAPI + Mock RouterOS v7 + Nginx + Chromium CDP + Karate UI
+
+services:
+  e2e-shared-init:
+    image: alpine:3.21
+    pull_policy: if_not_present
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    volumes:
+      - e2e_shared:/tmp/e2e-shared
+    command: ["sh", "-c", "mkdir -p /tmp/e2e-shared && chmod 0777 /tmp/e2e-shared"]
+    networks:
+      - rosgrid_e2e_net
+
+  rosgrid-e2e-db:
+    image: postgres:17.2-alpine
+    container_name: rosgrid_e2e_db
+    hostname: rosgrid_e2e_db
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      TZ: "America/Caracas"
+      POSTGRES_DB: rosgrid
+      POSTGRES_USER: rosgrid_user
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-cambiar_en_entorno_local}"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rosgrid_user -d rosgrid"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks:
+      - rosgrid_e2e_net
+
+  rosgrid-e2e-redis:
+    image: eqalpha/keydb:alpine
+    container_name: rosgrid_e2e_redis
+    hostname: rosgrid_e2e_redis
+    user: "999:1000"
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      TZ: "America/Caracas"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+    command:
+      - keydb-server
+      - --server-threads
+      - "2"
+      - --appendonly
+      - "no"
+      - --save
+      - ""
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-lru
+      - --protected-mode
+      - "yes"
+      - --requirepass
+      - "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD:-cambiar_en_entorno_local}\" keydb-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks:
+      - rosgrid_e2e_net
+
+  mikrotik-mock:
+    image: sinfallas/rosgrid-backend:local-test
+    container_name: rosgrid_e2e_mikrotik_mock
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 384m
+    cpus: 0.5
+    depends_on:
+      e2e-shared-init:
+        condition: service_completed_successfully
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      E2E_SHARED_DIR: /tmp/e2e-shared
+      MIKROTIK_MOCK_PORT: "8443"
+    volumes:
+      - ./scripts/e2e:/app/e2e_scripts:ro
+      - e2e_shared:/tmp/e2e-shared
+    entrypoint: ["python3", "/app/e2e_scripts/mikrotik_mock_server.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -kfsS https://127.0.0.1:8443/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks:
+      rosgrid_e2e_net:
+        aliases:
+          - mikrotik-mock
+          - mikrotik-mock-1
+          - mikrotik-mock-2
+          - mikrotik-mock-3
+          - mikrotik-mock-4
+
+  rosgrid-api:
+    image: sinfallas/rosgrid-backend:local-test
+    container_name: rosgrid_e2e_api
+    hostname: rosgrid-api
+    pull_policy: if_not_present
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
+    depends_on:
+      rosgrid-e2e-db:
+        condition: service_healthy
+      rosgrid-e2e-redis:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      TZ: "America/Caracas"
+      ROSGRID_ENV: "qa_e2e"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
+      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
+      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
+      ROSGRID_CORS_ORIGINS: "http://ui-prod:8080,http://127.0.0.1:8080"
+      ROSGRID_CROSS_ORIGIN_COOKIES: "false"
+      ROSGRID_MCP_ENABLED: "true"
+      ROSGRID_TELEMETRY_BEACON_ENABLED: "false"
+      ROSGRID_VERSION_CHECK_ENABLED: "false"
+      ROSGRID_MAX_LOGIN_ATTEMPTS: "50"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - rosgrid_e2e_net
+
+  rosgrid-e2e-seeder:
+    image: sinfallas/rosgrid-backend:local-test
+    container_name: rosgrid_e2e_seeder
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 0.75
+    depends_on:
+      rosgrid-api:
+        condition: service_healthy
+      mikrotik-mock:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONPATH: /app:/app/src
+      ROSGRID_ENV: "qa_e2e"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
+      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
+      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
+      E2E_CERT_FP_PATH: /tmp/e2e-shared/mikrotik_cert.sha256
+      E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
+      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}"
+      E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
+    volumes:
+      - ./scripts/e2e:/app/e2e_scripts:ro
+      - e2e_shared:/tmp/e2e-shared:ro
+    entrypoint: ["python3", "/app/e2e_scripts/seed_e2e_db.py"]
+    restart: "no"
+    networks:
+      - rosgrid_e2e_net
+
+  ui-prod:
+    image: sinfallas/rosgrid-frontend:local-test
+    container_name: rosgrid_e2e_ui
+    hostname: ui-prod
+    pull_policy: if_not_present
+    user: "101:101"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      rosgrid-api:
+        condition: service_healthy
+      rosgrid-e2e-seeder:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - rosgrid_e2e_net
+
+  chrome-sidecar:
+    image: mcr.microsoft.com/playwright:v1.43.0-jammy
+    container_name: rosgrid_e2e_chrome
+    hostname: chrome-sidecar
+    pull_policy: if_not_present
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 512
+    shm_size: 1gb
+    mem_limit: 2g
+    cpus: 2.0
+    environment:
+      HOME: /tmp
+      CDP_PUBLIC_PORT: "9222"
+      CDP_INTERNAL_PORT: "9223"
+      CHROME_PROFILE_DIR: /tmp/chrome-e2e-profile
+    volumes:
+      - ./scripts/e2e/chrome_cdp_proxy.mjs:/opt/e2e/chrome_cdp_proxy.mjs:ro
+    command: ["node", "/opt/e2e/chrome_cdp_proxy.mjs"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:9222/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1));",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks:
+      - rosgrid_e2e_net
+
+  karatelabs-ui:
+    image: sinfallas/karatelabs:1.5.1
+    container_name: rosgrid_e2e_karate_ui
+    hostname: karatelabs-ui
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 1.5
+    depends_on:
+      ui-prod:
+        condition: service_healthy
+      chrome-sidecar:
+        condition: service_healthy
+      rosgrid-e2e-seeder:
+        condition: service_completed_successfully
+    environment:
+      UI_BASE_URL: "http://ui-prod:8080"
+      API_BASE_URL: "http://rosgrid-api:8000"
+      CHROME_HOST: "chrome-sidecar"
+      CHROME_PORT: "9222"
+      E2E_ADMIN_USERNAME: "e2e_superadmin"
+      E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
+      E2E_AUTH_TESTER_USER: "e2e_auth_tester"
+      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}"
+      E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
+      KARATE_TAGS: "${KARATE_TAGS:-~@ignore}"
+    volumes:
+      - ./vue3/test:/app/src/test/java/examples/test:ro
+      - ./scripts/e2e/SequentialUiTest.java:/app/src/test/java/examples/ExamplesTest.java:ro
+    command: ["bash", "-c", "echo 'Contenedor Karate UI listo para ejecución secuencial CDP.'; sleep infinity"]
+    networks:
+      - rosgrid_e2e_net
+
+volumes:
+  e2e_shared:
+
+networks:
+  rosgrid_e2e_net:
+    driver: bridge

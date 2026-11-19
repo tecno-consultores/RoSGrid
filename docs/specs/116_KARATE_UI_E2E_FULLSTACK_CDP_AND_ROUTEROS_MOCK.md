@@ -1,8 +1,8 @@
 # Especificación 116: Rehabilitación y Modernización Full-Stack de Karate UI BDD (`ui_business_flow.feature`, 133 Escenarios) con Chromium Sidecar CDP y Simulador HTTPS/TOFU RouterOS v7 (Hito 30.44)
 
-- **Estado:** `DISEÑO APROBADO EN ENTREVISTA — PENDIENTE DE APROBACIÓN PARA IMPLEMENTACIÓN`
+- **Estado:** `✅ COMPLETADA / CERTIFICADA (Hito 30.44)`
 - **Hito / Versión Objetivo:** `30.44` (`v1.3.0`)
-- **Alcance:** Arquitectura E2E Full-Stack en `docker-compose.e2e.yml` (por crear en `30.44.1`), orquestación local en [`Makefile`](../../Makefile) (compatible con [`scripts/make-docker.sh`](../../scripts/make-docker.sh)), helper de sesión `vue3/test/auth_session.feature` (por crear en `30.44.3`), suite canónica [`ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) (`133/133` escenarios verdes) y espejos en [`docs/examples/vue3/test/ui_business_flow.feature`](../examples/vue3/test/ui_business_flow.feature).
+- **Alcance:** Arquitectura E2E Full-Stack en [`docker-compose.e2e.yml`](../../docker-compose.e2e.yml), orquestación local en [`Makefile`](../../Makefile) y [`scripts/make-docker.sh`](../../scripts/make-docker.sh), proxy CDP [`scripts/e2e/chrome_cdp_proxy.mjs`](../../scripts/e2e/chrome_cdp_proxy.mjs), runner secuencial [`scripts/e2e/SequentialUiTest.java`](../../scripts/e2e/SequentialUiTest.java), mock HTTPS/TOFU [`scripts/e2e/mikrotik_mock_server.py`](../../scripts/e2e/mikrotik_mock_server.py), seeder determinista [`scripts/e2e/seed_e2e_db.py`](../../scripts/e2e/seed_e2e_db.py), helpers [`vue3/test/auth_session.feature`](../../vue3/test/auth_session.feature) / [`vue3/test/browser_auth.js`](../../vue3/test/browser_auth.js) / [`vue3/test/totp_rfc6238.js`](../../vue3/test/totp_rfc6238.js), suite canónica [`ui_business_flow.feature`](../../vue3/test/ui_business_flow.feature) (`133/133` escenarios verdes) y espejos exactos en [`docs/examples/vue3/test/`](../examples/vue3/test/).
 - **Referencias Cruzadas:** [Índice Maestro](./00_MASTER_INDEX_AND_11X_GOVERNANCE.md) y [Spec 115](./115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md).
 
 ---
@@ -83,3 +83,25 @@ flowchart LR
 - Paridad exacta entre `vue3/test/` y `docs/examples/vue3/test/`.
 - Cobertura unitaria Backend y Frontend mantenida `>= 95%` (si durante la corrida emergen bugs reales en `fastapi/src/` o `vue3/src/`, se corrigen con prueba unitaria de regresión y reconstrucción `make build-local`).
 - Cero archivos `root:root` ni temporales en el host tras finalizar `make qa-ui`, y compuerta `./.agents/scripts/certify_task_completion.sh --strict` en `10/10`.
+
+---
+
+## 5. Registro de Implementación y Resultados Certificados (Hito 30.44)
+
+1. **Infraestructura E2E y Aislamiento CDP ([`docker-compose.e2e.yml`](../../docker-compose.e2e.yml), [`scripts/e2e/chrome_cdp_proxy.mjs`](../../scripts/e2e/chrome_cdp_proxy.mjs), [`scripts/e2e/SequentialUiTest.java`](../../scripts/e2e/SequentialUiTest.java)):**
+   - Orquestación completa de 9 servicios en Compose (`rosgrid-e2e-db`, `rosgrid-e2e-redis`, `mikrotik-mock`, `e2e-shared-init`, `rosgrid-e2e-seeder`, `rosgrid-api`, `ui-prod`, `chrome-sidecar` y runner `karatelabs-ui` secuencial `parallel(1)`), integrada en [`Makefile`](../../Makefile) (`qa-ui-smoke` y `qa-ui`) y compatible con `./scripts/make-docker.sh`.
+   - Pestaña keepalive `data:text/html` y sanitización activa en `ensureFreshTargetAndFilter` (cierra targets `page` residuales de `DevToolsDriver.quit()` y crea siempre un target limpio `about:blank`), eliminando la condición de carrera HTTP `500`/cuelgue en `Page.enable`.
+2. **Simulador RouterOS v7 (`/rest/*`), Seeder Multi-Tenant y Helpers de Sesión:**
+   - [`scripts/e2e/mikrotik_mock_server.py`](../../scripts/e2e/mikrotik_mock_server.py): soporte completo para sub-tablas `/rest/*` y huella TLS X.509 SHA-256 exportada para pinning TOFU.
+   - [`scripts/e2e/seed_e2e_db.py`](../../scripts/e2e/seed_e2e_db.py): sembrado idempotente PostgreSQL 17.2 + KeyDB (`isp-demo` `00000000-0000-0000-0000-000000000001`, segundo tenant `isp-branch-e2e`, routers con `https://mikrotik-mock-1..4`, plantillas iniciales, NAPs, abonados y políticas/directivas).
+   - [`vue3/test/auth_session.feature`](../../vue3/test/auth_session.feature), [`vue3/test/browser_auth.js`](../../vue3/test/browser_auth.js) y [`vue3/test/totp_rfc6238.js`](../../vue3/test/totp_rfc6238.js): autenticación real Paso 1 + 2FA TOTP RFC 6238 vía `callonce`, preservación de cookies rotadas (`auth`) y modos dedicados `unauth`/`clear` para escenarios `/login`.
+3. **Corrección Real en Producción — Fuga de Conexiones KeyDB PubSub al Desconectar WebSockets ([`fastapi/src/api/v1/websockets.py`](../../fastapi/src/api/v1/websockets.py), [`fastapi/src/redis_layer/client.py`](../../fastapi/src/redis_layer/client.py)):**
+   - Bajo las 133 sesiones secuenciales E2E emergió un agotamiento real del pool Redis/KeyDB (`MaxConnectionsError`) porque las corrutinas WebSocket (`_watch_ws_disconnect`) no cerraban determinísticamente `pubsub.aclose()` ante desconexiones abruptas ni desacoplaban la espera de lectura del socket.
+   - Se incorporaron `_watch_ws_disconnect`, `_cancel_task_quietly`, `_close_ws_pubsub` y `_cleanup_telemetry_subscription` (cierre garantizado en `finally` con `aclose()` sin advertencias de deprecación), incremento de `max_connections=256` y `health_check_interval=30` en `client.py`, y prueba unitaria dedicada en [`test_websockets_and_workers_full.unit.py`](../../fastapi/tests/api/test_websockets_and_workers_full.unit.py), reduciendo `MaxConnectionsError` en vivo a `0`.
+4. **Métricas Certificadas:**
+   - `diff -rq vue3/test docs/examples/vue3/test`: **0 diferencias** (paridad exacta).
+   - `./scripts/make-docker.sh qa-ui-smoke`: **`scenarios: 15 | passed: 15 | failed: 0`** (`BUILD SUCCESS`).
+   - `./scripts/make-docker.sh qa-ui` (en frío): **`scenarios: 133 | passed: 133 | failed: 0`** (`BUILD SUCCESS`).
+   - `./scripts/make-docker.sh test-backend`: **`846 passed, 2 deselected`**, cobertura **`95.08%`**.
+   - `./scripts/make-docker.sh test-frontend`: **`89` archivos / `665` tests**, cobertura **`95.08% lines` / `95.08% statements`** (`79.61% branches`, `57.56% functions`).
+   - `./scripts/make-docker.sh lint`, `./scripts/auditar-infra.sh` (`HIGH/CRITICAL = 0`), `./scripts/verificar-secretos.sh` (`0` secretos en `356` archivos) y Graphify AST (`5582` nodos backend, `3062` nodos frontend): **100% PASSED**.

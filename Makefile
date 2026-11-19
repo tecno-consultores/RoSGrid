@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Makefile canónico para desarrollo local, automatización y gobernanza Level-11X
 
-.PHONY: help audit test test-backend test-frontend qa-integration smoke-fleet lint certify graphify map build build-local release clean
+.PHONY: help audit test test-backend test-frontend qa-integration qa-ui qa-ui-smoke smoke-fleet lint certify graphify map build build-local release clean
 
 help:
 	@echo "Comandos canónicos de desarrollo y gobernanza para RoSGrid:"
@@ -11,6 +11,8 @@ help:
 	@echo "  make test-backend  - Ejecuta pruebas unitarias de FastAPI con cobertura >=95% en Docker"
 	@echo "  make test-frontend - Ejecuta pruebas unitarias Vitest en Docker"
 	@echo "  make qa-integration - Ejecuta pruebas de integración PostgreSQL RLS y Alembic en Docker"
+	@echo "  make qa-ui-smoke   - Ejecuta la suite @smoke Karate UI BDD contra el stack full-stack y sidecar Chromium CDP"
+	@echo "  make qa-ui         - Ejecuta los 133 escenarios Karate UI BDD contra el stack full-stack y sidecar Chromium CDP"
 	@echo "  make smoke-fleet   - Ejecuta Smoke Test de Flota Real (Negative Invariants) en Docker"
 	@echo "  make lint          - Ejecuta linters y chequeo de tipos (ruff, mypy, vue-tsc, eslint)"
 	@echo "  make certify       - Ejecuta el gate de certificación 11X (.agents/scripts/certify_task_completion.sh)"
@@ -35,6 +37,14 @@ test-frontend:
 qa-integration:
 	@echo "🧪 [QA Integration] Ejecutando pruebas de integración PostgreSQL RLS y Alembic en Docker..."
 	@docker run --rm --network host --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -e ROSGRID_DATABASE_URL="postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@127.0.0.1:5432/rosgrid" -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio pytest -o addopts="--strict-markers --import-mode=importlib" -o cache_dir=/tmp/pytest-cache -m "integration" --no-cov tests/integration/
+
+qa-ui-smoke:
+	@echo "🧪 [QA UI Smoke] Ejecutando escenarios @smoke Karate UI BDD contra stack full-stack + Chromium CDP..."
+	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; cleanup; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml up -d --wait ui-prod chrome-sidecar; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml run --rm -T -e KARATE_TAGS="@smoke" karatelabs-ui mvn -B test -Dkarate.tags="@smoke"'
+
+qa-ui:
+	@echo "🧪 [QA UI] Ejecutando suite completa Karate UI BDD (133/133) contra stack full-stack + Chromium CDP..."
+	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; cleanup; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml up -d --wait ui-prod chrome-sidecar; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml run --rm -T -e KARATE_TAGS="~@ignore" karatelabs-ui mvn -B test -Dkarate.tags="~@ignore"'
 
 smoke-fleet:
 	@echo "🔍 [Smoke Fleet] Ejecutando Smoke Test de Flota Real (Negative Invariants) en Docker..."
