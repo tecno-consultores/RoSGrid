@@ -75,6 +75,7 @@ async def _backup_single_router(session: Any, r: Router) -> None:
 
         if latest and latest.rsc_sha256_hash == rsc_hash:
             latest.last_verified_identical_at = now_utc
+            latest.expires_at = now_utc + timedelta(days=settings.ROSGRID_BACKUP_RETENTION_DAYS)
             return
 
         aad = f"{r.tenant_id}:{r.id}".encode()
@@ -100,8 +101,37 @@ async def _backup_single_router(session: Any, r: Router) -> None:
         await client.close()
 
 
+async def _backup_single_router_isolated(
+    router_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    fallback_router: Router,
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.db.session import set_tenant_context
+
+    async with async_session_maker() as r_session:
+        is_real = type(r_session) is AsyncSession
+        if is_real:
+            await set_tenant_context(r_session, tenant_id, is_superadmin=False)
+        reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == router_id)
+        reloaded = (await r_session.execute(reload_stmt)).scalar_one_or_none()
+        if reloaded is None and is_real:
+            return
+        target_router = reloaded if isinstance(reloaded, Router) else fallback_router
+        try:
+            await _backup_single_router(r_session, target_router)
+            await r_session.commit()
+        except Exception as exc:
+            try:
+                await r_session.rollback()
+            except Exception:
+                pass
+            logger.error("Error en respaldo nocturno de %s: %s", target_router.display_name, exc)
+
+
 async def run_nightly_backup_cycle() -> None:
-    """Ejecuta el ciclo de respaldo nocturno para la flota completa y purga respaldos > 30 días."""
+    """Ejecuta el ciclo de respaldo nocturno con sesión y transacción independiente por router."""
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.db.session import set_tenant_context
@@ -121,14 +151,16 @@ async def run_nightly_backup_cycle() -> None:
             )
         )
         routers = (await session.execute(stmt)).scalars().all()
-        for r in routers:
-            try:
-                await _backup_single_router(session, r)
-            except Exception as exc:
-                logger.error("Error en respaldo nocturno de %s: %s", r.display_name, exc)
+        targets = [(r.id, r.tenant_id, r) for r in routers]
 
-        purged_count = await _purge_expired_backups(session)
-        await session.commit()
+    for r_id, t_id, fallback_r in targets:
+        await _backup_single_router_isolated(r_id, t_id, fallback_r)
+
+    async with async_session_maker() as purge_session:
+        if type(purge_session) is AsyncSession:
+            await set_tenant_context(purge_session, None, is_superadmin=True)
+        purged_count = await _purge_expired_backups(purge_session)
+        await purge_session.commit()
         logger.info("Ronda de respaldos completada. Respaldos purgados (> 30 días): %d", purged_count)
 
 

@@ -14,10 +14,12 @@ import json
 import logging
 import random
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.core.config import settings
@@ -144,16 +146,27 @@ async def _probe_devices_icmp(
     client: Any,
     devices: list[SubscriberDevice],
     active_identifiers: set[str],
+    protected_identifiers: frozenset[str] | set[str] | None = None,
 ) -> None:
-    for dev in devices:
+    sem = asyncio.Semaphore(5)
+    protected = set(protected_identifiers) if protected_identifiers is not None else set()
+
+    async def _probe_one(dev: SubscriberDevice) -> None:
+        # Clientes ya presentes en /ppp/active o /ip/dhcp-server/lease no pasan a OFFLINE si su CPE bloquea ICMP
+        if protected and _is_device_matched(dev, protected):
+            return
         ip = str(getattr(dev, "assigned_ipv4", "") or "").strip()
         if not ip:
-            continue
-        icmp_alive = await _probe_device_icmp_alive(client, ip)
+            return
+        async with sem:
+            icmp_alive = await _probe_device_icmp_alive(client, ip)
         if icmp_alive is True:
             active_identifiers.add(ip)
         elif icmp_alive is False:
             _discard_device_identifiers(dev, ip, active_identifiers)
+
+    if devices:
+        await asyncio.gather(*[_probe_one(dev) for dev in devices])
 
 
 async def _collect_router_active_identifiers(
@@ -179,7 +192,13 @@ async def _collect_router_active_identifiers(
         _extract_dhcp_lease_identifiers(raw_leases, active_identifiers)
 
     if verify_icmp:
-        await _probe_devices_icmp(client, devices, active_identifiers)
+        protected_identifiers = frozenset(active_identifiers)
+        await _probe_devices_icmp(
+            client,
+            devices,
+            active_identifiers,
+            protected_identifiers=protected_identifiers,
+        )
 
     return active_identifiers
 
@@ -194,6 +213,7 @@ async def _publish_device_status_change(
 ) -> None:
     """Publica el evento DEVICE_STATUS_CHANGED en el canal Pub/Sub del tenant."""
     pubsub_channel = f"rg:pubsub:events:{tenant_id}"
+    last_seen = getattr(dev, "last_seen_at", None) or now_utc
     event_payload = {
         "event_name": "DEVICE_STATUS_CHANGED",
         "payload": {
@@ -201,7 +221,7 @@ async def _publish_device_status_change(
             "status": new_status,
             "router_id": str(router_id),
             "endpoint_identifier": dev.endpoint_identifier,
-            "last_seen_at": now_utc.isoformat(),
+            "last_seen_at": last_seen.isoformat(),
         },
     }
     try:
@@ -226,33 +246,84 @@ async def _apply_device_status_deltas(
     redis: Any,
     tenant_id: uuid.UUID,
     router: Router,
-    devices: list[SubscriberDevice],
+    devices: Sequence[SubscriberDevice],
     active_identifiers: set[str],
 ) -> int:
     changed_count = 0
     now_utc = datetime.now(UTC)
+    pending_events: list[tuple[SubscriberDevice, str]] = []
     for dev in devices:
         new_status = "ONLINE" if _is_device_matched(dev, active_identifiers) else "OFFLINE"
         if new_status != dev.last_reachability_status:
             dev.last_reachability_status = new_status
-            dev.last_seen_at = now_utc
+            if new_status == "ONLINE":
+                dev.last_seen_at = now_utc
             changed_count += 1
-            await _publish_device_status_change(redis, tenant_id, router.id, dev, new_status, now_utc)
+            pending_events.append((dev, new_status))
 
     if changed_count > 0:
         await session.commit()
+        for dev, new_status in pending_events:
+            await _publish_device_status_change(redis, tenant_id, router.id, dev, new_status, now_utc)
         logger.info(f"[Poller Delta] Router {router.display_name}: {changed_count} dispositivos cambiaron de estado.")
     return changed_count
 
 
-async def _poll_single_router_sessions(
+async def _load_router_subscriber_devices(
     session: Any,
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+) -> list[SubscriberDevice]:
+    stmt_devs = (
+        select(SubscriberDevice)
+        .options(selectinload(SubscriberDevice.ipv4_address))
+        .where(
+            SubscriberDevice.tenant_id == tenant_id,
+            SubscriberDevice.router_id == router_id,
+        )
+    )
+    return list((await session.execute(stmt_devs)).scalars().all())
+
+
+async def _load_devices_detached(tenant_id: uuid.UUID, router_id: uuid.UUID) -> list[SubscriberDevice]:
+    async with async_session_maker() as r_session:
+        if type(r_session) is AsyncSession:
+            await set_tenant_context(r_session, tenant_id, is_superadmin=False)
+        devices = await _load_router_subscriber_devices(r_session, tenant_id, router_id)
+        if type(r_session) is AsyncSession:
+            r_session.expunge_all()
+        return devices
+
+
+async def _persist_detached_deltas(
+    redis: Any,
+    tenant_id: uuid.UUID,
+    router: Router,
+    devices: list[SubscriberDevice],
+    active_identifiers: set[str],
+) -> int:
+    pending_map = {dev.id: ("ONLINE" if _is_device_matched(dev, active_identifiers) else "OFFLINE") for dev in devices}
+    has_changes = any(pending_map.get(dev.id) != dev.last_reachability_status for dev in devices)
+    if not has_changes:
+        return 0
+    async with async_session_maker() as w_session:
+        if type(w_session) is AsyncSession:
+            await set_tenant_context(w_session, tenant_id, is_superadmin=False)
+        attached = await _load_router_subscriber_devices(w_session, tenant_id, router.id)
+        target_devices = attached if attached else devices
+        return await _apply_device_status_deltas(
+            w_session, redis, tenant_id, router, target_devices, active_identifiers
+        )
+
+
+async def _poll_single_router_sessions(
+    session: Any | None,
     tenant_id: uuid.UUID,
     router: Router,
     is_isp_mode: bool,
     verify_icmp: bool = False,
 ) -> int:
-    """Consulta híbrida de las tablas de sesiones en RouterOS v7 con filtro delta en base de datos."""
+    """Consulta híbrida de las tablas de sesiones en RouterOS v7 sin retener conexiones DB durante I/O."""
     redis = get_redis_client()
     if await _is_router_cb_open(redis, tenant_id, router.id):
         logger.debug(f"Router {router.display_name} en Circuit Breaker abierto. Omitiendo sondeo pasivo.")
@@ -264,15 +335,11 @@ async def _poll_single_router_sessions(
         logger.debug(f"No se pudo crear cliente para router {router.display_name}: {exc}")
         return 0
 
-    stmt_devs = (
-        select(SubscriberDevice)
-        .options(selectinload(SubscriberDevice.ipv4_address))
-        .where(
-            SubscriberDevice.tenant_id == tenant_id,
-            SubscriberDevice.router_id == router.id,
-        )
-    )
-    devices = list((await session.execute(stmt_devs)).scalars().all())
+    if session is None:
+        devices = await _load_devices_detached(tenant_id, router.id)
+    else:
+        devices = await _load_router_subscriber_devices(session, tenant_id, router.id)
+
     if not devices:
         return 0
 
@@ -288,6 +355,8 @@ async def _poll_single_router_sessions(
         logger.warning(f"Error consultando tablas de sesiones en router {router.display_name}: {exc}")
         return 0
 
+    if session is None:
+        return await _persist_detached_deltas(redis, tenant_id, router, devices, active_identifiers)
     return await _apply_device_status_deltas(
         session=session,
         redis=redis,
@@ -301,7 +370,10 @@ async def _poll_single_router_sessions(
 async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool) -> None:
     """Ejecuta el ciclo de sondeo híbrido escalonado para todos los routers de un tenant."""
     async with async_session_maker() as session:
-        await set_tenant_context(session, tenant_id, is_superadmin=False)
+        if type(session) is AsyncSession:
+            await set_tenant_context(session, tenant_id, is_superadmin=False)
+        else:
+            await set_tenant_context(session, tenant_id, is_superadmin=False)
         stmt_routers = (
             select(Router)
             .options(selectinload(Router.vault))
@@ -313,6 +385,8 @@ async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool)
             .order_by(Router.display_name.asc())
         )
         routers = list((await session.execute(stmt_routers)).scalars().all())
+        if type(session) is AsyncSession:
+            session.expunge_all()
 
     if not routers:
         return
@@ -322,15 +396,13 @@ async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool)
     base_delay = max(MIN_INTER_ROUTER_JITTER_SECONDS, interval / max(1, len(routers)))
 
     for r in routers:
-        async with async_session_maker() as router_session:
-            await set_tenant_context(router_session, tenant_id, is_superadmin=False)
-            await _poll_single_router_sessions(
-                session=router_session,
-                tenant_id=tenant_id,
-                router=r,
-                is_isp_mode=is_isp_mode,
-                verify_icmp=verify_icmp,
-            )
+        await _poll_single_router_sessions(
+            session=None,
+            tenant_id=tenant_id,
+            router=r,
+            is_isp_mode=is_isp_mode,
+            verify_icmp=verify_icmp,
+        )
         jitter = random.uniform(0.1, 0.8)
         await asyncio.sleep(base_delay + jitter)
 

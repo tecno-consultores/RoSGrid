@@ -324,12 +324,15 @@ async def test_webfig_ipv6_pools_and_ndp(fake_client_and_router: tuple[Router, A
 async def test_webfig_dhcp_idempotent_creation_on_duplicate(
     fake_client_and_router: tuple[Router, AsyncMock],
 ) -> None:
+    from fastapi.responses import JSONResponse
+
     from src.mikrotik.client import MikrotikApiError
     from src.schemas.webfig_l1_net import IpPoolCreateRequest
 
     r, client = fake_client_and_router
     db = AsyncMock()
-    claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "SUPPORT_L2"}
+    claims_l2 = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "SUPPORT_L2"}
+    claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "TENANT_ADMIN"}
 
     async def _put_side_effect(endpoint: str, *args: object, **kwargs: object) -> dict[str, str]:
         if endpoint in {"/ip/pool", "/ip/dhcp-server/network", "/ip/dhcp-server"}:
@@ -351,6 +354,15 @@ async def test_webfig_dhcp_idempotent_creation_on_duplicate(
         patch("src.api.v1.webfig_ip.get_router_and_client", return_value=(r, client)),
         patch("src.api.v1.webfig_ip.invalidate_webfig_cache", new_callable=AsyncMock),
     ):
+        res_l2 = await api_wf_ip.create_pool(
+            r.id,
+            IpPoolCreateRequest(name="pool-ether1", ranges="192.168.88.10-192.168.88.254"),
+            claims=claims_l2,
+            db=db,
+        )
+        assert isinstance(res_l2, JSONResponse)
+        assert res_l2.status_code == 202
+
         res_pool = await api_wf_ip.create_pool(
             r.id,
             IpPoolCreateRequest(name="pool-ether1", ranges="192.168.88.10-192.168.88.254"),

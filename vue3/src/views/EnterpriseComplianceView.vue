@@ -107,7 +107,7 @@
     },
     {
       id: 'diagnostics',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'SUPER_ADMIN', 'TENANT_ADMIN'],
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN'],
     },
   ];
 
@@ -116,16 +116,14 @@
       if (tab.flag && !authStore.isFeatureEnabled(tab.flag)) {
         return false;
       }
-      if (authStore.user) {
-        const activeRole = authStore.currentRole || authStore.user?.role;
-        if (tab.allowedRoles && (!activeRole || !tab.allowedRoles.includes(activeRole))) {
-          return false;
-        }
-        if (tab.actionKey && !authStore.canUseUserFeature(tab.actionKey, false)) {
-          return false;
-        }
+      if (!authStore.user) {
+        return !tab.allowedRoles && !tab.actionKey;
       }
-      return true;
+      const activeRole = authStore.currentRole || authStore.user?.role;
+      if (tab.allowedRoles && (!activeRole || !tab.allowedRoles.includes(activeRole))) {
+        return false;
+      }
+      return !tab.actionKey || authStore.canUseUserFeature(tab.actionKey, false);
     });
   });
 
@@ -134,13 +132,13 @@
   }
 
   const canWriteCompliance = computed(
-    () => !authStore.user || authStore.canUseUserFeature('ENTERPRISE_CIS_DRIFT_COMPLIANCE', true),
+    () => Boolean(authStore.user) && authStore.canUseUserFeature('ENTERPRISE_CIS_DRIFT_COMPLIANCE', true),
   );
   const canWriteSdwanSlaSwitching = computed(
-    () => !authStore.user || authStore.canUseUserFeature('ENTERPRISE_SDWAN_SLA_ROGUEDHCP', true),
+    () => Boolean(authStore.user) && authStore.canUseUserFeature('ENTERPRISE_SDWAN_SLA_ROGUEDHCP', true),
   );
   const canWriteWifi = computed(
-    () => !authStore.user || authStore.canUseUserFeature('WIFI_CAPSMAN_PROVISIONING', true),
+    () => Boolean(authStore.user) && authStore.canUseUserFeature('WIFI_CAPSMAN_PROVISIONING', true),
   );
 
   const initialQueryTab = route?.query?.tab as TabType | undefined;

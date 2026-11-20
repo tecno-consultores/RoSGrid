@@ -25,7 +25,7 @@ const mockUser: UserManagementItem = {
 };
 
 const mockMcpResponse: McpTokenResponse = {
-  token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mocktoken',
+  token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mocktoken', // qa-secret-fixture-ok
   token_type: 'Bearer',
   session_id: 'sid-mcp-9999-8888',
   expires_at: '2027-10-20T00:00:00Z',
@@ -97,13 +97,20 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
       },
     });
 
-    // Hacer submit del formulario
+    // Validación TOTP obligatoria de 6 dígitos antes de llamar API
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Código 2FA TOTP');
+
+    // Ingresar TOTP válido y hacer submit del formulario
+    await wrapper.find('#mcp-totp-code').setValue('654321');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
 
     expect(postSpy).toHaveBeenCalledWith(
       `/api/v1/users/${MOCK_USER_ID}/mcp-token`,
-      { expiry_days: 365 },
+      { expiry_days: 365, totp_code: '654321' },
       expect.anything(),
     );
 
@@ -132,6 +139,7 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
       },
     });
 
+    await wrapper.find('#mcp-totp-code').setValue('123456');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
 
@@ -231,7 +239,8 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     expect(copiedLlms).toContain('rosgrid_get_platform_diagnostics');
     expect(copiedLlms).toContain('## 23 Registered MCP Tools');
 
-    // Generar token y probar los 6 conectores de clientes MCP
+    // Generar token con código TOTP de 6 dígitos y probar los 6 conectores de clientes MCP
+    await wrapper.find('#mcp-totp-code').setValue('998877');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
 

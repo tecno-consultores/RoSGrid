@@ -181,12 +181,18 @@
     loadData();
   }
 
+  function _mcNotice(res: unknown, fallback = 'Operación enviada a Maker-Checker para aprobación humana.'): string {
+    return (res as { data?: { detail?: string } } | undefined)?.data?.detail || fallback;
+  }
+
   // --- Acciones de Direcciones IP ---
   async function handleCreateAddress() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/addresses`, newAddress.value);
-      actionMessage.value = `Dirección IP ${newAddress.value.address} asignada a ${newAddress.value.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/addresses`, newAddress.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Dirección IP ${newAddress.value.address} asignada a ${newAddress.value.interface}.`;
       isAddressModalOpen.value = false;
       newAddress.value = { address: '', interface: 'ether1', comment: '', disabled: false };
       loadData();
@@ -198,10 +204,10 @@
 
   async function handleDeleteAddress(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar la dirección IP ${item.address}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/addresses/${item.id || item['.id']}`);
-      actionMessage.value = `Dirección ${item.address} eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/addresses/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted ? _mcNotice(res) : `Dirección ${item.address} eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -222,13 +228,15 @@
 
   async function handleUpdateAddress() {
     if (!editingAddressId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/addresses/${encodeURIComponent(editingAddressId.value)}`,
         editAddressForm.value,
       );
-      actionMessage.value = `Dirección IP ${editAddressForm.value.address} actualizada.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Dirección IP ${editAddressForm.value.address} actualizada.`;
       isEditAddressModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -251,10 +259,12 @@
   }
 
   async function handleCreateLease() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases`, newLease.value);
-      actionMessage.value = `Concesión estática ${newLease.value.address} (${newLease.value.mac_address}) creada.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases`, newLease.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Concesión estática ${newLease.value.address} (${newLease.value.mac_address}) creada.`;
       isCreateLeaseModalOpen.value = false;
       newLease.value = { address: '', mac_address: '', server: 'all', rate_limit: '', comment: '', disabled: false };
       loadData(true);
@@ -266,13 +276,15 @@
 
   async function handleUpdateLease() {
     if (!editingLeaseId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${encodeURIComponent(editingLeaseId.value)}`,
         editLeaseForm.value,
       );
-      actionMessage.value = `Concesión ${editLeaseForm.value.address} actualizada.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Concesión ${editLeaseForm.value.address} actualizada.`;
       isEditLeaseModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -281,10 +293,12 @@
     }
   }
   async function handleMakeLeaseStatic(lease: WebFigDynamic) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}/make-static`);
-      actionMessage.value = `Concesión ${lease.address} (${lease['mac-address'] || lease.mac_address}) fijada como estática.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}/make-static`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Concesión ${lease.address} (${lease['mac-address'] || lease.mac_address}) fijada como estática.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -294,10 +308,10 @@
 
   async function handleDeleteLease(lease: WebFigDynamic) {
     if (!confirm(`¿Eliminar o expulsar la concesión ${lease.address}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}`);
-      actionMessage.value = `Concesión ${lease.address} eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted ? _mcNotice(res) : `Concesión ${lease.address} eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -307,10 +321,12 @@
 
   // --- Acciones DHCP Servers & Networks ---
   async function handleCreateServer() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers`, newServer.value);
-      actionMessage.value = `Servidor DHCP "${newServer.value.name}" creado.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers`, newServer.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Servidor DHCP "${newServer.value.name}" creado.`;
       isServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -321,10 +337,10 @@
 
   async function handleDeleteServer(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar el servidor DHCP "${item.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${item.id || item['.id']}`);
-      actionMessage.value = `Servidor DHCP eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted ? _mcNotice(res) : `Servidor DHCP eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -333,10 +349,12 @@
   }
 
   async function handleCreateNetwork() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks`, newNetwork.value);
-      actionMessage.value = `Red DHCP ${newNetwork.value.address} creada.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks`, newNetwork.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Red DHCP ${newNetwork.value.address} creada.`;
       isNetworkModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -347,10 +365,10 @@
 
   async function handleDeleteNetwork(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar la red DHCP ${item.address}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${item.id || item['.id']}`);
-      actionMessage.value = `Red DHCP eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted ? _mcNotice(res) : `Red DHCP eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -373,13 +391,15 @@
 
   async function handleUpdateServer() {
     if (!editingServerId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${encodeURIComponent(editingServerId.value)}`,
         editServerForm.value,
       );
-      actionMessage.value = `Servidor DHCP "${editServerForm.value.name}" actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Servidor DHCP "${editServerForm.value.name}" actualizado.`;
       isEditServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -403,13 +423,15 @@
 
   async function handleUpdateNetwork() {
     if (!editingNetworkId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${encodeURIComponent(editingNetworkId.value)}`,
         editNetworkForm.value,
       );
-      actionMessage.value = `Red DHCP "${editNetworkForm.value.address}" actualizada.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Red DHCP "${editNetworkForm.value.address}" actualizada.`;
       isEditNetworkModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -420,28 +442,40 @@
 
   // --- Asistente DHCP Setup Completo ---
   async function handleExecuteDhcpWizard() {
-    webFigStore.startSafeModeCountdown(60);
     try {
       // 1. Crear IP Pool
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/pools`, {
+      const resPool = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/pools`, {
         name: `pool-${dhcpWizard.value.interface}`,
         ranges: dhcpWizard.value.poolRanges,
       });
+      if (webFigStore.handleMutationResponse(resPool, 60)) {
+        actionMessage.value = _mcNotice(resPool);
+        isDhcpWizardOpen.value = false;
+        return;
+      }
       // 2. Crear Network
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks`, {
+      const resNet = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks`, {
         address: dhcpWizard.value.network,
         gateway: dhcpWizard.value.gateway,
         dns_server: dhcpWizard.value.dnsServers,
       });
+      if (webFigStore.handleMutationResponse(resNet, 60)) {
+        actionMessage.value = _mcNotice(resNet);
+        isDhcpWizardOpen.value = false;
+        return;
+      }
       // 3. Crear Server
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers`, {
+      const resSrv = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers`, {
         name: `dhcp-${dhcpWizard.value.interface}`,
         interface: dhcpWizard.value.interface,
         address_pool: `pool-${dhcpWizard.value.interface}`,
         lease_time: dhcpWizard.value.leaseTime,
         disabled: false,
       });
-      actionMessage.value = `Asistente completado: Servidor DHCP configurado en ${dhcpWizard.value.interface}.`;
+      const intercepted = webFigStore.handleMutationResponse(resSrv, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(resSrv)
+        : `Asistente completado: Servidor DHCP configurado en ${dhcpWizard.value.interface}.`;
       isDhcpWizardOpen.value = false;
       setDhcpSubtab('servers');
     } catch (rawErr: unknown) {
@@ -452,10 +486,12 @@
 
   // --- Acciones Clientes DHCP WAN ---
   async function handleCreateClient() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients`, newClient.value);
-      actionMessage.value = `Cliente DHCP creado en ${newClient.value.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients`, newClient.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Cliente DHCP creado en ${newClient.value.interface}.`;
       isClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -466,8 +502,11 @@
 
   async function handleRenewClient(item: WebFigDynamic) {
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/renew`);
-      actionMessage.value = `Solicitud de renovación DHCP enviada para ${item.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/renew`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Solicitud de renovación DHCP enviada para ${item.interface}.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -477,8 +516,11 @@
 
   async function handleReleaseClient(item: WebFigDynamic) {
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/release`);
-      actionMessage.value = `Concesión DHCP liberada en ${item.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/release`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Concesión DHCP liberada en ${item.interface}.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -489,8 +531,9 @@
   async function handleDeleteClient(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar cliente DHCP en ${item.interface}?`)) return;
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}`);
-      actionMessage.value = `Cliente DHCP eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted ? _mcNotice(res) : `Cliente DHCP eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -517,13 +560,15 @@
 
   async function handleUpdateClient() {
     if (!editingClientId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(editingClientId.value)}`,
         editClientForm.value,
       );
-      actionMessage.value = `Cliente DHCP en ${editClientForm.value.interface} actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Cliente DHCP en ${editClientForm.value.interface} actualizado.`;
       isEditClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -534,10 +579,12 @@
 
   // --- Acciones Pools & DNS ---
   async function handleCreatePool() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/pools`, newPool.value);
-      actionMessage.value = `Pool de IPs "${newPool.value.name}" creado.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/pools`, newPool.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Pool de IPs "${newPool.value.name}" creado.`;
       isPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -559,13 +606,15 @@
 
   async function handleUpdatePool() {
     if (!editingPoolId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(editingPoolId.value)}`,
         editPoolForm.value,
       );
-      actionMessage.value = `Pool de IPs "${editPoolForm.value.name}" actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Pool de IPs "${editPoolForm.value.name}" actualizado.`;
       isEditPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -576,10 +625,12 @@
 
   async function handleDeletePool(pool: WebFigDynamic) {
     if (!confirm(`¿Eliminar el pool de conexiones "${pool.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(String(pool.id || pool['.id'] || ''))}`);
-      actionMessage.value = `Pool de conexiones "${pool.name}" eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(String(pool.id || pool['.id'] || ''))}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Pool de conexiones "${pool.name}" eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -602,10 +653,12 @@
   }
 
   async function handleUpdateDnsSettings() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(`/api/v1/routers/${routerId.value}/webfig/ip/dns`, editDnsForm.value);
-      actionMessage.value = 'Parámetros DNS actualizados exitosamente bajo Safe Mode.';
+      const res = await http.patch(`/api/v1/routers/${routerId.value}/webfig/ip/dns`, editDnsForm.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : 'Parámetros DNS actualizados exitosamente bajo Safe Mode.';
       isEditDnsModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -615,10 +668,12 @@
   }
 
   async function handleCreateDnsStatic() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static`, newDnsStatic.value);
-      actionMessage.value = `Registro DNS estático "${newDnsStatic.value.name}" creado.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static`, newDnsStatic.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Registro DNS estático "${newDnsStatic.value.name}" creado.`;
       isCreateDnsStaticModalOpen.value = false;
       newDnsStatic.value = { name: '', address: '', type: 'A', ttl: '1d', comment: '', disabled: false };
       loadData();
@@ -643,13 +698,15 @@
 
   async function handleUpdateDnsStatic() {
     if (!editingDnsStaticId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(editingDnsStaticId.value)}`,
         editDnsStaticForm.value,
       );
-      actionMessage.value = `Registro DNS "${editDnsStaticForm.value.name}" actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Registro DNS "${editDnsStaticForm.value.name}" actualizado.`;
       isEditDnsStaticModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -660,10 +717,12 @@
 
   async function handleDeleteDnsStatic(rec: WebFigDynamic) {
     if (!confirm(`¿Eliminar el registro DNS "${rec.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(String(rec.id || rec['.id'] || ''))}`);
-      actionMessage.value = `Registro DNS "${rec.name}" eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(String(rec.id || rec['.id'] || ''))}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Registro DNS "${rec.name}" eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -673,8 +732,13 @@
 
   async function handleFlushDnsCache() {
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dns/flush-cache`);
-      actionMessage.value = 'Caché DNS vaciada con éxito.';
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/dns/flush-cache`);
+      const hasSafemodeOrMc =
+        res?.status === 202 ||
+        Boolean((res?.data as { status?: string; _safemode?: unknown } | undefined)?._safemode) ||
+        (res?.data as { status?: string } | undefined)?.status === 'INTERCEPTED_FOR_APPROVAL';
+      const intercepted = hasSafemodeOrMc ? webFigStore.handleMutationResponse(res, 60) : false;
+      actionMessage.value = intercepted ? _mcNotice(res) : 'Caché DNS vaciada con éxito.';
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
       errorMessage.value = err?.detail || err?.message || 'Error al vaciar caché DNS.';
@@ -683,10 +747,12 @@
 
   // --- Acciones ARP ---
   async function handleCreateArp() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/arp`, newArp.value);
-      actionMessage.value = `Entrada ARP estática ${newArp.value.address} creada.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/arp`, newArp.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Entrada ARP estática ${newArp.value.address} creada.`;
       isCreateArpModalOpen.value = false;
       newArp.value = { address: '', mac_address: '', interface: 'ether1', comment: '' };
       loadData();
@@ -710,13 +776,15 @@
 
   async function handleUpdateArp() {
     if (!editingArpId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(editingArpId.value)}`,
         editArpForm.value,
       );
-      actionMessage.value = `Entrada ARP ${editArpForm.value.address} actualizada.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Entrada ARP ${editArpForm.value.address} actualizada.`;
       isEditArpModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -727,10 +795,12 @@
 
   async function handleDeleteArp(arp: WebFigDynamic) {
     if (!confirm(`¿Eliminar la entrada ARP ${arp.address}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(String(arp.id || arp['.id'] || ''))}`);
-      actionMessage.value = `Entrada ARP ${arp.address} eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(String(arp.id || arp['.id'] || ''))}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Entrada ARP ${arp.address} eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -739,15 +809,17 @@
   }
 
   async function handleMakeArpStatic(arp: WebFigDynamic) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/arp`, {
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/arp`, {
         address: arp.address,
         mac_address: arp['mac-address'] || arp.mac_address,
         interface: arp.interface,
         comment: 'Fijado desde WebFig',
       });
-      actionMessage.value = `Entrada ARP ${arp.address} fijada como estática.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? _mcNotice(res)
+        : `Entrada ARP ${arp.address} fijada como estática.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };

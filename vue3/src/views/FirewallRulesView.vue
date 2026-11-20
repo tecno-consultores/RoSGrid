@@ -403,6 +403,8 @@
     row: FirewallRuleItem;
   }) {
     isMoving.value = true;
+    errorMessage.value = '';
+    const previousOrder = [...rulesList.value];
 
     const moved = rulesList.value.splice(event.fromIndex, 1)[0];
     rulesList.value.splice(event.toIndex, 0, moved);
@@ -416,8 +418,11 @@
         },
       );
       webFigStore.handleMutationResponse(res, 60);
-    } catch {
-      webFigStore.stopSafeMode?.();
+    } catch (rawErr: unknown) {
+      rulesList.value = previousOrder;
+      const err = rawErr as { detail?: string; message?: string; response?: { data?: { detail?: string; message?: string } } };
+      errorMessage.value =
+        err?.detail || err?.response?.data?.detail || err?.message || 'Error al reordenar la regla de firewall.';
     } finally {
       isMoving.value = false;
     }

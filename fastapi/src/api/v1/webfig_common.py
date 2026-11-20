@@ -382,7 +382,7 @@ async def publish_maker_checker_event(
             "status": resolution_status or "PENDING",
             "timestamp_iso": datetime.now(UTC).isoformat(),
         }
-        await redis.publish(f"rg:{tenant_id}:events", json.dumps(payload))
+        await redis.publish(f"rg:pubsub:events:{tenant_id}", json.dumps(payload))
     except Exception as exc:
         logger.debug("No se pudo publicar evento Maker-Checker en Pub/Sub: %s", exc)
 
@@ -505,3 +505,46 @@ async def execute_safe_mutation(
             },
         }
     return result
+
+
+async def _audit_webfig_mutation(
+    db: AsyncSession,
+    claims: dict[str, Any],
+    *,
+    event_action: str,
+    router_id: uuid.UUID | None = None,
+    router_display_name: str | None = None,
+    ros_rest_method: str | None = None,
+    ros_rest_endpoint: str | None = None,
+    before_state: dict[str, Any] | None = None,
+    after_state: dict[str, Any] | None = None,
+    event_category: str = "WEBFIG_MUTATION",
+    status_code: int = 200,
+    request: Any = None,
+    error_message: str | None = None,
+) -> None:
+    """Registra auditoría WORM encadenada y ejecuta commit para mutaciones WebFig/operativas."""
+    from src.core.audit import audit_actor_from_claims, write_audit_log
+
+    actor = audit_actor_from_claims(claims, request=request)
+    safe_display_name = router_display_name if isinstance(router_display_name, str) else None
+    await write_audit_log(
+        session=db,
+        tenant_id=actor["tenant_id"],
+        actor_user_id=actor["actor_user_id"],
+        actor_username=actor["actor_username"],
+        actor_role=actor["actor_role"],
+        actor_ip=actor["actor_ip"],
+        actor_user_agent=actor["actor_user_agent"],
+        event_category=event_category,
+        event_action=event_action,
+        router_id=router_id,
+        router_display_name=safe_display_name,
+        ros_rest_method=ros_rest_method,
+        ros_rest_endpoint=ros_rest_endpoint,
+        before_state=before_state,
+        after_state=after_state,
+        status_code=status_code,
+        error_message=error_message,
+    )
+    await db.commit()

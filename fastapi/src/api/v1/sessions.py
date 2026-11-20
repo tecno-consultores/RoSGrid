@@ -5,11 +5,11 @@ import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_action, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_db_session, set_tenant_context
 from src.models.core import SystemRoleEnum, User
@@ -17,6 +17,8 @@ from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import (
     kill_all_user_sessions,
     kill_session,
+    purge_expired_active_sessions,
+    validate_and_touch_session_activity,
 )
 from src.schemas.sessions import (
     ActiveSessionItem,
@@ -44,12 +46,16 @@ async def list_active_sessions(
 ) -> ActiveSessionsListResponse:
     tenant_id = claims["tid"]
     redis = get_redis_client()
+    await purge_expired_active_sessions(tenant_id)
     session_ids = await redis.zrange(f"rg:{tenant_id}:active_sessions", 0, -1)
 
     items: list[ActiveSessionItem] = []
     for sid in session_ids:
         sid_str = sid.decode("utf-8") if isinstance(sid, bytes) else str(sid)
         sess_data = await redis.hgetall(f"rg:{tenant_id}:sess:{sid_str}")
+        if not sess_data:
+            await redis.zrem(f"rg:{tenant_id}:active_sessions", sid_str)
+            continue
         if sess_data:
             is_sa = str(sess_data.get("is_service_account", "")).lower() in ("true", "1")
             raw_cidrs = sess_data.get("allowed_cidr_list")
@@ -193,3 +199,27 @@ async def terminate_all_user_sessions(
         )
         await db.commit()
     return {"status": "terminated_all", "revoked_count": count}
+
+
+@router.post("/heartbeat")
+async def wallboard_session_heartbeat(
+    payload: dict[str, Any] = Body(default_factory=dict),
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+) -> dict[str, str]:
+    """Heartbeat explícito para sesiones de monitoreo continuo NOC_MONITOR en /noc-wallboard."""
+    role = str(claims.get("rol") or "")
+    view_path = str(payload.get("current_view_path") or "").strip()
+    if role != SystemRoleEnum.NOC_MONITOR.value or view_path != "/noc-wallboard":
+        raise HTTPException(
+            status_code=403,
+            detail="El heartbeat continuo está reservado exclusivamente para NOC_MONITOR en /noc-wallboard.",
+        )
+    ok, err = await validate_and_touch_session_activity(
+        str(claims["tid"]),
+        str(claims["sid"]),
+        role,
+        current_view_path="/noc-wallboard",
+    )
+    if not ok:
+        raise HTTPException(status_code=401, detail=err or "Sesión expirada")
+    return {"status": "alive", "session_id": str(claims["sid"])}

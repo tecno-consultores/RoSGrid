@@ -415,8 +415,15 @@
     }
   }
 
+  const subscriberStatusOverrides = ref<Record<string, string>>({});
+
+  function getEffectiveSubscriberStatus(sub: SubscriberDeviceItem): string | undefined {
+    return subscriberStatusOverrides.value[sub.id] ?? sub.last_reachability_status;
+  }
+
   function getSubscriberColor(sub: SubscriberDeviceItem): string {
-    if (sub.last_reachability_status === 'OFFLINE' || sub.status === 'SUSPENDED') {
+    const reachStatus = getEffectiveSubscriberStatus(sub);
+    if (reachStatus === 'OFFLINE' || sub.status === 'SUSPENDED') {
       return '#EF4444'; // Rojo (Caído / Aislado)
     }
     const lat = sub.ping_latency_ms;
@@ -677,9 +684,10 @@
 
       props.subscribers.forEach((s) => {
         // Filtrado rápido por estado
+        const effectiveStatus = getEffectiveSubscriberStatus(s);
         if (statusFilter.value === 'MAINTENANCE') return;
-        if (statusFilter.value === 'ONLINE' && s.last_reachability_status === 'OFFLINE') return;
-        if (statusFilter.value === 'OFFLINE' && s.last_reachability_status !== 'OFFLINE') return;
+        if (statusFilter.value === 'ONLINE' && effectiveStatus === 'OFFLINE') return;
+        if (statusFilter.value === 'OFFLINE' && effectiveStatus !== 'OFFLINE') return;
 
         const baseCoords = resolveSubscriberBaseCoords(s);
         if (!baseCoords) return;
@@ -726,7 +734,7 @@
         const icon = L.divIcon({
           className: 'rg-sub-marker-container',
           html: `
-            <div class="rg-sub-marker ${isDownByRouter ? 'sub-rca-pulse' : ''}" style="--sub-color: ${color};" role="button" tabindex="0" title="Cliente: ${escapeHtml(labelText)} (${escapeHtml(s.last_reachability_status || 'ONLINE')})">
+            <div class="rg-sub-marker ${isDownByRouter ? 'sub-rca-pulse' : ''}" style="--sub-color: ${color};" role="button" tabindex="0" title="Cliente: ${escapeHtml(labelText)} (${escapeHtml(effectiveStatus || 'ONLINE')})">
               <svg class="sub-triangle-svg" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
                 <polygon points="10,2 19,18 1,18" fill="${color}" stroke="#0B0F19" stroke-width="2.2" stroke-linejoin="round" />
               </svg>
@@ -740,12 +748,16 @@
 
         const marker = L.marker([lat, lng], { icon });
         attachMarkerKeyboardSupport(marker, async () => {
+          const clickedId = s.id;
           activeSubscriber.value = s;
           activeRouter.value = null;
           activeLocationGroup.value = null;
           activeBox.value = null;
-          emit('select-subscriber', s.id);
-          operationalLock.value = await fieldOpsStore.fetchOperationalStatus(s.id);
+          operationalLock.value = null;
+          emit('select-subscriber', clickedId);
+          const lockResult = await fieldOpsStore.fetchOperationalStatus(clickedId);
+          if (activeSubscriber.value?.id !== clickedId) return;
+          operationalLock.value = lockResult;
         });
         subscribersLayer?.addLayer(marker);
       });
@@ -807,6 +819,13 @@
     renderAllLayers();
   }, { deep: true });
 
+  watch(
+    () => props.subscribers,
+    () => {
+      subscriberStatusOverrides.value = {};
+    },
+  );
+
   // Escuchar eventos reactivos de cambio de estado en vivo emitidos por el Worker vía WebSocket
   watch(
     () => nocEventsStore.lastDeviceStatusEvent,
@@ -814,7 +833,10 @@
       if (!ev) return;
       const target = props.subscribers.find((s) => s.id === ev.deviceId);
       if (target) {
-        target.last_reachability_status = ev.status;
+        subscriberStatusOverrides.value = {
+          ...subscriberStatusOverrides.value,
+          [ev.deviceId]: ev.status,
+        };
         renderAllLayers();
       }
     },
@@ -1147,7 +1169,7 @@
             </div>
 
             <p><strong>IP Asignada:</strong> {{ activeSubscriber.assigned_ipv4 || 'Sin IP' }}</p>
-            <p><strong>Estado:</strong> {{ activeSubscriber.last_reachability_status || 'UNKNOWN' }}</p>
+            <p><strong>Estado:</strong> {{ getEffectiveSubscriberStatus(activeSubscriber) || 'UNKNOWN' }}</p>
             <p v-if="activeSubscriber.optical_box"><strong>Caja NAP:</strong> {{ activeSubscriber.optical_box }} (Puerto: {{ activeSubscriber.optical_box_port || '--' }})</p>
 
             <button

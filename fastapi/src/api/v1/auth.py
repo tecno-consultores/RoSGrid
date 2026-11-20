@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import extract_token_from_request, get_client_ip, get_current_user_claims
 from src.core.audit import write_audit_log
-from src.core.config import settings
+from src.core.config import is_dev_environment, settings
 from src.core.crypto import (
     decrypt_aes_gcm,
     encrypt_aes_gcm,
@@ -1069,7 +1069,7 @@ async def _resolve_public_registration_enabled(redis: Any, tenant_id: uuid.UUID 
         global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
         if global_flag is not None:
             return global_flag
-    return settings.ROSGRID_ENV != "production"
+    return is_dev_environment()
 
 
 @router.get("/bootstrap-status", response_model=BootstrapStatusResponse)

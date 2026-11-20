@@ -27,11 +27,11 @@
   });
 
   const canImportCsv = computed(
-    () => !authStore.user || authStore.canUseUserFeature('ROUTER_INVENTORY_CSV', true),
+    () => Boolean(authStore.user) && authStore.canUseUserFeature('ROUTER_INVENTORY_CSV', true),
   );
 
   const canScheduleMaintenance = computed(
-    () => !authStore.user || authStore.canUseUserFeature('SCHEDULE_MAINTENANCE', true),
+    () => Boolean(authStore.user) && authStore.canUseUserFeature('SCHEDULE_MAINTENANCE', true),
   );
 
   // Modos de visualización

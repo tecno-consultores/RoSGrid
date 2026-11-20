@@ -9,30 +9,45 @@ import { registerTenantResetHandler } from './sessionResetRegistry';
 export const MAX_POINTS = 5400; // 3 horas de telemetría a 1 tick cada 2s
 
 export class TelemetryRingBuffer {
-  private buffer: TelemetryPoint[] = [];
+  private readonly slots: Array<TelemetryPoint | undefined>;
   private readonly maxCapacity: number;
+  private head = 0;
+  private count = 0;
 
   constructor(capacity = MAX_POINTS) {
-    this.maxCapacity = capacity;
+    this.maxCapacity = Math.max(1, capacity);
+    this.slots = new Array<TelemetryPoint | undefined>(this.maxCapacity);
   }
 
   public push(point: TelemetryPoint): void {
-    if (this.buffer.length >= this.maxCapacity) {
-      this.buffer.shift();
+    const writeIdx = (this.head + this.count) % this.maxCapacity;
+    this.slots.splice(writeIdx, 1, point);
+    if (this.count < this.maxCapacity) {
+      this.count += 1;
+    } else {
+      this.head = (this.head + 1) % this.maxCapacity;
     }
-    this.buffer.push(point);
   }
 
   public getPoints(): TelemetryPoint[] {
-    return this.buffer;
+    const result: TelemetryPoint[] = [];
+    for (let i = 0; i < this.count; i += 1) {
+      const item = this.slots.at((this.head + i) % this.maxCapacity);
+      if (item !== undefined) {
+        result.push(item);
+      }
+    }
+    return result;
   }
 
   public clear(): void {
-    this.buffer = [];
+    this.slots.fill(undefined);
+    this.head = 0;
+    this.count = 0;
   }
 
   public length(): number {
-    return this.buffer.length;
+    return this.count;
   }
 }
 
@@ -48,7 +63,7 @@ export const useLiveTelemetryStore = defineStore('liveTelemetry', () => {
 
   function pushTelemetryPoint(point: TelemetryPoint): void {
     ringBuffer.push(point);
-    telemetryPoints.value = [...ringBuffer.getPoints()];
+    telemetryPoints.value = ringBuffer.getPoints();
     triggerRef(telemetryPoints);
   }
 

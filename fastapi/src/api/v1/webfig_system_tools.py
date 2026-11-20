@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
-    _check_router_permission,
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -210,6 +210,17 @@ async def list_system_users(
         }
 
 
+_DIAGNOSTIC_ALLOWED_ROLES = (
+    SystemRoleEnum.SUPERADMIN_GLOBAL,
+    SystemRoleEnum.TENANT_ADMIN,
+    SystemRoleEnum.SUPERVISOR,
+    SystemRoleEnum.SUPPORT_L3,
+    SystemRoleEnum.SUPPORT_L2,
+    SystemRoleEnum.SUPPORT_L1,
+    SystemRoleEnum.FIELD_TECH,
+)
+
+
 @system_router.post(
     "/users",
     status_code=status.HTTP_201_CREATED,
@@ -221,7 +232,7 @@ async def create_system_user(
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
-    """Crea un usuario interno en el MikroTik bajo Safe Mode."""
+    """Crea un usuario interno en el MikroTik bajo Safe Mode y Maker-Checker."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
@@ -234,13 +245,38 @@ async def create_system_user(
         body["comment"] = payload.comment
     safe_before_state = {**body, "password": "[REDACTED]"}
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear usuario RouterOS '{payload.name}' (grupo {payload.group})",
+            ros_rest_method="PUT",
+            ros_rest_path="/user",
+            request_payload=safe_before_state,
+            action_type=CriticalActionTypeEnum.ROUTER_INTERNAL_USER_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="user",
             action="create",
             before_state=safe_before_state,
             coro_fn=lambda: client.put("/user", json_data=body),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="ROUTEROS_USER_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/user",
+        after_state=safe_before_state,
+        status_code=201,
+    )
+    return res
 
 
 def _build_user_patch_data(payload: SystemUserUpdateRequest) -> dict[str, Any]:
@@ -271,14 +307,30 @@ async def update_system_user(
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
-    """Modifica permisos o clave de un usuario interno bajo Safe Mode."""
+    """Modifica permisos o clave de un usuario interno bajo Safe Mode y Maker-Checker."""
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_user_patch_data(payload)
+    redacted_patch = {k: ("[REDACTED]" if k == "password" else v) for k, v in patch_data.items()}
 
     async with client:
         before = await client.get(f"/user/{item_id}")
         _check_disabling_api_user(router_obj, before, payload.disabled)
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar usuario RouterOS ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/user/{item_id}",
+            request_payload=redacted_patch,
+            action_type=CriticalActionTypeEnum.ROUTER_INTERNAL_USER_CHANGE,
+            previous_state_snapshot=before if isinstance(before, dict) else None,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="user",
             action="set",
@@ -286,6 +338,17 @@ async def update_system_user(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/user/{item_id}", json_data=patch_data),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="ROUTEROS_USER_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/user/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=redacted_patch,
+    )
+    return res
 
 
 @system_router.get("/scripts")
@@ -311,11 +374,41 @@ async def create_script(
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
-    """Crea un script en el MikroTik."""
+    """Crea un script en el MikroTik bajo Safe Mode y Maker-Checker."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body = {"name": payload.name, "source": payload.source, "policy": payload.policy}
     async with client:
-        return await client.put("/system/script", json_data=body)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear script RouterOS '{payload.name}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/system/script",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
+            client=client,
+            menu="system/script",
+            action="create",
+            before_state=body,
+            coro_fn=lambda: client.put("/system/script", json_data=body),
+        )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="ROUTEROS_SCRIPT_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/system/script",
+        after_state={"name": payload.name, "policy": payload.policy},
+        status_code=201,
+    )
+    return res
 
 
 @system_router.post("/scripts/{item_id}/run", dependencies=[Depends(require_action("RESTORE_BACKUP_CUSTOM_SCRIPT"))])
@@ -325,15 +418,38 @@ async def run_script(
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
-    """Ejecuta un script interno bajo Safe Mode."""
+    """Ejecuta un script interno bajo Safe Mode y Maker-Checker."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Ejecutar script RouterOS ({item_id})",
+            ros_rest_method="POST",
+            ros_rest_path="/system/script/run",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="system/script",
             action="run",
             coro_fn=lambda: client.post("/system/script/run", json_data={".id": item_id}),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="ROUTEROS_SCRIPT_EXECUTED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/system/script/run",
+        after_state={"script_id": item_id},
+    )
+    return res
 
 
 @system_router.get("/scheduler")
@@ -398,58 +514,49 @@ async def reboot_router(
         if payload is not None and getattr(payload, "reason", None) and payload.reason.strip()
         else "Reinicio manual desde consola WebFig Live"
     )
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-        required_perm_flag="can_reboot",
-    )
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Reinicio remoto de router ({effective_reason})",
-        ros_rest_method="POST",
-        ros_rest_path="/system/reboot",
-        request_payload={"reason": effective_reason},
-        action_type=CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN,
-        requester_justification=effective_reason,
-        intercept_roles={
-            SystemRoleEnum.SUPPORT_L2.value,
-            SystemRoleEnum.SUPPORT_L1.value,
-            SystemRoleEnum.FIELD_TECH.value,
-        },
-    )
-    if intercepted is not None:
-        return intercepted
-
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_reboot"
     )
-    tenant_id = uuid.UUID(claims["tid"])
-    user_id = uuid.UUID(claims["sub"])
-    ip_addr = request.client.host if hasattr(request, "client") and request.client else "127.0.0.1"
-
-    await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_user_id=user_id,
-        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
-        actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3),
-        actor_ip=ip_addr,
-        actor_user_agent=request.headers.get("User-Agent") if hasattr(request, "headers") else None,
-        event_category="SYSTEM",
-        event_action="ROUTER_REBOOT_TRIGGERED",
-        router_id=router_obj.id,
-        router_display_name=router_obj.display_name,
-        before_state={"reason": effective_reason},
-    )
-    await db.commit()
-
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Reinicio remoto de router ({effective_reason})",
+            ros_rest_method="POST",
+            ros_rest_path="/system/reboot",
+            request_payload={"reason": effective_reason},
+            action_type=CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN,
+            requester_justification=effective_reason,
+            intercept_roles={
+                SystemRoleEnum.SUPPORT_L2.value,
+                SystemRoleEnum.SUPPORT_L1.value,
+                SystemRoleEnum.FIELD_TECH.value,
+            },
+        )
+        if intercepted is not None:
+            return intercepted
+
+        tenant_id = uuid.UUID(claims["tid"])
+        user_id = uuid.UUID(claims["sub"])
+        ip_addr = request.client.host if hasattr(request, "client") and request.client else "127.0.0.1"
+
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_user_id=user_id,
+            actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
+            actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3),
+            actor_ip=ip_addr,
+            actor_user_agent=request.headers.get("User-Agent") if hasattr(request, "headers") else None,
+            event_category="SYSTEM",
+            event_action="ROUTER_REBOOT_TRIGGERED",
+            router_id=router_obj.id,
+            router_display_name=router_obj.display_name,
+            before_state={"reason": effective_reason},
+        )
+        await db.commit()
+
         try:
             await client.post("/system/reboot")
         except (MikrotikConnectionError, MikrotikTimeoutError) as exc:
@@ -628,6 +735,15 @@ async def confirm_safemode_changes(
     if menu:
         await invalidate_webfig_cache(redis, tenant_id, router_id, f"/{menu}")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="SAFEMODE_CHANGES_CONFIRMED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint="/rest/system/scheduler",
+        after_state={"job_name": job_name, "menu": menu},
+    )
     return {"status": "CONFIRMED", "job_name": job_name}
 
 
@@ -667,6 +783,15 @@ async def rollback_safemode_changes(
         await invalidate_webfig_cache(redis, tenant_id, router_id, f"/{menu}")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/ethernet")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="SAFEMODE_CHANGES_REVERTED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/system/script/run",
+        after_state={"job_name": job_name, "reverted": reverted, "menu": menu},
+    )
     return {
         "status": "REVERTED",
         "reverted": reverted,
@@ -683,7 +808,10 @@ async def rollback_safemode_changes(
 @tools_router.post(
     "/ping",
     response_model=RouterPingResponse,
-    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+    dependencies=[
+        Depends(require_roles(*_DIAGNOSTIC_ALLOWED_ROLES)),
+        Depends(require_action("LIVE_DIAGNOSTICS")),
+    ],
 )
 async def run_ping(
     router_id: uuid.UUID,
@@ -712,7 +840,13 @@ async def run_ping(
         return _parse_ping_results(payload.address, raw_res, payload.count)
 
 
-@tools_router.post("/traceroute", dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))])
+@tools_router.post(
+    "/traceroute",
+    dependencies=[
+        Depends(require_roles(*_DIAGNOSTIC_ALLOWED_ROLES)),
+        Depends(require_action("LIVE_DIAGNOSTICS")),
+    ],
+)
 async def run_traceroute(
     router_id: uuid.UUID,
     payload: RouterTracerouteRequest,
@@ -731,7 +865,13 @@ async def run_traceroute(
         return await client.post("/tool/traceroute", json_data=body)
 
 
-@tools_router.post("/torch", dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))])
+@tools_router.post(
+    "/torch",
+    dependencies=[
+        Depends(require_roles(*_DIAGNOSTIC_ALLOWED_ROLES)),
+        Depends(require_action("LIVE_DIAGNOSTICS")),
+    ],
+)
 async def run_torch(
     router_id: uuid.UUID,
     payload: RouterTorchRequest,

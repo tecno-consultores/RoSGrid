@@ -315,7 +315,7 @@ async def test_ppp_ipv6_routing_and_firewall_edit_delete_parity(
     ):
         sec_upd = PppSecretUpdateRequest(
             name="cliente-ftth-01",
-            password="NuevaPasswordSegura123",
+            password="NuevaPasswordSegura123",  # qa-secret-fixture-ok
             profile="plan-500m",
             service="pppoe",
             local_address="10.10.0.1",
@@ -326,7 +326,8 @@ async def test_ppp_ipv6_routing_and_firewall_edit_delete_parity(
             comment="Suscriptor Empresarial",
         )
         res_sec = await api_wf_ppp.update_secret(r.id, "*SEC1", sec_upd, claims=mock_claims, db=db)
-        assert res_sec == {"ret": "*1"}
+        assert res_sec.get("ret") == "*1"
+        assert "_safemode" in res_sec
         assert api_wf_ppp._format_keepalive_timeout(None) is None
         assert api_wf_ppp._format_keepalive_timeout(0) == "disabled"
         assert api_wf_ppp._format_keepalive_timeout(10) == "10"
@@ -341,10 +342,11 @@ async def test_ppp_ipv6_routing_and_firewall_edit_delete_parity(
             comment="Perfil Simétrico 500M",
         )
         res_prof = await api_wf_ppp.update_profile(r.id, "*PROF1", prof_upd, claims=mock_claims, db=db)
-        assert res_prof == {"ret": "*1"}
+        assert res_prof.get("ret") == "*1"
+        assert "_safemode" in res_prof
 
         res_prof_del = await api_wf_ppp.delete_profile(r.id, "*PROF1", claims=mock_claims, db=db)
-        assert res_prof_del == {}
+        assert "_safemode" in res_prof_del
 
         srv_upd = PppoeServerUpdateRequest(
             service_name="isp-concentrador-norte",

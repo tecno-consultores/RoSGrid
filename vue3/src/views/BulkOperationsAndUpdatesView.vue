@@ -3,11 +3,12 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
-  import { ref, computed, onMounted, watch } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue';
   import { useRoute } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
   import ConfigTemplateEditorModal, {
     type TemplateItem,
     type TemplateStep,
@@ -154,7 +155,32 @@
     { deep: true },
   );
 
+  let skipNextActivatedReload = true;
+
+  async function refreshBulkWorkspace() {
+    await inventoryStore.fetchRouters(true);
+    syncFleetFromInventory();
+    await fetchTemplates();
+  }
+
+  function handleWebFigRefresh() {
+    void refreshBulkWorkspace();
+  }
+
+  function attachBulkRefreshListener() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    }
+  }
+
+  function detachBulkRefreshListener() {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('rosgrid:webfig-refresh', handleWebFigRefresh);
+    }
+  }
+
   onMounted(async () => {
+    attachBulkRefreshListener();
     await inventoryStore.fetchRouters();
     syncFleetFromInventory();
     await fetchTemplates();
@@ -172,6 +198,23 @@
         }
       }
     }
+  });
+
+  onActivated(() => {
+    attachBulkRefreshListener();
+    if (skipNextActivatedReload) {
+      skipNextActivatedReload = false;
+      return;
+    }
+    void refreshBulkWorkspace();
+  });
+
+  onDeactivated(() => {
+    detachBulkRefreshListener();
+  });
+
+  onBeforeUnmount(() => {
+    detachBulkRefreshListener();
   });
 
   function toggleAllVisible(checked: boolean) {
@@ -563,6 +606,31 @@
   const upgradingRouterId = ref<string | null>(null);
   const updateSuccess = ref<string | null>(null);
 
+  type PendingRosUpdateRequest =
+    | { mode: 'single'; router: FleetRouter }
+    | { mode: 'fleet'; routers: FleetRouter[] };
+
+  const isUpdateStepUpOpen = ref(false);
+  const updateStepUpError = ref('');
+  const pendingUpdateRequest = ref<PendingRosUpdateRequest | null>(null);
+  let updateBannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function scheduleClearUpdateBanner(delayMs: number) {
+    if (updateBannerTimer) {
+      clearTimeout(updateBannerTimer);
+    }
+    updateBannerTimer = setTimeout(() => {
+      updateSuccess.value = null;
+      updateBannerTimer = null;
+    }, delayMs);
+  }
+
+  function closeUpdateStepUpModal() {
+    isUpdateStepUpOpen.value = false;
+    updateStepUpError.value = '';
+    pendingUpdateRequest.value = null;
+  }
+
   function isRouterUpToDate(router: FleetRouter): boolean {
     if (router.upgraded_in_session) return true;
     if (typeof router.update_available === 'boolean') return !router.update_available;
@@ -629,9 +697,31 @@
     target_version?: string;
   }
 
-  async function triggerRosUpdate(router: FleetRouter) {
+  function triggerRosUpdate(router: FleetRouter) {
+    updateSuccess.value = null;
+    updateStepUpError.value = '';
+    pendingUpdateRequest.value = { mode: 'single', router };
+    isUpdateStepUpOpen.value = true;
+  }
+
+  function triggerFleetPoeUpdate() {
+    const pendingRouters = fleetRouters.value.filter(
+      (r) => !isRouterUpToDate(r) && r.selected,
+    );
+    if (pendingRouters.length === 0) {
+      alert('No hay routers pendientes de actualización seleccionados.');
+      return;
+    }
+    updateSuccess.value = null;
+    updateStepUpError.value = '';
+    pendingUpdateRequest.value = { mode: 'fleet', routers: pendingRouters };
+    isUpdateStepUpOpen.value = true;
+  }
+
+  async function executeSingleRosUpdate(router: FleetRouter, totpCode: string) {
     upgradingRouterId.value = router.id;
     updateSuccess.value = null;
+    updateStepUpError.value = '';
     try {
       const res = await http.post<{ results?: RosUpdateExecutionItemResult[] }>(
         '/api/v1/operations/ros-updates/execute',
@@ -641,13 +731,16 @@
           auto_upgrade_firmware: router.is_chr ? false : autoUpgradeFirmware.value,
           poe_aware: poeAware.value,
           safety_stop_threshold_percent: safetyStopThreshold.value,
+          totp_code: totpCode,
         },
       );
       const itemResult = Array.isArray(res.data?.results)
         ? res.data.results.find((item) => item.router_id === router.id) ?? res.data.results[0]
         : undefined;
+      closeUpdateStepUpModal();
       if (itemResult && itemResult.status !== 'UPGRADE_TRIGGERED') {
         updateSuccess.value = `Error al actualizar ${router.identity}: ${itemResult.error || itemResult.status}`;
+        scheduleClearUpdateBanner(5000);
         return;
       }
       const modeLabel = router.is_chr ? 'CHR — Solo Sistema Operativo' : 'RouterBOARD — OS + Firmware';
@@ -659,31 +752,21 @@
       }
       router.update_available = false;
       router.upgraded_in_session = true;
+      scheduleClearUpdateBanner(5000);
     } catch (err: unknown) {
-      const errorObj = err as {
-        detail?: string;
-        response?: { data?: { detail?: string } };
-        message?: string;
-      };
-      updateSuccess.value = `Error al actualizar ${router.identity}: ${errorObj.detail || errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
+      const detailMsg = extractApiErrorMessage(err, 'Fallo de conexión');
+      updateStepUpError.value = detailMsg;
+      updateSuccess.value = `Error al actualizar ${router.identity}: ${detailMsg}`;
+      scheduleClearUpdateBanner(5000);
     } finally {
       upgradingRouterId.value = null;
-      setTimeout(() => {
-        updateSuccess.value = null;
-      }, 5000);
     }
   }
 
-  async function triggerFleetPoeUpdate() {
-    const pendingRouters = fleetRouters.value.filter(
-      (r) => !isRouterUpToDate(r) && r.selected,
-    );
-    if (pendingRouters.length === 0) {
-      alert('No hay routers pendientes de actualización seleccionados.');
-      return;
-    }
+  async function executeFleetRosUpdate(pendingRouters: FleetRouter[], totpCode: string) {
     updatingFleet.value = true;
     updateSuccess.value = null;
+    updateStepUpError.value = '';
     try {
       const res = await http.post<{ results?: RosUpdateExecutionItemResult[] }>(
         '/api/v1/operations/ros-updates/execute',
@@ -693,6 +776,7 @@
           auto_upgrade_firmware: autoUpgradeFirmware.value,
           poe_aware: poeAware.value,
           safety_stop_threshold_percent: safetyStopThreshold.value,
+          totp_code: totpCode,
         },
       );
       const resultsById = new Map<string, RosUpdateExecutionItemResult>();
@@ -718,23 +802,29 @@
           failedDescriptions.push(`${r.identity} (${itemResult.error || itemResult.status})`);
         }
       });
+      closeUpdateStepUpModal();
       if (failedDescriptions.length > 0) {
         updateSuccess.value = `Error en actualización masiva (${succeededCount}/${pendingRouters.length} iniciados): ${failedDescriptions.join('; ')}`;
       } else {
         updateSuccess.value = `Actualización masiva (${selectedUpdateChannel.value}) iniciada para ${pendingRouters.length} equipos con ordenamiento PoE-Aware (Safety Stop: ${safetyStopThreshold.value}%).`;
       }
+      scheduleClearUpdateBanner(7000);
     } catch (err: unknown) {
-      const errorObj = err as {
-        detail?: string;
-        response?: { data?: { detail?: string } };
-        message?: string;
-      };
-      updateSuccess.value = `Error en actualización masiva: ${errorObj.detail || errorObj.response?.data?.detail || errorObj.message || 'Fallo de conexión'}`;
+      const detailMsg = extractApiErrorMessage(err, 'Fallo de conexión');
+      updateStepUpError.value = detailMsg;
+      updateSuccess.value = `Error en actualización masiva: ${detailMsg}`;
+      scheduleClearUpdateBanner(7000);
     } finally {
       updatingFleet.value = false;
-      setTimeout(() => {
-        updateSuccess.value = null;
-      }, 7000);
+    }
+  }
+
+  async function handleRosUpdateStepUpSubmit(totpCode: string) {
+    if (!pendingUpdateRequest.value) return;
+    if (pendingUpdateRequest.value.mode === 'single') {
+      await executeSingleRosUpdate(pendingUpdateRequest.value.router, totpCode);
+    } else {
+      await executeFleetRosUpdate(pendingUpdateRequest.value.routers, totpCode);
     }
   }
 </script>
@@ -770,6 +860,16 @@
           </button>
         </nav>
 
+        <button
+          id="btn-webfig-refresh"
+          type="button"
+          class="btn-manage-tpl"
+          title="Refrescar flota y plantillas"
+          aria-label="Refrescar flota y plantillas"
+          @click="refreshBulkWorkspace"
+        >
+          ↻ {{ t('common.refresh', 'Refrescar') }}
+        </button>
         <button
           type="button"
           class="btn-manage-tpl"
@@ -1391,6 +1491,16 @@
       :template-to-edit="templateToEdit"
       @close="isTemplateModalOpen = false"
       @saved="handleTemplateSaved"
+    />
+
+    <!-- Modal Step-Up 2FA para Autorizar Actualización RouterOS -->
+    <RgStepUp2FAModal
+      :is-open="isUpdateStepUpOpen"
+      :title="t('bulk_ops.stepup_update_title', 'Autorización 2FA — Actualización RouterOS')"
+      :description="t('bulk_ops.stepup_update_desc', 'Ingresa un código TOTP de 6 dígitos para ejecutar la actualización de firmware/OS en RouterOS con respaldo previo.')"
+      :error-message="updateStepUpError"
+      @submit-totp="handleRosUpdateStepUpSubmit"
+      @close="closeUpdateStepUpModal"
     />
   </div>
 </template>

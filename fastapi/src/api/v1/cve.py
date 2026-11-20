@@ -21,6 +21,7 @@ from src.schemas.cve import CveSyncResponse, FleetCveSummary, RouterCveEvaluatio
 from src.services.cve_matcher import (
     evaluate_fleet_cves,
     evaluate_router_cves,
+    load_cve_catalog_async,
     sync_cve_catalog,
 )
 
@@ -170,9 +171,11 @@ async def get_fleet_cves_summary(
     rows = result.all()
 
     routers_data = [{"id": row[0], "display_name": row[1], "ros_version": row[2]} for row in rows]
+    catalog = await load_cve_catalog_async()
 
     return evaluate_fleet_cves(
         routers_data=routers_data,
+        catalog=catalog,
         last_synced_at=last_synced_at,
         cache_expires_at=cache_expires_at,
         cache_ttl_seconds=ttl_remaining,
@@ -210,8 +213,10 @@ async def get_router_cves(
             detail={"code": "ROUTER_NOT_FOUND", "message": "El router especificado no existe."},
         )
 
+    catalog = await load_cve_catalog_async()
     return evaluate_router_cves(
         router_id=target_router.id,
         display_name=target_router.display_name,
         ros_version=target_router.ros_version,
+        catalog=catalog,
     )

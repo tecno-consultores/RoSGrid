@@ -29,7 +29,7 @@
   });
 
   const calculatedPrefixPreview = computed(() => {
-    if (!corpForm.value.baseSupernetId) return '2803:cafe:corp::/48';
+    if (!corpForm.value.baseSupernetId) return '';
     const supernet = ipamStore.prefixes.find((p) => p.id === corpForm.value.baseSupernetId);
     if (!supernet) return '';
     const root = supernet.prefix.split('::')[0];
@@ -176,7 +176,13 @@
           <button type="button" class="btn-rg btn-rg--secondary" @click="emit('close')">
             Cancelar
           </button>
-          <button type="submit" class="btn-rg btn-rg--purple">✅ Delegar Bloque Corporativo</button>
+          <button
+            type="submit"
+            class="btn-rg btn-rg--purple"
+            :disabled="!corpForm.clientName.trim() || !calculatedPrefixPreview"
+          >
+            ✅ Delegar Bloque Corporativo
+          </button>
         </footer>
       </form>
     </div>

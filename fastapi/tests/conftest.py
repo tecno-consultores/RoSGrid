@@ -272,6 +272,18 @@ class FakeAsyncRedis:
         self._purge_if_expired(name)
         return dict(self.hashes.get(name, {}))
 
+    async def hdel(self, name: str, *keys: str) -> int:
+        self._purge_if_expired(name)
+        h = self.hashes.get(name)
+        if not h:
+            return 0
+        removed = 0
+        for k in keys:
+            if str(k) in h:
+                del h[str(k)]
+                removed += 1
+        return removed
+
     async def delete(self, *names: str) -> int:
         count = 0
         for n in names:
@@ -400,6 +412,17 @@ class FakeAsyncRedis:
         filtered = [k for k, v in items.items() if min_val <= v <= max_val]
         return sorted(filtered, key=lambda k: items[k])
 
+    async def zremrangebyscore(self, name: str, min: float | str, max: float | str) -> int:
+        items = self.zsets.get(name)
+        if not items:
+            return 0
+        min_val = float("-inf") if str(min) == "-inf" else float(min)
+        max_val = float("inf") if str(max) in ("+inf", "inf") else float(max)
+        to_del = [k for k, v in items.items() if min_val <= v <= max_val]
+        for k in to_del:
+            del items[k]
+        return len(to_del)
+
     async def keys(self, pattern: str) -> list[str]:
         all_keys = (
             list(self.strings.keys()) + list(self.hashes.keys()) + list(self.sets.keys()) + list(self.zsets.keys())
@@ -462,6 +485,10 @@ def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeAsyncRedis:
     monkeypatch.setattr("src.api.v1.webfig_queues.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.services.diagnostic_governor.get_redis_client", lambda: fake)
     monkeypatch.setattr("src.workers.session_lifecycle_worker.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.workers.runner.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.workers.telemetry_beacon_worker.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.services.diagnostics_and_siem.get_redis_client", lambda: fake)
+    monkeypatch.setattr("src.services.cve_matcher.get_redis_client", lambda: fake)
     return fake
 
 

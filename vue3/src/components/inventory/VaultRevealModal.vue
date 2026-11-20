@@ -3,9 +3,10 @@
 
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
   import type { RouterItem, VaultSecretData } from '@/types';
 
   const props = defineProps<{
@@ -36,6 +37,8 @@
   // Formulario Step-Up
   const consultationReason = ref('');
   const totpCode = ref('');
+  const isRotateStepUpOpen = ref(false);
+  const rotateStepUpError = ref('');
 
   // Datos de la bóveda
   const vaultData = ref<VaultSecretData | null>(null);
@@ -131,6 +134,11 @@
     }
   }
 
+  function closeRotateStepUpModal() {
+    isRotateStepUpOpen.value = false;
+    rotateStepUpError.value = '';
+  }
+
   async function handleRotateApiKey() {
     if (!props.router) return;
     if (
@@ -144,20 +152,31 @@
       return;
     }
 
+    errorMessage.value = '';
+    rotateStepUpError.value = '';
+    isRotateStepUpOpen.value = true;
+  }
+
+  async function handleRotateStepUpSubmit(code: string) {
+    if (!props.router) return;
     isOperating.value = true;
     errorMessage.value = '';
+    rotateStepUpError.value = '';
     try {
-      await http.post(`/api/v1/inventory/routers/${props.router.id}/vault/rotate-now`);
+      await http.post(`/api/v1/inventory/routers/${props.router.id}/vault/rotate-now`, {
+        totp_code: code,
+      });
+      closeRotateStepUpModal();
       successMessage.value = t('vault_modal.msg_rotate_success', 'Rotación de clave API ejecutada exitosamente.');
       emit('rotated', props.router.id);
       purgeSecretMemory();
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
-      errorMessage.value =
-        error.detail ||
-        error.response?.data?.detail ||
-        error.message ||
-        t('vault_modal.err_rotate_failed', 'Error al rotar la clave de la API.');
+      const msg = extractApiErrorMessage(
+        err,
+        t('vault_modal.err_rotate_failed', 'Error al rotar la clave de la API.'),
+      );
+      rotateStepUpError.value = msg;
+      errorMessage.value = msg;
     } finally {
       isOperating.value = false;
     }
@@ -192,12 +211,17 @@
   }
 
   function handleCloseModal() {
+    closeRotateStepUpModal();
     purgeSecretMemory();
     emit('close');
   }
 
   function handleEscapeKey(e: KeyboardEvent): void {
     if (e.key === 'Escape' && props.isOpen) {
+      if (isRotateStepUpOpen.value) {
+        closeRotateStepUpModal();
+        return;
+      }
       handleCloseModal();
     }
   }
@@ -206,10 +230,12 @@
     () => props.isOpen,
     (open) => {
       if (!open) {
+        closeRotateStepUpModal();
         purgeSecretMemory();
       } else {
         errorMessage.value = '';
         successMessage.value = '';
+        closeRotateStepUpModal();
       }
     },
   );
@@ -398,6 +424,15 @@
         </button>
       </footer>
     </div>
+
+    <RgStepUp2FAModal
+      :is-open="isRotateStepUpOpen"
+      :title="t('vault_modal.stepup_rotate_title', 'Autorización 2FA — Rotar Clave API')"
+      :description="t('vault_modal.stepup_rotate_desc', 'Ingresa un código TOTP vigente de 6 dígitos para rotar inmediatamente la clave API en MikroTik y la Bóveda.')"
+      :error-message="rotateStepUpError"
+      @submit-totp="handleRotateStepUpSubmit"
+      @close="closeRotateStepUpModal"
+    />
   </div>
 </template>
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
@@ -153,6 +153,16 @@ function handleEscapeKey(event: KeyboardEvent) {
     emit('close');
   }
 }
+
+watch(
+  () => [props.show, props.routerId] as const,
+  ([show, rid]) => {
+    if (show && rid) {
+      fetchRules();
+    }
+  },
+  { flush: 'post' },
+);
 
 onMounted(() => {
   if (props.show && props.routerId) {

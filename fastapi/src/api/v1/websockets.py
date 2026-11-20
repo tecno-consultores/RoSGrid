@@ -16,7 +16,7 @@ import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 from sqlalchemy import select
 
-from src.core.config import settings
+from src.core.config import is_dev_environment, settings
 from src.db.session import async_session_maker
 from src.models.core import SystemRoleEnum, UserRouterPermission
 from src.redis_layer.client import get_redis_client
@@ -43,7 +43,8 @@ _GLOBAL_ACCESS_ROLES = {
 async def _verify_ws_origin(ws: WebSocket) -> None:
     """Valida la cabecera Origin contra la lista blanca configurada para mitigar CSWSH."""
     cors_origins = settings.cors_origins_list
-    if cors_origins == ["*"] and settings.ROSGRID_ENV != "production":
+    is_dev = is_dev_environment()
+    if cors_origins == ["*"] and is_dev:
         return
 
     origin: str | None = None
@@ -53,20 +54,20 @@ async def _verify_ws_origin(ws: WebSocket) -> None:
             origin = raw_o.strip()
 
     if not origin:
-        if settings.ROSGRID_ENV == "production":
-            await ws.close(code=4403, reason="Origen ausente en entorno de producción")
+        if not is_dev:
+            await ws.close(code=4403, reason="Origen ausente en entorno protegido")
             raise WebSocketDisconnect(code=4403)
         return
 
     if "*" in cors_origins:
-        if settings.ROSGRID_ENV == "production":
+        if not is_dev:
             host_hdr = ""
             if hasattr(ws, "headers") and hasattr(ws.headers, "get"):
                 raw_h = ws.headers.get("host")
                 if isinstance(raw_h, str):
                     host_hdr = raw_h.strip()
             if not host_hdr:
-                await ws.close(code=4403, reason="Cabecera Host requerida en producción (CSWSH)")
+                await ws.close(code=4403, reason="Cabecera Host requerida en entorno protegido (CSWSH)")
                 raise WebSocketDisconnect(code=4403)
             parsed_origin = urlsplit(origin)
             parsed_host = urlsplit(f"//{host_hdr}")

@@ -544,6 +544,7 @@ async def get_optical_box_detail(
 async def update_optical_box(
     box_id: uuid.UUID,
     payload: OpticalBoxUpdate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -566,6 +567,18 @@ async def update_optical_box(
     for field, val in update_data.items():
         setattr(box, field, val)
 
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="OPTICAL_BOXES",
+        event_action="OPTICAL_BOX_UPDATED",
+        after_state={"box_id": str(box.id), **update_data},
+        status_code=200,
+    )
     await db.commit()
     await db.refresh(box)
 

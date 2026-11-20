@@ -468,7 +468,7 @@
     if (!targetUserForReset.value) return;
     try {
       await http.post(`/api/v1/users/${targetUserForReset.value.id}/reset-2fa`, {
-        stepup_totp_code: totpCode,
+        admin_totp_code: totpCode,
       });
 
       targetUserForReset.value.totp_enabled = false;

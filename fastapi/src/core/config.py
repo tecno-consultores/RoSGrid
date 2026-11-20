@@ -198,3 +198,9 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def is_dev_environment(env_name: str | None = None) -> bool:
+    """Determina si el entorno activo corresponde a desarrollo, local, test o QA (staging/production -> False)."""
+    clean = (env_name if env_name is not None else settings.ROSGRID_ENV).strip().lower()
+    return clean in {"development", "local", "test", "qa"} or clean.startswith(("qa", "test"))

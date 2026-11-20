@@ -350,15 +350,19 @@
     }
   }
 
+  let isUnmounted = false;
+
   onMounted(async () => {
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', handleEscapeKey);
     }
     initDefaultDates();
     await loadMaintenanceWindows();
+    if (isUnmounted) return;
     if (inventoryStore.routers.length === 0) {
       await inventoryStore.fetchRouters();
     }
+    if (isUnmounted) return;
     expirationCheckTimer = setInterval(() => {
       const prevNow = nowMsRef.value;
       const nowMs = Date.now();
@@ -381,6 +385,7 @@
   });
 
   onUnmounted(() => {
+    isUnmounted = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleEscapeKey);
     }

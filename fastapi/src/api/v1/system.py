@@ -69,8 +69,8 @@ async def get_beacon_status() -> dict[str, Any]:
 @router.post(
     "/telemetry-beacon/trigger",
     summary="Disparo Manual de Latido de Telemetría",
-    description="Fuerza un envío inmediato fail-silent del latido anónimo hacia rosgrid-web.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    description="Fuerza un envío inmediato fail-silent del latido anónimo hacia rosgrid-web (solo Superadmin Global).",
+    dependencies=[Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL))],
 )
 async def trigger_beacon_now() -> dict[str, Any]:
     """Ejecuta de forma inmediata un latido anónimo de telemetría hacia el portal oficial (CC = 1)."""
@@ -200,8 +200,8 @@ async def read_version_check_status() -> VersionCheckStatusResponse:
     "/version-check/refresh",
     response_model=VersionCheckStatusResponse,
     summary="Forzar Comprobación de Nuevas Versiones en GitHub",
-    description="Consulta GitHub Releases bajo rate limit y actualiza el caché en KeyDB (solo administradores).",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    description="Consulta GitHub Releases bajo rate limit y actualiza el caché en KeyDB (solo Superadmin Global).",
+    dependencies=[Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL))],
 )
 async def trigger_version_check_refresh() -> VersionCheckStatusResponse:
     """Fuerza la comprobación inmediata en GitHub Releases respetando cooldown (CC = 1)."""

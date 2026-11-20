@@ -355,16 +355,17 @@ async def test_verify_ws_origin_security() -> None:
     ):
         await _verify_ws_origin(ws)
 
-    # 2. Prod with missing origin -> rejected with 4403
+    # 2. Prod and staging with missing origin -> rejected with 4403
     ws.headers = {}
-    with (
-        patch("src.api.v1.websockets.settings.ROSGRID_ENV", "production"),
-        patch("src.api.v1.websockets.settings.ROSGRID_CORS_ORIGINS", "https://app.rosgrid.com"),
-    ):
-        with pytest.raises(WebSocketDisconnect) as exc_missing:
-            await _verify_ws_origin(ws)
-        assert exc_missing.value.code == 4403
-        ws.close.assert_awaited_with(code=4403, reason="Origen ausente en entorno de producción")
+    for protected_env in ("production", "staging"):
+        with (
+            patch("src.api.v1.websockets.settings.ROSGRID_ENV", protected_env),
+            patch("src.api.v1.websockets.settings.ROSGRID_CORS_ORIGINS", "https://app.rosgrid.com"),
+        ):
+            with pytest.raises(WebSocketDisconnect) as exc_missing:
+                await _verify_ws_origin(ws)
+            assert exc_missing.value.code == 4403
+            ws.close.assert_awaited_with(code=4403, reason="Origen ausente en entorno protegido")
 
     # 3. Prod with unauthorized origin (CSWSH) -> rejected with 4403
     ws.headers = {"origin": "https://malicious-site.com"}

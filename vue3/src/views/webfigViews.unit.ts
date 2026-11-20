@@ -197,7 +197,9 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       },
     });
     expect(wrapper.text()).toContain('MikroTik RouterOS');
-    expect(wrapper.text()).toContain('00:00:00');
+    expect(wrapper.text()).toContain('—');
+    expect(wrapper.text()).not.toContain('00:00:00');
+    expect(wrapper.text()).not.toContain('38°C');
   });
 
   it('RouterWebFigLayout — omite barra de pestañas redundante y expone toggle .btn-webfig-menu-inline en cabecera de módulo', async () => {

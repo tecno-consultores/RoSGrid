@@ -12,12 +12,14 @@ import hashlib
 import hmac
 import logging
 import time
+import uuid
 from typing import Any
 
 import httpx
 from sqlalchemy import func, select
 
 from src.core.config import settings
+from src.core.ssrf import is_safe_outbound_url_async
 from src.db.session import async_session_maker, set_tenant_context
 from src.models.inventory import Router, RouterAdminStateEnum
 from src.redis_layer.client import get_redis_client
@@ -25,6 +27,8 @@ from src.redis_layer.client import get_redis_client
 logger = logging.getLogger(__name__)
 
 BEACON_STATE_KEY = "rg:system:telemetry_beacon_state"
+BEACON_INSTANCE_UUID_KEY = "rg:system:beacon_instance_uuid"
+_FALLBACK_EPHEMERAL_UUID = str(uuid.uuid4())
 BEACON_HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; RoSGrid-Beacon/1.0; +https://rosgrid.net)",
     "Accept": "application/json",
@@ -89,14 +93,33 @@ async def _persist_beacon_state(
 
 def _decode_redis_str(val: Any, default: str | None = None) -> str | None:
     """Decodifica un valor de KeyDB (bytes o str) de forma segura (CC = 3)."""
-    if val is None:
+    if not isinstance(val, (str, bytes)):
         return default
     return val.decode() if isinstance(val, bytes) else str(val)
 
 
+async def _resolve_persistent_instance_id() -> str:
+    """Resuelve un UUID persistido en KeyDB para derivar instance_id anónimo (nunca desde JWT_SECRET_KEY)."""
+    try:
+        redis = get_redis_client()
+        raw_state = await redis.hgetall(BEACON_STATE_KEY)
+        if isinstance(raw_state, dict):
+            existing_id = _decode_redis_str(raw_state.get("instance_id") or raw_state.get(b"instance_id"))
+            if existing_id:
+                return existing_id
+        seed = _decode_redis_str(await redis.get(BEACON_INSTANCE_UUID_KEY))
+        if not seed:
+            seed = str(uuid.uuid4())
+            await redis.set(BEACON_INSTANCE_UUID_KEY, seed)
+        return compute_anonymous_instance_id(seed)
+    except Exception as exc:
+        logger.debug("Resolviendo instance_id efímero sin KeyDB: %s", exc)
+        return compute_anonymous_instance_id(_FALLBACK_EPHEMERAL_UUID)
+
+
 async def get_telemetry_beacon_status() -> dict[str, Any]:
     """Obtiene el estado actual del latido de telemetría para diagnósticos locales (CC = 4)."""
-    instance_id = compute_anonymous_instance_id(settings.ROSGRID_JWT_SECRET_KEY[:16])
+    instance_id = await _resolve_persistent_instance_id()
     last_sent_at: str | None = None
     last_status = "untriggered"
     fleet_bucket: str | None = None
@@ -105,7 +128,7 @@ async def get_telemetry_beacon_status() -> dict[str, Any]:
     try:
         redis = get_redis_client()
         raw_state = await redis.hgetall(BEACON_STATE_KEY)
-        if raw_state:
+        if isinstance(raw_state, dict) and raw_state:
             instance_id = _decode_redis_str(raw_state.get("instance_id"), instance_id) or instance_id
             last_sent_at = _decode_redis_str(raw_state.get("last_sent_at"), None)
             last_status = _decode_redis_str(raw_state.get("last_status"), "untriggered") or "untriggered"
@@ -128,7 +151,9 @@ async def get_telemetry_beacon_status() -> dict[str, Any]:
 
 
 async def _dispatch_beacon_http(payload: dict[str, Any]) -> int:
-    """Envía el latido vía POST con fallback automático a GET ante reglas WAF 403/405 (CC = 3)."""
+    """Envía el latido vía POST con fallback automático a GET validando SSRF previamente."""
+    if not await is_safe_outbound_url_async(settings.ROSGRID_TELEMETRY_BEACON_URL):
+        raise ValueError("ROSGRID_TELEMETRY_BEACON_URL bloqueada por política Anti-SSRF.")
     async with httpx.AsyncClient(timeout=5.0, headers=BEACON_HEADERS) as client:
         resp = await client.post(settings.ROSGRID_TELEMETRY_BEACON_URL, json=payload)
         if resp.status_code in (403, 405):
@@ -139,7 +164,7 @@ async def _dispatch_beacon_http(payload: dict[str, Any]) -> int:
 
 async def send_telemetry_heartbeat_once(router_count: int | None = None) -> dict[str, Any]:
     """Envía un único latido anónimo Zero-PII hacia rosgrid-web de forma fail-silent (CC = 4)."""
-    instance_id = compute_anonymous_instance_id(settings.ROSGRID_JWT_SECRET_KEY[:16])
+    instance_id = await _resolve_persistent_instance_id()
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     if router_count is None:

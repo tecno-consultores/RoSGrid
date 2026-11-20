@@ -100,8 +100,9 @@ describe('RouterContextHeader.vue — Identidad, Telemetría y Safe Mode', () =>
       },
     });
 
-    expect(wrapper.text()).toContain('00:00:00');
-    expect(wrapper.text()).toContain('38°C');
+    expect(wrapper.text()).toContain('—');
+    expect(wrapper.text()).not.toContain('14d 06:32:11');
+    expect(wrapper.text()).not.toContain('38°C');
 
     await wrapper.find('.safemode-badge').trigger('click');
     expect(wrapper.emitted('toggle-safemode')).toHaveLength(1);

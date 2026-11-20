@@ -234,7 +234,7 @@ async def test_create_and_update_and_delete_router(test_router_full: Router, fak
         api_base_url="https://10.0.0.1",
         api_port=443,
         api_username="admin",
-        api_password="SuperPassword123",
+        api_password="SuperPassword123",  # qa-secret-fixture-ok
         network_role=RouterNetworkRoleEnum.DISTRIBUTION_SWITCH,
         admin_state=RouterAdminStateEnum.PRODUCTION,
         physical_location="Branch Office",
@@ -268,7 +268,9 @@ async def test_create_and_update_and_delete_router(test_router_full: Router, fak
         db.get.return_value = test_router_full
         await delete_router(test_router_full.id, claims, db)
         db.delete.assert_awaited_once_with(test_router_full)
-        mock_inv_audit.assert_awaited_once()
+        assert mock_inv_audit.await_count == 3
+        actions = [call.kwargs.get("event_action") for call in mock_inv_audit.await_args_list]
+        assert actions == ["ROUTER_CREATED", "ROUTER_UPDATED", "ROUTER_DELETED"]
 
 
 @pytest.mark.asyncio

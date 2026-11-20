@@ -14,11 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.api.deps import get_client_ip, require_action, require_feature, require_roles
-from src.api.v1.webfig_common import get_router_and_client
+from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client, intercept_maker_checker_if_needed
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.ipam import BandwidthProfile, CustomerServiceStatusEnum, SubscriberDevice
+from src.models.operations import CriticalActionTypeEnum
 from src.schemas.network_services import (
     ChangeRateLimitRequest,
     NetworkServiceActionResponse,
@@ -160,30 +161,57 @@ async def isolate_network_service(
 
     # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=device.router_id,
+        summary=f"Aislar servicio de abonado {device.endpoint_identifier}",
+        ros_rest_method="PUT",
+        ros_rest_path="/ip/firewall/address-list",
+        request_payload={
+            "service_id": str(service_id),
+            "endpoint_identifier": device.endpoint_identifier,
+            "target_ip": target_ip,
+        },
+        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
+
+    async def _isolate_ros() -> None:
+        # 1. Agregar a lista de firewall AISLADOS_TECNICO si tiene IP
+        if target_ip:
+            existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
+            if not existing:
+                await client.put(
+                    "/ip/firewall/address-list",
+                    {
+                        "list": "AISLADOS_TECNICO",
+                        "address": target_ip,
+                        "comment": f"RoSGrid Aislado: {device.endpoint_identifier}",
+                    },
+                )
+
+        # 2. Conmutar límites de cola a 64k/64k para preservar telemetría mínima
+        q_name = f"SUB_{device.endpoint_identifier}"
+        queues = await client.get(f"/queue/simple?name={q_name}")
+        if queues and len(queues) > 0:
+            q_id = queues[0].get(".id")
+            await client.patch(
+                f"/queue/simple/{q_id}",
+                {"max-limit": "64k/64k", "comment": "RoSGrid Aislado Preventivo (64k/64k)"},
+            )
+
     try:
         async with client:
-            # 1. Agregar a lista de firewall AISLADOS_TECNICO si tiene IP
-            if target_ip:
-                existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
-                if not existing:
-                    await client.put(
-                        "/ip/firewall/address-list",
-                        {
-                            "list": "AISLADOS_TECNICO",
-                            "address": target_ip,
-                            "comment": f"RoSGrid Aislado: {device.endpoint_identifier}",
-                        },
-                    )
-
-            # 2. Conmutar límites de cola a 64k/64k para preservar telemetría mínima
-            q_name = f"SUB_{device.endpoint_identifier}"
-            queues = await client.get(f"/queue/simple?name={q_name}")
-            if queues and len(queues) > 0:
-                q_id = queues[0].get(".id")
-                await client.patch(
-                    f"/queue/simple/{q_id}",
-                    {"max-limit": "64k/64k", "comment": "RoSGrid Aislado Preventivo (64k/64k)"},
-                )
+            await execute_safe_mutation(
+                client=client,
+                menu="ip/firewall/address-list",
+                action="isolate",
+                router_id=device.router_id,
+                summary=f"Aislar servicio {device.endpoint_identifier}",
+                coro_fn=_isolate_ros,
+            )
     except Exception as exc:
         logger.warning(
             "No se pudo contactar al router físico para aislamiento de %s (continuando en BD): %s",
@@ -281,33 +309,60 @@ async def restore_network_service(
 
     # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=device.router_id,
+        summary=f"Restaurar servicio de abonado {device.endpoint_identifier}",
+        ros_rest_method="DELETE",
+        ros_rest_path="/ip/firewall/address-list",
+        request_payload={
+            "service_id": str(service_id),
+            "endpoint_identifier": device.endpoint_identifier,
+            "target_ip": target_ip,
+        },
+        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
+
+    async def _restore_ros() -> None:
+        # 1. Retirar de lista AISLADOS_TECNICO
+        if target_ip:
+            existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
+            if existing and len(existing) > 0:
+                entry_id = existing[0].get(".id")
+                await client.delete(f"/ip/firewall/address-list/{entry_id}")
+
+        # 2. Restaurar colas originales según BandwidthProfile
+        if device.bandwidth_profile:
+            p = device.bandwidth_profile
+            q_name = f"SUB_{device.endpoint_identifier}"
+            queues = await client.get(f"/queue/simple?name={q_name}")
+            if queues and len(queues) > 0:
+                q_id = queues[0].get(".id")
+                await client.patch(
+                    f"/queue/simple/{q_id}",
+                    {
+                        "max-limit": f"{p.rate_up_kbps}k/{p.rate_down_kbps}k",
+                        "burst-limit": f"{p.burst_up_kbps}k/{p.burst_down_kbps}k",
+                        "burst-threshold": f"{p.burst_threshold_up_kbps}k/{p.burst_threshold_down_kbps}k",
+                        "burst-time": f"{p.burst_time_seconds}s/{p.burst_time_seconds}s",
+                        "priority": f"{p.priority}/{p.priority}",
+                        "comment": "RoSGrid Automated QoS",
+                    },
+                )
+
     try:
         async with client:
-            # 1. Retirar de lista AISLADOS_TECNICO
-            if target_ip:
-                existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
-                if existing and len(existing) > 0:
-                    entry_id = existing[0].get(".id")
-                    await client.delete(f"/ip/firewall/address-list/{entry_id}")
-
-            # 2. Restaurar colas originales según BandwidthProfile
-            if device.bandwidth_profile:
-                p = device.bandwidth_profile
-                q_name = f"SUB_{device.endpoint_identifier}"
-                queues = await client.get(f"/queue/simple?name={q_name}")
-                if queues and len(queues) > 0:
-                    q_id = queues[0].get(".id")
-                    await client.patch(
-                        f"/queue/simple/{q_id}",
-                        {
-                            "max-limit": f"{p.rate_up_kbps}k/{p.rate_down_kbps}k",
-                            "burst-limit": f"{p.burst_up_kbps}k/{p.burst_down_kbps}k",
-                            "burst-threshold": f"{p.burst_threshold_up_kbps}k/{p.burst_threshold_down_kbps}k",
-                            "burst-time": f"{p.burst_time_seconds}s/{p.burst_time_seconds}s",
-                            "priority": f"{p.priority}/{p.priority}",
-                            "comment": "RoSGrid Automated QoS",
-                        },
-                    )
+            await execute_safe_mutation(
+                client=client,
+                menu="ip/firewall/address-list",
+                action="restore",
+                router_id=device.router_id,
+                summary=f"Restaurar servicio {device.endpoint_identifier}",
+                coro_fn=_restore_ros,
+            )
     except Exception as exc:
         logger.warning(
             "No se pudo contactar al router físico para restauración de %s (continuando en BD): %s",
@@ -396,22 +451,45 @@ async def change_network_service_rate_limit(
 
     # Modificar límites en caliente en RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=device.router_id,
+        summary=f"Cambiar plan QoS de {device.endpoint_identifier} a {profile.name}",
+        ros_rest_method="PATCH",
+        ros_rest_path="/queue/simple",
+        request_payload={"service_id": str(service_id), "bandwidth_profile_id": str(profile.id)},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
+
+    async def _change_rate_ros() -> None:
+        q_name = f"SUB_{device.endpoint_identifier}"
+        queues = await client.get(f"/queue/simple?name={q_name}")
+        if queues and len(queues) > 0:
+            q_id = queues[0].get(".id")
+            await client.patch(
+                f"/queue/simple/{q_id}",
+                {
+                    "max-limit": f"{profile.rate_up_kbps}k/{profile.rate_down_kbps}k",
+                    "burst-limit": f"{profile.burst_up_kbps}k/{profile.burst_down_kbps}k",
+                    "burst-threshold": f"{profile.burst_threshold_up_kbps}k/{profile.burst_threshold_down_kbps}k",
+                    "burst-time": f"{profile.burst_time_seconds}s/{profile.burst_time_seconds}s",
+                    "priority": f"{profile.priority}/{profile.priority}",
+                },
+            )
+
     try:
         async with client:
-            q_name = f"SUB_{device.endpoint_identifier}"
-            queues = await client.get(f"/queue/simple?name={q_name}")
-            if queues and len(queues) > 0:
-                q_id = queues[0].get(".id")
-                await client.patch(
-                    f"/queue/simple/{q_id}",
-                    {
-                        "max-limit": f"{profile.rate_up_kbps}k/{profile.rate_down_kbps}k",
-                        "burst-limit": f"{profile.burst_up_kbps}k/{profile.burst_down_kbps}k",
-                        "burst-threshold": f"{profile.burst_threshold_up_kbps}k/{profile.burst_threshold_down_kbps}k",
-                        "burst-time": f"{profile.burst_time_seconds}s/{profile.burst_time_seconds}s",
-                        "priority": f"{profile.priority}/{profile.priority}",
-                    },
-                )
+            await execute_safe_mutation(
+                client=client,
+                menu="queue/simple",
+                action="set",
+                router_id=device.router_id,
+                summary=f"Cambiar QoS de {device.endpoint_identifier}",
+                coro_fn=_change_rate_ros,
+            )
     except Exception as exc:
         logger.warning(
             "No se pudo modificar cola en vivo en el router para %s: %s",

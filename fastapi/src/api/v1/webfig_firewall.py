@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -180,6 +181,16 @@ async def create_address_list(
             coro_fn=lambda: client.put(f"/{menu}", json_data=body),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_ADDRESS_LIST_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint=f"/rest/{menu}",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -250,6 +261,15 @@ async def update_address_list(
             coro_fn=lambda: client.patch(f"/{menu}/{item_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_ADDRESS_LIST_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/{menu}/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
     return res
 
 
@@ -306,6 +326,15 @@ async def delete_address_list(
             coro_fn=lambda: client.delete(f"/{menu}/{item_id}"),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_ADDRESS_LIST_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/{menu}/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
     return res
 
 
@@ -362,7 +391,17 @@ async def delete_connection(
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     ros_proto = "ipv6" if proto == "ipv6" else "ip"
     async with client:
-        return await client.delete(f"/{ros_proto}/firewall/connection/{conn_id}")
+        res = await client.delete(f"/{ros_proto}/firewall/connection/{conn_id}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_CONNECTION_CLOSED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/{ros_proto}/firewall/connection/{conn_id}",
+        before_state={"conn_id": conn_id, "proto": ros_proto},
+    )
+    return res
 
 
 delete_firewall_connection = delete_connection
@@ -475,6 +514,16 @@ async def create_rule(
             coro_fn=lambda: client.put(f"/{menu}", json_data=body),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_RULE_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint=f"/rest/{menu}",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -518,13 +567,24 @@ async def move_rule(
         if intercepted is not None:
             return intercepted
 
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu=menu,
             action="move",
             before_state=body,
             coro_fn=lambda: client.post(f"/{menu}/move", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_RULE_MOVED",
+        ros_rest_method="POST",
+        ros_rest_endpoint=f"/rest/{menu}/move",
+        after_state=body,
+    )
+    return res
 
 
 @router.post(
@@ -551,7 +611,17 @@ async def reset_counters(
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     endpoint = f"/{proto}/firewall/{table_type}/reset-counters-all"
     async with client:
-        return await client.post(endpoint)
+        res = await client.post(endpoint)
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_COUNTERS_RESET",
+        ros_rest_method="POST",
+        ros_rest_endpoint=f"/rest{endpoint}",
+        after_state={"proto": proto, "table_type": table_type},
+    )
+    return res
 
 
 @router.patch(
@@ -612,6 +682,16 @@ async def update_rule(
             coro_fn=lambda: client.patch(f"/{menu}/{rule_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_RULE_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/{menu}/{rule_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -675,4 +755,13 @@ async def delete_rule(
             coro_fn=lambda: client.delete(f"/{menu}/{rule_id}"),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="FIREWALL_RULE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/{menu}/{rule_id}",
+        before_state=before if isinstance(before, dict) else {".id": rule_id},
+    )
     return res

@@ -13,11 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
-from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
+from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client, intercept_maker_checker_if_needed
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
+from src.models.operations import CriticalActionTypeEnum
 from src.schemas.enterprise import (
     CapsmanOverviewResponse,
     CapsmanReprovisionResponse,
@@ -230,6 +231,18 @@ async def toggle_capsman_manager(
 
     driver = "wifi"
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"{'Activar' if payload.enabled else 'Desactivar'} gestor Wi-Fi CAPsMAN",
+        ros_rest_method="POST",
+        ros_rest_path="/interface/wifi/capsman/set",
+        request_payload={"enabled": payload.enabled},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             # Detectar driver moderno v7.13+ vs legado caps-man
@@ -395,6 +408,7 @@ async def create_capsman_ssid(
     payload: WifiSsidProfile,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> WifiSsidProfile:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -403,27 +417,67 @@ async def create_capsman_ssid(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    cfg_body: dict[str, Any] = {
+        "name": payload.name,
+        "ssid": payload.ssid,
+    }
+    if payload.vlan_id:
+        cfg_body["datapath.vlan-id"] = str(payload.vlan_id)
+    if payload.client_isolation:
+        cfg_body["datapath.client-isolation"] = "yes"
+
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Crear SSID Wi-Fi {payload.ssid} ({payload.name})",
+        ros_rest_method="PUT",
+        ros_rest_path="/interface/wifi/configuration",
+        request_payload=cfg_body,
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
-            cfg_body: dict[str, Any] = {
-                "name": payload.name,
-                "ssid": payload.ssid,
-            }
-            if payload.vlan_id:
-                cfg_body["datapath.vlan-id"] = str(payload.vlan_id)
-            if payload.client_isolation:
-                cfg_body["datapath.client-isolation"] = "yes"
             try:
-                await client.put("/interface/wifi/configuration", json_data=cfg_body)
+                await execute_safe_mutation(
+                    client=client,
+                    menu="/interface/wifi/configuration",
+                    action="add",
+                    before_state=cfg_body,
+                    router_id=router_id,
+                    summary=f"Crear SSID Wi-Fi {payload.ssid}",
+                    coro_fn=lambda: client.put("/interface/wifi/configuration", json_data=cfg_body),
+                )
             except Exception:
                 try:
-                    await client.put("/caps-man/configuration", json_data=cfg_body)
+                    await execute_safe_mutation(
+                        client=client,
+                        menu="/caps-man/configuration",
+                        action="add",
+                        before_state=cfg_body,
+                        router_id=router_id,
+                        summary=f"Crear SSID CAPsMAN {payload.ssid}",
+                        coro_fn=lambda: client.put("/caps-man/configuration", json_data=cfg_body),
+                    )
                 except Exception as exc:
                     logger.debug("No se pudo aprovisionar perfil en hardware RouterOS: %s", exc)
     except Exception as exc:
         logger.debug("Error conectando con router %s para crear SSID: %s", router_id, exc)
 
+    await _record_wifi_audit(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        event_action="WIFI_SSID_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/interface/wifi/configuration",
+        after_state={"name": payload.name, "ssid": payload.ssid, "vlan_id": payload.vlan_id},
+        status_code=201,
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+    )
     return payload
 
 
@@ -453,6 +507,19 @@ async def create_capsman_configuration(
 
     created_id = str(uuid.uuid4())
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Crear configuración Wi-Fi {payload.ssid} ({payload.name})",
+        ros_rest_method="PUT",
+        ros_rest_path="/interface/wifi/configuration",
+        request_payload={"name": payload.name, "ssid": payload.ssid, "vlan_id": payload.vlan_id},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        requester_justification=payload.comment,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             cfg_body: dict[str, Any] = {
@@ -497,6 +564,7 @@ async def create_capsman_configuration(
                     menu="/interface/wifi/configuration",
                     action="add",
                     coro_fn=lambda: client.put("/interface/wifi/configuration", json_data=cfg_body),
+                    before_state=cfg_body,
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -514,6 +582,7 @@ async def create_capsman_configuration(
                     menu="/caps-man/configuration",
                     action="add",
                     coro_fn=lambda: client.put("/caps-man/configuration", json_data=legacy_body),
+                    before_state=legacy_body,
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -576,6 +645,19 @@ async def update_capsman_configuration(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Modificar configuración Wi-Fi ({cfg_id})",
+        ros_rest_method="PATCH",
+        ros_rest_path=f"/interface/wifi/configuration/{cfg_id}",
+        request_payload=payload.model_dump(exclude_none=True),
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        requester_justification=payload.comment,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             patch_data: dict[str, Any] = {}
@@ -656,6 +738,18 @@ async def delete_capsman_configuration(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Eliminar configuración Wi-Fi ({cfg_id})",
+        ros_rest_method="DELETE",
+        ros_rest_path=f"/interface/wifi/configuration/{cfg_id}",
+        request_payload={".id": cfg_id},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True
@@ -831,6 +925,19 @@ async def create_security_profile(
 
     created_id = str(uuid.uuid4())
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Crear perfil de seguridad Wi-Fi {payload.name}",
+        ros_rest_method="PUT",
+        ros_rest_path="/interface/wifi/security",
+        request_payload={"name": payload.name, "authentication-types": ",".join(payload.authentication_types)},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        requester_justification=payload.comment,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True
@@ -856,6 +963,7 @@ async def create_security_profile(
                     menu="/interface/wifi/security",
                     action="add",
                     coro_fn=lambda: client.put("/interface/wifi/security", json_data=sec_body),
+                    before_state={k: v for k, v in sec_body.items() if "passphrase" not in k},
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -874,6 +982,7 @@ async def create_security_profile(
                     menu="/caps-man/security",
                     action="add",
                     coro_fn=lambda: client.put("/caps-man/security", json_data=legacy_sec),
+                    before_state={k: v for k, v in legacy_sec.items() if "passphrase" not in k},
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -927,6 +1036,7 @@ async def delete_security_profile(
     sec_id: str,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> None:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -936,6 +1046,18 @@ async def delete_security_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Eliminar perfil de seguridad Wi-Fi ({sec_id})",
+        ros_rest_method="DELETE",
+        ros_rest_path=f"/interface/wifi/security/{sec_id}",
+        request_payload={".id": sec_id},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True
@@ -960,6 +1082,18 @@ async def delete_security_profile(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al eliminar perfil de seguridad en RouterOS: {exc}",
         ) from exc
+
+    await _record_wifi_audit(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        event_action="WIFI_SECURITY_PROFILE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/interface/wifi/security/{sec_id}",
+        after_state={"deleted_id": sec_id},
+        status_code=204,
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+    )
 
 
 @router.get(
@@ -1059,6 +1193,19 @@ async def create_provisioning_rule(
 
     created_id = str(uuid.uuid4())
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Crear regla de aprovisionamiento Wi-Fi ({payload.master_configuration})",
+        ros_rest_method="PUT",
+        ros_rest_path="/interface/wifi/provisioning",
+        request_payload={"name": payload.name, "master_configuration": payload.master_configuration},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        requester_justification=payload.comment,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True
@@ -1088,6 +1235,7 @@ async def create_provisioning_rule(
                     menu="/interface/wifi/provisioning",
                     action="add",
                     coro_fn=lambda: client.put("/interface/wifi/provisioning", json_data=prov_body),
+                    before_state=prov_body,
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -1109,6 +1257,7 @@ async def create_provisioning_rule(
                     menu="/caps-man/provisioning",
                     action="add",
                     coro_fn=lambda: client.put("/caps-man/provisioning", json_data=legacy_body),
+                    before_state=legacy_body,
                 )
                 if isinstance(res, dict) and res.get("ret"):
                     created_id = str(res["ret"])
@@ -1159,6 +1308,7 @@ async def delete_provisioning_rule(
     prov_id: str,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> None:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -1168,6 +1318,18 @@ async def delete_provisioning_rule(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Eliminar regla de aprovisionamiento Wi-Fi ({prov_id})",
+        ros_rest_method="DELETE",
+        ros_rest_path=f"/interface/wifi/provisioning/{prov_id}",
+        request_payload={".id": prov_id},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True
@@ -1192,6 +1354,18 @@ async def delete_provisioning_rule(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al eliminar regla en RouterOS: {exc}",
         ) from exc
+
+    await _record_wifi_audit(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        event_action="WIFI_PROVISIONING_RULE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/interface/wifi/provisioning/{prov_id}",
+        after_state={"deleted_id": prov_id},
+        status_code=204,
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+    )
 
 
 @router.post(
@@ -1218,6 +1392,18 @@ async def reprovision_capsman_fleet(
 
     count = 0
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary="Forzar reprovisionamiento masivo de flota Wi-Fi",
+        ros_rest_method="POST",
+        ros_rest_path="/interface/wifi/radio/provision",
+        request_payload={"action": "reprovision"},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             try:
@@ -1289,6 +1475,7 @@ async def delete_wifi_client(
     client_id: str,
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    request: Request = None,  # type: ignore[assignment]
 ) -> None:
     tenant_id = uuid.UUID(str(claims["tid"]))
 
@@ -1298,6 +1485,18 @@ async def delete_wifi_client(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Desconectar cliente inalámbrico ({client_id})",
+        ros_rest_method="DELETE",
+        ros_rest_path=f"/interface/wifi/registration-table/{client_id}",
+        request_payload={".id": client_id},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             deleted = False
@@ -1331,6 +1530,18 @@ async def delete_wifi_client(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al desasociar cliente inalámbrico: {exc}",
         ) from exc
+
+    await _record_wifi_audit(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        event_action="WIFI_CLIENT_DISCONNECTED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/interface/wifi/registration-table/{client_id}",
+        after_state={"client_id": client_id},
+        status_code=204,
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+    )
 
 
 @router.get(
@@ -1479,6 +1690,18 @@ async def quick_setup_wifi(
 
     prov_count = 0
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    intercepted = await intercept_maker_checker_if_needed(
+        db=db,
+        claims=claims,
+        router_id=router_id,
+        summary=f"Quick-Setup Wi-Fi corporativo ({payload.corporate_ssid})",
+        ros_rest_method="POST",
+        ros_rest_path="/interface/wifi/quick-setup",
+        request_payload={"corporate_ssid": payload.corporate_ssid, "guest_ssid_enabled": payload.guest_ssid_enabled},
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+    )
+    if intercepted is not None:
+        return intercepted  # type: ignore[return-value]
     try:
         async with client:
             is_modern = True

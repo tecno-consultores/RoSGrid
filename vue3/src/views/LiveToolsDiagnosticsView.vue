@@ -4,9 +4,9 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted } from 'vue';
+  import { ref, computed, onMounted, onActivated } from 'vue';
   import { useRoute } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import type { DiagnosticLogItem } from '@/types';
 
   interface DiagnosticRow {
@@ -27,6 +27,7 @@
   const selectedInterface = ref('ether1');
   const availableInterfaces = ref<string[]>(['ether1']);
   const isRunning = ref(false);
+  const errorMessage = ref('');
 
   const pingResults = ref<DiagnosticRow[]>([]);
   const logEntries = ref<DiagnosticLogItem[]>([]);
@@ -52,6 +53,7 @@
 
   async function runDiagnostic() {
     isRunning.value = true;
+    errorMessage.value = '';
     pingResults.value = [];
     try {
       const payload: WebFigDynamic = {};
@@ -105,14 +107,19 @@
           status: `${Number(r.tx || 0)} TX / ${Number(r.rx || 0)} RX`,
         }));
       }
-    } catch {
+    } catch (rawErr: unknown) {
       pingResults.value = [];
+      errorMessage.value = extractApiErrorMessage(
+        rawErr,
+        `Error ejecutando herramienta ${activeTab.value.toUpperCase()} en el router.`,
+      );
     } finally {
       isRunning.value = false;
     }
   }
 
   async function loadLogs() {
+    errorMessage.value = '';
     try {
       const res = await http.get<WebFigDynamic[] | { items: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/tools/logs`,
@@ -129,8 +136,9 @@
             ? 'warning'
             : 'info',
       }));
-    } catch {
+    } catch (rawErr: unknown) {
       logEntries.value = [];
+      errorMessage.value = extractApiErrorMessage(rawErr, 'Error al consultar el registro del router.');
     }
   }
 
@@ -140,9 +148,22 @@
     return 'log--info';
   }
 
+  let skipFirstActivated = true;
+
   onMounted(() => {
     loadRealInterfaces();
     loadLogs();
+  });
+
+  onActivated(() => {
+    if (skipFirstActivated) {
+      skipFirstActivated = false;
+      return;
+    }
+    void loadRealInterfaces();
+    if (activeTab.value === 'logs') {
+      void loadLogs();
+    }
   });
 </script>
 
@@ -179,6 +200,16 @@
         </button>
       </nav>
     </header>
+
+    <div
+      v-if="errorMessage"
+      id="diag-error-banner"
+      class="tool-runner-card"
+      role="alert"
+      style="border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1); color: #fca5a5; padding: 10px 14px;"
+    >
+      ⚠️ {{ errorMessage }}
+    </div>
 
     <!-- Panel de Ejecución de Ping / Traceroute / Torch -->
     <div v-if="activeTab !== 'logs'" class="tool-runner-card">

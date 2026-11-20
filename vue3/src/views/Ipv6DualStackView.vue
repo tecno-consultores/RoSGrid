@@ -101,12 +101,16 @@
     router.push(`/routers/${routerId.value}/webfig/firewall?proto=ipv6`);
   }
 
+  const MC_APPROVAL_MSG = 'Operación enviada a Maker-Checker para aprobación.';
+
   // --- Operaciones Direcciones IPv6 ---
   async function handleCreateAddress() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses`, newAddress.value);
-      actionMessage.value = `Dirección IPv6 ${newAddress.value.address} asignada a ${newAddress.value.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses`, newAddress.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Dirección IPv6 ${newAddress.value.address} asignada a ${newAddress.value.interface}.`;
       isAddressModalOpen.value = false;
       newAddress.value = { address: '', interface: 'ether2', advertise: true, eui_64: false, comment: '', disabled: false };
       loadData();
@@ -118,10 +122,12 @@
 
   async function handleDeleteAddress(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar la dirección IPv6 ${item.address}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${item.id || item['.id']}`);
-      actionMessage.value = `Dirección IPv6 ${item.address} eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Dirección IPv6 ${item.address} eliminada.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -131,10 +137,12 @@
 
   // --- Operaciones DHCPv6 Client & PD ---
   async function handleCreateDhcpClient() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients`, newClient.value);
-      actionMessage.value = `Cliente DHCPv6 solicitando prefijo en ${newClient.value.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients`, newClient.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Cliente DHCPv6 solicitando prefijo en ${newClient.value.interface}.`;
       isClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -145,10 +153,12 @@
 
   async function handleDeleteDhcpClient(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar cliente DHCPv6 en ${item.interface}?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${item.id || item['.id']}`);
-      actionMessage.value = `Cliente DHCPv6 eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Cliente DHCPv6 eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -158,10 +168,12 @@
 
   // --- Operaciones DHCPv6 Server ---
   async function handleCreateDhcpServer() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers`, newServer.value);
-      actionMessage.value = `Servidor DHCPv6 "${newServer.value.name}" activado en ${newServer.value.interface}.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers`, newServer.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Servidor DHCPv6 "${newServer.value.name}" activado en ${newServer.value.interface}.`;
       isServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -172,10 +184,12 @@
 
   async function handleDeleteDhcpServer(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar servidor DHCPv6 "${item.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${item.id || item['.id']}`);
-      actionMessage.value = `Servidor DHCPv6 eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Servidor DHCPv6 eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -185,10 +199,12 @@
 
   // --- Operaciones Pools IPv6 ---
   async function handleCreatePool() {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools`, newPool.value);
-      actionMessage.value = `Pool IPv6 "${newPool.value.name}" creado.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools`, newPool.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Pool IPv6 "${newPool.value.name}" creado.`;
       isPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -199,10 +215,12 @@
 
   async function handleDeletePool(item: WebFigDynamic) {
     if (!confirm(`¿Eliminar pool IPv6 "${item.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${item.id || item['.id']}`);
-      actionMessage.value = `Pool IPv6 eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${item.id || item['.id']}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Pool IPv6 eliminado.`;
       loadData();
     } catch (rawErr: unknown) {
       const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
@@ -225,13 +243,15 @@
 
   async function handleUpdateAddress() {
     if (!editingAddressId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${encodeURIComponent(editingAddressId.value)}`,
         editAddressForm.value,
       );
-      actionMessage.value = `Dirección IPv6 ${editAddressForm.value.address} actualizada.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Dirección IPv6 ${editAddressForm.value.address} actualizada.`;
       isEditAddressModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -257,13 +277,15 @@
 
   async function handleUpdateDhcpClient() {
     if (!editingClientId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${encodeURIComponent(editingClientId.value)}`,
         editClientForm.value,
       );
-      actionMessage.value = `Cliente DHCPv6 en ${editClientForm.value.interface} actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Cliente DHCPv6 en ${editClientForm.value.interface} actualizado.`;
       isEditClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -286,13 +308,15 @@
 
   async function handleUpdateDhcpServer() {
     if (!editingServerId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${encodeURIComponent(editingServerId.value)}`,
         editServerForm.value,
       );
-      actionMessage.value = `Servidor DHCPv6 "${editServerForm.value.name}" actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Servidor DHCPv6 "${editServerForm.value.name}" actualizado.`;
       isEditServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
@@ -313,13 +337,15 @@
 
   async function handleUpdatePool() {
     if (!editingPoolId.value) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${encodeURIComponent(editingPoolId.value)}`,
         editPoolForm.value,
       );
-      actionMessage.value = `Pool IPv6 "${editPoolForm.value.name}" actualizado.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
+        : `Pool IPv6 "${editPoolForm.value.name}" actualizado.`;
       isEditPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {

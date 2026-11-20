@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from src.core.config import settings
@@ -13,6 +14,17 @@ from src.redis_layer.client import get_redis_client
 
 SESSION_TTL_SECONDS = 28800  # 8 horas
 _PRIVILEGED_ROLES = {"SUPERADMIN_GLOBAL", "TENANT_ADMIN", "SUPERVISOR"}
+_LOCAL_RT_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _get_rt_family_lock(rt_key: str) -> asyncio.Lock:
+    lock = _LOCAL_RT_LOCKS.get(rt_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        if len(_LOCAL_RT_LOCKS) > 4096:
+            _LOCAL_RT_LOCKS.clear()
+        _LOCAL_RT_LOCKS[rt_key] = lock
+    return lock
 
 
 def get_role_idle_timeout_seconds(role: str) -> int:
@@ -88,8 +100,106 @@ async def create_session(
     pipe.zadd(active_sess_key, {session_id: float(now_epoch)})
     pipe.expire(active_sess_key, SESSION_TTL_SECONDS)
     await pipe.execute()
+    await purge_expired_active_sessions(tenant_id, user_id)
 
     return session_id, family_id, initial_rt
+
+
+async def purge_expired_active_sessions(tenant_id: str, user_id: str | None = None) -> int:
+    """Purga miembros expirados de active_sessions vía ZREMRANGEBYSCORE y limpia user_sessions."""
+    redis = get_redis_client()
+    active_sess_key = f"rg:{tenant_id}:active_sessions"
+    cutoff = float(int(time.time()) - SESSION_TTL_SECONDS)
+    removed = 0
+    zremrange = getattr(redis, "zremrangebyscore", None)
+    if callable(zremrange):
+        res = zremrange(active_sess_key, "-inf", cutoff)
+        removed = int(await res if asyncio.iscoroutine(res) else res)
+    if user_id:
+        user_sess_key = f"rg:{tenant_id}:user_sessions:{user_id}"
+        members = await redis.smembers(user_sess_key)
+        for raw_sid in members:
+            sid = raw_sid.decode("utf-8") if isinstance(raw_sid, bytes) else str(raw_sid)
+            if not await redis.exists(f"rg:{tenant_id}:sess:{sid}"):
+                await redis.srem(user_sess_key, sid)
+    return removed
+
+
+def _decode_redis_field(val: Any, default: str = "") -> str:
+    if val is None:
+        return default
+    return val.decode("utf-8") if isinstance(val, bytes) else str(val)
+
+
+def _parse_activity_epoch(raw_val: Any) -> float | None:
+    text = _decode_redis_field(raw_val).strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+async def validate_and_touch_session_activity(
+    tenant_id: str,
+    session_id: str,
+    role: str,
+    *,
+    current_view_path: str | None = None,
+    redis_client: Any = None,
+) -> tuple[bool, str | None]:
+    """Valida idle_timeout_seconds (600s admin / 900s operador) y renueva last_activity_at en KeyDB."""
+    redis = redis_client if redis_client is not None else get_redis_client()
+    sess_key = f"rg:{tenant_id}:sess:{session_id}"
+    hgetall_fn = getattr(redis, "hgetall", None)
+    sess_data: Any = None
+    if callable(hgetall_fn):
+        raw_h = hgetall_fn(sess_key)
+        sess_data = await raw_h if asyncio.iscoroutine(raw_h) else raw_h
+    if not isinstance(sess_data, dict) or not sess_data:
+        exists_fn = getattr(redis, "exists", None)
+        if callable(exists_fn):
+            raw_ex = exists_fn(sess_key)
+            if await raw_ex if asyncio.iscoroutine(raw_ex) else raw_ex:
+                return True, None
+        return False, "Sesión expirada o revocada por Kill-Switch"
+
+    resolved_role = _decode_redis_field(sess_data.get("role") or sess_data.get(b"role"), role) or role
+    raw_idle = _decode_redis_field(sess_data.get("idle_timeout_seconds") or sess_data.get(b"idle_timeout_seconds"))
+    idle_limit = int(raw_idle) if raw_idle.isdigit() else get_role_idle_timeout_seconds(resolved_role)
+
+    last_epoch = _parse_activity_epoch(sess_data.get("last_activity_at") or sess_data.get(b"last_activity_at"))
+    now_epoch = time.time()
+    if last_epoch is not None and (now_epoch - last_epoch) > float(idle_limit):
+        await kill_session(
+            tenant_id,
+            session_id,
+            killed_by="IDLE_TIMEOUT",
+            reason=f"Sesión expirada por inactividad STIG ({idle_limit}s)",
+        )
+        return False, "Sesión expirada por inactividad (timeout STIG excedido)"
+
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(now_epoch)))
+    touch_mapping: dict[str, str] = {
+        "last_activity_at": now_iso,
+        "idle_timeout_seconds": str(idle_limit),
+    }
+    if current_view_path:
+        touch_mapping["current_view_path"] = current_view_path[:128]
+    hset_fn = getattr(redis, "hset", None)
+    if callable(hset_fn):
+        res_set = hset_fn(sess_key, mapping=touch_mapping)
+        if asyncio.iscoroutine(res_set):
+            await res_set
+    return True, None
 
 
 async def get_session(tenant_id: str, session_id: str) -> dict[str, str] | None:
@@ -151,6 +261,7 @@ async def kill_all_user_sessions(
     tenant_id: str, user_id: str, killed_by: str = "SYSTEM", reason: str = "Kill-Switch global de usuario"
 ) -> int:
     redis = get_redis_client()
+    await purge_expired_active_sessions(tenant_id, user_id)
     user_sess_key = f"rg:{tenant_id}:user_sessions:{user_id}"
     session_ids = await redis.smembers(user_sess_key)
     count = 0
@@ -174,12 +285,91 @@ def _prune_used_hashes(
     return pruned_list, pruned_timed
 
 
+_ROTATE_RT_LUA = """
+local rt_key = KEYS[1]
+if redis.call('EXISTS', rt_key) == 0 then
+    return {'ERR', 'EXPIRED_FAMILY'}
+end
+local received_hash = ARGV[1]
+local new_hash = ARGV[2]
+local grace_hash = ARGV[3]
+local now_ts = tonumber(ARGV[4])
+local grace_sec = tonumber(ARGV[5])
+local ttl_sec = tonumber(ARGV[6])
+local max_used = tonumber(ARGV[7])
+
+local current_hash = redis.call('HGET', rt_key, 'current_rt_hash') or ''
+local active_grace = redis.call('HGET', rt_key, 'grace_rt_hash') or ''
+local used_raw = redis.call('HGET', rt_key, 'used_rt_hashes') or '[]'
+local timed_raw = redis.call('HGET', rt_key, 'used_rt_hashes_timed') or '{}'
+
+local ok_u, used_list = pcall(cjson.decode, used_raw)
+if not ok_u or type(used_list) ~= 'table' then used_list = {} end
+local ok_t, timed_map = pcall(cjson.decode, timed_raw)
+if not ok_t or type(timed_map) ~= 'table' then timed_map = {} end
+
+local in_used = timed_map[received_hash] ~= nil
+if not in_used then
+    for _, h in ipairs(used_list) do
+        if h == received_hash then in_used = true break end
+    end
+end
+
+if in_used then
+    local rot_ts = tonumber(timed_map[received_hash])
+    if rot_ts ~= nil and grace_sec > 0 and (now_ts - rot_ts) <= grace_sec then
+        redis.call('HSET', rt_key, 'grace_rt_hash', grace_hash)
+        redis.call('EXPIRE', rt_key, ttl_sec)
+        return {'GRACE', 'OK'}
+    end
+    local sid = redis.call('HGET', rt_key, 'session_id') or ''
+    return {'ERR', 'REUSE_DETECTED', sid}
+end
+
+if received_hash ~= current_hash and (active_grace == '' or received_hash ~= active_grace) then
+    return {'ERR', 'HASH_MISMATCH'}
+end
+
+local function append_used(h)
+    if h ~= '' then
+        table.insert(used_list, h)
+        timed_map[h] = now_ts
+    end
+end
+append_used(received_hash)
+if active_grace ~= '' and active_grace ~= received_hash then
+    append_used(active_grace)
+elseif current_hash ~= '' and current_hash ~= received_hash then
+    append_used(current_hash)
+end
+
+while #used_list > max_used do
+    table.remove(used_list, 1)
+end
+local allowed = {}
+for _, h in ipairs(used_list) do allowed[h] = true end
+local pruned_timed = {}
+for k, v in pairs(timed_map) do
+    if allowed[k] then pruned_timed[k] = v end
+end
+
+redis.call('HSET', rt_key,
+    'current_rt_hash', new_hash,
+    'last_issued_rt_hash', new_hash,
+    'grace_rt_hash', '',
+    'used_rt_hashes', cjson.encode(used_list),
+    'used_rt_hashes_timed', cjson.encode(pruned_timed)
+)
+redis.call('EXPIRE', rt_key, ttl_sec)
+return {'OK', 'OK'}
+"""
+
+
 async def _handle_token_reuse(
     tenant_id: str,
     family_id: str,
     family_data: dict[Any, Any],
     received_hash: str,
-    used_hashes: list[str],
     used_hashes_timed: dict[str, Any],
     grace_period_seconds: int,
 ) -> tuple[bool, str | None, str | None]:
@@ -192,21 +382,9 @@ async def _handle_token_reuse(
             rt_key = f"rg:{tenant_id}:rt_family:{family_id}"
             grace_token = secrets.token_urlsafe(32)
             grace_hash = compute_token_hash(grace_token)
-            prev_current = str(family_data.get("current_rt_hash", ""))
-            if prev_current and prev_current not in used_hashes:
-                used_hashes.append(prev_current)
-                used_hashes_timed[prev_current] = now
-            pruned_list, pruned_timed = _prune_used_hashes(used_hashes, used_hashes_timed)
+            # Preservar current_rt_hash intacto; emitir alias de gracia efímero
             pipe = redis.pipeline()
-            pipe.hset(
-                rt_key,
-                mapping={
-                    "current_rt_hash": grace_hash,
-                    "last_issued_rt_hash": grace_hash,
-                    "used_rt_hashes": json.dumps(pruned_list),
-                    "used_rt_hashes_timed": json.dumps(pruned_timed),
-                },
-            )
+            pipe.hset(rt_key, mapping={"grace_rt_hash": grace_hash})
             pipe.expire(rt_key, SESSION_TTL_SECONDS)
             await pipe.execute()
             return True, None, grace_token
@@ -214,6 +392,43 @@ async def _handle_token_reuse(
     session_id = str(family_data.get("session_id", ""))
     await kill_session(tenant_id, session_id, killed_by="SECURITY_ROBOT", reason="Reúso de Refresh Token detectado")
     return False, "REUSE_DETECTED", None
+
+
+async def _rotate_rt_with_lua(
+    redis: Any,
+    tenant_id: str,
+    rt_key: str,
+    received_hash: str,
+    grace_period_seconds: int,
+) -> tuple[bool, str | None, str | None]:
+    new_token = secrets.token_urlsafe(32)
+    new_hash = compute_token_hash(new_token)
+    grace_token = secrets.token_urlsafe(32)
+    grace_hash = compute_token_hash(grace_token)
+    script_fn = redis.register_script(_ROTATE_RT_LUA)
+    raw_res = await script_fn(
+        keys=[rt_key],
+        args=[
+            received_hash,
+            new_hash,
+            grace_hash,
+            int(time.time()),
+            grace_period_seconds,
+            SESSION_TTL_SECONDS,
+            _MAX_USED_RT_HASHES,
+        ],
+    )
+    tag = _decode_redis_field(raw_res[0]) if raw_res else "ERR"
+    code = _decode_redis_field(raw_res[1]) if len(raw_res) > 1 else "ERROR"
+    if tag == "OK":
+        return True, None, new_token
+    if tag == "GRACE":
+        return True, None, grace_token
+    if code == "REUSE_DETECTED":
+        sid = _decode_redis_field(raw_res[2]) if len(raw_res) > 2 else ""
+        if sid:
+            await kill_session(tenant_id, sid, killed_by="SECURITY_ROBOT", reason="Reúso de Refresh Token detectado")
+    return False, code, None
 
 
 async def rotate_refresh_token(
@@ -224,64 +439,74 @@ async def rotate_refresh_token(
 ) -> tuple[bool, str | None, str | None]:
     redis = get_redis_client()
     rt_key = f"rg:{tenant_id}:rt_family:{family_id}"
-    family_data = await redis.hgetall(rt_key)
-    if not family_data:
-        return False, "EXPIRED_FAMILY", None
-
-    received_hash = compute_token_hash(received_token)
-    current_hash = str(family_data.get("current_rt_hash", ""))
-    used_hashes_str = str(family_data.get("used_rt_hashes", "[]"))
-    used_hashes_timed_str = str(family_data.get("used_rt_hashes_timed", "{}"))
-
-    try:
-        used_hashes = json.loads(used_hashes_str)
-    except json.JSONDecodeError:
-        used_hashes = []
-
-    try:
-        used_hashes_timed = json.loads(used_hashes_timed_str)
-    except json.JSONDecodeError:
-        used_hashes_timed = {}
-
     if grace_period_seconds is None:
         grace_period_seconds = settings.ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS
+    received_hash = compute_token_hash(received_token)
 
-    now = int(time.time())
+    if getattr(type(redis), "__module__", "").startswith("redis.") and hasattr(redis, "register_script"):
+        return await _rotate_rt_with_lua(redis, tenant_id, rt_key, received_hash, grace_period_seconds)
 
-    if received_hash in used_hashes or received_hash in used_hashes_timed:
-        return await _handle_token_reuse(
-            tenant_id,
-            family_id,
-            family_data,
-            received_hash,
-            used_hashes,
-            used_hashes_timed,
-            grace_period_seconds,
+    async with _get_rt_family_lock(rt_key):
+        family_data = await redis.hgetall(rt_key)
+        if not family_data:
+            return False, "EXPIRED_FAMILY", None
+
+        current_hash = str(family_data.get("current_rt_hash", ""))
+        active_grace_hash = str(family_data.get("grace_rt_hash", ""))
+        used_hashes_str = str(family_data.get("used_rt_hashes", "[]"))
+        used_hashes_timed_str = str(family_data.get("used_rt_hashes_timed", "{}"))
+
+        try:
+            used_hashes = json.loads(used_hashes_str)
+        except json.JSONDecodeError:
+            used_hashes = []
+
+        try:
+            used_hashes_timed = json.loads(used_hashes_timed_str)
+        except json.JSONDecodeError:
+            used_hashes_timed = {}
+
+        if received_hash in used_hashes or received_hash in used_hashes_timed:
+            return await _handle_token_reuse(
+                tenant_id,
+                family_id,
+                family_data,
+                received_hash,
+                used_hashes_timed,
+                grace_period_seconds,
+            )
+
+        if received_hash != current_hash and (not active_grace_hash or received_hash != active_grace_hash):
+            return False, "HASH_MISMATCH", None
+
+        now = int(time.time())
+        new_token = secrets.token_urlsafe(32)
+        new_token_hash = compute_token_hash(new_token)
+        used_hashes.append(received_hash)
+        used_hashes_timed[received_hash] = now
+        if active_grace_hash and active_grace_hash != received_hash:
+            used_hashes.append(active_grace_hash)
+            used_hashes_timed[active_grace_hash] = now
+        elif current_hash and current_hash != received_hash:
+            used_hashes.append(current_hash)
+            used_hashes_timed[current_hash] = now
+        pruned_list, pruned_timed = _prune_used_hashes(used_hashes, used_hashes_timed)
+
+        pipe = redis.pipeline()
+        pipe.hset(
+            rt_key,
+            mapping={
+                "current_rt_hash": new_token_hash,
+                "last_issued_rt_hash": new_token_hash,
+                "grace_rt_hash": "",
+                "used_rt_hashes": json.dumps(pruned_list),
+                "used_rt_hashes_timed": json.dumps(pruned_timed),
+            },
         )
+        pipe.expire(rt_key, SESSION_TTL_SECONDS)
+        await pipe.execute()
 
-    if received_hash != current_hash:
-        return False, "HASH_MISMATCH", None
-
-    new_token = secrets.token_urlsafe(32)
-    new_token_hash = compute_token_hash(new_token)
-    used_hashes.append(received_hash)
-    used_hashes_timed[received_hash] = now
-    pruned_list, pruned_timed = _prune_used_hashes(used_hashes, used_hashes_timed)
-
-    pipe = redis.pipeline()
-    pipe.hset(
-        rt_key,
-        mapping={
-            "current_rt_hash": new_token_hash,
-            "last_issued_rt_hash": new_token_hash,
-            "used_rt_hashes": json.dumps(pruned_list),
-            "used_rt_hashes_timed": json.dumps(pruned_timed),
-        },
-    )
-    pipe.expire(rt_key, SESSION_TTL_SECONDS)
-    await pipe.execute()
-
-    return True, None, new_token
+        return True, None, new_token
 
 
 CLOSING_GRACE_PERIOD_SECONDS = 35

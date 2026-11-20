@@ -301,6 +301,7 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
     }
 
     from src.models.core import UserRouterPermission
+    from src.models.inventory import Router, SSLTrustStatusEnum
 
     mock_db = AsyncMock()
     mock_db.add = MagicMock()
@@ -326,18 +327,30 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
         can_write_layer1=True,
         bypass_maker_checker=False,
     )
+    router_stub = Router(
+        id=router_id,
+        tenant_id=tenant_id,
+        display_name="r1-vlan-test",
+        api_base_url="https://10.0.0.1",
+        api_port=443,
+        ssl_trust_status=SSLTrustStatusEnum.TRUSTED_PINNED,
+        ssl_sha256_fingerprint="AA:BB",
+    )
     mock_perm_res = MagicMock()
     mock_perm_res.scalar_one_or_none.return_value = l1_perm
+    mock_router_res = MagicMock()
+    mock_router_res.scalar_one_or_none.return_value = router_stub
     mock_empty_dup = MagicMock()
     mock_empty_dup.scalars.return_value.all.return_value = []
-    mock_db.execute.side_effect = [mock_perm_res, mock_perm_res, mock_empty_dup]
+    mock_db.execute.side_effect = [mock_perm_res, mock_router_res, mock_perm_res, mock_empty_dup]
 
-    res_vlan = await create_vlan(
-        router_id=router_id,
-        payload=VlanCreateRequest(name="vlan20", vlan_id=20, interface="ether1", comment="VLAN L1"),
-        claims=l1_claims,
-        db=mock_db,
-    )
+    with patch("src.api.v1.webfig_common._create_client_from_vault", return_value=AsyncMock()):
+        res_vlan = await create_vlan(
+            router_id=router_id,
+            payload=VlanCreateRequest(name="vlan20", vlan_id=20, interface="ether1", comment="VLAN L1"),
+            claims=l1_claims,
+            db=mock_db,
+        )
     assert isinstance(res_vlan, JSONResponse)
     assert res_vlan.status_code == 202
     assert mock_db.add.call_count == 1
@@ -363,14 +376,15 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
     mock_dup_scalars = MagicMock()
     mock_dup_scalars.all.return_value = [existing_req]
     mock_dup_res.scalars.return_value = mock_dup_scalars
-    mock_db.execute.side_effect = [mock_perm_res, mock_perm_res, mock_dup_res]
+    mock_db.execute.side_effect = [mock_perm_res, mock_router_res, mock_perm_res, mock_dup_res]
 
-    res_dup = await create_vlan(
-        router_id=router_id,
-        payload=VlanCreateRequest(name="vlan20", vlan_id=20, interface="ether1", comment="VLAN L1"),
-        claims=l1_claims,
-        db=mock_db,
-    )
+    with patch("src.api.v1.webfig_common._create_client_from_vault", return_value=AsyncMock()):
+        res_dup = await create_vlan(
+            router_id=router_id,
+            payload=VlanCreateRequest(name="vlan20", vlan_id=20, interface="ether1", comment="VLAN L1"),
+            claims=l1_claims,
+            db=mock_db,
+        )
     assert isinstance(res_dup, JSONResponse)
     assert res_dup.status_code == 202
     dup_body = json.loads(res_dup.body.decode("utf-8"))

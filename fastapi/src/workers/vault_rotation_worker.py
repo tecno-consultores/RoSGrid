@@ -23,10 +23,73 @@ from src.models.inventory import Router, RouterCredentialsVault
 logger = logging.getLogger(__name__)
 
 _SAFE_ROS_CHARACTERS = string.ascii_letters + string.digits + "!#$%&*+-.:;=?@^_~"
+_VAULT_FAILURE_BASE_MINUTES = 15
+_VAULT_FAILURE_MAX_MINUTES = 1440
+_VAULT_FAILURE_TTL_SECONDS = 604800
 
 
 def _generate_safe_password() -> str:
     return "".join(secrets.choice(_SAFE_ROS_CHARACTERS) for _ in range(32))
+
+
+def _vault_failure_redis_key(tenant_id: Any, router_id: Any) -> str:
+    return f"rg:{tenant_id}:vault_rot_failures:{router_id}"
+
+
+async def _record_vault_failure_attempt(tenant_id: Any, router_id: Any) -> int:
+    try:
+        from src.redis_layer.client import get_redis_client
+
+        redis = get_redis_client()
+        key = _vault_failure_redis_key(tenant_id, router_id)
+        attempt = await redis.incr(key)
+        await redis.expire(key, _VAULT_FAILURE_TTL_SECONDS)
+        return max(1, int(attempt))
+    except Exception:
+        return 1
+
+
+async def _clear_vault_failure_attempt(tenant_id: Any, router_id: Any) -> None:
+    try:
+        from src.redis_layer.client import get_redis_client
+
+        redis = get_redis_client()
+        await redis.delete(_vault_failure_redis_key(tenant_id, router_id))
+    except Exception:
+        pass
+
+
+def _compute_backoff_timedelta(attempt: int) -> timedelta:
+    capped_exp = max(0, min(attempt - 1, 10))
+    delay_minutes = min(_VAULT_FAILURE_BASE_MINUTES * (2**capped_exp), _VAULT_FAILURE_MAX_MINUTES)
+    return timedelta(minutes=delay_minutes)
+
+
+async def _reload_attached_vault(session: Any, vault: RouterCredentialsVault, router_id: Any) -> Any:
+    if router_id is None or not hasattr(session, "execute"):
+        return vault
+    try:
+        stmt = select(RouterCredentialsVault).where(RouterCredentialsVault.router_id == router_id)
+        reloaded = (await session.execute(stmt)).scalar_one_or_none()
+        if isinstance(reloaded, RouterCredentialsVault):
+            return reloaded
+    except Exception:
+        pass
+    return vault
+
+
+def _apply_encrypted_vault_fields(
+    vault: RouterCredentialsVault,
+    *,
+    current_tuple: tuple[bytes, bytes, bytes],
+    previous_tuple: tuple[bytes | None, bytes | None, bytes | None],
+) -> None:
+    vault.previous_password_ciphertext = previous_tuple[0]
+    vault.previous_password_iv = previous_tuple[1]
+    vault.previous_password_tag = previous_tuple[2]
+    vault.current_password_ciphertext = current_tuple[0]
+    vault.current_password_iv = current_tuple[1]
+    vault.current_password_tag = current_tuple[2]
 
 
 def _resolve_old_password(client: Any, vault: RouterCredentialsVault, router_obj: Router) -> str:
@@ -64,6 +127,28 @@ async def _revert_router_password(
         logger.error("No se pudo revertir contraseña en RouterOS %s tras fallo de commit: %s", display_name, rev_exc)
 
 
+async def _persist_rotation_failure(
+    session: Any,
+    vault: RouterCredentialsVault,
+    router_obj: Router,
+) -> None:
+    try:
+        await session.rollback()
+    except Exception:
+        pass
+    attached_vault = await _reload_attached_vault(session, vault, getattr(router_obj, "id", None))
+    attempt = await _record_vault_failure_attempt(
+        getattr(router_obj, "tenant_id", None),
+        getattr(router_obj, "id", None),
+    )
+    attached_vault.last_rotation_status = "FAILED"
+    attached_vault.next_rotation_due_at = datetime.now(UTC) + _compute_backoff_timedelta(attempt)
+    try:
+        await session.commit()
+    except Exception:
+        pass
+
+
 async def _rotate_single_vault(
     session: Any,
     vault: RouterCredentialsVault,
@@ -76,22 +161,27 @@ async def _rotate_single_vault(
     ros_password_updated = False
 
     try:
-        # 1. Modificar contraseña en el usuario de RouterOS
+        aad = f"{router_obj.tenant_id}:{router_obj.id}".encode()
+        new_tuple = encrypt_aes_gcm(new_password.encode("utf-8"), aad)
+        orig_current = (
+            vault.current_password_ciphertext,
+            vault.current_password_iv,
+            vault.current_password_tag,
+        )
+
+        # Fase 1 anti-lockout: persistir credencial pendiente en previous_password antes de mutar RouterOS
+        vault.previous_password_ciphertext = new_tuple[0]
+        vault.previous_password_iv = new_tuple[1]
+        vault.previous_password_tag = new_tuple[2]
+        vault.last_rotation_status = "PENDING"
+        await session.commit()
+
+        # 2. Modificar contraseña en el usuario de RouterOS
         await client.patch(f"user/{vault.api_username}", {"password": new_password})
         ros_password_updated = True
 
-        # 2. Respaldar actual como previa y cifrar nueva contraseña
-        aad = f"{router_obj.tenant_id}:{router_obj.id}".encode()
-        ct, iv, tag = encrypt_aes_gcm(new_password.encode("utf-8"), aad)
-
-        vault.previous_password_ciphertext = vault.current_password_ciphertext
-        vault.previous_password_iv = vault.current_password_iv
-        vault.previous_password_tag = vault.current_password_tag
-
-        vault.current_password_ciphertext = ct
-        vault.current_password_iv = iv
-        vault.current_password_tag = tag
-
+        # Fase 2: promover nueva credencial a current_password y registrar respaldo anterior
+        _apply_encrypted_vault_fields(vault, current_tuple=new_tuple, previous_tuple=orig_current)
         vault.last_rotated_at = now_utc
         interval = vault.rotation_interval_days or 30
         vault.next_rotation_due_at = now_utc + timedelta(days=interval)
@@ -110,21 +200,14 @@ async def _rotate_single_vault(
             status_code=200,
         )
         await session.commit()
+        await _clear_vault_failure_attempt(router_obj.tenant_id, router_obj.id)
     except Exception as exc:
         logger.error("Fallo al rotar contraseña en MikroTik %s: %s", router_obj.display_name, exc)
         if ros_password_updated:
             await _revert_router_password(
                 client, vault.api_username, new_password, old_password, router_obj.display_name
             )
-        try:
-            await session.rollback()
-        except Exception:
-            pass
-        vault.last_rotation_status = "FAILED"
-        try:
-            await session.commit()
-        except Exception:
-            pass
+        await _persist_rotation_failure(session, vault, router_obj)
     finally:
         await client.close()
 
@@ -150,7 +233,8 @@ async def run_vault_rotation_cycle() -> None:
 
     for router_id, tenant_id, fallback_vault in targets:
         async with async_session_maker() as v_session:
-            if type(v_session) is AsyncSession:
+            is_real_session = type(v_session) is AsyncSession
+            if is_real_session:
                 await set_tenant_context(v_session, tenant_id, is_superadmin=False)
             reload_stmt = (
                 select(RouterCredentialsVault)
@@ -158,6 +242,8 @@ async def run_vault_rotation_cycle() -> None:
                 .where(RouterCredentialsVault.router_id == router_id)
             )
             reloaded = (await v_session.execute(reload_stmt)).scalar_one_or_none()
+            if reloaded is None and is_real_session:
+                continue
             target_vault = reloaded if reloaded is not None else fallback_vault
             target_router = getattr(target_vault, "router", None)
             if target_router is not None:

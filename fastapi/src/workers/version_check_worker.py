@@ -8,6 +8,7 @@ para notificar al SuperAdmin/TenantAdmin sobre nuevas versiones disponibles (Zer
 """
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -154,7 +155,7 @@ async def check_github_release_once(force: bool = False) -> dict[str, Any]:
             await _save_version_check_result("rate_limited")
         else:
             await _save_version_check_result(f"http_{resp.status_code}")
-    except (httpx.HTTPError, OSError) as exc:
+    except (httpx.HTTPError, OSError, json.JSONDecodeError, ValueError) as exc:
         logger.debug("Chequeo de versiones GitHub omitido fail-silent: %s", exc)
         await _save_version_check_result("offline_skipped")
 

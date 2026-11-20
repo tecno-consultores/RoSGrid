@@ -50,6 +50,8 @@ BLOCKED_DOMAIN_SUFFIXES: tuple[str, ...] = (
 ROUTER_BLOCKED_SUFFIXES: tuple[str, ...] = (".local", *BLOCKED_DOMAIN_SUFFIXES)
 
 ALLOWED_SMTP_PORTS: frozenset[int] = frozenset({25, 465, 587, 2525})
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
 
 
 def _allow_dns_error_fallback() -> bool:
@@ -95,6 +97,10 @@ def _is_ip_safe(
         nested = _unwrap_ipv6_tunnels(ip_obj)
         if nested:
             return all(_is_ip_safe(inner, allow_private_cidrs=allow_private_cidrs) for inner in nested)
+        if ip_obj in _NAT64_NETWORK:
+            return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NETWORK:
+        return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
     if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
         return False
     if ip_obj.is_private or ip_obj.is_reserved:
@@ -153,6 +159,41 @@ def verify_router_host_ssrf(host: str, *, resolve_dns: bool = False) -> None:
     if resolve_dns:
         try:
             infos = socket.getaddrinfo(host_lower, None)
+            for info in infos:
+                resolved_str = str(info[4][0]).split("%")[0]
+                resolved_ip = ipaddress.ip_address(resolved_str)
+                _check_router_ip_ssrf(resolved_ip, host)
+        except ValueError:
+            raise
+        except OSError:
+            pass
+
+
+async def verify_router_host_ssrf_async(host: str, *, resolve_dns: bool = False) -> None:
+    """Valida de forma asíncrona (sin bloquear el event loop) un host/IP destino de router MikroTik contra SSRF."""
+    host_lower = (host or "").strip().lower().rstrip(".")
+    norm_host = host_lower.replace("_", "-")
+    if (
+        not host_lower
+        or host_lower in BLOCKED_OUTBOUND_HOSTS
+        or norm_host in BLOCKED_OUTBOUND_HOSTS
+        or norm_host.startswith("rosgrid-")
+        or host_lower.endswith(ROUTER_BLOCKED_SUFFIXES)
+    ):
+        raise ValueError(f"Host de infraestructura interna no permitido para routers: '{host}'")
+
+    try:
+        ip_obj = ipaddress.ip_address(host_lower)
+        _check_router_ip_ssrf(ip_obj, host)
+        return
+    except ValueError as err:
+        if "no permitida" in str(err):
+            raise
+
+    if resolve_dns:
+        try:
+            loop = asyncio.get_running_loop()
+            infos = await loop.getaddrinfo(host_lower, None)
             for info in infos:
                 resolved_str = str(info[4][0]).split("%")[0]
                 resolved_ip = ipaddress.ip_address(resolved_str)

@@ -240,18 +240,36 @@ describe('useNocEventsStore — WebSocket Global & Alertas NOC', () => {
     window.removeEventListener('rosgrid:kill-switch', eventSpy);
   });
 
-  it('reacciona al evento rosgrid:tenant-switched reconectando el WebSocket', () => {
+  it('reacciona al evento rosgrid:tenant-switched reconectando el WebSocket solo si está autenticado', async () => {
+    const { useAuthStore } = await import('./useAuthStore');
+    const authStore = useAuthStore();
     const store = useNocEventsStore();
     store.connectEventsWebSocket('ws://localhost:8000/ws/test');
     vi.advanceTimersByTime(20);
     expect(store.isConnected).toBe(true);
 
-    const initialInstanceCount = MockWebSocket.instances.length;
+    const countBeforeUnauth = MockWebSocket.instances.length;
+    window.dispatchEvent(new CustomEvent('rosgrid:tenant-switched'));
+    vi.advanceTimersByTime(200);
+    expect(MockWebSocket.instances.length).toBe(countBeforeUnauth);
 
+    authStore.setAuth(
+      {
+        id: 'uid-switch',
+        username: 'admin_switch',
+        email: 'admin@rosgrid.local',
+        role: 'TENANT_ADMIN',
+        tenant_id: 'tid-1',
+        tenant_slug: 'demo',
+        totp_enabled: true,
+      },
+      'csrf-switch',
+      'sid-switch',
+    );
     window.dispatchEvent(new CustomEvent('rosgrid:tenant-switched'));
     vi.advanceTimersByTime(200);
 
-    expect(MockWebSocket.instances.length).toBeGreaterThan(initialInstanceCount);
+    expect(MockWebSocket.instances.length).toBeGreaterThan(countBeforeUnauth);
   });
 
   it('permite limpiar la lista de eventos con clearEvents', () => {

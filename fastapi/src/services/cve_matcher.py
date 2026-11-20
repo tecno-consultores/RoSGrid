@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import asyncio
 import json
 import logging
-import os
 import re
-import tempfile
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -16,11 +15,13 @@ import httpx
 
 from src.core.config import settings
 from src.core.ssrf import is_safe_outbound_url_async
+from src.redis_layer.client import get_redis_client
 from src.schemas.cve import CveItem, CveSeverity, CveSyncResponse, FleetCveSummary, RouterCveEvaluation
 
 logger = logging.getLogger(__name__)
 
 _CATALOG_PATH = Path(__file__).parent.parent / "data" / "cve_catalog_ros.json"
+CVE_CATALOG_REDIS_KEY = "rg:system:cve_catalog"
 _CACHED_CATALOG: list[CveItem] | None = None
 
 
@@ -91,24 +92,50 @@ def is_version_affected(version_str: str | None, expr: str) -> bool:
     return all(_check_single_clause(target, clause) for clause in clauses)
 
 
-def load_cve_catalog(force_reload: bool = False) -> list[CveItem]:
-    """Carga el catálogo local de CVEs desde el fichero JSON embebido."""
-    global _CACHED_CATALOG
-    if _CACHED_CATALOG is not None and not force_reload:
-        return _CACHED_CATALOG
-
+def _read_catalog_from_disk() -> list[CveItem]:
     if not _CATALOG_PATH.exists():
         logger.warning("Catálogo CVE no encontrado en %s", _CATALOG_PATH)
         return []
-
     try:
         raw_data = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
-        items = [CveItem(**item) for item in raw_data]
-        _CACHED_CATALOG = items
-        return items
+        return [CveItem(**item) for item in raw_data]
     except Exception as exc:
         logger.error("Error al cargar catálogo CVE: %s", exc)
         return []
+
+
+def load_cve_catalog(force_reload: bool = False) -> list[CveItem]:
+    """Carga síncrona de respaldo del catálogo local de CVEs desde el JSON embebido."""
+    global _CACHED_CATALOG
+    if _CACHED_CATALOG is not None and not force_reload:
+        return _CACHED_CATALOG
+    items = _read_catalog_from_disk()
+    if items:
+        _CACHED_CATALOG = items
+    return items
+
+
+async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
+    """Carga el catálogo CVE desde KeyDB o disco mediante asyncio.to_thread sin bloquear el loop."""
+    global _CACHED_CATALOG
+    if _CACHED_CATALOG is not None and not force_reload:
+        return _CACHED_CATALOG
+    try:
+        redis = get_redis_client()
+        raw_cached = await redis.get(CVE_CATALOG_REDIS_KEY)
+        if isinstance(raw_cached, (str, bytes)) and raw_cached:
+            decoded = raw_cached.decode("utf-8") if isinstance(raw_cached, bytes) else raw_cached
+            raw_list = json.loads(decoded)
+            if isinstance(raw_list, list) and raw_list:
+                items = [CveItem(**item) for item in raw_list]
+                _CACHED_CATALOG = items
+                return items
+    except Exception as exc:
+        logger.debug("Lectura de catálogo CVE en KeyDB omitida: %s", exc)
+    items = await asyncio.to_thread(_read_catalog_from_disk)
+    if items:
+        _CACHED_CATALOG = items
+    return items
 
 
 def _calculate_highest_fixed_version(vulnerabilities: list[CveItem]) -> str | None:
@@ -586,29 +613,21 @@ async def fetch_nvd_cves(
 
 
 def _persist_catalog_safe(items: list[CveItem]) -> None:
-    """Persiste de forma atómica (NamedTemporaryFile + fsync + replace) el catálogo CVE en disco y memoria."""
+    """Actualiza el caché en memoria sin escribir sobre el árbol de código fuente src/data/."""
     global _CACHED_CATALOG
     _CACHED_CATALOG = items
-    payload = json.dumps([i.model_dump() for i in items], indent=2)
-    tmp_path: Path | None = None
+
+
+async def _persist_catalog_keydb(items: list[CveItem]) -> None:
+    """Persiste el catálogo CVE sincronizado en KeyDB y en memoria (sin escritura en disco src/data/)."""
+    global _CACHED_CATALOG
+    _CACHED_CATALOG = items
     try:
-        _CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=_CATALOG_PATH.parent,
-            prefix=".cve_catalog_",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(payload)
-            tmp_file.flush()
-            os.fsync(tmp_file.fileno())
-        os.replace(tmp_path, _CATALOG_PATH)
-    except OSError:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+        redis = get_redis_client()
+        payload = json.dumps([i.model_dump() for i in items])
+        await redis.set(CVE_CATALOG_REDIS_KEY, payload)
+    except Exception as exc:
+        logger.debug("No se pudo persistir catálogo CVE en KeyDB: %s", exc)
 
 
 _PersistCatalogSafe = _persist_catalog_safe
@@ -680,10 +699,10 @@ async def _download_rss_and_nvd(
     return items, (ok_rss or ok_nvd)
 
 
-def _build_sync_success_response(
+async def _build_sync_success_response(
     items: list[CveItem], primary_source: str, nvd_search_source: str, now_utc: datetime
 ) -> CveSyncResponse:
-    _persist_catalog_safe(items)
+    await _persist_catalog_keydb(items)
     mk_count = sum(1 for x in items if x.source in ("MIKROTIK", "BOTH"))
     nvd_count = sum(1 for x in items if x.source in ("NIST_NVD", "BOTH"))
     return CveSyncResponse(
@@ -702,7 +721,7 @@ def _build_sync_success_response(
 
 async def sync_cve_catalog(feed_url: str | None = None, sync_nvd: bool = True) -> CveSyncResponse:
     """Descarga y sincroniza el catálogo de vulnerabilidades desde MikroTik Security y NIST NVD REST API v2.0."""
-    catalog = load_cve_catalog()
+    catalog = await load_cve_catalog_async()
     now_utc = datetime.now(timezone.utc)
     primary_source = getattr(settings, "ROSGRID_CVE_PRIMARY_SOURCE", "https://mikrotik.com/supportsec")
     rss_source = getattr(settings, "ROSGRID_CVE_RSS_SOURCE", "https://cdn.mikrotik.com/web-assets/supportsec/rss.xml")
@@ -726,7 +745,7 @@ async def sync_cve_catalog(feed_url: str | None = None, sync_nvd: bool = True) -
                 )
 
             if any_ok and items:
-                return _build_sync_success_response(items, primary_source, nvd_search_source, now_utc)
+                return await _build_sync_success_response(items, primary_source, nvd_search_source, now_utc)
     except Exception as exc:
         logger.warning("Fallo al sincronizar catálogo CVE (%s). Manteniendo catálogo local.", exc)
 

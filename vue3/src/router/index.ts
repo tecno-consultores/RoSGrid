@@ -336,19 +336,19 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Usuarios y Matriz RBAC — RoSGrid',
       titleKey: 'routes.users_rbac',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'],
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
     },
   },
   {
     path: '/sessions',
-    alias: '/admin/active-sessions',
+    alias: ['/admin/active-sessions', '/admin/sessions'],
     name: 'ActiveSessionsKillSwitch',
     component: () => import('@/views/ActiveSessionsKillSwitchView.vue'),
     meta: {
       requiresAuth: true,
       title: 'Sesiones Activas y Kill-Switch — RoSGrid',
       titleKey: 'routes.active_sessions',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR'],
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
     },
   },
   {
@@ -403,6 +403,11 @@ const routes: RouteRecordRaw[] = [
       title: 'Topología Física Layer 2 — RoSGrid',
       titleKey: 'routes.l2_topology',
     },
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFoundRedirect',
+    redirect: '/',
   },
 ];
 

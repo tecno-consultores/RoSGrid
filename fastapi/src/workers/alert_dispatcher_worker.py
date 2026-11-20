@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import smtplib
+import ssl
 import uuid
 from collections.abc import Callable, Coroutine
 from email.message import EmailMessage
@@ -20,7 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.config import settings
+from src.core.config import is_dev_environment
 from src.core.crypto import decrypt_aes_gcm
 from src.core.ssrf import (
     is_safe_outbound_url,
@@ -113,7 +114,7 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
 
     if not to_addrs:
         raise ValueError("No se especificaron destinatarios de correo ('to_emails').")
-    if not is_safe_smtp_target(host, port, allow_localhost_fallback=(settings.ROSGRID_ENV != "production")):
+    if not is_safe_smtp_target(host, port, allow_localhost_fallback=is_dev_environment()):
         raise ValueError("Destino o puerto SMTP bloqueado por política de seguridad Anti-SSRF.")
 
     if "gmail.com" in host.lower() or "googlemail.com" in host.lower():
@@ -138,15 +139,22 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
     ]
     msg.set_content("\n".join(body_lines) + "\n")
 
-    smtp_cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-    with smtp_cls(host, port, timeout=12) as server:
-        server.ehlo()
-        if port != 465 and config.get("use_tls", True):
-            server.starttls()
+    ssl_ctx = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=12, context=ssl_ctx) as server:
             server.ehlo()
-        if user and pwd:
-            server.login(user, pwd)
-        server.send_message(msg)
+            if user and pwd:
+                server.login(user, pwd)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=12) as server:
+            server.ehlo()
+            if config.get("use_tls", True):
+                server.starttls(context=ssl_ctx)
+                server.ehlo()
+            if user and pwd:
+                server.login(user, pwd)
+            server.send_message(msg)
 
 
 _BLOCKED_WEBHOOK_HOSTS = {
@@ -236,15 +244,19 @@ async def _process_alert_payload(tenant_id_str: str, raw_alert: str) -> None:
         logger.error("Error decodificando alerta pub/sub: %s", exc)
         return
 
+    channels: list[NotificationChannel] = []
     async with async_session_maker() as session:
         if type(session) is AsyncSession:
             await set_tenant_context(session, tenant_id, is_superadmin=False)
         stmt = select(NotificationChannel).where(
             NotificationChannel.tenant_id == tenant_id, NotificationChannel.is_enabled.is_(True)
         )
-        channels = (await session.execute(stmt)).scalars().all()
-        for ch in channels:
-            await _dispatch_to_channel(tenant_id, ch, alert)
+        channels = list((await session.execute(stmt)).scalars().all())
+        if type(session) is AsyncSession:
+            session.expunge_all()
+
+    for ch in channels:
+        await _dispatch_to_channel(tenant_id, ch, alert)
 
 
 async def _close_pubsub_safely(pubsub: Any) -> None:

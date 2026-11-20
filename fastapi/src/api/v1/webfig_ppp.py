@@ -12,13 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
+    intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
+from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
 from src.schemas.webfig_ops import (
     PppoeServerCreateRequest,
@@ -92,6 +95,15 @@ async def disconnect_active_session(
     async with client:
         res = await client.delete(f"/ppp/active/{session_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/active")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_ACTIVE_SESSION_DISCONNECTED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ppp/active/{session_id}",
+        before_state={"session_id": session_id},
+    )
     return res
 
 
@@ -192,8 +204,41 @@ async def create_secret(
     """Crea una nueva cuenta de usuario PPP/VPN."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body = _build_secret_create_body(payload)
+    safe_body = {**body, "password": "[REDACTED]"}
     async with client:
-        return await client.put("/ppp/secret", json_data=body)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear cuenta PPP secret '{payload.name}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/ppp/secret",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ppp/secret",
+            action="create",
+            before_state=safe_body,
+            coro_fn=lambda: client.put("/ppp/secret", json_data=body),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/secret")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_SECRET_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ppp/secret",
+        after_state=safe_body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/secrets/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -207,8 +252,42 @@ async def update_secret(
     """Modifica perfil de velocidad, IP, caller-id o estado de un secret PPP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_secret_patch_data(payload)
+    safe_patch = {k: ("[REDACTED]" if k == "password" else v) for k, v in patch_data.items()}
     async with client:
-        return await client.patch(f"/ppp/secret/{item_id}", json_data=patch_data)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar cuenta PPP secret ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ppp/secret/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ppp/secret/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ppp/secret",
+            action="set",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.patch(f"/ppp/secret/{item_id}", json_data=patch_data),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/secret")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_SECRET_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ppp/secret/{item_id}",
+        after_state=safe_patch,
+    )
+    return res
 
 
 @router.delete("/secrets/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -221,7 +300,39 @@ async def delete_secret(
     """Elimina una cuenta PPP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await client.delete(f"/ppp/secret/{item_id}")
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar cuenta PPP secret ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ppp/secret/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ppp/secret/{item_id}")
+        await execute_safe_mutation(
+            client=client,
+            menu="ppp/secret",
+            action="delete",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.delete(f"/ppp/secret/{item_id}"),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/secret")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_SECRET_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ppp/secret/{item_id}",
+        before_state={".id": item_id},
+    )
+    return {}
 
 
 @router.get("/profiles")
@@ -266,7 +377,38 @@ async def create_profile(
     if payload.only_one:
         body["only-one"] = payload.only_one
     async with client:
-        return await client.put("/ppp/profile", json_data=body)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear perfil PPP '{payload.name}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/ppp/profile",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ppp/profile",
+            action="create",
+            before_state=body,
+            coro_fn=lambda: client.put("/ppp/profile", json_data=body),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/profile")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_PROFILE_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ppp/profile",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/profiles/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -297,7 +439,41 @@ async def update_profile(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
     async with client:
-        return await client.patch(f"/ppp/profile/{item_id}", json_data=patch_data)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar perfil PPP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ppp/profile/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ppp/profile/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ppp/profile",
+            action="set",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.patch(f"/ppp/profile/{item_id}", json_data=patch_data),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/profile")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_PROFILE_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ppp/profile/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/profiles/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -310,7 +486,39 @@ async def delete_profile(
     """Elimina un perfil PPP personalizado."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await client.delete(f"/ppp/profile/{item_id}")
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar perfil PPP ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ppp/profile/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ppp/profile/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ppp/profile",
+            action="delete",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.delete(f"/ppp/profile/{item_id}"),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/profile")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPP_PROFILE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ppp/profile/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -361,13 +569,38 @@ async def create_pppoe_server(
         body["keepalive-timeout"] = _format_keepalive_timeout(payload.keepalive_timeout)
     menu = "interface/pppoe-server/server"
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear servidor PPPoE '{payload.service_name}' en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path=f"/{menu}",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu=menu,
             action="create",
             before_state=body,
             coro_fn=lambda: client.put(f"/{menu}", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPPOE_SERVER_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint=f"/rest/{menu}",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/pppoe-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -384,8 +617,21 @@ async def update_pppoe_server(
 
     menu = "interface/pppoe-server/server"
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar servidor PPPoE ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/{menu}/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/{menu}/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu=menu,
             action="update",
@@ -393,6 +639,18 @@ async def update_pppoe_server(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/{menu}/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPPOE_SERVER_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/{menu}/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/pppoe-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -406,8 +664,21 @@ async def delete_pppoe_server(
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     menu = "interface/pppoe-server/server"
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar servidor PPPoE ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/{menu}/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/{menu}/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu=menu,
             action="delete",
@@ -415,6 +686,17 @@ async def delete_pppoe_server(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/{menu}/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="PPPOE_SERVER_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/{menu}/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 @router.get("/ipsec/active-peers")

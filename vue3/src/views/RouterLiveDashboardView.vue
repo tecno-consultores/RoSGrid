@@ -326,6 +326,30 @@
     }
   }
 
+  let skipNextActivatedRefresh = true;
+
+  async function handleRefreshLiveDashboard(): Promise<void> {
+    await Promise.allSettled([inventoryStore.fetchRouters(true), loadRealInterfaces()]);
+    resizeChartsToParent();
+    drawCanvasCharts();
+  }
+
+  function onWebFigRefreshEvent(): void {
+    void handleRefreshLiveDashboard();
+  }
+
+  function attachRefreshListener(): void {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('rosgrid:webfig-refresh', onWebFigRefreshEvent);
+    }
+  }
+
+  function detachRefreshListener(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('rosgrid:webfig-refresh', onWebFigRefreshEvent);
+    }
+  }
+
   onMounted(() => {
     isDashboardMounted = true;
     ringBuffer.clearBuffer();
@@ -334,6 +358,7 @@
     }
     resizeChartsToParent();
     attachResizeObserver();
+    attachRefreshListener();
     loadRealInterfaces();
     drawCanvasCharts();
   });
@@ -342,17 +367,25 @@
     isDashboardMounted = true;
     resizeChartsToParent();
     attachResizeObserver();
+    attachRefreshListener();
     drawCanvasCharts();
+    if (skipNextActivatedRefresh) {
+      skipNextActivatedRefresh = false;
+      return;
+    }
+    void loadRealInterfaces();
   });
 
   onDeactivated(() => {
     isDashboardMounted = false;
     detachResizeObserver();
+    detachRefreshListener();
   });
 
   onBeforeUnmount(() => {
     isDashboardMounted = false;
     detachResizeObserver();
+    detachRefreshListener();
   });
 
   // Modales de Identidad y Reinicio (Spec 60 & Spec 67)
@@ -527,6 +560,15 @@
         </div>
 
         <div class="dashboard-quick-actions" style="display: flex; gap: 6px;">
+          <button
+            id="btn-webfig-refresh"
+            type="button"
+            class="btn-rg btn-rg--secondary btn-sm"
+            title="Refrescar datos e interfaces del router"
+            @click="handleRefreshLiveDashboard"
+          >
+            ↻ Refrescar
+          </button>
           <button
             id="btn-change-identity"
             type="button"

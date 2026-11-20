@@ -142,12 +142,20 @@
     }
   }
 
+  let sharedAudioCtx: AudioContext | null = null;
+
   function playTacticalTone(priority: 'P1' | 'P2'): void {
     if (!soundEnabled.value || isSnoozed.value || typeof window === 'undefined') return;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     try {
-      const ctx = new AudioCtx();
+      if (!sharedAudioCtx) {
+        sharedAudioCtx = new AudioCtx();
+      }
+      if (sharedAudioCtx.state === 'suspended') {
+        void sharedAudioCtx.resume().catch(() => {});
+      }
+      const ctx = sharedAudioCtx;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = priority === 'P1' ? 'triangle' : 'sine';
@@ -721,6 +729,10 @@
       syncChannel?.close();
     } catch {
       // Ignorar al desmontar
+    }
+    if (sharedAudioCtx) {
+      sharedAudioCtx.close().catch(() => {});
+      sharedAudioCtx = null;
     }
   });
 </script>

@@ -357,11 +357,11 @@ async def test_channel(
     if ch_type == "SMTP_EMAIL":
         if "smtp_host" not in conf or not str(conf.get("smtp_host", "")).strip():
             return NotificationTestResponse(status="FAILED", detail="Falta 'smtp_host'")
-        from src.core.ssrf import is_safe_smtp_target
+        from src.core.ssrf import is_safe_smtp_target_async
 
         smtp_host_val = str(conf.get("smtp_host", "")).strip()
         smtp_port_val = int(conf.get("smtp_port") or 587)
-        if not is_safe_smtp_target(smtp_host_val, smtp_port_val, allow_localhost_fallback=False):
+        if not await is_safe_smtp_target_async(smtp_host_val, smtp_port_val, allow_localhost_fallback=False):
             return NotificationTestResponse(
                 status="FAILED",
                 detail="Fallo al enviar prueba (SMTP_EMAIL): Servidor o puerto SMTP bloqueado por política Anti-SSRF",

@@ -250,7 +250,7 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
         );
 
         // Éxito en reset-2fa
-        vi.spyOn(http, 'post').mockResolvedValueOnce({
+        const resetPostSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
           status: 200,
           data: { success: true },
           headers: new Headers(),
@@ -258,6 +258,9 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
 
         modal.vm.$emit('submit-totp', '123456');
         await flushPromises();
+        expect(resetPostSpy).toHaveBeenCalledWith('/api/v1/users/u-01/reset-2fa', {
+          admin_totp_code: '123456',
+        });
         expect(wrapper.find('.banner--success').text()).toContain('2FA reiniciado con éxito');
 
         // Avanzar timers para limpiar mensaje de éxito

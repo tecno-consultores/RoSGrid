@@ -354,14 +354,27 @@
     requires_safe_mode: boolean;
   }) {
     isRpcSubmitting.value = true;
-    if (payload.requires_safe_mode) {
-      webFigStore.startSafeModeCountdown(60);
-    }
     try {
-      await http.post(
+      const res = await http.post(
         `/api/v1/routers/${routerId.value}/webfig/layer2/command/${rosPath.value}`,
         payload,
       );
+      if (
+        payload.requires_safe_mode ||
+        res?.status === 202 ||
+        (res?.data as { status?: string } | undefined)?.status === 'INTERCEPTED_FOR_APPROVAL'
+      ) {
+        const intercepted = webFigStore.handleMutationResponse(res, 60);
+        if (intercepted) {
+          isRpcModalOpen.value = false;
+          showSuccessBanner(
+            (res?.data as { detail?: string } | undefined)?.detail ||
+              'Comando enviado a bandeja Maker-Checker para aprobación humana.',
+          );
+          await loadResource(true);
+          return;
+        }
+      }
       isRpcModalOpen.value = false;
       showSuccessBanner(`Comando RPC '${payload.action}' ejecutado exitosamente.`);
       await loadResource(true);
@@ -412,7 +425,6 @@
   // Spec 54 — 27.16.5: Ejecutar Operación por Lote bajo Ventana Única Safe Mode 60s
   async function handleBulkAction(action: 'enable' | 'disable' | 'comment' | 'remove') {
     if (selectedRowIds.value.length === 0) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
       const res = await http.post<Layer2BulkResponse>(
         `/api/v1/routers/${routerId.value}/webfig/layer2/bulk/${rosPath.value}`,
@@ -422,11 +434,19 @@
           comment: action === 'comment' ? bulkCommentDraft.value.trim() : undefined,
         },
       );
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
       selectedRowIds.value = [];
       bulkCommentDraft.value = '';
-      showSuccessBanner(
-        `Lote '${action}' aplicado (${res.data.succeeded_ids.length}/${res.data.total_requested} exitosos) con Safe Mode 60s.`,
-      );
+      if (intercepted) {
+        showSuccessBanner(
+          (res?.data as { detail?: string } | undefined)?.detail ||
+            'Operación masiva enviada a Maker-Checker en espera de aprobación.',
+        );
+      } else {
+        showSuccessBanner(
+          `Lote '${action}' aplicado (${res.data.succeeded_ids.length}/${res.data.total_requested} exitosos) con Safe Mode 60s.`,
+        );
+      }
       await loadResource(true);
     } catch (err: unknown) {
       errorMessage.value = extractErrorDetail(
@@ -458,50 +478,66 @@
     }
   }
 
+  function syncIdentityMetadataIfApplicable() {
+    if (
+      rosPath.value !== 'system/identity' ||
+      !resourceData.value.form_data ||
+      typeof resourceData.value.form_data.name !== 'string'
+    ) {
+      return;
+    }
+    const newIdent = resourceData.value.form_data.name.trim();
+    if (!newIdent) return;
+    const cur =
+      webFigStore.currentRouter ||
+      inventoryStore.routers.find((r) => r.id === routerId.value) ||
+      null;
+    if (cur) {
+      const updatedRouter = {
+        ...cur,
+        ros_identity: newIdent,
+        display_name: newIdent,
+      };
+      webFigStore.setCurrentRouter(updatedRouter);
+      inventoryStore.updateRouter(updatedRouter);
+    }
+  }
+
   async function handleSaveRecord() {
-    webFigStore.startSafeModeCountdown(60);
     try {
       if (resourceData.value.is_singleton) {
-        await http.patch(
+        const res = await http.patch(
           `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}`,
           { attributes: resourceData.value.form_data, enable_safemode: true },
         );
-        if (
-          rosPath.value === 'system/identity' &&
-          resourceData.value.form_data &&
-          typeof resourceData.value.form_data.name === 'string' &&
-          resourceData.value.form_data.name.trim()
-        ) {
-          const newIdent = resourceData.value.form_data.name.trim();
-          const cur =
-            webFigStore.currentRouter ||
-            inventoryStore.routers.find((r) => r.id === routerId.value) ||
-            null;
-          if (cur) {
-            const updatedRouter = {
-              ...cur,
-              ros_identity: newIdent,
-              display_name: newIdent,
-            };
-            webFigStore.setCurrentRouter(updatedRouter);
-            inventoryStore.updateRouter(updatedRouter);
-          }
+        const intercepted = webFigStore.handleMutationResponse(res, 60);
+        if (!intercepted) {
+          syncIdentityMetadataIfApplicable();
         }
-        showSuccessBanner('Configuración singleton actualizada con Safe Mode.');
+        showSuccessBanner(
+          intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+                'Cambio enviado a Maker-Checker en espera de aprobación.'
+            : 'Configuración singleton actualizada con Safe Mode.',
+        );
       } else {
         const recId = getRecordId(activeRecord.value);
-        if (recId) {
-          await http.patch(
-            `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}/${encodeURIComponent(recId)}`,
-            activeRecord.value,
-          );
-        } else {
-          await http.post(
-            `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}`,
-            activeRecord.value,
-          );
-        }
-        showSuccessBanner('Registro guardado exitosamente con Safe Mode.');
+        const res = recId
+          ? await http.patch(
+              `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}/${encodeURIComponent(recId)}`,
+              activeRecord.value,
+            )
+          : await http.post(
+              `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}`,
+              activeRecord.value,
+            );
+        const intercepted = webFigStore.handleMutationResponse(res, 60);
+        showSuccessBanner(
+          intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+                'Operación enviada a Maker-Checker en espera de aprobación.'
+            : 'Registro guardado exitosamente con Safe Mode.',
+        );
         isModalOpen.value = false;
       }
       loadResource(true);
@@ -516,12 +552,17 @@
   async function handleDeleteRecord(row: Record<string, unknown>) {
     const recId = getRecordId(row);
     if (!recId) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(
+      const res = await http.delete(
         `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}/${encodeURIComponent(recId)}`,
       );
-      showSuccessBanner('Registro eliminado con Safe Mode.');
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      showSuccessBanner(
+        intercepted
+          ? (res?.data as { detail?: string } | undefined)?.detail ||
+              'Eliminación enviada a Maker-Checker en espera de aprobación.'
+          : 'Registro eliminado con Safe Mode.',
+      );
       loadResource(true);
     } catch {
       errorMessage.value = 'No fue posible eliminar el registro seleccionado.';

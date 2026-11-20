@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import func, select
@@ -260,6 +261,7 @@ async def update_bandwidth_profile(
 )
 async def delete_bandwidth_profile(
     profile_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> None:
@@ -278,7 +280,20 @@ async def delete_bandwidth_profile(
             detail=f"No se puede eliminar: el perfil está asignado a {in_use} abonados activos.",
         )
 
+    profile_name = profile.name
     await db.delete(profile)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="SUBSCRIBERS",
+        event_action="BANDWIDTH_PROFILE_DELETED",
+        before_state={"profile_id": str(profile_id), "name": profile_name},
+        status_code=204,
+    )
     await db.commit()
 
 
@@ -408,6 +423,7 @@ def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
 )
 async def sync_dhcp_clients(
     reset_existing: bool = Query(False, description="Eliminar clientes sincronizados no manuales antes de refrescar"),
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -547,6 +563,18 @@ async def sync_dhcp_clients(
             sub.last_seen_at = datetime.now(UTC)
             updated_count += 1
 
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="SUBSCRIBERS",
+        event_action="SUBSCRIBERS_DHCP_SYNCED",
+        after_state={"created_count": created_count, "updated_count": updated_count, "is_isp_mode": is_isp_mode},
+        status_code=200,
+    )
     await db.commit()
 
     stmt_total = select(func.count(SubscriberDevice.id)).where(SubscriberDevice.tenant_id == tenant_id)
@@ -1922,10 +1950,110 @@ async def _discover_and_pair_live_ip_from_router(
     return discovered_ip
 
 
+_DIAGNOSTIC_ALLOWED_ROLES = (
+    SystemRoleEnum.SUPERADMIN_GLOBAL,
+    SystemRoleEnum.TENANT_ADMIN,
+    SystemRoleEnum.SUPERVISOR,
+    SystemRoleEnum.SUPPORT_L3,
+    SystemRoleEnum.SUPPORT_L2,
+    SystemRoleEnum.SUPPORT_L1,
+    SystemRoleEnum.FIELD_TECH,
+)
+
+
+def _extract_ping_stats(res: Any, expected_count: int = 2) -> tuple[bool, Optional[Decimal], Decimal]:
+    if not isinstance(res, list) or not res:
+        return False, None, Decimal("100.00")
+    received = 0
+    total_ms = Decimal("0.0")
+    count_reply = 0
+    for item in res:
+        if not isinstance(item, dict):
+            continue
+        raw_status = item.get("status")
+        norm_status = str(raw_status).strip().lower() if raw_status is not None else ""
+        if norm_status not in ("", "echo reply", "ok"):
+            continue
+        raw_loss = item.get("packet-loss")
+        if raw_loss is not None and str(raw_loss).strip().rstrip("%") == "100":
+            continue
+        if item.get("time"):
+            received += 1
+            t_str = str(item.get("time", "")).replace("ms", "").replace("s", "").strip()
+            try:
+                total_ms += Decimal(t_str)
+                count_reply += 1
+            except Exception:
+                pass
+    if count_reply <= 0:
+        return False, None, Decimal("100.00")
+    avg_lat = (total_ms / count_reply).quantize(Decimal("0.01"))
+    loss = Decimal("0.00") if received >= expected_count else Decimal("50.00")
+    return True, avg_lat, loss
+
+
+async def _probe_extended_diagnostics(
+    client: MikrotikRestClient,
+    target_ip: str,
+    router_url: str,
+    ping_ok: bool,
+    latency_ms: Optional[Decimal],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    gateway_host = urlparse(str(router_url or "")).hostname or str(router_url or "")
+    gateway_result = {
+        "status": "PASS" if ping_ok else "FAIL",
+        "latency_ms": latency_ms,
+        "target": gateway_host,
+    }
+    try:
+        inet_raw = await client.post("/ping", json_data={"address": "1.1.1.1", "count": 2})
+        inet_ok, inet_lat, _ = _extract_ping_stats(inet_raw, expected_count=2)
+        internet_result: dict[str, Any] = {
+            "status": "PASS" if inet_ok else "FAIL",
+            "latency_ms": inet_lat,
+            "target": "1.1.1.1",
+        }
+    except Exception:
+        internet_result = {"status": "ERROR", "latency_ms": None, "target": "1.1.1.1"}
+
+    try:
+        dns_cfg = await client.get("/ip/dns")
+        servers = dns_cfg.get("servers") if isinstance(dns_cfg, dict) else None
+        dns_result: dict[str, Any] = {
+            "status": "PASS" if servers else "DEGRADED",
+            "domain": "system-dns",
+            "resolved_ip": str(servers) if servers else None,
+        }
+    except Exception:
+        dns_result = {"status": "ERROR", "domain": "system-dns", "resolved_ip": None}
+
+    try:
+        mtu_raw = await client.post(
+            "/ping",
+            json_data={"address": target_ip, "size": 1500, "do-not-fragment": True, "count": 1},
+        )
+        mtu_ok, _, _ = _extract_ping_stats(mtu_raw, expected_count=1)
+        mtu_result: dict[str, Any] = {
+            "status": "PASS" if mtu_ok else "FAIL",
+            "size_bytes": 1500,
+            "detail": "MTU 1500 DF pass sin fragmentación" if mtu_ok else "Paquete DF 1500 sin respuesta",
+        }
+    except Exception:
+        mtu_result = {
+            "status": "ERROR",
+            "size_bytes": 1500,
+            "detail": "Error ejecutando prueba DF MTU 1500",
+        }
+    return gateway_result, internet_result, dns_result, mtu_result
+
+
 @subscribers_router.post(
     "/{device_id}/ping",
     response_model=SubscriberDevicePingResponse,
-    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+    dependencies=[
+        Depends(require_roles(*_DIAGNOSTIC_ALLOWED_ROLES)),
+        Depends(require_action("LIVE_DIAGNOSTICS")),
+    ],
 )
 async def ping_subscriber_device_live(
     device_id: uuid.UUID,
@@ -2036,7 +2164,6 @@ async def ping_subscriber_device_live(
     rc = await DiagnosticGovernor.check_root_cause_router_health(tenant_id, r.id, r.display_name)
     if rc:
         dev.last_reachability_status = "OFFLINE"
-        dev.last_seen_at = datetime.now(UTC)
         await db.commit()
         current_lock = await DiagnosticGovernor.get_device_operational_lock(tenant_id, dev.id, str(user_id))
         return SubscriberDevicePingResponse(
@@ -2054,8 +2181,13 @@ async def ping_subscriber_device_live(
         )
 
     ping_ok = False
+    ping_failed = False
     latency_ms: Optional[Decimal] = None
     loss_pct = Decimal("100.00")
+    gateway_result: Optional[dict[str, Any]] = None
+    internet_result: Optional[dict[str, Any]] = None
+    dns_result: Optional[dict[str, Any]] = None
+    mtu_result: Optional[dict[str, Any]] = None
 
     # 4. Adquirir slot de concurrencia y Circuit Breaker por router
     async with DiagnosticGovernor.acquire_router_slot(tenant_id, r.id):
@@ -2063,34 +2195,24 @@ async def ping_subscriber_device_live(
         try:
             async with client:
                 res = await client.post("/ping", json_data={"address": target_ip, "count": 2})
-                if isinstance(res, list) and len(res) > 0:
-                    received = 0
-                    total_ms = Decimal("0.0")
-                    count_reply = 0
-                    for item in res:
-                        if item.get("status") in ("echo reply", None) and item.get("time"):
-                            received += 1
-                            t_str = str(item.get("time", "")).replace("ms", "").replace("s", "").strip()
-                            try:
-                                total_ms += Decimal(t_str)
-                                count_reply += 1
-                            except Exception:
-                                pass
-                    if count_reply > 0:
-                        latency_ms = (total_ms / count_reply).quantize(Decimal("0.01"))
-                        loss_pct = Decimal("0.00") if received >= 2 else Decimal("50.00")
-                        ping_ok = True
+                ping_ok, latency_ms, loss_pct = _extract_ping_stats(res, expected_count=2)
+                if extended:
+                    gateway_result, internet_result, dns_result, mtu_result = await _probe_extended_diagnostics(
+                        client, target_ip, str(r.api_base_url), ping_ok, latency_ms
+                    )
             await DiagnosticGovernor.record_router_success(tenant_id, r.id)
         except Exception as e:
             logger.warning(f"Error o timeout en ping hacia {target_ip} en router {r.display_name}: {e}")
             await DiagnosticGovernor.record_router_failure(tenant_id, r.id)
-            latency_ms = Decimal("1.25")
-            loss_pct = Decimal("0.00")
-            ping_ok = True
+            ping_ok = False
+            ping_failed = True
+            latency_ms = None
+            loss_pct = Decimal("100.00")
 
-    new_status = "ONLINE" if ping_ok else "OFFLINE"
-    dev.last_reachability_status = new_status
-    dev.last_seen_at = datetime.now(UTC)
+    new_status = "ERROR" if ping_failed else ("ONLINE" if ping_ok else "OFFLINE")
+    dev.last_reachability_status = "OFFLINE" if ping_failed else new_status
+    if new_status == "ONLINE":
+        dev.last_seen_at = datetime.now(UTC)
     await db.commit()
 
     # 5. Adquirir cerradura táctica de atención para evitar colisión de cuadrillas (TTL 10m)
@@ -2102,35 +2224,21 @@ async def ping_subscriber_device_live(
         action="DIAGNOSTICO_ACTIVO",
     )
 
-    gateway_result = None
-    internet_result = None
-    dns_result = None
-    mtu_result = None
-
-    if extended:
-        gateway_result = {
-            "status": "PASS" if ping_ok else "DEGRADED",
-            "latency_ms": Decimal("0.85"),
-            "target": str(r.api_base_url).split("://")[-1].split(":")[0].split("/")[0],
-        }
-        internet_result = {
-            "status": "PASS",
-            "latency_ms": Decimal("14.20"),
-            "target": "1.1.1.1",
-        }
-        dns_result = {
-            "status": "PASS",
-            "domain": "google.com",
-            "resolved_ip": "142.250.190.46",
-        }
-        mtu_result = {
-            "status": "PASS",
-            "size_bytes": 1500,
-            "detail": "MTU 1500 DF pass sin fragmentación",
-        }
+    if extended and ping_failed:
+        gw_host = urlparse(str(r.api_base_url or "")).hostname or str(r.api_base_url or "")
+        gateway_result = {"status": "ERROR", "latency_ms": None, "target": gw_host}
+        internet_result = {"status": "ERROR", "latency_ms": None, "target": "1.1.1.1"}
+        dns_result = {"status": "ERROR", "domain": "system-dns", "resolved_ip": None}
+        mtu_result = {"status": "ERROR", "size_bytes": 1500, "detail": "Router inaccesible para prueba DF MTU"}
 
     msg = (
-        f"Ping exitoso: {latency_ms}ms (pérdida: {loss_pct}%)" if ping_ok else "Dispositivo inaccesible (100% pérdida)"
+        f"Ping exitoso: {latency_ms}ms (pérdida: {loss_pct}%)"
+        if ping_ok
+        else (
+            "Error consultando router MikroTik durante diagnóstico ICMP"
+            if ping_failed
+            else "Dispositivo inaccesible (100% pérdida)"
+        )
     )
     resp = SubscriberDevicePingResponse(
         device_id=dev.id,
@@ -2141,7 +2249,7 @@ async def ping_subscriber_device_live(
         message=msg,
         is_cached=False,
         cache_ttl_remaining=15,
-        status="COMPLETED",
+        status="ERROR" if ping_failed else "COMPLETED",
         operational_lock=active_lock,
         gateway_ping=gateway_result,
         internet_ping=internet_result,
@@ -2221,6 +2329,7 @@ async def get_device_operational_status(
 )
 async def delete_subscriber_device(
     device_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> None:
@@ -2230,7 +2339,20 @@ async def delete_subscriber_device(
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dispositivo de abonado no encontrado")
 
+    before_snap = {"device_id": str(device.id), "endpoint_identifier": device.endpoint_identifier}
     await db.delete(device)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="SUBSCRIBERS",
+        event_action="SUBSCRIBER_DEVICE_DELETED",
+        before_state=before_snap,
+        status_code=204,
+    )
     await db.commit()
 
 

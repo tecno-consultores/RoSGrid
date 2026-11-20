@@ -3,6 +3,7 @@
 
 import logging
 import re
+import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -14,6 +15,17 @@ from src.schemas.topology_l2 import L2TopologyResponse, TopologyEdge, TopologyNo
 logger = logging.getLogger(__name__)
 
 TOPOLOGY_CACHE_TTL_SECONDS = 60
+
+
+def _extract_router_host(api_base_url: str | None) -> str:
+    raw = str(api_base_url or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.hostname:
+        return parsed.hostname
+    return raw.split("://")[-1].split("/")[0].strip("[]")
 
 
 def _normalize_interface_name(name: str) -> str:
@@ -131,7 +143,7 @@ def _build_topology_nodes(routers: list[Router], pse_nodes: set[uuid.UUID]) -> l
             board_name=r.board_name,
             ros_version=r.ros_version,
             status="ONLINE" if r.is_reachable else "OFFLINE",
-            ip_address=r.api_base_url.split("://")[-1].split(":")[0],
+            ip_address=_extract_router_host(r.api_base_url),
             is_pse=(r.id in pse_nodes),
         )
         for r in routers
@@ -146,24 +158,20 @@ def process_topology_graph(
     """Construye el grafo topológico L2 a partir del inventario y las tablas de vecinos."""
     poe_data = poe_by_router_id or {}
     routers_by_identity = {r.ros_identity: r for r in routers if r.ros_identity}
-    routers_by_ip = {r.api_base_url.split("://")[-1].split(":")[0]: r for r in routers}
-
-    # Detectar si hay presencia de vecinos descubiertos por LLDP (estándar IEEE 802.1AB punto a punto)
-    has_lldp = any(
-        "lldp" in str(n.get("discovered-by", "")).lower() for n_list in neighbors_by_router_id.values() for n in n_list
-    )
+    routers_by_ip = {_extract_router_host(r.api_base_url): r for r in routers if _extract_router_host(r.api_base_url)}
 
     seen_edges: dict[str, TopologyEdge] = {}
     pse_nodes: set[uuid.UUID] = set()
 
     for src_id, neighbor_list in neighbors_by_router_id.items():
         router_poe = poe_data.get(src_id, {})
+        # Evaluar LLDP por router origen (no globalmente en toda la flota)
+        router_has_lldp = any("lldp" in str(n.get("discovered-by", "")).lower() for n in neighbor_list)
         for n in neighbor_list:
             disc = str(n.get("discovered-by", "")).lower()
 
-            # Si la red cuenta con LLDP, priorizar estrictamente enlaces LLDP para evitar
-            # que los broadcasts MNDP reenviados por bridges generen mallas falsas de múltiples saltos.
-            if has_lldp and "lldp" not in disc:
+            # Si el router cuenta con LLDP, priorizar enlaces LLDP para evitar mallas falsas MNDP
+            if router_has_lldp and "lldp" not in disc:
                 continue
 
             res = _process_single_neighbor(src_id, n, router_poe, routers_by_identity, routers_by_ip, pse_nodes)

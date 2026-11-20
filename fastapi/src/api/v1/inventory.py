@@ -468,8 +468,13 @@ async def sync_router_syslog(
             discovered = False
 
     if not discovered:
-        await redis.set(syslog_conf_key, "1", ex=86400)
-        await redis.set(syslog_active_key, "1", ex=3600)
+        logger.debug("Syslog no confirmado en router %s (%s); evitando marcado sintético.", router_id, r.display_name)
+        if redis is not None:
+            try:
+                await redis.delete(syslog_active_key)
+                await redis.delete(syslog_conf_key)
+            except Exception as exc:
+                logger.debug("Error limpiando estado Syslog en KeyDB para router %s: %s", router_id, exc)
 
     telemetry = await enrich_router_telemetry(redis, tenant_id, r.id)
     return build_router_response(r, telemetry)
@@ -633,6 +638,7 @@ async def update_router(
         )
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
+    request: Request = None,  # type: ignore[assignment]
 ) -> RouterResponse:
     """Actualiza metadatos, ubicación o etiquetas de un router."""
     tenant_id = uuid.UUID(claims["tid"])
@@ -645,6 +651,11 @@ async def update_router(
     if not r:
         raise HTTPException(status_code=404, detail="Router no encontrado")
 
+    before_snapshot = {
+        "display_name": r.display_name,
+        "admin_state": r.admin_state.value if hasattr(r.admin_state, "value") else str(r.admin_state),
+        "network_role": r.network_role,
+    }
     apply_router_scalar_updates(r, payload)
     if payload.admin_state == RouterAdminStateEnum.PRODUCTION:
         try:
@@ -679,6 +690,21 @@ async def update_router(
             if clean_tag:
                 db.add(RouterTag(tenant_id=tenant_id, router_id=r.id, tag_name=clean_tag))
 
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="INVENTORY",
+        event_action="ROUTER_UPDATED",
+        router_id=r.id,
+        router_display_name=r.display_name,
+        before_state=before_snapshot,
+        after_state=payload.model_dump(exclude_unset=True),
+        status_code=200,
+    )
     await db.commit()
     await db.refresh(r, ["tags"])
     active_mw_router_ids = await resolve_active_maintenance_router_ids(db, tenant_id, [r])
@@ -707,6 +733,7 @@ async def delete_router(
         )
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
+    request: Request = None,  # type: ignore[assignment]
 ) -> None:
     """Elimina permanentemente un router MikroTik del inventario."""
     tenant_id = uuid.UUID(claims["tid"])
@@ -716,7 +743,21 @@ async def delete_router(
     if not r or r.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Router no encontrado")
 
+    deleted_snapshot = {"router_id": str(r.id), "display_name": r.display_name, "api_base_url": r.api_base_url}
     await db.delete(r)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="INVENTORY",
+        event_action="ROUTER_DELETED",
+        router_display_name=deleted_snapshot["display_name"],
+        before_state=deleted_snapshot,
+        status_code=204,
+    )
     await db.commit()
 
 
@@ -742,6 +783,7 @@ async def sync_discovery(
         )
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
+    request: Request = None,  # type: ignore[assignment]
 ) -> RouterResponse:
     """Fuerza autodescubrimiento y sincronización de versión/hardware con el MikroTik."""
     tenant_id = uuid.UUID(claims["tid"])
@@ -775,6 +817,20 @@ async def sync_discovery(
     ) as client:
         await perform_discovery(client, r)
 
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="INVENTORY",
+        event_action="ROUTER_DISCOVERY_SYNCED",
+        router_id=r.id,
+        router_display_name=r.display_name,
+        after_state={"ros_version": r.ros_version, "ros_identity": r.ros_identity, "board_name": r.board_name},
+        status_code=200,
+    )
     await db.commit()
     await db.refresh(r, ["tags"])
     redis = get_redis_client()

@@ -366,8 +366,11 @@
         numbers: event.numbers || event.id || event.from,
         destination: event.destination || event.to || '0',
       };
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple/move`, body);
-      actionMessage.value = 'Cola reordenada exitosamente en RouterOS.';
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple/move`, body);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : 'Cola reordenada exitosamente en RouterOS.';
       await loadPppData(true);
     } catch {
       errorMessage.value = 'Error al reordenar cola simple';
@@ -376,9 +379,12 @@
 
   async function handleCreateQueueTree() {
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/tree`, newTreeForm.value);
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/tree`, newTreeForm.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
       isCreateTreeModalOpen.value = false;
-      actionMessage.value = 'Cola Tree creada exitosamente.';
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : 'Cola Tree creada exitosamente.';
       await loadPppData(true);
     } catch (err: unknown) {
       errorMessage.value = 'Error al crear cola Tree';
@@ -388,8 +394,11 @@
   async function handleDeleteQueueTree(tree: WebFigDynamic) {
     if (!confirm(`¿Eliminar la cola Tree ${tree.name || tree.id}?`)) return;
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/tree/${tree.id || tree['.id'] || tree.name}`);
-      actionMessage.value = 'Cola Tree eliminada exitosamente.';
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/tree/${tree.id || tree['.id'] || tree.name}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : 'Cola Tree eliminada exitosamente.';
       await loadPppData(true);
     } catch {
       errorMessage.value = 'Error al eliminar cola Tree';
@@ -397,10 +406,12 @@
   }
 
   async function handleReconnectPpp(session: PppActiveSessionItem) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/active/${session.id}`);
-      actionMessage.value = `Sesión de ${session.name} reiniciada con éxito.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/active/${session.id}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Sesión de ${session.name} reiniciada con éxito.`;
       setTimeout(() => {
         actionMessage.value = '';
       }, 4000);
@@ -417,10 +428,12 @@
   async function handleCreateSecret() {
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets`, newSecret.value);
-      actionMessage.value = `Usuario PPP "${newSecret.value.name}" creado exitosamente bajo Safe Mode.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets`, newSecret.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Usuario PPP "${newSecret.value.name}" creado exitosamente bajo Safe Mode.`;
       isCreateSecretModalOpen.value = false;
       newSecret.value = {
         name: '',
@@ -444,10 +457,12 @@
   async function handleCreateProfile() {
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles`, newProfile.value);
-      actionMessage.value = `Perfil PPP "${newProfile.value.name}" creado exitosamente.`;
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles`, newProfile.value);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Perfil PPP "${newProfile.value.name}" creado exitosamente.`;
       isCreateProfileModalOpen.value = false;
       newProfile.value = {
         name: '',
@@ -469,13 +484,15 @@
   async function handleCreateServer() {
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.post(
+      const res = await http.post(
         `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers`,
         newServer.value,
       );
-      actionMessage.value = `Servidor PPPoE "${newServer.value.service_name}" activado en ${newServer.value.interface}.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Servidor PPPoE "${newServer.value.service_name}" activado en ${newServer.value.interface}.`;
       isCreateServerModalOpen.value = false;
       loadPppData(true);
     } catch (err: unknown) {
@@ -511,18 +528,23 @@
   }
 
   async function handleSaveQueue(payload: WebFigDynamic) {
-    webFigStore.startSafeModeCountdown(60);
     errorMessage.value = '';
     try {
       if (isEditingQueue.value && selectedQueue.value?.id) {
-        await http.patch(
+        const res = await http.patch(
           `/api/v1/routers/${routerId.value}/webfig/queues/simple/${selectedQueue.value.id}`,
           payload,
         );
-        actionMessage.value = 'Cola simple modificada exitosamente.';
+        const intercepted = webFigStore.handleMutationResponse(res, 60);
+        actionMessage.value = intercepted
+          ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+          : 'Cola simple modificada exitosamente.';
       } else {
-        await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple`, payload);
-        actionMessage.value = 'Nueva cola simple creada bajo Safe Mode.';
+        const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple`, payload);
+        const intercepted = webFigStore.handleMutationResponse(res, 60);
+        actionMessage.value = intercepted
+          ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+          : 'Nueva cola simple creada bajo Safe Mode.';
       }
       isCreateQueueModalOpen.value = false;
       loadPppData(true);
@@ -532,12 +554,14 @@
   }
 
   async function handleToggleQueue(queue: SimpleQueueItem) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`,
         { disabled: !queue.disabled },
       );
+      if (webFigStore.handleMutationResponse(res, 60)) {
+        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+      }
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar cola.');
@@ -546,10 +570,12 @@
 
   async function handleDeleteQueue(queue: SimpleQueueItem) {
     if (!confirm(`¿Eliminar la cola simple "${queue.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`);
-      actionMessage.value = `Cola "${queue.name}" eliminada.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Cola "${queue.name}" eliminada.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar cola simple.');
@@ -557,12 +583,14 @@
   }
 
   async function handleToggleSecret(secret: PppSecretItem) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`,
         { disabled: !secret.disabled },
       );
+      if (webFigStore.handleMutationResponse(res, 60)) {
+        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+      }
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar usuario PPP.');
@@ -571,10 +599,12 @@
 
   async function handleDeleteSecret(secret: PppSecretItem) {
     if (!confirm(`¿Eliminar el usuario PPP "${secret.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`);
-      actionMessage.value = `Usuario "${secret.name}" eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Usuario "${secret.name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar usuario PPP.');
@@ -601,7 +631,6 @@
     if (!editingSecretId.value) return;
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
       const payload: WebFigDynamic = {
         name: editSecretForm.value.name,
@@ -616,11 +645,14 @@
       if (editSecretForm.value.password.trim()) {
         payload.password = editSecretForm.value.password;
       }
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${encodeURIComponent(editingSecretId.value)}`,
         payload,
       );
-      actionMessage.value = `Usuario PPP "${editSecretForm.value.name}" actualizado exitosamente.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Usuario PPP "${editSecretForm.value.name}" actualizado exitosamente.`;
       isEditSecretModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
@@ -647,13 +679,15 @@
     if (!editingProfileId.value) return;
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${encodeURIComponent(editingProfileId.value)}`,
         editProfileForm.value,
       );
-      actionMessage.value = `Perfil PPP "${editProfileForm.value.name}" actualizado exitosamente.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Perfil PPP "${editProfileForm.value.name}" actualizado exitosamente.`;
       isEditProfileModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
@@ -686,13 +720,15 @@
     if (!editingServerId.value) return;
     isLoading.value = true;
     errorMessage.value = '';
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(editingServerId.value)}`,
         editServerForm.value,
       );
-      actionMessage.value = `Servidor PPPoE "${editServerForm.value.service_name}" actualizado exitosamente.`;
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Servidor PPPoE "${editServerForm.value.service_name}" actualizado exitosamente.`;
       isEditServerModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
@@ -703,12 +739,14 @@
   }
 
   async function handleToggleServer(srv: PppoeServerItem) {
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.patch(
+      const res = await http.patch(
         `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`,
         { disabled: !srv.disabled },
       );
+      if (webFigStore.handleMutationResponse(res, 60)) {
+        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+      }
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar servidor PPPoE.');
@@ -717,10 +755,12 @@
 
   async function handleDeleteServer(srv: PppoeServerItem) {
     if (!confirm(`¿Eliminar el servidor PPPoE "${srv.service_name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`);
-      actionMessage.value = `Servidor PPPoE "${srv.service_name}" eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Servidor PPPoE "${srv.service_name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar servidor PPPoE.');
@@ -729,10 +769,12 @@
 
   async function handleDeleteProfile(profile: PppProfileItem) {
     if (!confirm(`¿Eliminar el perfil PPP "${profile.name}"?`)) return;
-    webFigStore.startSafeModeCountdown(60);
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${profile.id}`);
-      actionMessage.value = `Perfil "${profile.name}" eliminado.`;
+      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${profile.id}`);
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      actionMessage.value = intercepted
+        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
+        : `Perfil "${profile.name}" eliminado.`;
       loadPppData(true);
     } catch (rawErr: unknown) {
       errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar perfil PPP.');

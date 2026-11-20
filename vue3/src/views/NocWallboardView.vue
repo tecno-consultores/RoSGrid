@@ -8,11 +8,13 @@
   import L2TopologyView from '@/views/L2TopologyView.vue';
   import type { RouterItem, OpticalBoxItem, SubscriberDeviceItem } from '@/types';
   import { http } from '@/api/httpClient';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { useI18n } from '@/composables/useI18n';
   import { formatEventAction, formatEventMessage, isRawUuid } from '@/utils/eventFormatter';
 
   const router = useRouter();
+  const authStore = useAuthStore();
   const nocEventsStore = useNocEventsStore();
   const { t } = useI18n();
 
@@ -361,16 +363,33 @@
     }
   }
 
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+  function sendNocMonitorHeartbeat() {
+    if (authStore.currentRole !== 'NOC_MONITOR') {
+      return;
+    }
+    void http
+      .post('/api/v1/sessions/heartbeat', { current_view_path: '/noc-wallboard' })
+      .catch(() => {});
+  }
+
   onMounted(() => {
     loadRouters();
     loadOpticalBoxes();
     loadSubscribers();
     loadEvents();
+    sendNocMonitorHeartbeat();
 
     // Auto-refresco autónomo cada 15 segundos sin intervención de usuario
     autoRefreshTimer = setInterval(() => {
       performAutoRefresh();
     }, 15000);
+
+    // Heartbeat de sesión activa para NOC_MONITOR en wallboard (cada 2 minutos)
+    heartbeatTimer = setInterval(() => {
+      sendNocMonitorHeartbeat();
+    }, 120000);
 
     // Conectar WebSocket de eventos en vivo
     nocEventsStore.connectEventsWebSocket();
@@ -382,6 +401,11 @@
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
     if (autoRefreshTimer) {
       clearInterval(autoRefreshTimer);
+      autoRefreshTimer = null;
+    }
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
     }
   });
 </script>

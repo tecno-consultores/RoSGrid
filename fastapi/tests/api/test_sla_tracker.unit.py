@@ -128,7 +128,7 @@ async def test_run_sla_probe_fallback_avg_rtt() -> None:
 
 @pytest.mark.asyncio
 async def test_run_sla_probe_exception_fallback_contingency() -> None:
-    """Verifica que ante una excepción de red o RouterOS inaccesible, se usen los valores seguros de contingencia."""
+    """Verifica que ante una excepción de red o RouterOS inaccesible, reporte UNREACHABLE con 100% pérdida y 0 uptime (sin latencias inventadas)."""
     router_id = uuid.uuid4()
     claims = {
         "tid": str(uuid.uuid4()),
@@ -156,11 +156,12 @@ async def test_run_sla_probe_exception_fallback_contingency() -> None:
             count=5,
         )
         res = await run_sla_probe(payload=payload, db=db, claims=claims)
-        # Valores de contingencia
-        assert res.avg_latency_ms == 14.5
-        assert res.p95_latency_ms == 22.0
-        assert res.jitter_ms == 2.1
-        assert res.packet_loss_pct == 0.0
+        assert res.avg_latency_ms == 0.0
+        assert res.p95_latency_ms == 0.0
+        assert res.jitter_ms == 0.0
+        assert res.packet_loss_pct == 100.0
+        assert res.uptime_percent == 0.0
+        assert res.compliance_status == "UNREACHABLE"
 
 
 @pytest.mark.asyncio

@@ -132,8 +132,11 @@ async def test_golden_templates_listing_and_creation(
     res = await create_golden_template(payload=payload, db=db, claims=sample_claims)
     assert res.name == "Baseline-Core-Strict"
     assert res.network_role == "CORE"
-    db.add.assert_called_once()
-    db.commit.assert_called_once()
+    added_objs = [c.args[0] for c in db.add.call_args_list]
+    assert len(added_objs) == 2
+    assert isinstance(added_objs[0], GoldenConfigTemplate)
+    assert getattr(added_objs[1], "event_action", None) == "GOLDEN_TEMPLATE_CREATED"
+    assert db.commit.await_count >= 1
 
 
 @pytest.mark.asyncio
@@ -776,6 +779,8 @@ async def test_capsman_overview_ssids_and_clients(sample_tenant_id: uuid.UUID, s
                 "rates": "100M/50M",
             }
         ],
+        # Verificación de conectividad de Safe Mode durante create_capsman_ssid
+        {"version": "7.15"},
         # Para list_wifi_clients
         [
             {

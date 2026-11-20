@@ -23,6 +23,9 @@ engine = create_async_engine(
     settings.ROSGRID_DATABASE_URL,
     echo=False,
     pool_pre_ping=True,
+    pool_size=20,
+    max_overflow=20,
+    pool_recycle=1800,
 )
 
 async_session_maker = async_sessionmaker(

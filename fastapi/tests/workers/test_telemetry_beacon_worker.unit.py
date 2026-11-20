@@ -147,6 +147,7 @@ async def test_send_telemetry_heartbeat_once_success_http_202() -> None:
 
     with (
         patch.object(settings, "ROSGRID_TELEMETRY_BEACON_ENABLED", True),
+        patch("src.workers.telemetry_beacon_worker.is_safe_outbound_url_async", AsyncMock(return_value=True)),
         patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp) as mock_post,
         patch("src.workers.telemetry_beacon_worker._persist_beacon_state", new_callable=AsyncMock) as mock_persist,
     ):
@@ -170,6 +171,7 @@ async def test_send_telemetry_heartbeat_once_waf_403_fallback_to_get() -> None:
 
     with (
         patch.object(settings, "ROSGRID_TELEMETRY_BEACON_ENABLED", True),
+        patch("src.workers.telemetry_beacon_worker.is_safe_outbound_url_async", AsyncMock(return_value=True)),
         patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_post_resp) as mock_post,
         patch("httpx.AsyncClient.get", new_callable=AsyncMock, return_value=mock_get_resp) as mock_get,
         patch("src.workers.telemetry_beacon_worker._persist_beacon_state", new_callable=AsyncMock) as mock_persist,

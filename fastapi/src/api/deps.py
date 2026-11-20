@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException, Request, status
 from src.core.config import settings
 from src.models.core import SystemRoleEnum
 from src.redis_layer.client import get_redis_client
-from src.redis_layer.sessions import cancel_session_closing
+from src.redis_layer.sessions import cancel_session_closing, validate_and_touch_session_activity
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +71,18 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
             detail="El rol SERVICE_ACCOUNT y los tokens MCP están restringidos exclusivamente al endpoint /api/v1/mcp",
         )
 
-    # Verificación en tiempo real contra Redis (Kill-Switch inmediato)
+    # Verificación en tiempo real contra Redis (Kill-Switch e inactividad STIG)
     redis = get_redis_client()
-    sess_key = f"rg:{tenant_id}:sess:{session_id}"
-    session_alive = await redis.exists(sess_key)
-    if not session_alive:
+    is_valid, err_detail = await validate_and_touch_session_activity(
+        str(tenant_id),
+        str(session_id),
+        str(role or ""),
+        redis_client=redis,
+    )
+    if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sesión expirada o revocada por Kill-Switch",
+            detail=err_detail or "Sesión expirada o revocada por Kill-Switch",
         )
 
     # Cancelación reactiva de período de gracia ante reactivación/recarga

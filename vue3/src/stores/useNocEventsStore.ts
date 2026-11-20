@@ -188,7 +188,11 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
           Math.min(30000, 1000 * Math.pow(2, reconnectAttempts)) +
           Math.floor(Math.random() * 500);
         reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+        }
         reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
           connectEventsWebSocket(wsUrl);
         }, delayMs);
       };
@@ -272,8 +276,15 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
   if (typeof window !== 'undefined') {
     window.addEventListener('rosgrid:tenant-switched', () => {
       disconnectEventsWebSocket();
-      setTimeout(() => {
-        connectEventsWebSocket();
+      const authStore = useAuthStore();
+      if (!authStore.isAuthenticated) {
+        return;
+      }
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (useAuthStore().isAuthenticated) {
+          connectEventsWebSocket();
+        }
       }, 150);
     });
     window.addEventListener('rosgrid:session-expired', () => {

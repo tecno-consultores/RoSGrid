@@ -1861,6 +1861,12 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 401
     And match response == { detail: 'Autenticación de sesión requerida para registrar cierre' }
 
+  Scenario: 188. Heartbeat STIG de sesión rechaza llamadas anónimas sin sesión activa con HTTP 401 (Spec 117 Ola 2)
+    Given path '/api/v1/sessions/heartbeat'
+    And request { current_view_path: '/noc-wallboard' }
+    When method post
+    Then status 401
+
 
 
 

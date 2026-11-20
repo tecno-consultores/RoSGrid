@@ -934,7 +934,7 @@ async def create_resource(
 
     try:
         res = (
-            await execute_safe_mutation(client, clean_path, "create", _action)
+            await execute_safe_mutation(client, clean_path, "create", _action, before_state=payload.attributes)
             if payload.enable_safemode
             else await _action()
         )

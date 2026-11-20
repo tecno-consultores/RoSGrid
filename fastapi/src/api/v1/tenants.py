@@ -168,14 +168,19 @@ async def update_tenant_features(
         update_data = body.model_dump(exclude_unset=True, exclude_none=True)
 
     # Persistencia duradera de onboarding_completed en PostgreSQL (Spec 69) + espejo en KeyDB
-    onboarding_completed_val: bool = bool(update_data.get("onboarding_completed", True))
+    onboarding_fallback = bool(getattr(tenant, "onboarding_completed", False))
     if "onboarding_completed" in update_data or is_initial_tenant_onboarding:
+        onboarding_completed_val: bool = bool(update_data.get("onboarding_completed", True))
+        onboarding_fallback = onboarding_completed_val
         update_data["onboarding_completed"] = onboarding_completed_val
-    try:
-        redis = get_redis_client()
-        await redis.set(f"rg:{tenant_id}:onboarding_completed", "true" if onboarding_completed_val else "false")
-    except Exception as exc:
-        logger.debug("Error guardando onboarding_completed en KeyDB: %s", exc)
+        try:
+            redis = get_redis_client()
+            await redis.set(
+                f"rg:{tenant_id}:onboarding_completed",
+                "true" if onboarding_completed_val else "false",
+            )
+        except Exception as exc:
+            logger.debug("Error guardando onboarding_completed en KeyDB: %s", exc)
 
     for field, value in update_data.items():
         if hasattr(tenant, field):
@@ -196,7 +201,7 @@ async def update_tenant_features(
     await invalidate_tenant_features_cache(tenant_id)
 
     response_dict = extract_tenant_features(tenant)
-    response_dict["onboarding_completed"] = bool(getattr(tenant, "onboarding_completed", onboarding_completed_val))
+    response_dict["onboarding_completed"] = bool(getattr(tenant, "onboarding_completed", onboarding_fallback))
     return TenantFeaturesResponse.model_validate(response_dict)
 
 

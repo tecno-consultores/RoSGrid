@@ -432,15 +432,24 @@ async def build_support_bundle_archive(
 
 
 def _send_udp_datagram(host: str, port: int, payload: bytes) -> None:
-    """Envía un datagrama UDP hacia el colector Graylog GELF o Syslog del ISP (CC = 1)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    """Envía un datagrama UDP hacia el colector Graylog GELF o Syslog soportando IPv4/IPv6 (CC <= 4)."""
+    clean_host = host.strip("[]")
+    addr_infos = socket.getaddrinfo(clean_host, port, type=socket.SOCK_DGRAM)
+    family, socktype, proto, _, sockaddr = addr_infos[0]
+    with socket.socket(family, socktype, proto) as sock:
         sock.settimeout(settings.ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS)
-        sock.sendto(payload, (host, port))
+        sock.sendto(payload, sockaddr)
+
+
+def _format_url_host(host: str) -> str:
+    clean_host = (host or "").strip()
+    return f"[{clean_host}]" if ":" in clean_host and not clean_host.startswith("[") else clean_host
 
 
 def _send_tcp_syslog_frame(host: str, port: int, payload: bytes) -> None:
     """Envía una trama Syslog RFC 5424 sobre TCP hacia el colector del ISP (CC = 1)."""
-    with socket.create_connection((host, port), timeout=settings.ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS) as sock:
+    clean_host = host.strip("[]")
+    with socket.create_connection((clean_host, port), timeout=settings.ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS) as sock:
         sock.sendall(payload + b"\n")
 
 
@@ -450,9 +459,7 @@ async def _send_http_siem_payload(
     auth_token: str,
 ) -> None:
     """Envía un payload JSON mediante HTTP POST hacia Graylog GELF HTTP o Grafana Loki (CC = 2)."""
-    from src.services.network_events import is_safe_outbound_service_url
-
-    if not is_safe_outbound_service_url(url):
+    if not await is_safe_outbound_url_async(url):
         raise ValueError(f"URL de colector SIEM bloqueada por política Anti-SSRF: {url}")
     headers = {"Content-Type": "application/json"}
     if auth_token:
@@ -464,8 +471,7 @@ async def _send_http_siem_payload(
 
 async def _validate_siem_socket_ssrf(host: str, port: int) -> None:
     """Valida destino TCP/UDP SIEM contra SSRF antes de abrir sockets salientes."""
-    clean_host = (host or "").strip()
-    fmt_host = f"[{clean_host}]" if ":" in clean_host and not clean_host.startswith("[") else clean_host
+    fmt_host = _format_url_host(host)
     if not await is_safe_outbound_url_async(f"http://{fmt_host}:{port}"):
         raise ValueError(f"Destino SIEM bloqueado por política Anti-SSRF: {host}:{port}")
 
@@ -498,11 +504,12 @@ async def _dispatch_gelf(
     if extra_fields:
         for k, v in extra_fields.items():
             gelf_body[f"_{k}"] = v
+    fmt_host = _format_url_host(host)
     if proto == "GELF_UDP":
         await _validate_siem_socket_ssrf(host, port)
         await asyncio.to_thread(_send_udp_datagram, host, port, json.dumps(gelf_body).encode("utf-8"))
-        return f"udp://{host}:{port}"
-    target_url = f"{scheme}://{host}:{port}{path}"
+        return f"udp://{fmt_host}:{port}"
+    target_url = f"{scheme}://{fmt_host}:{port}{path}"
     await _send_http_siem_payload(target_url, gelf_body, auth_token)
     return target_url
 
@@ -520,7 +527,7 @@ async def _dispatch_loki(
     auth_token: str,
 ) -> str:
     """Despacha una línea de log estructurada hacia Grafana Loki HTTP Push (CC = 1)."""
-    target_url = f"{scheme}://{host}:{port}{path}"
+    target_url = f"{scheme}://{_format_url_host(host)}:{port}{path}"
     ns_ts = str(int(time.time() * 1_000_000_000))
     loki_body = {
         "streams": [
@@ -556,11 +563,12 @@ async def _dispatch_syslog(
         f"<134>1 {datetime.now(UTC).isoformat()} {safe_stream} rosgrid - - - [{level}] [{source_layer}] {safe_msg}"
     )
     await _validate_siem_socket_ssrf(host, port)
+    fmt_host = _format_url_host(host)
     if proto == "SYSLOG_TCP":
         await asyncio.to_thread(_send_tcp_syslog_frame, host, port, syslog_line.encode("utf-8"))
-        return f"tcp://{host}:{port}"
+        return f"tcp://{fmt_host}:{port}"
     await asyncio.to_thread(_send_udp_datagram, host, port, syslog_line.encode("utf-8"))
-    return f"udp://{host}:{port}"
+    return f"udp://{fmt_host}:{port}"
 
 
 async def _dispatch_siem_protocol(
@@ -603,10 +611,12 @@ async def _dispatch_siem_protocol(
 
 
 def _should_skip_siem_forward(cfg: dict[str, Any], level: str, source_layer: str) -> bool:
-    """Evalúa si el evento debe descartarse según filtros de severidad y habilitación (CC = 3)."""
+    """Evalúa si el evento debe descartarse según filtros de severidad y habilitación (CC <= 4)."""
     if not cfg.get("enabled"):
         return True
     if source_layer == "frontend" and not cfg.get("include_frontend_errors", True):
+        return True
+    if source_layer in ("audit", "audit_log") and not cfg.get("include_audit_events", True):
         return True
     min_weight = _LEVEL_WEIGHTS.get(str(cfg.get("min_level", "WARNING")), 30)
     event_weight = _LEVEL_WEIGHTS.get(level.upper(), 20)
@@ -667,8 +677,17 @@ async def send_siem_test_event(tenant_id: str) -> SiemTestDeliveryResponse:
         )
 
 
-def _check_worker_heartbeat_status() -> dict[str, Any]:
-    """Inspecciona la marca de tiempo de latido de los workers (CC <= 4)."""
+def _check_worker_heartbeat_status(keydb_epoch: str | bytes | None = None) -> dict[str, Any]:
+    """Inspecciona la marca de tiempo de latido de los workers desde KeyDB o /tmp/worker_heartbeat (CC <= 4)."""
+    if isinstance(keydb_epoch, (str, bytes)):
+        raw_val = keydb_epoch.decode("utf-8").strip() if isinstance(keydb_epoch, bytes) else keydb_epoch.strip()
+        if raw_val.isdigit():
+            age_seconds = max(0, int(time.time()) - int(raw_val))
+            return {
+                "status": "healthy" if age_seconds <= 60 else "stale",
+                "healthy": age_seconds <= 60,
+                "age_seconds": age_seconds,
+            }
     hb_path = Path("/tmp/worker_heartbeat")
     try:
         if not hb_path.exists():
@@ -703,20 +722,22 @@ def _filter_tenant_backend_logs(
     min_weight: int,
     max_events: int,
 ) -> tuple[list[str], int, int]:
-    """Filtra logs de backend aislados por tenant y totaliza contadores globales anónimos (CC <= 5)."""
+    """Filtra logs y totaliza contadores warning/error aislados exclusivamente al tenant solicitante (CC <= 5)."""
     warn_cnt = 0
     err_cnt = 0
     tenant_matches: list[str] = []
     tid_str = str(tenant_id)
 
     for line in list(_BACKEND_LOG_RING_BUFFER):
+        if tid_str not in line:
+            continue
         weight, is_warn, is_err = _extract_log_line_weight(line)
         if is_warn:
             warn_cnt += 1
         elif is_err:
             err_cnt += 1
 
-        if weight >= min_weight and tid_str in line:
+        if weight >= min_weight:
             clean_line, _ = redact_sensitive_diagnostic_text(line)
             tenant_matches.append(clean_line)
 
@@ -733,14 +754,16 @@ async def get_tenant_platform_diagnostics_summary(
     min_weight = _LEVEL_WEIGHTS.get(min_level.upper(), 30)
 
     redis_status = "disconnected"
+    keydb_hb_epoch: str | bytes | None = None
     try:
         r = get_redis_client()
         await r.ping()
         redis_status = "connected"
+        keydb_hb_epoch = await r.get("rg:system:worker_heartbeat")
     except Exception as r_exc:
         logger.debug("Ping a KeyDB falló en platform diagnostics: %s", r_exc)
 
-    workers_info = _check_worker_heartbeat_status()
+    workers_info = _check_worker_heartbeat_status(keydb_hb_epoch)
     raw_ui_errors = await _fetch_buffered_ui_errors(tenant_id)
     sanitized_ui_errors = [redact_sensitive_diagnostic_text(json.dumps(err))[0] for err in raw_ui_errors[:max_events]]
     siem_cfg = await get_siem_forwarder_config(tenant_id)

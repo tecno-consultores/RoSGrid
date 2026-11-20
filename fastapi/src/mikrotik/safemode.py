@@ -9,7 +9,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from src.mikrotik.client import MikrotikClientError, MikrotikRestClient
+from src.mikrotik.client import (
+    MikrotikClientError,
+    MikrotikConnectionError,
+    MikrotikRestClient,
+    MikrotikTimeoutError,
+)
 from src.mikrotik.normalizers import format_routeros_duration
 
 logger = logging.getLogger(__name__)
@@ -153,16 +158,76 @@ def _build_set_command(
     return f"/{clean_menu}/set {target_selector} {params_str}".strip()
 
 
+_DISCRIMINATING_SELECTOR_KEYS: tuple[str, ...] = (
+    "chain",
+    "action",
+    "dst-address",
+    "src-address",
+    "address",
+    "gateway",
+    "list",
+    "interface",
+    "bridge",
+    "vlan-ids",
+    "protocol",
+    "dst-port",
+    "src-port",
+    "mac-address",
+    "public-key",
+    "table",
+    "target",
+    "ranges",
+    "network",
+    "name-server",
+    "remote-address",
+    "local-address",
+    "service",
+    "port",
+    "ssid",
+    "to-addresses",
+    "to-ports",
+)
+
+
+def _format_selector_scalar(val: Any) -> str:
+    if isinstance(val, bool):
+        return "yes" if val else "no"
+    return str(val)
+
+
 def _build_create_command(clean_menu: str, item_id: str | None, before_state: dict[str, Any] | None) -> str:
     if item_id:
         return f'/{clean_menu}/remove [find .id="{_escape_ros_selector_val(str(item_id))}"]'
     if before_state:
-        name = before_state.get("name")
-        if name:
+        norm_state = {_normalize_ros_key(k): v for k, v in before_state.items() if v is not None and str(v) != ""}
+        name = norm_state.get("name")
+        if name is not None:
             return f'/{clean_menu}/remove [find name="{_escape_ros_selector_val(str(name))}"]'
-        comment = before_state.get("comment")
-        if comment:
+        comment = norm_state.get("comment")
+        if comment is not None:
             return f'/{clean_menu}/remove [find comment="{_escape_ros_selector_val(str(comment))}"]'
+
+        selectors: list[str] = []
+        for key in _DISCRIMINATING_SELECTOR_KEYS:
+            if key in norm_state and isinstance(norm_state[key], (str, int, float, bool)):
+                escaped = _escape_ros_selector_val(_format_selector_scalar(norm_state[key]))
+                selectors.append(f'{key}="{escaped}"')
+                if len(selectors) >= 4:
+                    break
+
+        if not selectors:
+            for key in sorted(norm_state.keys()):
+                if key in _READONLY_ROS_KEYS:
+                    continue
+                val = norm_state[key]
+                if isinstance(val, (str, int, float, bool)):
+                    escaped = _escape_ros_selector_val(_format_selector_scalar(val))
+                    selectors.append(f'{key}="{escaped}"')
+                    if len(selectors) >= 3:
+                        break
+
+        if selectors:
+            return f"/{clean_menu}/remove [find {' '.join(selectors)}]"
     return ":nothing"
 
 
@@ -363,6 +428,15 @@ async def execute_with_safemode(
 
     try:
         result = await operation_fn()
+    except (MikrotikTimeoutError, MikrotikConnectionError, TimeoutError, ConnectionError) as conn_exc:
+        logger.critical(
+            "Pérdida de conectividad/timeout ejecutando operación en Safe Mode '%s': %s. "
+            "Se deja expirar el scheduler de rollback automáticamente en %ss.",
+            name,
+            conn_exc,
+            interval_seconds,
+        )
+        raise SafeModeRollbackTriggeredError(name, interval_seconds) from conn_exc
     except Exception:
         await remove_deadmans_switch(client, name)
         raise

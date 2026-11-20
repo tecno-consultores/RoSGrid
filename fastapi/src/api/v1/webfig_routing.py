@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
-    _check_router_permission,
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -116,14 +116,7 @@ async def create_table(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -138,7 +131,6 @@ async def create_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -148,6 +140,17 @@ async def create_table(
             coro_fn=lambda: client.put("/routing/table", json_data=body),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/table")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_TABLE_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/routing/table",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -170,14 +173,7 @@ async def update_table(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -192,10 +188,9 @@ async def update_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/table/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/table",
             action="update",
@@ -203,6 +198,19 @@ async def update_table(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/routing/table/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/table")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_TABLE_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/routing/table/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/tables/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -213,14 +221,7 @@ async def delete_table(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una tabla de enrutamiento FIB personalizada."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -234,10 +235,9 @@ async def delete_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/table/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/table",
             action="delete",
@@ -245,6 +245,18 @@ async def delete_table(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/routing/table/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/table")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_TABLE_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/routing/table/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
+    return res
 
 
 @router.get("/rules")
@@ -282,14 +294,7 @@ async def create_rule(
     if payload.routing_mark:
         body["routing-mark"] = payload.routing_mark
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -303,15 +308,27 @@ async def create_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/rule",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/routing/rule", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_RULE_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/routing/rule",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -339,14 +356,7 @@ async def update_rule(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -361,10 +371,9 @@ async def update_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/rule/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/rule",
             action="update",
@@ -372,6 +381,19 @@ async def update_rule(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/routing/rule/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_RULE_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/routing/rule/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -382,14 +404,7 @@ async def delete_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de Policy Routing."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -403,10 +418,9 @@ async def delete_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/rule/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/rule",
             action="delete",
@@ -414,6 +428,18 @@ async def delete_rule(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/routing/rule/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_RULE_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/routing/rule/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
+    return res
 
 
 # ============================================================================
@@ -480,14 +506,7 @@ async def create_bgp_connection(
     if payload.disabled is not None:
         body["disabled"] = payload.disabled
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -501,15 +520,27 @@ async def create_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/bgp/connection",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/routing/bgp/connection", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/bgp/connection")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BGP_CONNECTION_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/routing/bgp/connection",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/bgp/connections/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -529,14 +560,7 @@ async def update_bgp_connection(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -550,10 +574,9 @@ async def update_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/bgp/connection/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/bgp/connection",
             action="set",
@@ -561,6 +584,19 @@ async def update_bgp_connection(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/routing/bgp/connection/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/bgp/connection")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BGP_CONNECTION_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/routing/bgp/connection/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/bgp/connections/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -571,14 +607,7 @@ async def delete_bgp_connection(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una conexión BGP bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -592,10 +621,9 @@ async def delete_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/bgp/connection/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/bgp/connection",
             action="delete",
@@ -603,6 +631,18 @@ async def delete_bgp_connection(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/routing/bgp/connection/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/bgp/connection")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BGP_CONNECTION_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/routing/bgp/connection/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
+    return res
 
 
 @router.get("/bgp/sessions", response_model=BgpPeerStatusSummary)
@@ -755,14 +795,7 @@ async def create_filter_rule(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -777,15 +810,27 @@ async def create_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/filter/rule",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/routing/filter/rule", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/filter/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_FILTER_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/routing/filter/rule",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/filters/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -807,14 +852,7 @@ async def update_filter_rule(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -829,10 +867,9 @@ async def update_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/filter/rule/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/filter/rule",
             action="set",
@@ -840,6 +877,19 @@ async def update_filter_rule(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/routing/filter/rule/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/filter/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_FILTER_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/routing/filter/rule/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/filters/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
@@ -850,14 +900,7 @@ async def delete_filter_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de filtro de enrutamiento bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -871,10 +914,9 @@ async def delete_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/filter/rule/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="routing/filter/rule",
             action="delete",
@@ -882,3 +924,15 @@ async def delete_filter_rule(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/routing/filter/rule/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/routing/filter/rule")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_ROUTING_FILTER_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/routing/filter/rule/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
+    return res

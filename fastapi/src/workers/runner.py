@@ -8,10 +8,11 @@ import logging
 import signal
 import sys
 import time
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
-from src.redis_layer.client import close_redis_client
+from src.redis_layer.client import close_redis_client, get_redis_client
 from src.workers.alert_dispatcher_worker import alert_dispatcher_worker_loop
 from src.workers.health_monitor_worker import health_monitor_worker_loop
 from src.workers.nightly_backup_worker import nightly_backup_worker_loop
@@ -47,6 +48,8 @@ def _on_worker_task_done(task: asyncio.Task[None]) -> None:
 
 
 WORKER_HEARTBEAT_PATH = Path("/tmp/worker_heartbeat")
+WORKER_HEARTBEAT_REDIS_KEY = "rg:system:worker_heartbeat"
+_MAX_MANDATORY_WORKER_RESTARTS = 5
 OPTIONAL_WORKERS: frozenset[str] = frozenset({"WorkerHeartbeat", "TelemetryBeaconWorker", "VersionCheckWorker"})
 
 
@@ -74,16 +77,58 @@ def _write_heartbeat_tick() -> None:
         pass
 
 
+async def _write_keydb_heartbeat_tick() -> None:
+    """Publica el latido del worker en KeyDB para consulta cross-contenedor desde rosgrid-api."""
+    try:
+        redis = get_redis_client()
+        await redis.set(WORKER_HEARTBEAT_REDIS_KEY, str(int(time.time())), ex=60)
+    except Exception:
+        pass
+
+
+async def _wait_backoff_or_stop(stop_event: asyncio.Event, delay_sec: float) -> bool:
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=delay_sec)
+        return True
+    except TimeoutError:
+        return False
+
+
+async def _supervise_mandatory_worker(
+    name: str,
+    worker_factory: Callable[[], Coroutine[Any, Any, None]],
+    stop_event: asyncio.Event,
+) -> None:
+    """Supervisa un worker obligatorio reiniciándolo con backoff o deteniendo el runner tras fallos reiterados."""
+    failures = 0
+    while not stop_event.is_set():
+        try:
+            await worker_factory()
+            if await _wait_backoff_or_stop(stop_event, 0.5):
+                break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            failures += 1
+            logger.error("Worker obligatorio %s falló (%d/%d): %s", name, failures, _MAX_MANDATORY_WORKER_RESTARTS, exc)
+            if failures >= _MAX_MANDATORY_WORKER_RESTARTS:
+                logger.critical("Worker %s agotó reintentos; iniciando parada controlada.", name)
+                stop_event.set()
+                break
+            backoff = min(float(2 ** (failures - 1)), 30.0)
+            if await _wait_backoff_or_stop(stop_event, backoff):
+                break
+
+
 async def _worker_heartbeat_loop(
     stop_event: asyncio.Event, sibling_tasks: list[asyncio.Task[Any]] | None = None
 ) -> None:
-    """Actualiza periódicamente el archivo de latido para el healthcheck de Docker (CC <= 4)."""
+    """Actualiza periódicamente archivo local y KeyDB para healthcheck de workers (CC <= 4)."""
     while not stop_event.is_set():
         if not _has_failed_sibling(sibling_tasks):
             _write_heartbeat_tick()
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=15.0)
-        except TimeoutError:
+            await _write_keydb_heartbeat_tick()
+        if await _wait_backoff_or_stop(stop_event, 15.0):
             continue
 
 
@@ -93,16 +138,21 @@ async def main_workers_runner() -> None:
     stop_event = asyncio.Event()
     _setup_signal_handlers(stop_event)
 
-    tasks: list[asyncio.Task[Any]] = []
+    mandatory_factories: tuple[tuple[str, Callable[[], Coroutine[Any, Any, None]]], ...] = (
+        ("HealthMonitorWorker", lambda: health_monitor_worker_loop()),
+        ("AlertDispatcherWorker", lambda: alert_dispatcher_worker_loop()),
+        ("NightlyBackupWorker", lambda: nightly_backup_worker_loop()),
+        ("VaultRotationWorker", lambda: vault_rotation_worker_loop()),
+        ("SyslogCollectorWorker", lambda: syslog_collector_worker_loop()),
+        ("SubscriberStatusPollerWorker", lambda: subscriber_status_poller_worker_loop()),
+        ("SessionLifecycleWorker", lambda: session_lifecycle_worker_loop()),
+    )
+    tasks: list[asyncio.Task[Any]] = [
+        asyncio.create_task(_supervise_mandatory_worker(w_name, w_factory, stop_event), name=w_name)
+        for w_name, w_factory in mandatory_factories
+    ]
     tasks.extend(
         [
-            asyncio.create_task(health_monitor_worker_loop(), name="HealthMonitorWorker"),
-            asyncio.create_task(alert_dispatcher_worker_loop(), name="AlertDispatcherWorker"),
-            asyncio.create_task(nightly_backup_worker_loop(), name="NightlyBackupWorker"),
-            asyncio.create_task(vault_rotation_worker_loop(), name="VaultRotationWorker"),
-            asyncio.create_task(syslog_collector_worker_loop(), name="SyslogCollectorWorker"),
-            asyncio.create_task(subscriber_status_poller_worker_loop(), name="SubscriberStatusPollerWorker"),
-            asyncio.create_task(session_lifecycle_worker_loop(), name="SessionLifecycleWorker"),
             asyncio.create_task(telemetry_beacon_worker_loop(stop_event), name="TelemetryBeaconWorker"),
             asyncio.create_task(version_check_worker_loop(stop_event), name="VersionCheckWorker"),
         ]

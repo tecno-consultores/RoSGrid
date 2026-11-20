@@ -210,6 +210,7 @@ async def list_golden_templates(
 )
 async def create_golden_template(
     payload: GoldenTemplateCreateRequest,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> GoldenTemplateResponse:
@@ -227,6 +228,16 @@ async def create_golden_template(
         updated_at=now,
     )
     db.add(template)
+    actor = build_audit_actor(claims, request)
+    actor["tenant_id"] = tenant_id
+    await write_audit_log(
+        session=db,
+        **actor,
+        event_category="COMPLIANCE",
+        event_action="GOLDEN_TEMPLATE_CREATED",
+        after_state={"id": str(template.id), "name": template.name, "network_role": template.network_role},
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(template)
 
@@ -2059,6 +2070,7 @@ async def auto_harden_router(
     )
     await db.commit()
 
+    gen_pwd = generated_backup_password
     return CisAutoHardenResponse(
         router_id=router_obj.id,
         new_security_score=new_score,
@@ -2066,5 +2078,5 @@ async def auto_harden_router(
         executed_under_safemode=True,
         remediation_script=remediation_script,
         audit_log_id=str(log_entry.id),
-        generated_backup_password=generated_backup_password,
+        generated_backup_password=gen_pwd,
     )

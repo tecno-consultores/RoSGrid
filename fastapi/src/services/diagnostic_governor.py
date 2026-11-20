@@ -97,15 +97,37 @@ class DiagnosticGovernor:
         except Exception as e:
             logger.debug(f"Aviso al invalidar caché diagnóstica para {device_id}: {e}")
 
+    _INCR_EXPIRE_LUA = (
+        "local cur = redis.call('INCR', KEYS[1]) "
+        "if tonumber(cur) == 1 or redis.call('TTL', KEYS[1]) == -1 then "
+        "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end "
+        "return cur"
+    )
+
+    @classmethod
+    async def _atomic_incr_with_ttl(cls, redis: Any, key: str, ttl_seconds: int) -> int:
+        """Incrementa un contador y garantiza TTL atómico mediante script Lua en Redis/KeyDB."""
+        if getattr(type(redis), "__module__", "").startswith("redis.") and hasattr(redis, "register_script"):
+            script_fn = redis.register_script(cls._INCR_EXPIRE_LUA)
+            res = await script_fn(keys=[key], args=[ttl_seconds])
+            return int(res)
+        val = int(await redis.incr(key))
+        needs_ttl = val == 1
+        if not needs_ttl and hasattr(redis, "ttl"):
+            raw_ttl = await redis.ttl(key)
+            if isinstance(raw_ttl, int) and raw_ttl == -1:
+                needs_ttl = True
+        if needs_ttl:
+            await redis.expire(key, ttl_seconds)
+        return val
+
     @classmethod
     async def check_user_rate_limit(cls, tenant_id: uuid.UUID, user_id: uuid.UUID) -> None:
-        """Verifica que el usuario no exceda la tasa de diagnósticos permitida por minuto."""
+        """Verifica que el usuario no exceda la tasa de diagnósticos permitida por minuto (fail-closed)."""
         try:
             redis = get_redis_client()
             key = f"rg:{tenant_id}:diag:rate:user:{user_id}"
-            count = await redis.incr(key)
-            if count == 1:
-                await redis.expire(key, 60)
+            count = await cls._atomic_incr_with_ttl(redis, key, 60)
             if count > cls.MAX_PER_MINUTE_PER_USER:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -114,15 +136,23 @@ class DiagnosticGovernor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.debug(f"Aviso en verificación de rate limit de usuario: {e}")
+            logger.warning(f"Error crítico en verificación de rate limit de usuario (fail-closed): {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Control de tasa de diagnósticos temporalmente no disponible.",
+            ) from e
 
     @classmethod
     @asynccontextmanager
     async def acquire_router_slot(cls, tenant_id: uuid.UUID, router_id: uuid.UUID) -> AsyncGenerator[None, None]:
-        """Adquiere un slot de concurrencia para el router MikroTik asegurando que no se sature.
-        Verifica el Circuit Breaker, el límite por minuto y el semáforo concurrente in-flight.
-        """
-        redis = get_redis_client()
+        """Adquiere un slot de concurrencia para el router MikroTik asegurando fail-closed ante fallos de KeyDB."""
+        try:
+            redis = get_redis_client()
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Control de concurrencia de diagnósticos temporalmente no disponible.",
+            ) from e
         cb_key = f"rg:{tenant_id}:diag:cb:{router_id}"
         rate_key = f"rg:{tenant_id}:diag:rate:router:{router_id}"
         inflight_key = f"rg:{tenant_id}:diag:inflight:{router_id}"
@@ -130,7 +160,7 @@ class DiagnosticGovernor:
         # 1. Comprobar Circuit Breaker
         try:
             cb_val = await redis.get(cb_key)
-            if cb_val == "OPEN":
+            if cb_val in ("OPEN", b"OPEN"):
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Circuito de diagnóstico abierto: el router MikroTik presentó fallas recientes. Enfriamiento activo por 30s.",
@@ -138,13 +168,15 @@ class DiagnosticGovernor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.debug(f"Error consultando circuit breaker: {e}")
+            logger.warning(f"Error consultando circuit breaker (fail-closed): {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Control de circuito de diagnósticos temporalmente no disponible.",
+            ) from e
 
         # 2. Comprobar tasa por minuto en el router
         try:
-            r_count = await redis.incr(rate_key)
-            if r_count == 1:
-                await redis.expire(rate_key, 60)
+            r_count = await cls._atomic_incr_with_ttl(redis, rate_key, 60)
             if r_count > cls.MAX_PER_MINUTE_PER_ROUTER:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -153,14 +185,16 @@ class DiagnosticGovernor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.debug(f"Error verificando tasa por router: {e}")
+            logger.warning(f"Error verificando tasa por router (fail-closed): {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Control de tasa de router temporalmente no disponible.",
+            ) from e
 
         # 3. Adquirir semáforo de concurrencia in-flight
         acquired = False
         try:
-            inflight = await redis.incr(inflight_key)
-            if inflight == 1:
-                await redis.expire(inflight_key, 30)
+            inflight = await cls._atomic_incr_with_ttl(redis, inflight_key, 30)
             if inflight > cls.MAX_CONCURRENT_PER_ROUTER:
                 await cls._release_inflight_slot(redis, inflight_key)
                 raise HTTPException(
@@ -171,7 +205,11 @@ class DiagnosticGovernor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.debug(f"Error en semáforo in-flight: {e}")
+            logger.warning(f"Error en semáforo in-flight (fail-closed): {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Control de concurrencia de router temporalmente no disponible.",
+            ) from e
 
         try:
             yield
@@ -219,9 +257,7 @@ class DiagnosticGovernor:
         try:
             redis = get_redis_client()
             fail_key = f"rg:{tenant_id}:diag:fail:{router_id}"
-            fails = await redis.incr(fail_key)
-            if fails == 1:
-                await redis.expire(fail_key, 60)
+            fails = await cls._atomic_incr_with_ttl(redis, fail_key, 60)
             if fails >= cls.CIRCUIT_BREAKER_FAILURES_THRESHOLD:
                 cb_key = f"rg:{tenant_id}:diag:cb:{router_id}"
                 await redis.set(cb_key, "OPEN", ex=cls.CIRCUIT_BREAKER_COOLDOWN_SECONDS)
@@ -253,7 +289,7 @@ class DiagnosticGovernor:
             redis = get_redis_client()
             cb_key = f"rg:{tenant_id}:diag:cb:{router_id}"
             cb_val = await redis.get(cb_key)
-            if cb_val == "OPEN":
+            if cb_val in ("OPEN", b"OPEN"):
                 name = router_name or str(router_id)
                 return {
                     "root_cause": "ROUTER_DOWN",

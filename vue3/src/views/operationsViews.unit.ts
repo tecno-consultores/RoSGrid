@@ -718,15 +718,34 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
 
       const updateBtns = wrapper.findAll('.fleet-table .btn--primary');
       if (updateBtns.length > 0) {
+        const postSpy = vi.spyOn(http, 'post');
         await updateBtns[0].trigger('click');
         await flushPromises();
 
-        // Probar error fallback en siguiente botón pendiente
+        // Debe abrir modal Step-Up 2FA sin invocar execute todavía
+        expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
+        await wrapper.find('.rg-stepup-modal #totp-input').setValue('123456');
+        await wrapper.find('.rg-stepup-modal form').trigger('submit');
+        await flushPromises();
+        expect(postSpy).toHaveBeenCalledWith(
+          '/api/v1/operations/ros-updates/execute',
+          expect.objectContaining({ totp_code: '123456' }),
+        );
+
+        // Probar error fallback en siguiente botón pendiente con Step-Up 2FA
         const nextBtns = wrapper.findAll('.fleet-table .btn--primary');
         if (nextBtns.length > 0) {
-          vi.spyOn(http, 'post').mockRejectedValueOnce(new Error('Update network fail'));
+          vi.spyOn(http, 'post').mockRejectedValueOnce({
+            detail: 'Código TOTP inválido o expirado para Step-Up 2FA',
+          });
           await nextBtns[0].trigger('click');
           await flushPromises();
+          await wrapper.find('.rg-stepup-modal #totp-input').setValue('000000');
+          await wrapper.find('.rg-stepup-modal form').trigger('submit');
+          await flushPromises();
+          expect(wrapper.find('.stepup-error').text()).toContain('Código TOTP inválido');
+          expect(wrapper.find('.alert--error').text()).toContain('Código TOTP inválido');
+          await wrapper.find('.rg-stepup-modal .btn-close').trigger('click');
         }
 
         // Avanzar temporizador para limpiar updateSuccess callback
@@ -1315,6 +1334,10 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
 
     await bulkVm.triggerRosUpdate(firstRouter);
     await flushPromises();
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
+    await wrapper.find('.rg-stepup-modal #totp-input').setValue('654321');
+    await wrapper.find('.rg-stepup-modal form').trigger('submit');
+    await flushPromises();
 
     expect(bulkVm.updateSuccess).toContain('Error al actualizar caps1 (caps): Timeout descargando NPK');
     expect(firstRouter.upgraded_in_session).toBeFalsy();
@@ -1328,7 +1351,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     firstRouter.selected = true;
     secondRouter.selected = true;
 
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    const fleetPostSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: {
         status: 'SAFETY_STOP_TRIGGERED',
@@ -1352,7 +1375,15 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
 
     await bulkVm.triggerFleetPoeUpdate();
     await flushPromises();
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
+    await wrapper.find('.rg-stepup-modal #totp-input').setValue('778899');
+    await wrapper.find('.rg-stepup-modal form').trigger('submit');
+    await flushPromises();
 
+    expect(fleetPostSpy).toHaveBeenCalledWith(
+      '/api/v1/operations/ros-updates/execute',
+      expect.objectContaining({ totp_code: '778899' }),
+    );
     expect(bulkVm.updateSuccess).toContain('Error en actualización masiva (1/2 iniciados)');
     expect(secondRouter.upgraded_in_session).toBe(true);
     expect(secondRouter.ros_version).toBe('7.25.1');

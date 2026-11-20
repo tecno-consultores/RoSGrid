@@ -204,6 +204,26 @@ def _matches_status_filter(is_reachable: bool, s_filter: str | None) -> bool:
     return (s_filter == "ONLINE" and is_reachable) or (s_filter == "OFFLINE" and not is_reachable)
 
 
+def _matches_role_filter(router: Router, r_filter: str | None) -> bool:
+    if not r_filter:
+        return True
+    target = str(r_filter).strip().lower()
+    if not target:
+        return True
+    role_val = str(getattr(router, "network_role", "") or "").strip().lower()
+    if role_val == target or target in role_val:
+        return True
+    loaded_tags = getattr(router, "__dict__", {}).get("tags") or []
+    for tag_item in loaded_tags:
+        raw_tag = getattr(tag_item, "tag_name", None)
+        if raw_tag is None:
+            raw_tag = getattr(tag_item, "tag", tag_item)
+        tag_val = str(raw_tag or "").strip().lower()
+        if tag_val == target or target in tag_val:
+            return True
+    return False
+
+
 def _serialize_router_summary(r: Router) -> dict[str, Any]:
     trust_val = r.ssl_trust_status.value if hasattr(r.ssl_trust_status, "value") else str(r.ssl_trust_status)
     return {
@@ -211,6 +231,7 @@ def _serialize_router_summary(r: Router) -> dict[str, Any]:
         "display_name": r.display_name,
         "system_identity": r.ros_identity or r.display_name,
         "model": r.model_name or "MikroTik RouterOS",
+        "network_role": getattr(r, "network_role", None),
         "ros_version": r.ros_version or "v7",
         "is_online": r.is_reachable,
         "ssl_tofu_status": trust_val,
@@ -229,7 +250,7 @@ async def _handle_list_inventory(
     claims: dict[str, Any],
     args: dict[str, Any],
 ) -> dict[str, Any]:
-    stmt = select(Router).where(Router.tenant_id == tenant_id)
+    stmt = select(Router).options(selectinload(Router.tags)).where(Router.tenant_id == tenant_id)
     if _should_filter_user_routers(claims):
         perm_sub = select(UserRouterPermission.router_id).where(
             UserRouterPermission.tenant_id == tenant_id,
@@ -239,7 +260,12 @@ async def _handle_list_inventory(
         stmt = stmt.where(Router.id.in_(perm_sub))
     routers = (await db.execute(stmt)).scalars().all()
     s_filter = args.get("status_filter")
-    result = [_serialize_router_summary(r) for r in routers if _matches_status_filter(r.is_reachable, s_filter)]
+    r_filter = args.get("role_filter")
+    result = [
+        _serialize_router_summary(r)
+        for r in routers
+        if _matches_status_filter(r.is_reachable, s_filter) and _matches_role_filter(r, r_filter)
+    ]
     return {"total": len(result), "routers": result}
 
 
@@ -334,7 +360,7 @@ async def _handle_live_diagnostic(
     diag_tool = args["tool"]
     target = args["target"]
     cnt = max(1, min(int(args.get("count", 4)), 5))
-    ep = "tool/ping" if diag_tool == "ping" else "tool/traceroute"
+    ep = "/ping" if diag_tool == "ping" else "/tool/traceroute"
     try:
         res = await client.post(ep, {"address": target, "count": str(cnt)})
     finally:
@@ -810,7 +836,18 @@ async def _handle_detect_mass_outage(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     threshold = int(args.get("threshold_onus", 3))
-    incidents = await detect_fiber_cuts_engine(threshold_onus=threshold, db=db, claims=claims)
+    effective_claims = claims
+    requested_tid = args.get("tenant_id")
+    if requested_tid:
+        parsed_tid = uuid.UUID(str(requested_tid))
+        role = str(claims.get("rol") or "")
+        if role != SystemRoleEnum.SUPERADMIN_GLOBAL.value and parsed_tid != tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo SUPERADMIN_GLOBAL puede consultar cortes masivos de otro Tenant.",
+            )
+        effective_claims = {**claims, "tid": str(parsed_tid)}
+    incidents = await detect_fiber_cuts_engine(threshold_onus=threshold, db=db, claims=effective_claims)
     serialized = [_serialize_incident(i) for i in incidents]
     return {"total_incidents": len(serialized), "incidents": serialized}
 
@@ -1244,6 +1281,7 @@ TOOL_HANDLERS_MAP: dict[str, Callable[..., Coroutine[Any, Any, dict[str, Any]]]]
     "rosgrid_isolate_subscriber": _handle_isolate_subscriber,
     "rosgrid_restore_subscriber": _handle_restore_subscriber,
     "rosgrid_change_rate_limit": _handle_change_rate_limit,
+    # Alias retrocompatible preservado para clientes MCP v1 (ver también rosgrid_change_rate_limit en catálogo)
     "rosgrid_change_subscriber_rate_limit": _handle_change_rate_limit,
     "rosgrid_query_bgp_looking_glass": _handle_query_bgp_looking_glass,
     "rosgrid_check_config_drift": _handle_check_config_drift,

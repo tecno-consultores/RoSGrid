@@ -190,4 +190,15 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     expect(document.title).toContain('[CCR2216-Core-CCS · 10.99.0.1]');
     expect(document.title).toContain('Firewall Rules');
   });
+
+  it('alinea RBAC para /users, /sessions y redirige rutas inexistentes al inicio (Spec 117)', async () => {
+    const auth = useAuthStore();
+    auth.setAuth({ ...normalUser, role: 'AUDITOR' });
+
+    await router.push('/sessions');
+    expect(router.currentRoute.value.path).toBe('/sessions');
+
+    await router.push('/ruta-inexistente-404');
+    expect(router.currentRoute.value.path).toBe('/');
+  });
 });

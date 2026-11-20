@@ -184,7 +184,7 @@
     if ((action.value === 'dst-nat' || action.value === 'src-nat') && toAddresses.value.trim()) {
       payload.to_addresses = toAddresses.value.trim();
     }
-    if (action.value === 'dst-nat' && toPorts.value.trim()) {
+    if ((action.value === 'dst-nat' || action.value === 'src-nat') && toPorts.value.trim()) {
       payload.to_ports = toPorts.value.trim();
     }
 
@@ -336,10 +336,12 @@
             />
           </div>
 
-          <!-- Campos condicionales para Dst-NAT -->
-          <template v-if="action === 'dst-nat'">
+          <!-- Campos condicionales para Src-NAT / Dst-NAT -->
+          <template v-if="action === 'src-nat' || action === 'dst-nat'">
             <div class="form-group">
-              <label for="rule-to-addr" class="form-label">IP Servidor Interno (To Addresses) *</label>
+              <label for="rule-to-addr" class="form-label">
+                {{ action === 'src-nat' ? 'IP Traducida (To Addresses) *' : 'IP Servidor Interno (To Addresses) *' }}
+              </label>
               <input
                 id="rule-to-addr"
                 v-model="toAddresses"
@@ -350,7 +352,9 @@
               />
             </div>
             <div class="form-group">
-              <label for="rule-to-ports" class="form-label">Puerto Interno (To Ports)</label>
+              <label for="rule-to-ports" class="form-label">
+                {{ action === 'src-nat' ? 'Puerto Traducido (To Ports)' : 'Puerto Interno (To Ports)' }}
+              </label>
               <input
                 id="rule-to-ports"
                 v-model="toPorts"

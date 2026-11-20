@@ -304,14 +304,16 @@ class MockMikrotikClient:
             return self.ppp_secrets
         return []
 
-    async def post(self, endpoint: str, json: Any = None) -> Any:
-        self.posted.append((endpoint, json))
+    async def post(self, endpoint: str, json_data: Any = None, json: Any = None) -> Any:
+        payload = json_data if json_data is not None else json
+        self.posted.append((endpoint, payload))
         if "/ping" in endpoint:
             return self.ping_res
         return {".id": "*NEW_LEASE_OR_SECRET*"}
 
-    async def patch(self, endpoint: str, json: Any = None) -> Any:
-        self.patched.append((endpoint, json))
+    async def patch(self, endpoint: str, json_data: Any = None, json: Any = None) -> Any:
+        payload = json_data if json_data is not None else json
+        self.patched.append((endpoint, payload))
         return {".id": "*PATCHED*"}
 
 

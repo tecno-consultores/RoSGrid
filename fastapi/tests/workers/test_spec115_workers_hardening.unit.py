@@ -77,6 +77,9 @@ async def test_vault_rotation_reverts_router_password_on_commit_failure_and_isol
     vault.tenant_id = tid
     vault.api_username = "noc-api"
     vault.rotation_interval_days = 30
+    vault.current_password_ciphertext = b"old-ct"
+    vault.current_password_iv = b"old-iv-12b!!"
+    vault.current_password_tag = b"old-tag-16bytes!"
     vault.router = router
 
     fake_client = AsyncMock()
@@ -84,7 +87,7 @@ async def test_vault_rotation_reverts_router_password_on_commit_failure_and_isol
     fake_client.close = AsyncMock()
 
     session = AsyncMock()
-    session.commit.side_effect = [RuntimeError("DB commit failure"), None]
+    session.commit.side_effect = [None, RuntimeError("DB commit failure"), None]
 
     with (
         patch("src.workers.vault_rotation_worker._create_client_from_vault", return_value=fake_client),
@@ -98,6 +101,8 @@ async def test_vault_rotation_reverts_router_password_on_commit_failure_and_isol
     assert audit_kwargs["router_display_name"] == "R-Vault-Revert"
     assert audit_kwargs["event_action"] == "VAULT_ROTATION_AUTOMATED"
     assert vault.last_rotation_status == "FAILED"
+    assert isinstance(vault.previous_password_ciphertext, bytes)
+    assert vault.next_rotation_due_at is not None
     assert fake_client.patch.await_count == 2
     second_call = fake_client.patch.await_args_list[1]
     assert second_call.args[0] == "user/noc-api"
@@ -168,27 +173,44 @@ async def test_health_monitor_ssl_mismatch_maintenance_and_session_isolation(fak
     mock_pub.assert_awaited_once()
     assert mock_pub.await_args.args[4] == "SSL_MISMATCH"
 
-    # 3. run_health_monitor_cycle usa AsyncSession independiente por router
+    # 3. run_health_monitor_cycle cierra la sesión de lectura ANTES de I/O HTTP y abre sesión corta para el delta
     opened: list[AsyncMock] = []
+    active_sessions = 0
+    sessions_active_during_io: list[int] = []
     list_sess = AsyncMock()
     list_sess.execute.return_value = _FakeExecuteResult([router])
 
     @asynccontextmanager
     async def _hm_session_factory() -> Any:
-        s = list_sess if not opened else AsyncMock()
+        nonlocal active_sessions
+        if not opened:
+            s = list_sess
+        else:
+            s = AsyncMock()
+            s.execute.return_value = _FakeExecuteResult([])
         opened.append(s)
-        yield s
+        active_sessions += 1
+        try:
+            yield s
+        finally:
+            active_sessions -= 1
+
+    async def _mutating_eval(_session: Any, _redis: Any, r_arg: Router, **_kwargs: Any) -> None:
+        sessions_active_during_io.append(active_sessions)
+        r_arg.is_reachable = True
 
     with (
         patch("src.workers.health_monitor_worker.get_redis_client", return_value=fake_redis),
         patch("src.workers.health_monitor_worker.async_session_maker", side_effect=_hm_session_factory),
         patch("src.workers.health_monitor_worker.purge_expired_maintenance_windows", AsyncMock()),
-        patch("src.workers.health_monitor_worker._evaluate_single_router", AsyncMock()) as mock_eval,
+        patch("src.workers.health_monitor_worker._evaluate_single_router", side_effect=_mutating_eval) as mock_eval,
     ):
         await run_health_monitor_cycle()
 
-    assert len(opened) == 2
-    assert mock_eval.await_args.args[0] is opened[1]
+    assert len(opened) == 3
+    assert sessions_active_during_io == [0]
+    assert mock_eval.await_args.args[0] is None
+    opened[2].commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -218,8 +240,8 @@ async def test_subscriber_poller_cb_keys_and_per_router_session(fake_redis: Fake
     ):
         await poll_tenant_subscribers_cycle(tid, is_isp_mode=True)
 
-    assert len(opened) == 2
-    assert mock_poll.await_args.kwargs["session"] is opened[1]
+    assert len(opened) == 1
+    assert mock_poll.await_args.kwargs["session"] is None
 
 
 @pytest.mark.asyncio

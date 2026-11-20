@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import (
-    _check_router_permission,
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -145,14 +145,9 @@ async def update_interface(
 ) -> Any:
     """Modifica MTU, comentario o estado disabled de una interfaz bajo Safe Mode o Maker-Checker."""
     patch_data = payload.model_dump(exclude_unset=True)
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -166,9 +161,6 @@ async def update_interface(
     )
     if intercepted is not None:
         return intercepted
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/{item_id}")
         res = await execute_safe_mutation(
@@ -187,6 +179,17 @@ async def update_interface(
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_INTERFACE_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -295,14 +298,9 @@ async def create_vlan(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -317,9 +315,6 @@ async def create_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -332,6 +327,17 @@ async def create_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_VLAN_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/vlan",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -367,14 +373,9 @@ async def update_vlan(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -389,9 +390,6 @@ async def update_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -407,6 +405,17 @@ async def update_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_VLAN_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/vlan/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -427,14 +436,9 @@ async def delete_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una VLAN bajo Safe Mode con deshabilitación preventiva o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -448,9 +452,6 @@ async def delete_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -465,6 +466,16 @@ async def delete_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_VLAN_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/vlan/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 
@@ -511,14 +522,9 @@ async def create_bridge(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -533,9 +539,6 @@ async def create_bridge(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -548,6 +551,17 @@ async def create_bridge(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/bridge",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -583,14 +597,9 @@ async def update_bridge(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -605,9 +614,6 @@ async def update_bridge(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/{item_id}")
         res = await execute_safe_mutation(
@@ -623,6 +629,17 @@ async def update_bridge(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/bridge/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -643,14 +660,9 @@ async def delete_bridge(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz Bridge bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -664,9 +676,6 @@ async def delete_bridge(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/{item_id}")
         res = await execute_safe_mutation(
@@ -681,6 +690,16 @@ async def delete_bridge(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/bridge/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 
@@ -731,14 +750,9 @@ async def create_bridge_port(
     if payload.ingress_filtering is not None:
         body["ingress-filtering"] = "yes" if payload.ingress_filtering else "no"
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -752,9 +766,6 @@ async def create_bridge_port(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -767,6 +778,17 @@ async def create_bridge_port(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/port")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_PORT_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/bridge/port",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -808,14 +830,9 @@ async def update_bridge_port(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -830,9 +847,6 @@ async def update_bridge_port(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/port/{item_id}")
         res = await execute_safe_mutation(
@@ -848,6 +862,17 @@ async def update_bridge_port(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/port")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_PORT_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/bridge/port/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -868,14 +893,9 @@ async def delete_bridge_port(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Saca/desvincula un puerto miembro de un Bridge bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -889,9 +909,6 @@ async def delete_bridge_port(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/port/{item_id}")
         res = await execute_safe_mutation(
@@ -906,6 +923,16 @@ async def delete_bridge_port(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/port")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_PORT_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/bridge/port/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 
@@ -957,14 +984,9 @@ async def create_bridge_vlan(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -979,9 +1001,6 @@ async def create_bridge_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -994,6 +1013,17 @@ async def create_bridge_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_VLAN_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/bridge/vlan",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -1029,14 +1059,9 @@ async def update_bridge_vlan(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1051,9 +1076,6 @@ async def update_bridge_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -1069,6 +1091,17 @@ async def update_bridge_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_VLAN_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/bridge/vlan/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -1089,14 +1122,9 @@ async def delete_bridge_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una entrada de la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1110,9 +1138,6 @@ async def delete_bridge_vlan(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -1127,6 +1152,16 @@ async def delete_bridge_vlan(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge/vlan")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/bridge")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_BRIDGE_VLAN_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/bridge/vlan/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 
@@ -1187,14 +1222,9 @@ async def create_wireguard(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1209,9 +1239,6 @@ async def create_wireguard(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -1224,6 +1251,17 @@ async def create_wireguard(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/wireguard",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -1257,14 +1295,9 @@ async def update_wireguard(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1279,9 +1312,6 @@ async def update_wireguard(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/{item_id}")
         res = await execute_safe_mutation(
@@ -1297,6 +1327,17 @@ async def update_wireguard(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/wireguard/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -1317,14 +1358,9 @@ async def delete_wireguard(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1338,9 +1374,6 @@ async def delete_wireguard(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/{item_id}")
         res = await execute_safe_mutation(
@@ -1355,6 +1388,16 @@ async def delete_wireguard(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/wireguard/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 
@@ -1409,14 +1452,9 @@ async def create_wireguard_peer(
     if payload.comment:
         body["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1431,9 +1469,6 @@ async def create_wireguard_peer(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -1446,6 +1481,17 @@ async def create_wireguard_peer(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard/peers")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_PEER_CREATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/interface/wireguard/peers",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -1486,14 +1532,9 @@ async def update_wireguard_peer(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1508,9 +1549,6 @@ async def update_wireguard_peer(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/peers/{item_id}")
         res = await execute_safe_mutation(
@@ -1526,6 +1564,17 @@ async def update_wireguard_peer(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard/peers")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_PEER_UPDATE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/interface/wireguard/peers/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+        after_state=patch_data,
+    )
     return res
 
 
@@ -1546,14 +1595,9 @@ async def delete_wireguard_peer(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un Peer WireGuard bajo Safe Mode o Maker-Checker."""
-    await _check_router_permission(
-        db,
-        uuid.UUID(str(claims["tid"])),
-        uuid.UUID(str(claims["sub"])),
-        router_id,
-        claims,
-        require_write=True,
-    )
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1567,9 +1611,6 @@ async def delete_wireguard_peer(
     if intercepted is not None:
         return intercepted
 
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/peers/{item_id}")
         res = await execute_safe_mutation(
@@ -1584,6 +1625,16 @@ async def delete_wireguard_peer(
         )
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard/peers")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface/wireguard")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        event_action="WEBFIG_WIREGUARD_PEER_DELETE",
+        router_id=router_id,
+        router_display_name=getattr(router_obj, "display_name", None),
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/interface/wireguard/peers/{item_id}",
+        before_state=before if isinstance(before, dict) else {},
+    )
     return res
 
 

@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+  import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
@@ -386,21 +386,58 @@
     },
   );
 
+  let isUnmounted = false;
+  let isKeyListenerAttached = false;
+  let skipNextActivatedLoad = true;
+
+  function attachKeyListener() {
+    if (!isKeyListenerAttached && typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleKeydown);
+      isKeyListenerAttached = true;
+    }
+  }
+
+  function detachKeyListener() {
+    if (isKeyListenerAttached && typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleKeydown);
+      isKeyListenerAttached = false;
+    }
+  }
+
   onMounted(async () => {
     if (inventoryStore.routers.length === 0) {
       await inventoryStore.fetchRouters();
     }
+    if (isUnmounted) return;
     if (!selectedRouterId.value && inventoryStore.routers.length > 0) {
       selectedRouterId.value = (route.params.routerId as string) || inventoryStore.routers[0].id;
     }
     if (routerId.value) {
       await loadBackups();
     }
-    window.addEventListener('keydown', handleKeydown);
+    if (!isUnmounted) {
+      attachKeyListener();
+    }
+  });
+
+  onActivated(() => {
+    attachKeyListener();
+    if (skipNextActivatedLoad) {
+      skipNextActivatedLoad = false;
+      return;
+    }
+    if (routerId.value) {
+      void loadBackups();
+    }
+  });
+
+  onDeactivated(() => {
+    detachKeyListener();
   });
 
   onUnmounted(() => {
-    window.removeEventListener('keydown', handleKeydown);
+    isUnmounted = true;
+    detachKeyListener();
   });
 </script>
 

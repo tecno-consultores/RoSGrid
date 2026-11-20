@@ -24,7 +24,10 @@
   const { t } = useI18n();
 
   const formattedUptime = computed(() => {
-    return props.router?.ros_identity ? '14d 06:32:11' : '00:00:00';
+    const telemetryUptime = (props.latestTelemetry as { uptime?: string } | null)?.uptime;
+    const routerUptime = (props.router as { uptime?: string } | null)?.uptime;
+    const realUptime = telemetryUptime || routerUptime;
+    return realUptime && String(realUptime).trim() ? String(realUptime).trim() : '—';
   });
 
   const cpuValue = computed(() => {
@@ -35,8 +38,9 @@
     return Math.round(props.latestTelemetry?.freeMemoryPct ?? 0);
   });
 
-  const tempValue = computed(() => {
-    return props.latestTelemetry?.temperatureC ?? 38;
+  const tempDisplay = computed(() => {
+    const temp = props.latestTelemetry?.temperatureC;
+    return temp !== undefined && temp !== null ? `${temp}°C` : '—';
   });
 
   function handleSelectRouter(e: Event) {
@@ -105,7 +109,7 @@
 
       <div class="telemetry-chip">
         <span class="chip-label">{{ t('webfig.header_temp') }}</span>
-        <strong class="chip-val">{{ tempValue }}°C</strong>
+        <strong class="chip-val">{{ tempDisplay }}</strong>
       </div>
 
       <!-- Badge Safe Mode / Maker-Checker -->

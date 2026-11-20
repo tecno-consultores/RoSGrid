@@ -32,6 +32,21 @@ describe('useLiveTelemetryStore & TelemetryRingBuffer — 100% RAM Cero-DB', () 
       // El primero debe ser el 3 (descartó 1 y 2)
       expect(points[0].timestampEpoch).toBe(3000);
       expect(points[4].timestampEpoch).toBe(7000);
+
+      // Push adicional con wrap-around circular O(1) mantiene orden FIFO estricto
+      for (let i = 8; i <= 12; i++) {
+        ring.push({
+          timestampEpoch: i * 1000,
+          timestampIso: new Date(i * 1000).toISOString(),
+          cpuLoadPct: i,
+          freeMemoryPct: 50,
+          rxBps: 1000,
+          txBps: 2000,
+          temperatureC: 40,
+        });
+      }
+      expect(ring.length()).toBe(5);
+      expect(ring.getPoints().map((p) => p.timestampEpoch)).toEqual([8000, 9000, 10000, 11000, 12000]);
     });
 
     it('limpia el buffer correctamente', () => {

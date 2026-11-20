@@ -12,13 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
+    intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
+from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
 from src.schemas.webfig_l1_net import (
     Ipv6AddressCreateRequest,
@@ -88,6 +91,20 @@ async def create_ipv6_address(
         body["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear dirección IPv6 {payload.address} en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ipv6/address",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         res = await execute_safe_mutation(
             client=client,
             menu="ipv6/address",
@@ -96,6 +113,16 @@ async def create_ipv6_address(
             coro_fn=lambda: client.put("/ipv6/address", json_data=body),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_ADDRESS_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ipv6/address",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -132,8 +159,22 @@ async def update_ipv6_address(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar dirección IPv6 ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ipv6/address/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/address/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/address",
             action="update",
@@ -141,6 +182,18 @@ async def update_ipv6_address(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ipv6/address/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_ADDRESS_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ipv6/address/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -161,8 +214,21 @@ async def delete_ipv6_address(
     """Elimina una dirección IPv6."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar dirección IPv6 ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ipv6/address/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/address/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/address",
             action="delete",
@@ -170,6 +236,17 @@ async def delete_ipv6_address(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ipv6/address/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_ADDRESS_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ipv6/address/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -226,13 +303,39 @@ async def create_ipv6_dhcp_client(
         body["comment"] = payload.comment
 
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear cliente DHCPv6 en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ipv6/dhcp-client",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-client",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ipv6/dhcp-client", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_CLIENT_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ipv6/dhcp-client",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -272,8 +375,22 @@ async def update_ipv6_dhcp_client(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar cliente DHCPv6 ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ipv6/dhcp-client/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/dhcp-client/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-client",
             action="update",
@@ -281,6 +398,18 @@ async def update_ipv6_dhcp_client(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ipv6/dhcp-client/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_CLIENT_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ipv6/dhcp-client/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -301,8 +430,21 @@ async def delete_ipv6_dhcp_client(
     """Elimina una instancia de cliente DHCPv6."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar cliente DHCPv6 ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ipv6/dhcp-client/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/dhcp-client/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-client",
             action="delete",
@@ -310,6 +452,17 @@ async def delete_ipv6_dhcp_client(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ipv6/dhcp-client/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_CLIENT_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ipv6/dhcp-client/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -361,13 +514,38 @@ async def create_ipv6_dhcp_server(
         "disabled": payload.disabled,
     }
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear servidor DHCPv6 '{payload.name}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/ipv6/dhcp-server",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-server",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ipv6/dhcp-server", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_SERVER_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ipv6/dhcp-server",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -403,8 +581,22 @@ async def update_ipv6_dhcp_server(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar servidor DHCPv6 ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ipv6/dhcp-server/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/dhcp-server/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-server",
             action="update",
@@ -412,6 +604,18 @@ async def update_ipv6_dhcp_server(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ipv6/dhcp-server/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_SERVER_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ipv6/dhcp-server/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -432,8 +636,21 @@ async def delete_ipv6_dhcp_server(
     """Elimina una instancia de servidor DHCPv6."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar servidor DHCPv6 ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ipv6/dhcp-server/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/dhcp-server/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/dhcp-server",
             action="delete",
@@ -441,6 +658,17 @@ async def delete_ipv6_dhcp_server(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ipv6/dhcp-server/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_DHCP_SERVER_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ipv6/dhcp-server/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -490,13 +718,38 @@ async def create_ipv6_pool(
         "prefix-length": payload.prefix_length,
     }
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear pool IPv6 '{payload.name}' ({payload.prefix})",
+            ros_rest_method="PUT",
+            ros_rest_path="/ipv6/pool",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/pool",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ipv6/pool", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_POOL_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ipv6/pool",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -528,8 +781,22 @@ async def update_ipv6_pool(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar pool IPv6 ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ipv6/pool/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/pool/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/pool",
             action="update",
@@ -537,6 +804,18 @@ async def update_ipv6_pool(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ipv6/pool/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_POOL_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ipv6/pool/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -557,8 +836,21 @@ async def delete_ipv6_pool(
     """Elimina un pool IPv6."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar pool IPv6 ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ipv6/pool/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ipv6/pool/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ipv6/pool",
             action="delete",
@@ -566,6 +858,17 @@ async def delete_ipv6_pool(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ipv6/pool/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ipv6/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IPV6_POOL_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ipv6/pool/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================

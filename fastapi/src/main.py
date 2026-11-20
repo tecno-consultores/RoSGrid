@@ -20,7 +20,7 @@ from sqlalchemy import text
 from src.api.deps import get_current_user_claims
 from src.api.router import api_v1_router
 from src.api.v1.websockets import router as websockets_router
-from src.core.config import settings
+from src.core.config import is_dev_environment, settings
 from src.core.csrf import CSRFProtectionMiddleware
 from src.core.security_headers import SecurityHeadersMiddleware
 from src.db.session import engine
@@ -133,11 +133,11 @@ def users_me_alias(
 def _setup_cors(app: FastAPI) -> None:
     """Configura CORS para despliegue distribuido o monolítico."""
     cors_origins = settings.cors_origins_list
-    is_prod = settings.ROSGRID_ENV == "production"
+    is_prod_like = not _is_dev_environment()
 
     if cors_origins == ["*"]:
-        if is_prod:
-            # En producción, si no se especifican orígenes explícitos en lista blanca,
+        if is_prod_like:
+            # En producción/staging, si no se especifican orígenes explícitos en lista blanca,
             # no se permiten credenciales abiertas para cualquier origen arbitrario.
             app.add_middleware(
                 CORSMiddleware,
@@ -164,10 +164,7 @@ def _setup_cors(app: FastAPI) -> None:
         )
 
 
-def _is_dev_environment(env_name: str | None = None) -> bool:
-    """Determina si el entorno corresponde a desarrollo, local, test o QA."""
-    clean = (env_name if env_name is not None else settings.ROSGRID_ENV).strip().lower()
-    return clean in {"development", "local", "test", "qa"} or clean.startswith(("qa", "test"))
+_is_dev_environment = is_dev_environment
 
 
 def _verify_metrics_scrape_token(authorization: str | None = Header(default=None)) -> None:
@@ -230,10 +227,10 @@ def create_app() -> FastAPI:
     app.add_api_route("/api/v1/health", health_check, methods=["GET"], tags=["Health"])
     app.add_api_route("/users/me", users_me_alias, methods=["GET"], tags=["Compatibility"])
 
-    # 5. Sanitización de Errores de Validación (Anti-Enumeración de Modelos Pydantic en Producción)
+    # 5. Sanitización de Errores de Validación (Anti-Enumeración de Modelos Pydantic fuera de dev/test)
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-        if settings.ROSGRID_ENV == "production":
+        if not _is_dev_environment():
             logger.warning(
                 "Error de validación Pydantic en %s %s: %s",
                 request.method,
@@ -257,7 +254,7 @@ def create_app() -> FastAPI:
             request.url.path,
             exc,
         )
-        is_prod = settings.ROSGRID_ENV == "production"
+        is_prod = not _is_dev_environment()
         if isinstance(exc, MikrotikApiError):
             http_status = exc.status_code if exc.status_code in (400, 404, 409, 422) else status.HTTP_400_BAD_REQUEST
             error_detail = (

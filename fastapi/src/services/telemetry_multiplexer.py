@@ -88,11 +88,29 @@ async def _fetch_raw_telemetry(
     return res_dict, health_dict, iface_list
 
 
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        return int(float(str(val).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        return float(str(val).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def _compute_iface_delta(cur: dict[str, Any], prev: dict[str, int], dt: float) -> dict[str, Any]:
-    rx_cur = int(cur.get("rx-byte", 0))
-    tx_cur = int(cur.get("tx-byte", 0))
-    rx_p_cur = int(cur.get("rx-packet", 0))
-    tx_p_cur = int(cur.get("tx-packet", 0))
+    rx_cur = _safe_int(cur.get("rx-byte"), 0)
+    tx_cur = _safe_int(cur.get("tx-byte"), 0)
+    rx_p_cur = _safe_int(cur.get("rx-packet"), 0)
+    tx_p_cur = _safe_int(cur.get("tx-packet"), 0)
 
     rx_diff = max(0, rx_cur - prev.get("rx", rx_cur))
     tx_diff = max(0, tx_cur - prev.get("tx", tx_cur))
@@ -127,10 +145,10 @@ def _process_interfaces(
         delta = _compute_iface_delta(item, prev, dt)
         result.append(delta)
         new_snap[name] = {
-            "rx": int(item.get("rx-byte", 0)),
-            "tx": int(item.get("tx-byte", 0)),
-            "rx_p": int(item.get("rx-packet", 0)),
-            "tx_p": int(item.get("tx-packet", 0)),
+            "rx": _safe_int(item.get("rx-byte"), 0),
+            "tx": _safe_int(item.get("tx-byte"), 0),
+            "rx_p": _safe_int(item.get("rx-packet"), 0),
+            "tx_p": _safe_int(item.get("tx-packet"), 0),
         }
     return result, new_snap
 
@@ -141,8 +159,8 @@ def _build_telemetry_frame(
     health: dict[str, Any],
     ifaces: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    total_mem = int(res.get("total-memory", 1))
-    free_mem = int(res.get("free-memory", 0))
+    total_mem = max(1, _safe_int(res.get("total-memory"), 1)) if "total-memory" in res else 1
+    free_mem = _safe_int(res.get("free-memory"), 0)
     used_pct = round(((total_mem - free_mem) / total_mem) * 100) if total_mem > 0 else 0
     free_pct = round((free_mem / total_mem) * 100) if total_mem > 0 else 100
 
@@ -152,17 +170,17 @@ def _build_telemetry_frame(
         "timestamp_iso": datetime.now(UTC).isoformat(),
         "system": {
             "uptime": res.get("uptime", "unknown"),
-            "cpu_load_pct": int(res.get("cpu-load", 0)),
-            "cpu_count": int(res.get("cpu-count", 1)),
-            "cpu_frequency_mhz": int(res.get("cpu-frequency", 0)) if "cpu-frequency" in res else None,
+            "cpu_load_pct": _safe_int(res.get("cpu-load"), 0),
+            "cpu_count": max(1, _safe_int(res.get("cpu-count"), 1)),
+            "cpu_frequency_mhz": _safe_int(res.get("cpu-frequency"), 0) if "cpu-frequency" in res else None,
             "free_memory_bytes": free_mem,
-            "total_memory_bytes": total_mem,
+            "total_memory_bytes": _safe_int(res.get("total-memory"), 1),
             "memory_used_pct": used_pct,
             "free_memory_pct": free_pct,
-            "free_hdd_bytes": int(res.get("free-hdd-space", 0)),
-            "total_hdd_bytes": int(res.get("total-hdd-space", 0)),
-            "temperature_c": float(health.get("temperature", 0.0)) if "temperature" in health else None,
-            "voltage_v": float(health.get("voltage", 0.0)) if "voltage" in health else None,
+            "free_hdd_bytes": _safe_int(res.get("free-hdd-space"), 0),
+            "total_hdd_bytes": _safe_int(res.get("total-hdd-space"), 0),
+            "temperature_c": _safe_float(health.get("temperature"), 0.0) if "temperature" in health else None,
+            "voltage_v": _safe_float(health.get("voltage"), 0.0) if "voltage" in health else None,
         },
         "interfaces": ifaces,
     }
@@ -187,7 +205,7 @@ async def _poll_loop(tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
             if subs_count <= 0:
                 break
 
-            now = time.time()
+            now = time.monotonic()
             prev_time, prev_snap = _LAST_SNAPSHOTS.get(poller_key, (now - 2.0, {}))
             dt = max(0.5, now - prev_time)
 

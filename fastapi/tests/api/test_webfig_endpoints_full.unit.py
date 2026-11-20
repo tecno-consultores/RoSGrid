@@ -418,6 +418,7 @@ async def test_webfig_ppp_and_queues_endpoints(fake_client_and_router: tuple[Rou
     with (
         patch("src.api.v1.webfig_queues.get_router_and_client", return_value=(r, client)),
         patch("src.api.v1.webfig_queues.cached_mikrotik_get", return_value=[{"name": "q1"}]),
+        patch("src.api.v1.webfig_queues.execute_safe_mutation", return_value={"ret": "*1"}),
         patch("src.api.v1.webfig_queues.get_redis_client", return_value=AsyncMock()),
     ):
         assert await api_wf_queues.list_simple_queues(r.id, refresh=False, claims=claims, db=db) == [{"name": "q1"}]

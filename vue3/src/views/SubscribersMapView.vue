@@ -120,13 +120,10 @@
       const res = await http.get<SubscriberDeviceItem[]>('/api/v1/subscriber-devices');
       const items = Array.isArray(res.data) ? res.data : [];
 
-      onus.value = items.map((item, index) => {
-        const simulatedLat =
-          item.ping_latency_ms ??
-          (item.last_reachability_status === 'OFFLINE' ? null : index % 4 === 1 ? 55 : 22);
-        const simulatedLoss =
-          item.packet_loss_pct ??
-          (item.last_reachability_status === 'OFFLINE' ? 100 : index % 4 === 1 ? 5 : 0);
+      onus.value = items.map((item) => {
+        const realLat = item.ping_latency_ms ?? null;
+        const realLoss =
+          item.packet_loss_pct ?? (item.last_reachability_status === 'OFFLINE' ? 100 : null);
 
         const dev: SubscriberDeviceItem = {
           ...item,
@@ -138,8 +135,8 @@
             item.longitude !== undefined && item.longitude !== null
               ? Number(item.longitude)
               : undefined,
-          ping_latency_ms: simulatedLat,
-          packet_loss_pct: simulatedLoss,
+          ping_latency_ms: realLat,
+          packet_loss_pct: realLoss,
         };
         dev.zero_metrics_state = calculateZeroMetrics(dev);
         return dev;
@@ -537,14 +534,18 @@
     }
   }
 
+  let isUnmounted = false;
+
   onMounted(async () => {
     await handleRefreshSubscribersMap();
+    if (isUnmounted) return;
     mapAutoRefreshTimer = setInterval(() => {
       void handleRefreshSubscribersMap();
     }, 30000);
   });
 
   onUnmounted(() => {
+    isUnmounted = true;
     if (mapAutoRefreshTimer !== null) {
       clearInterval(mapAutoRefreshTimer);
       mapAutoRefreshTimer = null;

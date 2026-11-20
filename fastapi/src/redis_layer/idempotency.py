@@ -25,6 +25,7 @@ _EXCLUDED_PATHS = {
     "/api/v1/auth/refresh",
     "/api/v1/auth/session-closing",
     "/api/v1/auth/bootstrap",
+    "/api/v1/sessions/heartbeat",
     "/api/v1/mcp",
     "/metrics",
     "/health",

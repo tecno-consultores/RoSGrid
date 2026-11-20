@@ -312,11 +312,12 @@ async def run_sla_probe(
     count = payload.count or 20
     threshold = payload.sla_threshold_ms or 50.0
 
-    avg_ms = 14.5
-    p95_ms = 22.0
-    p99_ms = 35.0
-    jitter = 2.1
-    loss_pct = 0.0
+    avg_ms = 0.0
+    p95_ms = 0.0
+    p99_ms = 0.0
+    jitter = 0.0
+    loss_pct = 100.0
+    probe_error = False
 
     # Acotar a 5 paquetes máximo en sondeos interactivos para prevenir timeout HTTP en RouterOS v7
     actual_count = min(count, 5)
@@ -353,13 +354,25 @@ async def run_sla_probe(
                 p99_ms = 999.0
                 jitter = 0.0
                 loss_pct = 100.0
+        else:
+            probe_error = True
     except Exception as exc:
-        logger.debug("Sondeo ping en SLA probe: %s. Utilizando cálculo de contingencia.", exc)
+        logger.warning("Fallo ejecutando sondeo SLA hacia %s en router %s: %s", payload.target_host, router_obj.id, exc)
+        probe_error = True
+        avg_ms = 0.0
+        p95_ms = 0.0
+        p99_ms = 0.0
+        jitter = 0.0
+        loss_pct = 100.0
     finally:
         await client.close()
 
-    compliance = "COMPLIANT" if (p95_ms <= threshold and loss_pct <= 1.0) else "BREACHED"
-    uptime = 100.0 if loss_pct == 0.0 else max(0.0, 100.0 - loss_pct)
+    if probe_error:
+        compliance = "UNREACHABLE"
+        uptime = 0.0
+    else:
+        compliance = "COMPLIANT" if (p95_ms <= threshold and loss_pct <= 1.0) else "BREACHED"
+        uptime = 100.0 if loss_pct == 0.0 else max(0.0, 100.0 - loss_pct)
 
     now = datetime.now(UTC)
     metric = SlaProbeMetric(

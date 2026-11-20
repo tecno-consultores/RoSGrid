@@ -9,9 +9,10 @@ from typing import Any
 
 import httpx
 
-from src.core.ssrf import verify_router_host_ssrf
+from src.core.ssrf import verify_router_host_ssrf_async
 from src.mikrotik.ssl_tofu import MikrotikClientError as MikrotikClientError
 from src.mikrotik.ssl_tofu import (
+    MikrotikSSLError,
     SSLTrustStatus,
     compute_der_sha256_fingerprint,
     create_tofu_ssl_context,
@@ -55,12 +56,14 @@ class _TOFUStreamWrapper:
         tls_stream = await self._inner.start_tls(*args, **kwargs)
         ssl_obj = tls_stream.get_extra_info("ssl_object")
         der_cert = ssl_obj.getpeercert(binary_form=True) if ssl_obj is not None else None
-        if isinstance(der_cert, bytes) and der_cert:
-            try:
-                self._verify_der_cb(der_cert)
-            except Exception:
-                await tls_stream.aclose()
-                raise
+        if not isinstance(der_cert, bytes) or not der_cert:
+            await tls_stream.aclose()
+            raise MikrotikSSLError("El handshake TLS no expuso certificado DER verificable (fail-closed)")
+        try:
+            self._verify_der_cb(der_cert)
+        except Exception:
+            await tls_stream.aclose()
+            raise
         return tls_stream
 
     def __getattr__(self, name: str) -> Any:
@@ -112,7 +115,8 @@ class MikrotikRestClient:
 
     def _get_base_url(self) -> str:
         scheme = "https" if self.use_ssl else "http"
-        return f"{scheme}://{self.host}:{self.port}/rest"
+        host_fmt = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"{scheme}://{host_fmt}:{self.port}/rest"
 
     def _build_url(self, endpoint: str) -> str:
         clean_endpoint = endpoint.strip("/")
@@ -120,7 +124,7 @@ class MikrotikRestClient:
 
     async def ensure_ssl_verified(self) -> str | None:
         """Verifica la huella SHA-256 del certificado TLS contra la huella pinned antes de enviar credenciales."""
-        verify_router_host_ssrf(self.host, resolve_dns=True)
+        await verify_router_host_ssrf_async(self.host, resolve_dns=True)
         if not self.use_ssl or self._ssl_verified:
             return self._observed_fingerprint
 

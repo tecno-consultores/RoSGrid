@@ -369,9 +369,13 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
         _MockResult(single=dev_existing),
         _MockResult(single=1),
     ]
-    with patch("src.api.v1.subscribers._get_router_client", return_value=bad_client):
+    with (
+        patch("src.api.v1.subscribers._get_router_client", return_value=bad_client),
+        patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_sync_audit1,
+    ):
         sync_corp = await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
     assert sync_corp.updated_count == 1
+    mock_sync_audit1.assert_awaited_once()
     db.execute.side_effect = None
 
     # Lease vacío (línea 442) y modo ISP (líneas 488-492)
@@ -384,7 +388,10 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
         _MockResult(items=[r_obj]),
         _MockResult(single=0),
     ]
-    with patch("src.api.v1.subscribers._get_router_client", return_value=empty_lease_cli):
+    with (
+        patch("src.api.v1.subscribers._get_router_client", return_value=empty_lease_cli),
+        patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()),
+    ):
         await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
     db.execute.side_effect = None
 
@@ -394,7 +401,8 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
         _MockResult(items=[dev_existing]),
         _MockResult(single=1),
     ]
-    sync_isp = await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
+    with patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()):
+        sync_isp = await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
     assert sync_isp.updated_count == 1
     db.execute.side_effect = None
 
@@ -1337,7 +1345,8 @@ async def test_inventory_missing_branches() -> None:
         patch("src.api.v1.inventory.enrich_router_telemetry", AsyncMock(return_value={})),
     ):
         await sync_router_syslog(r_obj.id, claims=claims, db=db)
-    mock_redis.set.assert_awaited()
+    mock_redis.set.assert_not_awaited()
+    mock_redis.delete.assert_awaited()
 
     # 3. update_router cancelando MaintenanceWindow activa, delete_router 404, sync_discovery 404, repin_ssl (líneas 609-772)
     mw = MaintenanceWindow(
@@ -1359,6 +1368,7 @@ async def test_inventory_missing_branches() -> None:
     with (
         patch("src.api.v1.inventory.get_redis_client", return_value=mock_redis),
         patch("src.api.v1.inventory.enrich_router_telemetry", AsyncMock(return_value={})),
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_inv_audit,
     ):
         await update_router(
             r_obj.id,
@@ -1371,6 +1381,7 @@ async def test_inventory_missing_branches() -> None:
             db=db,
         )
     assert mw.is_cancelled is True
+    mock_inv_audit.assert_awaited_once()
     db.execute.side_effect = None
 
     db.get.return_value = None
@@ -1837,9 +1848,13 @@ async def test_auth_governor_and_syslog_collector_missing_branches() -> None:
         assert await DiagnosticGovernor.get_cached_ping(tid, uid) is None
         await DiagnosticGovernor.set_cached_ping(tid, uid, {"device_id": uid})
         await DiagnosticGovernor.invalidate_cached_ping(tid, uid)
-        await DiagnosticGovernor.check_user_rate_limit(tid, uid)
-        async with DiagnosticGovernor.acquire_router_slot(tid, uid):
-            pass
+        with pytest.raises(HTTPException) as exc_rate_down:
+            await DiagnosticGovernor.check_user_rate_limit(tid, uid)
+        assert exc_rate_down.value.status_code == 503
+        with pytest.raises(HTTPException) as exc_slot_down:
+            async with DiagnosticGovernor.acquire_router_slot(tid, uid):
+                pass
+        assert exc_slot_down.value.status_code == 503
         await DiagnosticGovernor.record_router_failure(tid, uid)
         await DiagnosticGovernor.record_router_success(tid, uid)
         assert await DiagnosticGovernor.check_root_cause_router_health(tid, uid) is None

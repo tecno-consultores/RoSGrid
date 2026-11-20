@@ -57,7 +57,7 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
 
   const canTriggerManualCheck = computed(() => {
     const role = authStore.currentRole || authStore.user?.role || '';
-    return ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN'].includes(role);
+    return role === 'SUPERADMIN_GLOBAL';
   });
 
   function applyStatus(data: VersionCheckStatus): void {

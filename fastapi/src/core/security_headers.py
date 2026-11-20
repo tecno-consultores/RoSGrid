@@ -4,7 +4,7 @@
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
-from src.core.config import settings
+from src.core.config import is_dev_environment, settings
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -23,7 +23,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         is_https = (
             request.headers.get("x-forwarded-proto", "").strip().lower() == "https"
             or request.url.scheme == "https"
-            or settings.ROSGRID_ENV == "production"
+            or not is_dev_environment(settings.ROSGRID_ENV)
         )
         if is_https:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"

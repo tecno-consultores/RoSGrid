@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import type { UserManagementItem, McpTokenResponse } from '@/types';
 
   export type McpClientId =
@@ -25,6 +25,7 @@
   }>();
 
   const expiryDays = ref<number>(365);
+  const totpCode = ref('');
   const isGenerating = ref(false);
   const errorMessage = ref('');
   const generatedTokenData = ref<McpTokenResponse | null>(null);
@@ -131,6 +132,7 @@
 
   function resetState() {
     expiryDays.value = 365;
+    totpCode.value = '';
     isGenerating.value = false;
     errorMessage.value = '';
     generatedTokenData.value = null;
@@ -152,6 +154,13 @@
 
   async function handleGenerateToken() {
     if (!props.user) return;
+    const cleanTotp = totpCode.value.replace(/\s+/g, '').trim();
+    if (!/^\d{6}$/.test(cleanTotp)) {
+      errorMessage.value =
+        'Ingresa un código 2FA TOTP válido de 6 dígitos para emitir el token MCP.';
+      return;
+    }
+
     isGenerating.value = true;
     errorMessage.value = '';
 
@@ -163,20 +172,14 @@
 
       const res = await http.post<McpTokenResponse>(
         `/api/v1/users/${props.user.id}/mcp-token`,
-        { expiry_days: Number(expiryDays.value) },
+        { expiry_days: Number(expiryDays.value), totp_code: cleanTotp },
         { headers: { 'Idempotency-Key': idempotencyKey } },
       );
 
       generatedTokenData.value = res.data;
       emit('token-generated', res.data);
     } catch (err: unknown) {
-      const error = err as {
-        detail?: string;
-        message?: string;
-        data?: { detail?: string };
-      };
-      errorMessage.value =
-        error.data?.detail || error.detail || error.message || 'Error al generar el token MCP.';
+      errorMessage.value = extractApiErrorMessage(err, 'Error al generar el token MCP.');
     } finally {
       isGenerating.value = false;
     }
@@ -326,6 +329,24 @@
               <option :value="365">365 días (1 año - Recomendado)</option>
               <option :value="730">730 días (2 años)</option>
             </select>
+          </div>
+
+          <div class="form-group">
+            <label for="mcp-totp-code" class="form-label">
+              Código 2FA TOTP de Verificación (6 dígitos):
+            </label>
+            <input
+              id="mcp-totp-code"
+              v-model="totpCode"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]{6}"
+              maxlength="6"
+              autocomplete="one-time-code"
+              placeholder="123456"
+              class="form-select form-input--totp"
+              required
+            />
           </div>
 
           <div class="security-info-box">

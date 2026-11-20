@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import require_action, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles
 from src.api.v1.vault import _verify_admin_totp
 from src.api.v1.webfig_common import (
     _check_router_permission,
@@ -1364,6 +1364,7 @@ async def list_template_presets(
     dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
 )
 async def seed_default_templates(
+    request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_OPERATIONS_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> list[ConfigTemplateResponse]:
@@ -1375,6 +1376,7 @@ async def seed_default_templates(
     existing_names = {t.name for t in templates}
 
     added = False
+    seeded_names: list[str] = []
     for starter in _DEFAULT_STARTER_TEMPLATES:
         if starter["name"] not in existing_names:
             tpl = ConfigTemplate(
@@ -1388,9 +1390,22 @@ async def seed_default_templates(
                 created_by=user_id,
             )
             db.add(tpl)
+            seeded_names.append(str(starter["name"]))
             added = True
 
     if added:
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_user_id=user_id,
+            actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+            actor_role=claims.get("rol"),
+            actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+            event_category="BULK_OPERATIONS",
+            event_action="BULK_DEFAULT_TEMPLATES_SEEDED",
+            after_state={"seeded_count": len(seeded_names), "seeded_names": seeded_names},
+            status_code=200,
+        )
         await db.commit()
         templates = list((await db.execute(stmt)).scalars().all())
 

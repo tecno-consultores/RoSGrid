@@ -67,7 +67,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     expect(store.canSeeUpdateNotice).toBe(false);
   });
 
-  it('calcula canTriggerManualCheck solo para SUPERADMIN y TENANT_ADMIN', () => {
+  it('calcula canTriggerManualCheck solo para SUPERADMIN_GLOBAL', () => {
     const store = useVersionCheckStore();
     const auth = useAuthStore();
 
@@ -75,7 +75,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     expect(store.canTriggerManualCheck).toBe(false);
 
     auth.user = { ...BASE_USER, role: 'TENANT_ADMIN' };
-    expect(store.canTriggerManualCheck).toBe(true);
+    expect(store.canTriggerManualCheck).toBe(false);
 
     auth.user = { ...BASE_USER, role: 'SUPERADMIN_GLOBAL' };
     expect(store.canTriggerManualCheck).toBe(true);

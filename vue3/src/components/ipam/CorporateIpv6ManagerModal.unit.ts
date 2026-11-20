@@ -30,11 +30,27 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
   it('permite registrar una asignación IPv6 corporativa', async () => {
     const ipamStore = useIpamStore();
     ipamStore.vrfs = [{ id: 'vrf-01', name: 'default', rd: '65000:1', tenant_id: 't-1' } as never];
+    ipamStore.prefixes = [
+      {
+        id: 'pfx-v6-super-1',
+        vrf_id: 'vrf-01',
+        prefix: '2803:cafe::/32',
+        ip_family: 'IPv6',
+        role: 'CUSTOMER_CORPORATE',
+      } as never,
+    ];
     const createSpy = vi.spyOn(ipamStore, 'createPrefix').mockResolvedValue({} as never);
 
     const wrapper = mount(CorporateIpv6ManagerModal);
+    // Botón deshabilitado sin supernet base seleccionada ni cliente
+    const submitBtn = wrapper.find('button[type="submit"]');
+    expect((submitBtn.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.find('.preview-cidr').text()).toBe('');
+
     await wrapper.find('#corp-client').setValue('Banco Central');
     await wrapper.find('#corp-contract').setValue('RIF-J-0000000-1');
+    await wrapper.find('#corp-supernet').setValue('pfx-v6-super-1');
+    expect(wrapper.find('.preview-cidr').text()).toBe('2803:cafe:b4800::/48');
     await wrapper.find('form').trigger('submit');
 
     expect(createSpy).toHaveBeenCalled();

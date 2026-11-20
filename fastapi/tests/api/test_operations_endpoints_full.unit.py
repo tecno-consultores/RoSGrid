@@ -1150,7 +1150,7 @@ async def test_publish_maker_checker_event_unit() -> None:
         channel = call_args[0]
         payload = json.loads(call_args[1])
 
-        assert channel == f"rg:{tenant_id}:events"
+        assert channel == f"rg:pubsub:events:{tenant_id}"
         assert payload["event_name"] == "MAKER_CHECKER_REQUESTED"
         assert payload["approval_request_id"] == str(approval_id)
         assert payload["router_id"] == str(router_id)
@@ -1175,7 +1175,7 @@ async def test_publish_maker_checker_event_unit() -> None:
         channel2 = call_args2[0]
         payload2 = json.loads(call_args2[1])
 
-        assert channel2 == f"rg:{tenant_id}:events"
+        assert channel2 == f"rg:pubsub:events:{tenant_id}"
         assert payload2["event_name"] == "MAKER_CHECKER_RESOLVED"
         assert payload2["severity"] == "INFO"
         assert payload2["status"] == "APPROVED_AND_EXECUTED"

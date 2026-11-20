@@ -51,7 +51,6 @@ from src.services.cve_matcher import (
     _merge_single_nvd_cve,
     _parse_mikrotik_rss,
     _parse_nvd_item,
-    _persist_catalog_safe,
     is_version_affected,
     load_cve_catalog,
     parse_ros_version,
@@ -265,7 +264,7 @@ def test_topology_l2_preserves_poe_direction_regardless_of_order() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cve_matcher_prerelease_catalog_atomicity_and_ssrf(tmp_path: Path) -> None:
+async def test_cve_matcher_prerelease_catalog_atomicity_and_ssrf(tmp_path: Path, fake_redis: FakeAsyncRedis) -> None:
     """Valida ranking alpha/beta/rc/stable, limpieza de catálogo, NVD bounds sin fallback 7.24.2 y escritura atómica."""
     assert parse_ros_version("7.13alpha1") < parse_ros_version("7.13beta1")  # type: ignore[operator]
     assert parse_ros_version("7.13beta2") < parse_ros_version("7.13rc2")  # type: ignore[operator]
@@ -338,12 +337,17 @@ async def test_cve_matcher_prerelease_catalog_atomicity_and_ssrf(tmp_path: Path)
     )
     assert merged.fixed_in_version == "7.16"
 
-    # Escritura atómica sin temporales huérfanos + bloqueo SSRF en sync_cve_catalog
-    target_catalog = tmp_path / "catalog.json"
-    with patch("src.services.cve_matcher._CATALOG_PATH", target_catalog):
-        _persist_catalog_safe([nvd_item])
-        assert target_catalog.exists()
-        assert [p.name for p in tmp_path.iterdir()] == ["catalog.json"]
+    # Persistencia en KeyDB (sin escribir src/data/) + lectura vía to_thread + bloqueo SSRF en sync_cve_catalog
+    from src.services import cve_matcher as cve_mod
+    from src.services.cve_matcher import CVE_CATALOG_REDIS_KEY, _persist_catalog_keydb, load_cve_catalog_async
+
+    try:
+        await _persist_catalog_keydb([nvd_item])
+        assert await fake_redis.get(CVE_CATALOG_REDIS_KEY) is not None
+        loaded_async = await load_cve_catalog_async(force_reload=True)
+        assert any(item.cve_id == nvd_item.cve_id for item in loaded_async)
+    finally:
+        cve_mod._CACHED_CATALOG = None
 
     ssrf_res = await sync_cve_catalog(feed_url="http://169.254.169.254/latest/meta-data")
     assert ssrf_res.success is False
@@ -366,7 +370,7 @@ async def test_diagnostics_siem_tenant_isolation_ssrf_crlf_and_aes_gcm(fake_redi
                 protocol="SYSLOG_TCP",
                 host="siem.example.com",
                 port=5514,
-                auth_token="super-siem-secret-token",
+                auth_token="super-siem-secret-token",  # qa-secret-fixture-ok
             ),
         )
         assert cfg_resp.has_auth_token is True

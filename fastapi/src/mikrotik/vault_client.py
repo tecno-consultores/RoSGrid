@@ -3,15 +3,28 @@
 
 """Constructor desacoplado de clientes MikrotikRestClient desde la bóveda AES-GCM del router."""
 
+import urllib.parse
 import uuid
 from typing import Any
 
+from src.core.config import settings
 from src.core.crypto import decrypt_aes_gcm
 from src.mikrotik.client import MikrotikRestClient
 
 
 class MissingRouterVaultError(ValueError):
     """Lanzada cuando un router no posee registro de credenciales en bóveda."""
+
+
+def _extract_host_from_base_url(api_base_url: str) -> str:
+    raw = str(api_base_url or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.hostname:
+        return parsed.hostname
+    return raw.replace("https://", "").replace("http://", "").split("/")[0].strip("[]")
 
 
 def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikRestClient:
@@ -37,7 +50,7 @@ def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikR
             aad,
         ).decode("utf-8")
 
-    host = str(router_obj.api_base_url).replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+    host = _extract_host_from_base_url(str(router_obj.api_base_url))
     return MikrotikRestClient(
         host=host,
         port=router_obj.api_port,
@@ -45,5 +58,5 @@ def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikR
         password=cur_pass,
         previous_password=prev_pass,
         ssl_pinned_fingerprint=router_obj.ssl_sha256_fingerprint,
-        timeout=4.0,
+        timeout=float(settings.ROSGRID_MIKROTIK_TIMEOUT_SECONDS),
     )

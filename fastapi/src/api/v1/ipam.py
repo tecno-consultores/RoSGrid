@@ -364,6 +364,7 @@ async def list_addresses(
 )
 async def create_address(
     payload: IPAMAddressCreate,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN, SystemRoleEnum.INVENTORY_MANAGER)
@@ -395,6 +396,22 @@ async def create_address(
             existing.dns_ptr = payload.dns_ptr
             existing.description = payload.description
             existing.soft_lock_until = None
+            await write_audit_log(
+                session=db,
+                tenant_id=tenant_id,
+                actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+                actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+                actor_role=claims.get("rol"),
+                actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+                event_category="IPAM",
+                event_action="IPAM_ADDRESS_ALLOCATED",
+                after_state={
+                    "address": str(ip_iface),
+                    "prefix_id": str(payload.prefix_id),
+                    "status": str(payload.status),
+                },
+                status_code=201,
+            )
             await db.commit()
             await db.refresh(existing)
             return existing
@@ -413,6 +430,18 @@ async def create_address(
         description=payload.description,
     )
     db.add(addr)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="IPAM",
+        event_action="IPAM_ADDRESS_CREATED",
+        after_state={"address": str(ip_iface), "prefix_id": str(payload.prefix_id), "status": str(payload.status)},
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(addr)
     return addr
@@ -885,6 +914,7 @@ async def _sync_all_tenant_routers_ipam(tenant_id: uuid.UUID, db: AsyncSession) 
     dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
 )
 async def sync_all_mikrotik_ipam(
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> Any:
@@ -894,6 +924,19 @@ async def sync_all_mikrotik_ipam(
     stmt = select(func.count(Router.id)).where(Router.tenant_id == tenant_id)
     val = (await db.execute(stmt)).scalar()
     routers_total = int(val) if isinstance(val, (int, float)) else (1 if val is not None else 0)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="IPAM",
+        event_action="IPAM_FLEET_SYNCED",
+        after_state={"synced_prefixes": pfx_count, "synced_ips": ips_count, "routers_processed": routers_total},
+        status_code=200,
+    )
+    await db.commit()
     return {
         "status": "success",
         "synced_prefixes": pfx_count,
@@ -910,6 +953,7 @@ async def sync_all_mikrotik_ipam(
 )
 async def sync_mikrotik_ipam(
     router_id: uuid.UUID,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> Any:
@@ -932,6 +976,21 @@ async def sync_mikrotik_ipam(
         await db.refresh(default_vrf)
 
     synced_prefixes, synced_ips = await _sync_single_router_ipam(r, tenant_id, db, default_vrf)
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+        actor_role=claims.get("rol"),
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        event_category="IPAM",
+        event_action="IPAM_ROUTER_SYNCED",
+        router_id=r.id,
+        router_display_name=r.display_name,
+        after_state={"synced_prefixes": synced_prefixes, "synced_ips": synced_ips},
+        status_code=200,
+    )
+    await db.commit()
 
     return {
         "status": "success",

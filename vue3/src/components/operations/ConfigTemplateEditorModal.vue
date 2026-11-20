@@ -217,31 +217,7 @@
     rawJsonText.value = JSON.stringify(steps.value, null, 2);
   }
 
-  function syncRawToSteps() {
-    try {
-      const parsed = JSON.parse(rawJsonText.value);
-      if (Array.isArray(parsed)) {
-        steps.value = parsed;
-        syncDraftsFromSteps();
-        errorMessage.value = '';
-      } else {
-        errorMessage.value = 'El JSON de pasos debe ser un arreglo de objetos.';
-      }
-    } catch {
-      errorMessage.value = 'Sintaxis JSON inválida en los pasos de la plantilla.';
-    }
-    updatePreview();
-  }
-
-  function updatePreview() {
-    if (rawJsonMode.value) {
-      try {
-        syncRawToSteps();
-      } catch {
-        return;
-      }
-    }
-
+  function renderDryRunPreview() {
     const varsMap: Record<string, string> = {};
     variables.value.forEach((v) => {
       varsMap[v.key] = v.default_val || `[VALOR_${v.key.toUpperCase()}]`;
@@ -255,6 +231,30 @@
     });
 
     dryRunPreview.value = renderedStr;
+  }
+
+  function syncRawToSteps() {
+    try {
+      const parsed = JSON.parse(rawJsonText.value);
+      if (Array.isArray(parsed)) {
+        steps.value = parsed;
+        syncDraftsFromSteps();
+        errorMessage.value = '';
+      } else {
+        errorMessage.value = 'El JSON de pasos debe ser un arreglo de objetos.';
+      }
+    } catch {
+      errorMessage.value = 'Sintaxis JSON inválida en los pasos de la plantilla.';
+    }
+    renderDryRunPreview();
+  }
+
+  function updatePreview() {
+    if (rawJsonMode.value) {
+      syncRawToSteps();
+      return;
+    }
+    renderDryRunPreview();
   }
 
   async function handleSave() {

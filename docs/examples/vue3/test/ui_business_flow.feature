@@ -1342,6 +1342,15 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     When click("#btn-wallboard-expand-events-hud")
     Then waitFor("#wallboard-events-hud")
 
+  @smoke @webfig
+  Scenario: 133. Ruta inexistente redirige a Centro de Mando y WebFig expone botón Dual Refresh sin telemetría sintética (Spec 117 Ola 2)
+    Given driver baseUrl + '/ruta-desconocida-spec117'
+    And waitFor(".kpi-strip")
+    Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live'
+    And waitFor(".webfig-layout")
+    And waitFor("#btn-webfig-refresh")
+    Then match script("!document.querySelector('.router-context-header')?.innerText.includes('14d 06:32:11')") == true
+
 
 
 

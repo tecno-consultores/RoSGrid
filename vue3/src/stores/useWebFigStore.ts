@@ -117,6 +117,8 @@ export const useWebFigStore = defineStore('webfig', () => {
     safeModeTimer = setInterval(() => {
       if (safeModeCountdownSeconds.value > 1) {
         safeModeCountdownSeconds.value -= 1;
+      } else if (isConfirmingSafeMode) {
+        safeModeCountdownSeconds.value = 0;
       } else {
         safeModeCountdownSeconds.value = 0;
         void rollbackSafeModeChanges(true);
@@ -278,11 +280,6 @@ export const useWebFigStore = defineStore('webfig', () => {
       const detail = ev?.detail as { detail?: string; approval_request_id?: string } | undefined;
       notifyMakerCheckerPending(detail?.detail, detail?.approval_request_id);
     }) as EventListener);
-
-    window.addEventListener('rosgrid:mutation-failed', () => {
-      if (isConfirmingSafeMode) return;
-      stopSafeMode();
-    });
   }
 
   function clearRouterWorkspace(): void {

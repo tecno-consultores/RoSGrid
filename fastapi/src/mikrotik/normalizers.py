@@ -35,18 +35,22 @@ def to_routeros_bool(val: bool) -> str:
 
 
 def _parse_time_colon_format(val: str) -> int:
-    parts = val.split(":")
-    if len(parts) == 3:
-        h, m, s = map(int, parts)
-        return h * 3600 + m * 60 + s
-    if len(parts) == 2:
-        m, s = map(int, parts)
-        return m * 60 + s
-    return int(parts[0])
+    try:
+        parts = val.split(":")
+        if len(parts) == 3:
+            h, m, s = map(int, parts)
+            return h * 3600 + m * 60 + s
+        if len(parts) == 2:
+            m, s = map(int, parts)
+            return m * 60 + s
+        return int(parts[0])
+    except (TypeError, ValueError):
+        return 0
 
 
 def _parse_time_unit_format(val: str) -> int:
-    match = _DURATION_REGEX.fullmatch(val)
+    compact = val.replace(" ", "")
+    match = _DURATION_REGEX.fullmatch(compact)
     if not match:
         return 0
     w = int(match.group("weeks") or 0)
@@ -58,7 +62,7 @@ def _parse_time_unit_format(val: str) -> int:
 
 
 def parse_routeros_duration(val: str | float | None) -> int:
-    """Parsea representaciones de tiempo de RouterOS (ej. '00:01:00', '1h30m', '10s') a segundos."""
+    """Parsea representaciones de tiempo de RouterOS (ej. '00:01:00', '1d 00:01:00', '1h30m', '10s') a segundos."""
     if val is None:
         return 0
     if isinstance(val, (int, float)):
@@ -67,6 +71,11 @@ def parse_routeros_duration(val: str | float | None) -> int:
     if not cleaned:
         return 0
     if ":" in cleaned:
+        prefix_match = re.match(r"^((?:\d+\s*[wd]\s*)+)(.+)$", cleaned)
+        if prefix_match:
+            return _parse_time_unit_format(prefix_match.group(1)) + _parse_time_colon_format(
+                prefix_match.group(2).strip()
+            )
         return _parse_time_colon_format(cleaned)
     if cleaned.isdigit():
         return int(cleaned)

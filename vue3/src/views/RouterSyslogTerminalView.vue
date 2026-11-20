@@ -149,14 +149,20 @@ function stopPolling(): void {
   }
 }
 
+let skipNextActivatedLoad = true;
+
 onMounted(() => {
   loadSyslogEvents();
   startPolling();
 });
 
 onActivated(() => {
-  loadSyslogEvents();
   startPolling();
+  if (skipNextActivatedLoad) {
+    skipNextActivatedLoad = false;
+    return;
+  }
+  loadSyslogEvents();
 });
 
 onDeactivated(() => {

@@ -97,8 +97,8 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       data: {
         router_id: 'r-vault-1',
         api_username: 'rosgrid_admin',
-        current_password: 'SecretMikrotikKey#2026',
-        previous_password: 'PreviousSecret#123',
+        current_password: 'SecretMikrotikKey#2026', // qa-secret-fixture-ok
+        previous_password: 'PreviousSecret#123', // qa-secret-fixture-ok
         auto_purge_seconds: 30,
       },
       headers: new Headers(),
@@ -152,7 +152,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.find('.btn-op--repin').trigger('click');
     expect(wrapper.emitted('repinned')).toBeFalsy();
 
-    // Confirmar rotación con error
+    // Confirmar rotación con error tras ingresar Step-Up 2FA
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.spyOn(http, 'post').mockRejectedValueOnce({
       message: 'Fallo al rotar clave',
@@ -160,9 +160,16 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
 
     await wrapper.find('.btn-op--rotate').trigger('click');
     await flushPromises();
+    const rotateTotpInputsErr = wrapper.findAll('#totp-input');
+    expect(rotateTotpInputsErr.length).toBeGreaterThan(0);
+    await rotateTotpInputsErr[rotateTotpInputsErr.length - 1].setValue('654321');
+    const stepupFormsErr = wrapper.findAll('.rg-stepup-modal form');
+    await stepupFormsErr[stepupFormsErr.length - 1].trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.stepup-error').text()).toContain('Fallo al rotar clave');
     expect(wrapper.find('.banner--error').text()).toContain('Fallo al rotar clave');
 
-    // Confirmar rotación con éxito
+    // Confirmar rotación con éxito enviando totp_code de 6 dígitos
     const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { success: true },
@@ -171,8 +178,16 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
 
     await wrapper.find('.btn-op--rotate').trigger('click');
     await flushPromises();
+    const rotateTotpInputsOk = wrapper.findAll('#totp-input');
+    await rotateTotpInputsOk[rotateTotpInputsOk.length - 1].setValue('123456');
+    const stepupFormsOk = wrapper.findAll('.rg-stepup-modal form');
+    await stepupFormsOk[stepupFormsOk.length - 1].trigger('submit');
+    await flushPromises();
     expect(wrapper.emitted('rotated')).toBeTruthy();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/vault/rotate-now');
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/inventory/routers/r-vault-1/vault/rotate-now',
+      { totp_code: '123456' },
+    );
 
     // Re-pin SSL con rechazo
     vi.spyOn(http, 'post').mockRejectedValueOnce({
@@ -229,7 +244,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       headers: new Headers(),
       data: {
         api_username: 'rosgrid_admin',
-        current_password: 'RealSecurePassword123!',
+        current_password: 'RealSecurePassword123!', // qa-secret-fixture-ok
         auto_purge_seconds: 30,
       },
     });
@@ -267,19 +282,25 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.setProps({ router: sampleRouter });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
 
-    // Error con detail en rotación
+    // Error con detail en rotación tras Step-Up 2FA
     vi.spyOn(http, 'post').mockRejectedValueOnce({
       detail: 'Detalle de fallo en rotación',
     });
     await wrapper.find('.btn-op--rotate').trigger('click');
     await flushPromises();
-    expect(wrapper.find('.banner--error').text()).toContain('Detalle de fallo en rotación');
+    await wrapper.find('.rg-stepup-modal #totp-input').setValue('222333');
+    await wrapper.find('.rg-stepup-modal form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.stepup-error').text()).toContain('Detalle de fallo en rotación');
 
     // Error genérico en rotación
     vi.spyOn(http, 'post').mockRejectedValueOnce({});
     await wrapper.find('.btn-op--rotate').trigger('click');
     await flushPromises();
-    expect(wrapper.find('.banner--error').text()).toContain('Error al rotar la clave de la API.');
+    await wrapper.find('.rg-stepup-modal #totp-input').setValue('333444');
+    await wrapper.find('.rg-stepup-modal form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.stepup-error').text()).toContain('Error al rotar la clave de la API.');
 
     // Error con detail en re-pin
     vi.spyOn(http, 'post').mockRejectedValueOnce({

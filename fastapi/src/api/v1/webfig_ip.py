@@ -12,14 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _audit_webfig_mutation,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
+    intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikApiError, MikrotikRestClient
 from src.models.core import SystemRoleEnum
+from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
 from src.schemas.webfig_l1_net import (
     DhcpClientCreateRequest,
@@ -117,13 +120,39 @@ async def create_ip_address(
     if payload.comment:
         body["comment"] = payload.comment
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear dirección IP {payload.address} en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/address",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/address",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ip/address", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ADDRESS_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/address",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -157,8 +186,22 @@ async def update_ip_address(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar dirección IP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/address/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/address/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/address",
             action="set",
@@ -166,6 +209,18 @@ async def update_ip_address(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ip/address/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ADDRESS_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/address/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -186,8 +241,21 @@ async def delete_ip_address(
     """Elimina una dirección IP existente bajo Safe Mode."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar dirección IP ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/address/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/address/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/address",
             action="delete",
@@ -195,6 +263,17 @@ async def delete_ip_address(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ip/address/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/address")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ADDRESS_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/address/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -250,13 +329,39 @@ async def create_route(
     if payload.comment:
         body["comment"] = payload.comment
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear ruta IP {payload.dst_address} -> {payload.gateway}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/route",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/route",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ip/route", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/route")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ROUTE_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/route",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/routes/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -294,8 +399,22 @@ async def update_route(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar ruta IP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/route/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/route/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/route",
             action="set",
@@ -303,6 +422,18 @@ async def update_route(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ip/route/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/route")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ROUTE_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/route/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/routes/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -323,8 +454,21 @@ async def delete_route(
     """Elimina una ruta bajo Safe Mode."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar ruta IP ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/route/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/route/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/route",
             action="delete",
@@ -332,6 +476,17 @@ async def delete_route(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ip/route/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/route")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ROUTE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/route/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -385,6 +540,16 @@ async def create_arp(
     async with client:
         res = await client.put("/ip/arp", json_data=body)
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/arp")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ARP_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/arp",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -420,6 +585,15 @@ async def update_arp(
     async with client:
         res = await client.patch(f"/ip/arp/{item_id}", json_data=patch_data)
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/arp")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ARP_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/arp/{item_id}",
+        after_state=patch_data,
+    )
     return res
 
 
@@ -443,6 +617,15 @@ async def delete_arp(
     async with client:
         res = await client.delete(f"/ip/arp/{item_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/arp")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_ARP_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/arp/{item_id}",
+        before_state={".id": item_id},
+    )
     return res
 
 
@@ -490,9 +673,10 @@ async def create_pool(
     body: dict[str, Any] = {"name": payload.name, "ranges": payload.ranges}
     if payload.next_pool:
         body["next-pool"] = payload.next_pool
-    async with client:
+
+    async def _upsert_pool() -> Any:
         try:
-            res = await client.put("/ip/pool", json_data=body)
+            return await client.put("/ip/pool", json_data=body)
         except MikrotikApiError:
             existing_pools = await client.get("/ip/pool")
             existing = (
@@ -509,8 +693,40 @@ async def create_pool(
             )
             if existing is None:
                 raise
-            res = await client.patch(f"/ip/pool/{existing['.id']}", json_data=body)
+            return await client.patch(f"/ip/pool/{existing['.id']}", json_data=body)
+
+    async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear/actualizar IP Pool '{payload.name}' ({payload.ranges})",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/pool",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ip/pool",
+            action="create",
+            before_state=body,
+            coro_fn=_upsert_pool,
+        )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_POOL_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/pool",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -543,6 +759,20 @@ async def update_pool(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar IP Pool ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/pool/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/pool/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -553,6 +783,16 @@ async def update_pool(
             coro_fn=lambda: client.patch(f"/ip/pool/{item_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_POOL_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/pool/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -574,6 +814,19 @@ async def delete_pool(
     """Elimina un pool de conexiones IP bajo Safe Mode."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar IP Pool ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/pool/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/pool/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -584,6 +837,15 @@ async def delete_pool(
             coro_fn=lambda: client.delete(f"/ip/pool/{item_id}"),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/pool")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_POOL_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/pool/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
     return res
 
 
@@ -640,6 +902,20 @@ async def create_dhcp_lease(
         body["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear DHCP Lease estático {payload.address} ({payload.mac_address})",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/dhcp-server/lease",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         res = await execute_safe_mutation(
             client=client,
             menu="ip/dhcp-server/lease",
@@ -648,6 +924,16 @@ async def create_dhcp_lease(
             coro_fn=lambda: client.put("/ip/dhcp-server/lease", json_data=body),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_LEASE_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/dhcp-server/lease",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -674,6 +960,15 @@ async def make_dhcp_lease_static(
     async with client:
         res = await client.post("/ip/dhcp-server/lease/make-static", json_data={"numbers": item_id})
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_LEASE_MADE_STATIC",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/ip/dhcp-server/lease/make-static",
+        after_state={"numbers": item_id},
+    )
     return res
 
 
@@ -709,8 +1004,40 @@ async def update_dhcp_lease(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
     async with client:
-        res = await client.patch(f"/ip/dhcp-server/lease/{item_id}", json_data=patch_data)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar DHCP Lease ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/dhcp-server/lease/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ip/dhcp-server/lease/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu="ip/dhcp-server/lease",
+            action="set",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.patch(f"/ip/dhcp-server/lease/{item_id}", json_data=patch_data),
+        )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_LEASE_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/lease/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -732,9 +1059,39 @@ async def delete_dhcp_lease(
     """Libera o elimina una concesión DHCP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        res = await client.delete(f"/ip/dhcp-server/lease/{item_id}")
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar DHCP Lease ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/dhcp-server/lease/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/ip/dhcp-server/lease/{item_id}")
+        await execute_safe_mutation(
+            client=client,
+            menu="ip/dhcp-server/lease",
+            action="delete",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.delete(f"/ip/dhcp-server/lease/{item_id}"),
+        )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
-    return res
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_LEASE_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/lease/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return {}
 
 
 # ============================================================================
@@ -812,6 +1169,20 @@ async def create_dhcp_server(
             return await client.patch(f"/ip/dhcp-server/{existing['.id']}", json_data=body)
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear/actualizar servidor DHCP '{payload.name}' en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/dhcp-server",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         res = await execute_safe_mutation(
             client=client,
             menu="ip/dhcp-server",
@@ -820,6 +1191,16 @@ async def create_dhcp_server(
             coro_fn=_upsert_server,
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_SERVER_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/dhcp-server",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -856,6 +1237,20 @@ async def update_dhcp_server(
         patch_data["disabled"] = payload.disabled
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar servidor DHCP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/dhcp-server/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-server/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -866,6 +1261,16 @@ async def update_dhcp_server(
             coro_fn=lambda: client.patch(f"/ip/dhcp-server/{item_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_SERVER_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -887,6 +1292,19 @@ async def delete_dhcp_server(
     """Elimina una instancia de servidor DHCP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar servidor DHCP ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/dhcp-server/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-server/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -897,6 +1315,15 @@ async def delete_dhcp_server(
             coro_fn=lambda: client.delete(f"/ip/dhcp-server/{item_id}"),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_SERVER_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
     return res
 
 
@@ -971,6 +1398,20 @@ async def create_dhcp_network(
             return await client.patch(f"/ip/dhcp-server/network/{existing['.id']}", json_data=patch_body)
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear/actualizar red DHCP '{payload.address}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/dhcp-server/network",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         res = await execute_safe_mutation(
             client=client,
             menu="ip/dhcp-server/network",
@@ -979,6 +1420,16 @@ async def create_dhcp_network(
             coro_fn=_upsert_network,
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/network")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_NETWORK_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/dhcp-server/network",
+        after_state=body,
+        status_code=201,
+    )
     return res
 
 
@@ -1015,6 +1466,20 @@ async def update_dhcp_network(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar red DHCP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/dhcp-server/network/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-server/network/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -1025,6 +1490,16 @@ async def update_dhcp_network(
             coro_fn=lambda: client.patch(f"/ip/dhcp-server/network/{item_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/network")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_NETWORK_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/network/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -1046,6 +1521,19 @@ async def delete_dhcp_network(
     """Elimina una subred del servidor DHCP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar red DHCP ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/dhcp-server/network/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-server/network/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -1056,6 +1544,15 @@ async def delete_dhcp_network(
             coro_fn=lambda: client.delete(f"/ip/dhcp-server/network/{item_id}"),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/network")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_NETWORK_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/dhcp-server/network/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
     return res
 
 
@@ -1111,13 +1608,39 @@ async def create_dhcp_client(
         body["comment"] = payload.comment
 
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear DHCP Client WAN en {payload.interface}",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/dhcp-client",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dhcp-client",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ip/dhcp-client", json_data=body),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_CLIENT_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/dhcp-client",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1155,6 +1678,20 @@ async def update_dhcp_client(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar DHCP Client WAN ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/dhcp-client/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-client/{item_id}")
         res = await execute_safe_mutation(
             client=client,
@@ -1165,6 +1702,16 @@ async def update_dhcp_client(
             coro_fn=lambda: client.patch(f"/ip/dhcp-client/{item_id}", json_data=patch_data),
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_CLIENT_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/dhcp-client/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
     return res
 
 
@@ -1186,8 +1733,21 @@ async def delete_dhcp_client(
     """Elimina un cliente DHCP WAN."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar DHCP Client WAN ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/dhcp-client/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dhcp-client/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dhcp-client",
             action="delete",
@@ -1195,6 +1755,17 @@ async def delete_dhcp_client(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ip/dhcp-client/{item_id}"),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_CLIENT_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/dhcp-client/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 @router.post("/dhcp-clients/{item_id}/renew", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1215,7 +1786,18 @@ async def renew_dhcp_client(
     """Renueva concesión WAN del cliente DHCP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await client.post("/ip/dhcp-client/renew", json_data={"numbers": item_id})
+        res = await client.post("/ip/dhcp-client/renew", json_data={"numbers": item_id})
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_CLIENT_RENEWED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/ip/dhcp-client/renew",
+        after_state={"numbers": item_id},
+    )
+    return res
 
 
 @router.post("/dhcp-clients/{item_id}/release", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1236,7 +1818,18 @@ async def release_dhcp_client(
     """Libera concesión WAN del cliente DHCP."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await client.post("/ip/dhcp-client/release", json_data={"numbers": item_id})
+        res = await client.post("/ip/dhcp-client/release", json_data={"numbers": item_id})
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-client")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="DHCP_CLIENT_RELEASED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/ip/dhcp-client/release",
+        after_state={"numbers": item_id},
+    )
+    return res
 
 
 # ============================================================================
@@ -1296,14 +1889,38 @@ async def update_dns_settings(
         patch_data["verify-doh-cert"] = "yes" if payload.verify_doh_cert else "no"
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary="Actualizar configuración DNS del router",
+            ros_rest_method="POST",
+            ros_rest_path="/ip/dns/set",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get("/ip/dns")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dns",
             action="set",
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.post("/ip/dns/set", json_data=patch_data),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_DNS_SETTINGS_UPDATED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/ip/dns/set",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.post(
@@ -1341,13 +1958,38 @@ async def create_dns_static(
         body["comment"] = payload.comment
 
     async with client:
-        return await execute_safe_mutation(
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear registro DNS estático '{payload.name}'",
+            ros_rest_method="PUT",
+            ros_rest_path="/ip/dns/static",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dns/static",
             action="create",
             before_state=body,
             coro_fn=lambda: client.put("/ip/dns/static", json_data=body),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_DNS_STATIC_CREATED",
+        ros_rest_method="PUT",
+        ros_rest_endpoint="/rest/ip/dns/static",
+        after_state=body,
+        status_code=201,
+    )
+    return res
 
 
 @router.patch("/dns/static/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1385,8 +2027,22 @@ async def update_dns_static(
         patch_data["comment"] = payload.comment
 
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar registro DNS estático ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/dns/static/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dns/static/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dns/static",
             action="update",
@@ -1394,6 +2050,17 @@ async def update_dns_static(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ip/dns/static/{item_id}", json_data=patch_data),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_DNS_STATIC_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/dns/static/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res
 
 
 @router.delete("/dns/static/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1414,8 +2081,21 @@ async def delete_dns_static(
     """Elimina un registro DNS estático."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar registro DNS estático ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/ip/dns/static/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/dns/static/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/dns/static",
             action="delete",
@@ -1423,6 +2103,16 @@ async def delete_dns_static(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.delete(f"/ip/dns/static/{item_id}"),
         )
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_DNS_STATIC_DELETED",
+        ros_rest_method="DELETE",
+        ros_rest_endpoint=f"/rest/ip/dns/static/{item_id}",
+        before_state=before if isinstance(before, dict) else {".id": item_id},
+    )
+    return res
 
 
 @router.post("/dns/flush-cache", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
@@ -1442,7 +2132,16 @@ async def flush_dns_cache(
     """Vacía la caché DNS del router."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
-        return await client.post("/ip/dns/cache/flush")
+        res = await client.post("/ip/dns/cache/flush")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_DNS_CACHE_FLUSHED",
+        ros_rest_method="POST",
+        ros_rest_endpoint="/rest/ip/dns/cache/flush",
+    )
+    return res
 
 
 @router.get("/neighbors")
@@ -1495,7 +2194,7 @@ async def update_service(
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
-    """Modifica puerto o IPs permitidas de un servicio con regla anti-suicidio en www-ssl."""
+    """Modifica puerto o IPs permitidas de un servicio con regla anti-suicidio en www-ssl y Maker-Checker."""
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.port is not None:
@@ -1507,8 +2206,21 @@ async def update_service(
 
     async with client:
         await _verify_anti_suicide_rule(client, item_id, payload)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar servicio de gestión IP ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/ip/service/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/ip/service/{item_id}")
-        return await execute_safe_mutation(
+        res = await execute_safe_mutation(
             client=client,
             menu="ip/service",
             action="set",
@@ -1516,3 +2228,15 @@ async def update_service(
             before_state=before if isinstance(before, dict) else {},
             coro_fn=lambda: client.patch(f"/ip/service/{item_id}", json_data=patch_data),
         )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/service")
+    await _audit_webfig_mutation(
+        db,
+        claims,
+        router_id=router_id,
+        event_action="IP_SERVICE_UPDATED",
+        ros_rest_method="PATCH",
+        ros_rest_endpoint=f"/rest/ip/service/{item_id}",
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
+    )
+    return res

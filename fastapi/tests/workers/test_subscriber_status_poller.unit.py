@@ -195,10 +195,10 @@ async def test_poller_isp_mode_falls_back_to_dhcp_leases_for_dhcp_subscribers(
 
 
 @pytest.mark.asyncio
-async def test_poller_icmp_probe_marks_powered_off_dhcp_device_offline(
+async def test_poller_icmp_probe_preserves_dhcp_bound_cpe_blocking_icmp(
     mock_tenant_id: uuid.UUID, mock_router: Router, mock_device: SubscriberDevice
 ) -> None:
-    """Verifica que cuando verify_icmp=True, si la ONU no responde Ping aunque el lease DHCP siga bound, pasa a OFFLINE."""
+    """Spec 117: Si un abonado tiene lease DHCP bound pero su CPE bloquea ICMP, NO se marca OFFLINE."""
     mock_redis = AsyncMock()
     mock_redis.get.return_value = None
     mock_session = AsyncMock()
@@ -223,16 +223,17 @@ async def test_poller_icmp_probe_marks_powered_off_dhcp_device_offline(
                 is_isp_mode=False,
                 verify_icmp=True,
             )
-            assert changed == 1
-            assert mock_device.last_reachability_status == "OFFLINE"
-            mock_redis.publish.assert_called_once()
+            assert changed == 0
+            assert mock_device.last_reachability_status == "ONLINE"
+            mock_client.post.assert_not_called()
+            mock_redis.publish.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_poller_icmp_probe_marks_phantom_pppoe_session_offline(
+async def test_poller_icmp_probe_preserves_pppoe_active_cpe_blocking_icmp(
     mock_tenant_id: uuid.UUID, mock_router: Router, mock_device: SubscriberDevice
 ) -> None:
-    """Spec 84: Si existe una sesión PPPoE fantasma en /ppp/active pero el ping ICMP falla, descarta pppoe_username y pasa a OFFLINE."""
+    """Spec 117: Si existe sesión PPPoE activa en /ppp/active aunque el CPE bloquee ICMP, NO pasa a OFFLINE."""
     mock_redis = AsyncMock()
     mock_redis.get.return_value = None
     mock_session = AsyncMock()
@@ -261,9 +262,10 @@ async def test_poller_icmp_probe_marks_phantom_pppoe_session_offline(
                 is_isp_mode=True,
                 verify_icmp=True,
             )
-            assert changed == 1
-            assert mock_device.last_reachability_status == "OFFLINE"
-            mock_redis.publish.assert_called_once()
+            assert changed == 0
+            assert mock_device.last_reachability_status == "ONLINE"
+            mock_client.post.assert_not_called()
+            mock_redis.publish.assert_not_called()
 
 
 def test_clean_mac_hex_helpers() -> None:

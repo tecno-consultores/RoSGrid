@@ -273,9 +273,28 @@ describe('useWebFigStore — Pestañas en RAM (Cola máx 5) y Safe Mode 60s 2 Fa
     expect(store.isSafeModeBusy).toBe(false);
     expect(store.safeModeError).toContain(failMsg);
 
-    // Tampoco apaga el banner ante rosgrid:mutation-failed si no está confirmando? Sí apaga para otras mutaciones
+    // Un evento ajeno rosgrid:mutation-failed NO cancela una sesión Safe Mode activa de otra mutación
     window.dispatchEvent(new CustomEvent('rosgrid:mutation-failed'));
+    expect(store.isSafeModeActive).toBe(true);
+
+    // Mientras confirma Safe Mode, el countdown no dispara rollback al llegar a 0
+    vi.useFakeTimers();
+    let resolveConfirm!: () => void;
+    vi.mocked(http.post).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveConfirm = () => resolve({ status: 200, data: { status: 'CONFIRMED' }, headers: new Headers() });
+        }),
+    );
+    store.startSafeModeCountdown(1, { job_name: 'job-in-confirm' });
+    const confirmPromise = store.confirmSafeModeChanges();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(store.safeModeCountdownSeconds).toBe(0);
+    expect(http.post).toHaveBeenCalledTimes(2); // 1 del fallo previo + 1 confirm actual (0 rollbacks)
+    resolveConfirm();
+    await confirmPromise;
     expect(store.isSafeModeActive).toBe(false);
+    vi.useRealTimers();
 
     store.startSafeModeCountdown(60);
     store.resetState();

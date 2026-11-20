@@ -194,8 +194,46 @@ async def _sync_router_syslog_flags(client: MikrotikRestClient, redis: Any, r: R
         logger.debug("Fallo al verificar acción Syslog para %s: %s", r.display_name, s_exc)
 
 
-async def _evaluate_single_router(session: Any, redis: Any, r: Router) -> None:
-    in_maint = await _check_router_in_maintenance(session, r.tenant_id, r.id)
+_ROUTER_SYNC_FIELDS: tuple[str, ...] = (
+    "ssl_sha256_fingerprint",
+    "ssl_trust_status",
+    "ssl_pinned_at",
+    "ros_identity",
+    "display_name",
+    "ros_version",
+    "board_name",
+    "architecture_name",
+    "model_name",
+    "firmware_version",
+    "upgrade_firmware_version",
+    "serial_number",
+    "last_discovery_sync_at",
+    "is_reachable",
+    "last_seen_at",
+    "last_connection_error",
+)
+
+
+def _snapshot_router_sync_fields(r: Router) -> dict[str, Any]:
+    return {field: getattr(r, field, None) for field in _ROUTER_SYNC_FIELDS}
+
+
+def _compute_router_delta(r: Router, before: dict[str, Any]) -> dict[str, Any]:
+    return {
+        field: getattr(r, field, None) for field in _ROUTER_SYNC_FIELDS if getattr(r, field, None) != before.get(field)
+    }
+
+
+async def _evaluate_single_router(
+    session: Any,
+    redis: Any,
+    r: Router,
+    *,
+    in_maintenance: bool | None = None,
+) -> None:
+    in_maint = (
+        in_maintenance if in_maintenance is not None else await _check_router_in_maintenance(session, r.tenant_id, r.id)
+    )
     state_key = f"rg:{r.tenant_id}:mon_state:{r.id}"
     cur_state = await redis.hgetall(state_key)
 
@@ -250,8 +288,47 @@ async def _evaluate_single_router(session: Any, redis: Any, r: Router) -> None:
         await _publish_alert_and_event(redis, r.tenant_id, r.id, r.display_name, alert, new_status)
 
 
+async def _load_router_eval_context(
+    r_id: uuid.UUID,
+    t_id: uuid.UUID,
+    fallback_r: Router,
+) -> tuple[Router, bool, dict[str, Any]]:
+    from src.db.session import set_tenant_context
+
+    async with async_session_maker() as r_session:
+        if type(r_session) is AsyncSession:
+            await set_tenant_context(r_session, t_id, is_superadmin=False)
+        reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == r_id)
+        reloaded = (await r_session.execute(reload_stmt)).scalar_one_or_none()
+        r_target = reloaded if reloaded is not None else fallback_r
+        in_maint = await _check_router_in_maintenance(r_session, t_id, r_id)
+        snapshot = _snapshot_router_sync_fields(r_target)
+        if type(r_session) is AsyncSession:
+            r_session.expunge_all()
+        return r_target, in_maint, snapshot
+
+
+async def _persist_router_eval_delta(
+    r_id: uuid.UUID,
+    t_id: uuid.UUID,
+    delta: dict[str, Any],
+) -> None:
+    from src.db.session import set_tenant_context
+
+    if not delta:
+        return
+    async with async_session_maker() as w_session:
+        if type(w_session) is AsyncSession:
+            await set_tenant_context(w_session, t_id, is_superadmin=False)
+        row = (await w_session.execute(select(Router).where(Router.id == r_id))).scalar_one_or_none()
+        if row is not None:
+            for field, val in delta.items():
+                setattr(row, field, val)
+        await w_session.commit()
+
+
 async def run_health_monitor_cycle() -> None:
-    """Ejecuta una ronda de sondeo de salud aislando una AsyncSession por cada router."""
+    """Ejecuta una ronda de sondeo de salud sin retener conexiones PostgreSQL durante el I/O a MikroTik."""
     from src.db.session import set_tenant_context
 
     redis = get_redis_client()
@@ -271,19 +348,15 @@ async def run_health_monitor_cycle() -> None:
         except Exception as m_exc:
             logger.error("Error al purgar ventanas de mantenimiento expiradas: %s", m_exc)
 
-    sem = asyncio.Semaphore(20)
+    sem = asyncio.Semaphore(10)
 
     async def _eval_with_sem(r_id: uuid.UUID, t_id: uuid.UUID, fallback_r: Router) -> None:
         async with sem:
             try:
-                async with async_session_maker() as r_session:
-                    if type(r_session) is AsyncSession:
-                        await set_tenant_context(r_session, t_id, is_superadmin=False)
-                    reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == r_id)
-                    reloaded = (await r_session.execute(reload_stmt)).scalar_one_or_none()
-                    r_target = reloaded if reloaded is not None else fallback_r
-                    await _evaluate_single_router(r_session, redis, r_target)
-                    await r_session.commit()
+                r_target, in_maint, before_snapshot = await _load_router_eval_context(r_id, t_id, fallback_r)
+                await _evaluate_single_router(None, redis, r_target, in_maintenance=in_maint)
+                delta = _compute_router_delta(r_target, before_snapshot)
+                await _persist_router_eval_delta(r_id, t_id, delta)
             except Exception as exc:
                 logger.error("Error al monitorear router %s: %s", r_id, exc)
 

@@ -187,14 +187,21 @@ async def test_isolate_network_service_flow() -> None:
         [{"name": "SUB_EP-ACTIVE-2", ".id": "*Q1"}],  # queue check -> found
     ]
 
+    async def _passthrough_safe_mutation(*, coro_fn: Any, **kwargs: Any) -> Any:
+        return await coro_fn()
+
     with (
         patch("src.api.v1.network_services.get_router_and_client", AsyncMock(return_value=(MagicMock(), mock_client))),
+        patch(
+            "src.api.v1.network_services.execute_safe_mutation", AsyncMock(side_effect=_passthrough_safe_mutation)
+        ) as mock_safe,
         patch("src.api.v1.network_services.write_audit_log", make_asserting_audit_mock()) as mock_ns_audit1,
         patch("src.api.v1.network_services.publish_network_service_event", AsyncMock()) as mock_pub,
     ):
         res_iso = await isolate_network_service(s_id, idempotency_key=valid_idem, db=db, claims=claims)
         assert res_iso.status == "ISOLATED"
         assert dev_active.status == CustomerServiceStatusEnum.SUSPENDED
+        mock_safe.assert_awaited_once()
         mock_client.put.assert_awaited_once()
         mock_client.patch.assert_awaited_once_with(
             "/queue/simple/*Q1",
@@ -203,6 +210,23 @@ async def test_isolate_network_service_flow() -> None:
         mock_pub.assert_awaited_once()
         assert mock_pub.await_args.kwargs["event_name"] == "DEVICE_ISOLATED"
         mock_ns_audit1.assert_awaited_once()
+
+    # 3b. SUPPORT_L2 es interceptado por Maker-Checker (HTTP 202 sin mutar BD)
+    from fastapi.responses import JSONResponse
+
+    dev_active.status = CustomerServiceStatusEnum.ACTIVE
+    claims_l2 = {"tid": str(t_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.SUPPORT_L2.value}
+    with (
+        patch("src.api.v1.network_services.get_router_and_client", AsyncMock(return_value=(MagicMock(), mock_client))),
+        patch(
+            "src.api.v1.network_services.intercept_maker_checker_if_needed",
+            AsyncMock(return_value=JSONResponse(status_code=202, content={"status": "INTERCEPTED_FOR_APPROVAL"})),
+        ),
+    ):
+        res_l2 = await isolate_network_service(s_id, idempotency_key=valid_idem, db=db, claims=claims_l2)
+        assert isinstance(res_l2, JSONResponse)
+        assert res_l2.status_code == 202
+        assert dev_active.status == CustomerServiceStatusEnum.ACTIVE
 
     # 4. Router failure fallback (does not crash DB update; error ocurre en operación de cliente, post-permiso)
     dev_active.status = CustomerServiceStatusEnum.ACTIVE
