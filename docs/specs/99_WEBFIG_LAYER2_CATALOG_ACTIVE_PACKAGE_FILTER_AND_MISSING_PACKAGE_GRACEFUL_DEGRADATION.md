@@ -1,6 +1,6 @@
 # Especificación 99: Filtrado de Paquetes Activos en Catálogo Capa 2 (`/system/package`) y Degradación Elegante para Paquetes Opcionales No Instalados (`container`, `zerotier`)
 
-**Estado:** Pendiente de Implementación (`[ ]` Hito 30.22)  
+**Estado:** `✅ Completado (Hito 30.22)`  
 **Target de Ejecución:** Gemini 3.8 Flash (High)  
 **Ámbito:** Backend (`fastapi/src/api/v1/webfig_layer2.py`) + Frontend (`vue3/src/components/webfig/RouterSidebarMenu.vue`, `vue3/src/views/DynamicLayer2ResourceView.vue`) + Suite de Pruebas 11X (`fastapi/tests/api/test_webfig_layer2_universal.unit.py`, `vue3/src/views/webfigViews.unit.ts`, Karate Labs BDD)
 

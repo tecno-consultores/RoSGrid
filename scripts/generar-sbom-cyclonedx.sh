@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-# Generador automatizado de Software Bill of Materials (SBOM) CycloneDX 1.6 (OWASP DevGuide 5.3.4 / DISA STIG V-222658)
+# Generador automatizado de Software Bill of Materials (SBOM) CycloneDX 1.7 con Trivy 0.76.2 (OWASP DevGuide 5.3.4 / DISA STIG V-222658)
 
 LC_ALL=C
 set -euo pipefail
@@ -51,4 +51,4 @@ if pypi == 0 or npm == 0:
 }
 
 read -r PYPI_TOTAL NPM_TOTAL <<< "${PYPI_COUNT}"
-echo "[OK] SBOM CycloneDX 1.6 v${VERSION} verificado (${PYPI_TOTAL} pkg:pypi/, ${NPM_TOTAL} pkg:npm/) en docs/sbom/rosgrid-sbom.cdx.json"
+echo "[OK] SBOM CycloneDX 1.7 (Trivy 0.76.2) v${VERSION} verificado (${PYPI_TOTAL} pkg:pypi/, ${NPM_TOTAL} pkg:npm/) en docs/sbom/rosgrid-sbom.cdx.json"

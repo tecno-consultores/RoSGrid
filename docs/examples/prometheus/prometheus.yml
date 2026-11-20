@@ -13,6 +13,9 @@ scrape_configs:
   # 1. Métricas de la Plataforma RoSGrid (FastAPI / Python 3.15)
   - job_name: 'rosgrid-platform-api'
     metrics_path: '/metrics'
+    authorization:
+      type: Bearer
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-api:8000']
         labels:

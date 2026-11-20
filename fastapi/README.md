@@ -11,7 +11,7 @@ Backend asíncrono multi-tenant de **RoSGrid** para la administración centraliz
 | `src/main.py` | Arranque de FastAPI (`ORJSONResponse`), middlewares de seguridad (`SecurityHeadersMiddleware`, `CSRFProtectionMiddleware`, `IdempotencyMiddleware`), ocultamiento estricto de Swagger/OpenAPI en `ROSGRID_ENV=production` y endpoint `/health` + `/metrics`. |
 | `src/core/` | Configuración Pydantic (`config.py`), cifrado `AES-256-GCM` con AAD por tenant y Argon2id (`crypto.py`), protección anti-SSRF (`ssrf.py`), auditoría forense WORM encadenada con `SHA-256` (`audit.py`) y autenticación/RBAC. |
 | `src/db/` | Motor SQLAlchemy 2.0 asíncrono (`asyncpg`), sesiones aisladas por tenant mediante `SET LOCAL app.current_tenant_id` (`get_tenant_db_session`) y validación de **Row Level Security (RLS)**. |
-| `src/models/` | 26 tablas ORM multi-tenant con `tenant_id` y políticas `ENABLE`/`FORCE ROW LEVEL SECURITY` en PostgreSQL 17. |
+| `src/models/` | 26 tablas ORM totales (`tenants` + 25 tablas multi-tenant con `tenant_id` y políticas `ENABLE`/`FORCE ROW LEVEL SECURITY` en PostgreSQL 17). |
 | `src/schemas/` | Esquemas estrictos Pydantic v2 (`ConfigDict(extra="forbid")`) para validación de contratos REST y JSON-RPC 2.0. |
 | `src/mikrotik/` | Conector HTTP/REST v7 (`/rest/*`) con pooling TLS, pinning de huellas SSL **TOFU**, motor de **Safe Mode (60s Dead Man's Switch)** y resolución de clientes desde la bóveda. |
 | `src/services/` | Lógica de dominio desacoplada: multiplexor WebSocket bajo demanda (`telemetry_multiplexer.py`), motor CVE NIST NVD (`cve_matcher.py`), topología L2 MNDP/LLDP (`topology_l2.py`), diagnóstico y reenvío SIEM (`diagnostics_and_siem.py`) y actualizaciones PoE-aware (`poe_aware_upgrade.py`). |

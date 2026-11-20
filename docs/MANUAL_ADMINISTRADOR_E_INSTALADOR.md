@@ -1,8 +1,8 @@
 ---
 title: "RoSGrid — Manual de Administrador e Instalador"
 subtitle: "Guía Oficial de Despliegue Inmutable, Preparación de MikroTik RouterOS v7, Seguridad Multi-Tenant y Operación de Plataforma"
-version: "1.0.0"
-date: "2026-10-29"
+version: "1.3.0"
+date: "2026-11-20"
 author: "Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)"
 license: "GPL-3.0-only"
 ---
@@ -315,7 +315,7 @@ sequenceDiagram
 
 RoSGrid mantiene el principio **Zero-Metrics Storage** en PostgreSQL, pero expone **dos endpoints nativos para Prometheus** que permiten almacenar y graficar series históricas de meses o años en **Prometheus + Grafana**:
 
-1. **`GET /metrics` (Métricas Internas de la Plataforma RoSGrid):** Expone latencia HTTP (`http_request_duration_seconds`), tasa de peticiones por código de estado (`http_requests_total`), peticiones en vuelo y uso de CPU/RAM del contenedor FastAPI.
+1. **`GET /metrics` (Métricas Internas de la Plataforma RoSGrid):** Expone latencia HTTP (`http_request_duration_seconds`), tasa de peticiones por código de estado (`http_requests_total`), peticiones en vuelo y uso de CPU/RAM del contenedor FastAPI (protegido obligatoriamente en producción/staging mediante cabecera `Authorization: Bearer <ROSGRID_PROMETHEUS_SCRAPE_TOKEN>`).
 2. **`GET /api/v1/metrics/fleet` (Métricas de la Flota de Routers MikroTik):** Extrae en microsegundos desde la caché efímera en KeyDB el estado de cada router MikroTik en estado `PRODUCTION` (protegido por `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` y el flag `prometheus_fleet_exporter_enabled`):
    - `rosgrid_router_status{tenant_id, router_id, identity, model, ros_version}` (`1` = `ONLINE`, `0` = `OFFLINE`).
    - `rosgrid_router_cpu_percent{tenant_id, router_id, identity, model, ros_version}` (`0` a `100%`).
@@ -344,6 +344,9 @@ rule_files:
 scrape_configs:
   - job_name: 'rosgrid-platform-api'
     metrics_path: '/metrics'
+    authorization:
+      type: Bearer
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-api:8000']
         labels:

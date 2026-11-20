@@ -78,14 +78,16 @@ chmod 600 .env
 | `ROSGRID_PASSWORD_HISTORY_GENERATIONS` | Entero | `5` | Número de contraseñas históricas impedidas para reutilización (STIG `V-222545`). |
 | `ROSGRID_FORWARDED_ALLOW_IPS` | String | `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | CIDRs de proxies inversos de confianza para resolución de IP cliente (`X-Forwarded-For`). |
 | `ROSGRID_MIKROTIK_TIMEOUT_SECONDS` | Entero | `10` | Tiempo límite en segundos para llamadas HTTP a la REST API de MikroTik. |
+| `ROSGRID_MIKROTIK_FETCH_VERIFY_TLS` | Booleano | `true` | Exige verificación TLS estricta en descargas `/tool/fetch` hacia repositorios externos/RouterOS (Spec 117). |
 | `ROSGRID_SAFEMODE_ROLLBACK_SECONDS` | Entero | `60` | Tiempo de gracia del *Dead Man's Switch* en MikroTik antes de abortar cambios sin confirmar. |
 | `ROSGRID_BACKUP_RETENTION_DAYS` | Entero | `30` | Días de retención para respaldos automáticos y manuales de configuraciones `.rsc`. |
 | `ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS` | Entero | `180` | Intervalo en segundos del ciclo de sondeo pasivo de salud y abonados ejecutado por `rosgrid-worker`. |
 | `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED` | Booleano | `true` | Habilita la sonda ICMP ligera (`/rest/ping` `count=1`) en el poller híbrido de abonados DHCP/PPPoE. |
-| `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | String | `""` | Token Bearer obligatorio en `ROSGRID_ENV=production` para autenticar el scraping de `GET /api/v1/metrics/fleet`. |
+| `ROSGRID_SYSLOG_BIND_IP` | String | `127.0.0.1` | Dirección IP de enlace en el host para el puerto UDP Syslog (por defecto `127.0.0.1`; ajustar a IP LAN de gestión si los routers reportan desde la red externa). |
+| `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | String | `""` | Token Bearer obligatorio en `ROSGRID_ENV=production` para autenticar el scraping de `GET /metrics` y `GET /api/v1/metrics/fleet`. |
 | `ROSGRID_MCP_ENABLED` | Booleano | `false` | Activa el servidor Model Context Protocol (`POST /api/v1/mcp`) para agentes IA como Hermes o Claude. |
 | `ROSGRID_MCP_RATE_LIMIT_PER_MIN` | Entero | `30` | Límite de peticiones MCP por minuto por cuenta `SERVICE_ACCOUNT`. |
-| `ROSGRID_CORS_ORIGINS` | String | `*` | Lista de orígenes permitidos separados por comas para despliegues con Backend y Frontend en servidores separados (ej. `https://app.tuempresa.com,http://localhost:8085`). |
+| `ROSGRID_CORS_ORIGINS` | String | `http://localhost:8085` | Default recomendado en `.env.example` y Compose; acepta lista de orígenes permitidos separados por comas para despliegues con Backend y Frontend en servidores separados (`*` en `config.py` cierra credenciales en producción si no hay orígenes explícitos). |
 | `ROSGRID_CROSS_ORIGIN_COOKIES` | Booleano | `false` | Si es `true`, emite cookies de sesión sin prefijo `__Host-` con `SameSite=None; Secure` para permitir autenticación cross-domain. |
 | `ROSGRID_TELEMETRY_BEACON_ENABLED` | Booleano | `false` | Modelo **Opt-In** por defecto (Specs 55 y 113): si se habilita explícitamente (`true`), envía latido anónimo zero-PII con tolerancia air-gapped. |
 | `ROSGRID_TELEMETRY_BEACON_URL` | String | `https://rosgrid.net/api/telemetry/heartbeat` | Endpoint remoto oficial para el latido anónimo de telemetría de versiones. |
@@ -154,7 +156,7 @@ En `docker-compose.yml` o `docker-compose.prod.yml`, comenta el servicio `rosgri
 
 ```yaml
   rosgrid-redis:
-    image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+    image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
     container_name: rosgrid_redis
     hostname: rosgrid-redis
     restart: unless-stopped
@@ -253,7 +255,7 @@ docker compose logs -f rosgrid-api rosgrid-worker
 
 En despliegues de clúster o contenedores redundantes, múltiples instancias de Backend compitiendo por correr migraciones de base de datos pueden corromper el esquema de Alembic.
 
-RoSGrid implementa en su script de entrada (`scripts/entrypoint.sh`) la adquisición transaccional de un bloqueo consultivo en PostgreSQL antes de ejecutar `alembic upgrade head`:
+RoSGrid implementa en su script de entrada (`fastapi/scripts/entrypoint.sh`) la adquisición transaccional de un bloqueo consultivo en PostgreSQL antes de ejecutar `alembic upgrade head`:
 
 - **ID de Bloqueo Global:** `pg_advisory_lock(948271605)`
 - Si una instancia está migrando la base de datos, las demás instancias quedan en espera pasiva hasta que la migración concluye con éxito, tras lo cual liberan el candado e inician Uvicorn bajo `uvloop` y `httptools`.
@@ -286,7 +288,7 @@ Para construir y publicar imágenes de producción para Docker Hub cumpliendo la
 
 ```bash
 # Requiere privilegios de usuario regular (EUID != 0) con acceso al socket Docker
-./scripts/build.sh 1.0.0
+./scripts/build.sh 1.3.0
 ```
 
 El script `./scripts/build.sh`:

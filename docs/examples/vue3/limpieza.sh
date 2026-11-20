@@ -1,40 +1,26 @@
 #!/usr/bin/env bash
-# Licencia: MIT
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+# Propósito: Plantilla de limpieza no-root para el ecosistema Frontend Vue 3 (equivalente por stack a scripts/limpieza.sh)
+
 LC_ALL=C
+set -euo pipefail
 
-if [[ "$EUID" != "0" ]]; then
-        echo "ERROR: debe ser root. Ejecuta con sudo ./limpieza.sh"
-        exit 1
+echo "Iniciando limpieza del entorno QA de Vue 3 (Regla Cero / No-Root)..."
+
+rm -rf dist .vite coverage .stryker-tmp test-results playwright-report blob-report target test/target .lighthouseci lhci-reports .lhcache reports .eslintcache prometheus_data
+rm -f ./*.tsbuildinfo ./*.html ./*.log
+
+# Preservar GRAPH_REPORT.md, graph.json y graph.html en graphify-out/
+rm -rf graphify-out/cache graphify-out/[0-9][0-9][0-9][0-9]-* 2>/dev/null || true
+rm -f graphify-out/.graphify_* graphify-out/.cloud-cta-shown 2>/dev/null || true
+
+DOWN_FLAGS=(down --remove-orphans)
+if [[ "${1:-}" == "--deep" || "${1:-}" == "--all" ]]; then
+  DOWN_FLAGS+=(-v)
 fi
+docker compose -f docker-compose.qa.yml "${DOWN_FLAGS[@]}" 2>/dev/null || true
+docker compose -f docker-compose.qa.yml --profile observability "${DOWN_FLAGS[@]}" 2>/dev/null || true
 
-clear
-echo "Iniciando purga profunda del entorno de QA de Vue 3 (Nivel 11X)..."
-
-rm -rf node_modules
-rm -rf dist
-rm -rf .nuxt
-
-rm -rf test-results/
-rm -rf playwright-report/
-rm -rf blob-report/
-rm -rf target/
-rm -rf test/target/
-rm -rf coverage/
-rm -rf .stryker-tmp/
-rm -rf lhci-reports/
-rm -rf .lhcache/
-rm -rf graphify-out/
-rm -rf prometheus_data/
-rm -f *.html
-rm -f *.log
-
-chown -R $USER:$USER . 2>/dev/null || true
-
-# Apagar infraestructuras de perfiles ocultos para forzar purga de la caché de pnpm (pnpm-store)
-docker compose -f docker-compose.qa.yml down -v 2>/dev/null || true
-docker compose -f docker-compose.qa.yml --profile observability down -v 2>/dev/null || true
-docker compose -f docker-compose.qa.yml --profile graphify down -v 2>/dev/null || true
-docker system prune -af --volumes
-
-echo "Limpieza de caché, builds, reportes y contenedores finalizada."
+echo "Limpieza de caché, reportes y contenedores del entorno Vue 3 finalizada."
 exit 0

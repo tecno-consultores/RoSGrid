@@ -3,7 +3,7 @@
 
 # Especificación Técnica 65 — Corrección de Conteo RLS de Flota en Telemetría Anónima (Beacon), Persistencia de `fleet_bucket` en KeyDB y Paridad de Contrato JSON en Administración de Empresas (`/admin/tenants`)
 
-- **Estado:** Planificado (Blueprint Literal *Flash-Ready* para Ejecución Directa por **Gemini 3.8 Flash High**)
+- **Estado:** `✅ Completado (Hito 28.10)`
 - **Hito Asociado:** Hito 28.10 (`ROADMAP.md`)
 - **Dominios Afectados:**
   - Backend: `fastapi/src/workers/telemetry_beacon_worker.py`

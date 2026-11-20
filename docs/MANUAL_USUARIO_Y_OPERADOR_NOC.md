@@ -1,8 +1,8 @@
 ---
 title: "RoSGrid — Manual de Usuario y Operador NOC"
 subtitle: "Guía Práctica de Operación WebFig v7, Safe Mode, Maker-Checker, Monitoreo NOC, IPAM y Operaciones de Campo"
-version: "1.0.0"
-date: "2026-10-29"
+version: "1.3.0"
+date: "2026-11-20"
 author: "Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)"
 license: "GPL-3.0-only"
 ---

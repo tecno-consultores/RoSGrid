@@ -191,8 +191,8 @@ Para mantener la fidelidad arquitectónica entre el código vivo y la documentac
 Bajo la **Regla Cero**, la extracción y reclustering de comunidades funcionales se realiza 100% dentro de contenedores efímeros mediante el script:
 
 ```bash
-# Ejecutar extracción y actualización completa de Backend y Frontend:
-./scripts/actualizar-grafos-graphify.sh
+# Ejecutar extracción y actualización completa (raíz monorepo, Backend y Frontend):
+./scripts/actualizar-grafos-graphify.sh --all
 ```
 
 *(Opcionalmente, si `make` está instalado en el entorno: `make graphify`).*
@@ -206,16 +206,19 @@ El flujo automatizado realiza las siguientes fases sin requerir llaves externas 
    docker compose -f fastapi/docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
    docker compose -f fastapi/docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
    ```
-   - Analiza 158+ archivos de código Python en paralelo con 12 workers.
-   - Genera `fastapi/graphify-out/graph.json` (>3.300 nodos, >12.400 aristas) y `GRAPH_REPORT.md` (171 comunidades funcionales).
+   - Analiza el árbol Python completo del backend en paralelo con 12 workers.
+   - Genera `fastapi/graphify-out/graph.json` (`5.728` nodos, `20.993` aristas) y `fastapi/graphify-out/GRAPH_REPORT.md` (`527` comunidades funcionales).
 
 2. **Frontend (`vue3/`):**
    ```bash
    docker compose -f vue3/docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
    docker compose -f vue3/docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
    ```
-   - Analiza 132+ archivos de TypeScript, Vue SFC y stores Pinia.
-   - Genera `vue3/graphify-out/graph.json` (>1.800 nodos, >3.200 aristas) y `GRAPH_REPORT.md` (95 comunidades funcionales).
+   - Analiza el árbol completo de TypeScript, Vue SFC y stores Pinia.
+   - Genera `vue3/graphify-out/graph.json` (`3.178` nodos, `5.728` aristas) y `vue3/graphify-out/GRAPH_REPORT.md` (`144` comunidades funcionales).
+
+3. **Grafo Monorepo Consolidado (`graphify-out/`):**
+   - Indexa de forma consolidada todo el repositorio (raíz, `fastapi/`, `vue3/`, `scripts/` y `docs/`) en `graphify-out/graph.json` (`11.102` nodos, `31.193` aristas) y `graphify-out/GRAPH_REPORT.md` (`695` comunidades funcionales), aislado mediante hash SHA-256 propio respecto a los grafos de pila.
 
 3. **Normalización de Permisos:**
    - Como el contenedor genera archivos con UID de contenedor, el script ejecuta un `chown` automático asignando la propiedad al usuario del host (`$(id -u):$(id -g)`).

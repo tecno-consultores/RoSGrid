@@ -14,8 +14,9 @@ Para garantizar reproducibilidad absoluta y proteger el sistema operativo anfitr
 - Todas las validaciones del Backend (`./fastapi/`) y del Frontend (`./vue3/`) se ejecutan dentro de los contenedores efímeros declarados en `fastapi/docker-compose.qa.yml` y `vue3/docker-compose.qa.yml` mediante sus respectivos `Makefile`.
 
 ```bash
-# Activar los hooks locales de Lefthook (Pre-Commit, Commit-Msg y Pre-Push)
+# Activar los hooks locales Git en Docker efímero (Pre-Commit, Commit-Msg y Pre-Push)
 ./scripts/instalar-hooks.sh
+# (Opcional si usas el binario de Lefthook con la configuración canónica lefthook.yml: lefthook install)
 
 # Auditar Dockerfiles, docker-compose y vulnerabilidades con Trivy
 ./scripts/auditar-infra.sh
@@ -34,6 +35,8 @@ Antes de proponer una nueva funcionalidad, verifica que cumpla estas 6 reglas de
    ```text
    SPDX-License-Identifier: GPL-3.0-only
    ```
+
+   > **Excepción `MIT` para utilitarios compartidos:** Únicamente los scripts utilitarios de gobernanza y auditoría sincronizados con el estándar corporativo `@sinfallas/mcp-qa-11x` (`scripts/actualizar-grafos-graphify.sh`, `scripts/auditar-infra.sh`, `scripts/auditar-pagespeed.sh`, `scripts/verificar-secretos.sh`, `.agents/ACTIVE_TASK.md` y los scripts sincronizados en `.agents/scripts/`) conservan `SPDX-License-Identifier: MIT` para mantener interoperabilidad bidireccional; el resto del repositorio exige estrictamente `GPL-3.0-only`.
 
 4. **Esquemas Estrictos y Tipado Total:**
    - **Backend (`fastapi/`):** Todos los modelos de entrada en Pydantic v2 deben declarar `model_config = ConfigDict(extra="forbid")`, usar `ORJSONResponse` y pasar `mypy --strict`.
@@ -57,7 +60,7 @@ Antes de proponer una nueva funcionalidad, verifica que cumpla estas 6 reglas de
 | **Backend (FastAPI)** | Cobertura Unitaria (`Pytest`) | **`>= 95%` real sobre `src/`** | `cd fastapi && make qa-unit` |
 | **Backend (FastAPI)** | Pruebas de Mutación (`Mutmut`) | Ejecución sin mutantes críticos vivos | `cd fastapi && make qa-mutation` |
 | **Frontend (Vue 3)** | Linter y Complejidad (`ESLint` + `SonarJS`) | **0 errores / Baja complejidad cognitiva** | `cd vue3 && make qa-lint` |
-| **Frontend (Vue 3)** | Cobertura Unitaria (`Vitest`) | **`>= 95%` en lines, functions, branches, statements** | `cd vue3 && make qa-unit` |
+| **Frontend (Vue 3)** | Cobertura Unitaria (`Vitest`) | **`>= 95%` en lines y statements, `>= 78%` en branches, `>= 55%` en functions** | `cd vue3 && make qa-unit` |
 | **Frontend (Vue 3)** | Accesibilidad E2E (`@axe-core/playwright`) | **0 violaciones WCAG 2.1 A / AA** | `cd vue3 && make qa-e2e` |
 | **Frontend (Vue 3)** | Rendimiento (`Lighthouse CI`) | **Perf/SEO/BP `>= 90` y A11y `>= 95`** | `cd vue3 && make qa-perf` |
 

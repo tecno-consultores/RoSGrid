@@ -3,7 +3,7 @@
 
 # Especificación 88: Desbloqueo del Onboarding Inicial para `TENANT_ADMIN`, Asignación Directa de Empresa (`tenant_id`) a Usuarios en `/admin/users` y Guardrail `WebSocketDisconnected`
 
-**Estado:** Pendiente de Implementación (Lista para Ejecución Determinista)  
+**Estado:** `✅ Completado (Hito 30.11)`  
 **Hito Asociado:** Hito 30.11  
 **Motor de Ejecución Objetivo:** Gemini 3.8 Flash (High)  
 **Archivos Afectados:**

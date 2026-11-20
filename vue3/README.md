@@ -45,7 +45,7 @@ cd vue3
 # Auditoría de dependencias, type-check, prettier y eslint (--max-warnings 0)
 make qa-lint
 
-# Pruebas unitarias y cobertura (>= 95% en líneas, funciones, ramas y sentencias)
+# Pruebas unitarias y cobertura (>= 95% lines/statements, >= 78% branches, >= 55% functions)
 make qa-unit
 
 # Pruebas de mutación (Stryker)

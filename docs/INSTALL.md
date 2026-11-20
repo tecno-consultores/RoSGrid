@@ -51,9 +51,12 @@ sed -i "s|ROSGRID_CSRF_HMAC_SECRET=.*|ROSGRID_CSRF_HMAC_SECRET=$(openssl rand -b
 # Por defecto utiliza la API pública sin llave (5 req/30s). Con API Key sube a 50 req/30s:
 # sed -i "s|# ROSGRID_CVE_NVD_API_KEY=.*|ROSGRID_CVE_NVD_API_KEY=tu_api_key_nvd_registrada|" .env
 
-# 5. Opcional: Puerto Web, Telemetría Prometheus, Workers, Version Check y Parámetros STIG
+# 5. Opcional: Puerto Web, Syslog Bind, TLS Fetch, Telemetría Prometheus, Workers, Version Check y Parámetros STIG
 # ROSGRID_WEB_PORT=8085
+# ROSGRID_SYSLOG_BIND_IP=127.0.0.1
 # ROSGRID_SYSLOG_PORT=5514
+# ROSGRID_MIKROTIK_FETCH_VERIFY_TLS=true
+# ROSGRID_CORS_ORIGINS=http://localhost:8085
 # ROSGRID_PROMETHEUS_SCRAPE_TOKEN=$(openssl rand -hex 24)
 # ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS=180
 # ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED=true
@@ -175,7 +178,7 @@ Si deseas construir tus propias imágenes de producción a partir del código fu
 
 ```bash
 # Ejecutar como usuario normal (NO root)
-./scripts/build.sh 1.0.0
+./scripts/build.sh 1.3.0
 ```
 
 ---
@@ -198,7 +201,7 @@ Si tu operación requiere el motor *Shared-Nothing* sobre `io_uring` de **Dragon
 
 ```yaml
   rosgrid-redis:
-    image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+    image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
     container_name: rosgrid_redis
     restart: unless-stopped
     ulimits:

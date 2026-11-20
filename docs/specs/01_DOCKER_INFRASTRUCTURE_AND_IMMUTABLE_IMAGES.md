@@ -160,7 +160,11 @@ services:
       --save ""
       --maxmemory 512mb
       --maxmemory-policy volatile-lru
-      --requirepass "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}" volumes: - rosgrid_redis_data:/data healthcheck: test: ["CMD-SHELL", "keydb-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      --requirepass "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
+    volumes:
+      - rosgrid_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "keydb-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -170,7 +174,7 @@ services:
   # --- PERFIL OPCIONAL DE ALTO RENDIMIENTO PARA GRANDES FLOTAS ISP (>300 ROUTERS / 16GB+ RAM): DRAGONFLYDB ---
   # Para activarlo en servidores dedicados, reemplaza el bloque rosgrid-redis anterior por:
   # rosgrid-redis:
-  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
   #   container_name: rosgrid_redis
   #   hostname: rosgrid-redis
   #   restart: unless-stopped
@@ -180,7 +184,12 @@ services:
   #     dragonfly
   #     --proactor_threads=4
   #     --maxmemory=2gb
-  #     --requirepass=${REDIS_PASSWORD} #     --alsologtostderr #   volumes: #     - rosgrid_redis_data:/data #   healthcheck: #     test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+  #     --requirepass=${REDIS_PASSWORD}
+  #     --alsologtostderr
+  #   volumes:
+  #     - rosgrid_redis_data:/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
   #     interval: 10s
   #     timeout: 5s
   #     retries: 5
@@ -281,7 +290,7 @@ services:
       - ./vue3/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - rosgrid_nginx_logs:/var/log/nginx
     ports:
-      - "${ROSGRID_HTTP_PORT:-8080}:80"
+      - "${ROSGRID_WEB_PORT:-8085}:8080"
     networks:
       - rosgrid_internal_net
 
@@ -320,7 +329,7 @@ Antigravity DEBE mantener el archivo `.env.example` en la raíz del proyecto usa
 # ==============================================================================
 
 ROSGRID_ENV=production
-ROSGRID_HTTP_PORT=8080
+ROSGRID_WEB_PORT=8085
 
 # --- PostgreSQL 17 ---
 POSTGRES_DB=rosgrid
@@ -592,7 +601,11 @@ services:
       --save ""
       --maxmemory 512mb
       --maxmemory-policy volatile-lru
-      --requirepass "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}" volumes: - rosgrid_redis_data:/data healthcheck: test: ["CMD-SHELL", "keydb-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      --requirepass "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
+    volumes:
+      - rosgrid_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "keydb-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -602,7 +615,7 @@ services:
   # --- PERFIL OPCIONAL DE ALTO RENDIMIENTO PARA GRANDES FLOTAS ISP (>300 ROUTERS / 16GB+ RAM): DRAGONFLYDB ---
   # Para activarlo en servidores dedicados, reemplaza el bloque rosgrid-redis anterior por:
   # rosgrid-redis:
-  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+  #   image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
   #   container_name: rosgrid_redis
   #   hostname: rosgrid-redis
   #   restart: unless-stopped
@@ -612,7 +625,12 @@ services:
   #     dragonfly
   #     --proactor_threads=4
   #     --maxmemory=2gb
-  #     --requirepass=${REDIS_PASSWORD} #     --alsologtostderr #   volumes: #     - rosgrid_redis_data:/data #   healthcheck: #     test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+  #     --requirepass=${REDIS_PASSWORD}
+  #     --alsologtostderr
+  #   volumes:
+  #     - rosgrid_redis_data:/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
   #     interval: 10s
   #     timeout: 5s
   #     retries: 5
@@ -679,7 +697,7 @@ services:
     volumes:
       - rosgrid_nginx_logs:/var/log/nginx
     ports:
-      - "${ROSGRID_HTTP_PORT:-8080}:8080"
+      - "${ROSGRID_WEB_PORT:-8085}:8080"
     networks:
       - rosgrid_internal_net
 

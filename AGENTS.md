@@ -44,17 +44,27 @@ Welcome to the **RoSGrid** repository. All AI coding assistants (Google Antigrav
 ---
 
 
-## 4. Automation Scripts in `.agents/scripts/`
+## 4. Automation Scripts in `.agents/scripts/` (19 Active Scripts)
 
-- `verify_alembic_orm_parity.py`: Validates parity between SQLAlchemy ORM models and Alembic migrations.
-- `verify_json_no_duplicate_keys.py`: Detects duplicate keys in i18n JSON locale files.
-- `verify_topological_health.py`: Detects forbidden cross-layer coupling and AST layer boundary violations.
+- `_budgets.py`: Token and quality budget constants for QA 11X scripts.
+- `audit_pagespeed_insights.py`: PageSpeed Insights / Core Web Vitals automated audit script.
+- `certify_task_completion.sh`: End-to-end 10-step certification gate (`--strict` supported).
+- `checkpoint_ctl.py`: Session checkpoint and progress state controller.
+- `compact_context_11x.py`: Context window compaction helper for QA 11X artifacts.
+- `generate_pr_verdict.py`: Automated PR readiness verdict generator.
 - `inspect_blast_radius.py`: Calculates incoming dependency edges across the codebase prior to refactoring.
-- `verify_zero_orphan_vue_components.py`: Certifies 100% of Vue components and views have unit test suites.
-- `verify_no_orphan_api_endpoints.py`: Certifies 100% bidirectional parity between FastAPI endpoints and Vue 3 HTTP calls.
+- `lint_test_antipatterns.py`: Static linter detecting test anti-patterns across Python and TypeScript suites.
+- `release_readiness_gate.py`: Release readiness evaluator for 11X quality gates.
+- `select_tests_by_blast_radius.py`: Selects affected test suites based on AST blast radius.
+- `track_findings_state.py`: Tracks audit remediation findings across waves.
+- `verify_alembic_orm_parity.py`: Validates parity between SQLAlchemy ORM models and Alembic migrations.
 - `verify_anti_silo_test_quality.py`: Prohibits blind `write_audit_log` mocks and enforces anti-UUID semantic audit verification.
+- `verify_diff_coverage.py`: Verifies unit test coverage over modified diffs.
+- `verify_json_no_duplicate_keys.py`: Detects duplicate keys in i18n JSON locale files.
+- `verify_no_orphan_api_endpoints.py`: Certifies 100% bidirectional parity between FastAPI endpoints and Vue 3 HTTP calls.
 - `verify_roadmap_consistency.py`: Validates consistency between `ROADMAP.md` and `.agents/ACTIVE_TASK.md`.
-- `certify_task_completion.sh`: End-to-end 10-step certification gate.
+- `verify_topological_health.py`: Detects forbidden cross-layer coupling and AST layer boundary violations.
+- `verify_zero_orphan_vue_components.py`: Certifies 100% of Vue components and views have unit test suites.
 
 ---
 

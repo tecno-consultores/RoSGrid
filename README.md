@@ -192,21 +192,25 @@ rosgrid/
 ├── CHANGELOG.md                    # Historial de versiones (Keep a Changelog / SemVer)
 ├── ROADMAP.md                      # Control granular de ejecución por hitos (Hitos 0 al 30 — Lanzamiento v1.3.0)
 ├── TESTING.md                      # Bitácora Viva de certificación QA 11X
+├── Makefile                        # Orquestador canónico en Docker (test, lint, qa-integration, qa-ui, certify)
 ├── docker-compose.yml              # Orquestador de entorno local / laboratorio EVE-NG (con KeyDB)
 ├── docker-compose.prod.yml         # Orquestador de producción (Imágenes oficiales en Docker Hub)
 ├── docker-compose.prod.local.yml   # Orquestador de validación productiva local (puertos 127.0.0.1)
-├── docker-compose.qa.yml           # Orquestador unificado QA 11X (Postgres 17 + KeyDB + Zap + Pumba)
-├── .env.example                    # Plantilla de configuración de entorno
+├── docker-compose.e2e.yml          # Orquestador full-stack Karate UI + Chromium CDP + Mock HTTPS RouterOS v7
+├── docker-compose.qa.yml           # Orquestador raíz unificado QA 11X (Postgres 17 + KeyDB + qa-backend/frontend; ZAP/Pumba en fastapi/docker-compose.qa.yml)
+├── .env.example                    # Plantilla de variables de entorno
 ├── lefthook.yml                    # Barrera de seguridad Pre-Commit, Commit-Msg y Pre-Push
 ├── commitlint.config.js            # Convenciones estrictas de mensajes de commit
 ├── scripts/                        # Scripts operativos, compilación y compuertas de seguridad
 │   ├── actualizar-grafos-graphify.sh # Generación e indexado incremental de grafos AST Graphify
 │   ├── auditar-infra.sh            # Auditoría efímera Trivy (IaC + File System CVEs)
+│   ├── auditar-pagespeed.sh        # Auditoría de rendimiento PageSpeed en contenedor efímero
 │   ├── build.sh                    # Script multi-arquitectura buildx para publicación en Docker Hub
-│   ├── generar-sbom-cyclonedx.sh   # Generación de SBOM CycloneDX (Backend + Frontend) vía Trivy
+│   ├── generar-sbom-cyclonedx.sh   # Generación de SBOM CycloneDX 1.7 (Backend + Frontend) vía Trivy 0.76.2
 │   ├── instalar-hooks.sh           # Instalador local de hooks Git en contenedores efímeros
 │   ├── instalar-rosgrid.sh         # Asistente de instalación No-Root y aprovisionamiento
 │   ├── limpieza.sh                 # Limpieza y purga unificada de cachés y temporales
+│   ├── make-docker.sh              # Lanzador efímero de Makefile sobre alpine:3.21 para hosts sin make
 │   ├── probar-prod-local.sh        # Pipeline de validación de producción local en 6 fases
 │   ├── validar-flota-real.py       # Smoke Test de Flota Real e Invariantes Negativos CHR
 │   ├── ver-mapa-arquitectura.sh    # Visor del mapa interactivo AST de Graphify
@@ -216,7 +220,7 @@ rosgrid/
 │   ├── INSTALL.md                  # Guía paso a paso de instalación, KeyDB vs DragonflyDB y MikroTik
 │   ├── FAQ.md                      # Preguntas frecuentes técnicas y operativas
 │   ├── RESOURCES.md                # Catálogo de recursos, imágenes Docker y RFCs
-│   ├── specs/                      # Enciclopedia de 116 especificaciones arquitectónicas (00–115) + Blueprints QA 11X
+│   ├── specs/                      # Enciclopedia de 118 especificaciones arquitectónicas (00–117) + Blueprints QA 11X
 │   └── examples/                   # Plantillas de referencia y blueprints canónicos (FastAPI y Vue 3)
 ├── fastapi/                        # Ecosistema Backend (FastAPI + SQLAlchemy 2.0 + KeyDB + QA 11X)
 └── vue3/                           # Ecosistema Frontend (Vue 3 + TypeScript + Pinia + Leaflet + QA 11X)

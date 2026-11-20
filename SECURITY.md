@@ -38,7 +38,7 @@ RoSGrid administra infraestructura crítica de telecomunicaciones e ISP (routers
 ```mermaid
 flowchart TD
     subgraph "Capa 1: Red y Perímetro"
-        L1["Nginx 1.27 Non-Root :8080<br>Anti-CSWSH | CSP Estricta | Límite 2MB"]
+        L1["Nginx 1.27 Non-Root :8080<br>Anti-CSWSH | CSP Estricta | Límite HTTP 4MB / CSV 2MB"]
     end
 
     subgraph "Capa 2: Identidad y Sesión"
@@ -46,7 +46,7 @@ flowchart TD
     end
 
     subgraph "Capa 3: Control de Acceso y Gobierno"
-        L3["Matriz RBAC (11 Roles) + RLS en PostgreSQL 17<br>Maker-Checker (HTTP 202) + Kill-Switch (<100ms)"]
+        L3["Matriz RBAC (11 Roles API / 13 Roles RBAC UI) + RLS en PostgreSQL 17<br>Maker-Checker (HTTP 202) + Kill-Switch (<100ms)"]
     end
 
     subgraph "Capa 4: Bóveda de Claves y Hardening"
@@ -148,7 +148,7 @@ La integración entre una SPA en Vue 3 y una API asíncrona en FastAPI introduce
 - **Límite Estricto de Carga de Archivos (CSV):**
   - El endpoint de importación masiva de inventario (`POST /api/v1/inventory/routers/import-csv`) impone una cuota máxima de 2 MB por archivo, rechazando peticiones que excedan este umbral con HTTP `413 Payload Too Large` y evitando saturación de memoria RAM en el backend.
 - **Preservación de Cabeceras de Proxy Inverso en Nginx:**
-  - El bloque `location /ws/` en la configuración de Nginx (`vue3/nginx/default.conf`) incluye explícitamente `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` y `proxy_set_header X-Forwarded-Proto $scheme;`, garantizando la correcta trazabilidad de IPs de clientes y protocolos en conexiones WebSocket en tiempo real.
+  - Los bloques `location /api/`, `location /health` y `location /ws/` en la configuración de Nginx (`vue3/nginx/default.conf`) aplican `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` y `proxy_set_header X-Forwarded-Proto $forwarded_proto;`, donde `$forwarded_proto` valida mediante `geo $is_trusted_proxy` que la cabecera `X-Forwarded-Proto` entrante provenga de red interna/proxy confiable con fallback seguro a `$scheme`.
 - **Desacoplamiento de Middleware Anti-CSRF y Protección Escopada:**
   - El middleware `CSRFProtectionMiddleware` extrae el JWT de sesión directamente desde las cookies del navegador (`__Host-rg_at` / `rg_at`) de forma autónoma respecto a `request.state`, previniendo omisiones (*bypasses*). Se alinea con OWASP CSRF Prevention eximiendo de validación CSRF a las peticiones basadas en cabecera `Authorization: Bearer` (usadas por agentes IA, automatizaciones y el endpoint MCP `/api/v1/mcp`).
 - **Sanitización Estricta Anti-XSS en Capa Cartográfica Leaflet / OpenStreetMap:**
@@ -166,7 +166,7 @@ La integración entre una SPA en Vue 3 y una API asíncrona en FastAPI introduce
 
 Antes de cada commit, push o publicación de imagen en Docker Hub (`./scripts/build.sh`), el código supera:
 
-- **Detección de Secretos:** `./scripts/verificar-secretos.sh` + `gitleaks` efímero vía `lefthook.yml`.
+- **Detección de Secretos:** `./scripts/verificar-secretos.sh` ejecutado automáticamente en contenedores/pre-commit vía `lefthook.yml` y `scripts/instalar-hooks.sh`.
 - **SAST Backend & Frontend:** `Bandit` (Python) y `eslint-plugin-security` (Vue 3 / TypeScript), más `.npmrc` con `ignore-scripts=true`.
 - **Auditoría IaC y Contenedores:** `Trivy` (`./scripts/auditar-infra.sh`) exigiendo `0` vulnerabilidades `HIGH` o `CRITICAL` y ejecución con usuarios sin privilegios (`non-root`).
 - **DAST en Vivo:** Escaneo dinámico con **OWASP ZAP Baseline** contra el contenedor compilado.

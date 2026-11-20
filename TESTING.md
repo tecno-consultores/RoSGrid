@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (incluyendo Subhitos `30.1` al `30.44` — `Spec 116`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros.
+**Estado Actual:** Hitos 0 al 30 (incluyendo Subhitos `30.1` al `30.45` — `Specs 116 y 117`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros.
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -36,7 +36,7 @@
 
 ## 2. Umbrales Innegociables de Aprobación ("Fail & Forbid")
 
-- **Cobertura de Pruebas Unitarias Aisladas:** `>= 95%` en Backend (`pytest-cov` con `COVERAGE_FILE=/tmp/.coverage`) y `100%` pass rate en las suites unitarias de Frontend (Vitest + `0` componentes `.vue` huérfanos).
+- **Cobertura de Pruebas Unitarias Aisladas:** `>= 95%` en Backend (`pytest-cov` con `COVERAGE_FILE=/tmp/.coverage`) y `100%` pass rate en las suites unitarias de Frontend (`Vitest >= 95%` lines/statements, `>= 78%` branches, `>= 55%` functions + `0` componentes `.vue` huérfanos).
 - **Complejidad Ciclomática y Deuda Técnica:**
   - Backend (`fastapi/`): Grado A/B prioritario en lógica de negocio central, con complejidad controlada en orquestadores de dominio (`compliance`, `mcp`, `webfig`) e índice de mantenibilidad general (Radon MI) en Grado A/B.
   - Frontend (`vue3/`): `eslint` (`sonarjs` y `security`) y `vue-tsc --noEmit` con 0 errores.
@@ -59,20 +59,24 @@
 # 2. Auditoría Estática de Scripts en Bash (ShellCheck en Docker)
 docker run --rm -v "$(pwd):/mnt:ro" koalaman/shellcheck:stable \
     /mnt/scripts/auditar-infra.sh \
+    /mnt/scripts/auditar-pagespeed.sh \
     /mnt/scripts/instalar-rosgrid.sh \
     /mnt/scripts/build.sh \
+    /mnt/scripts/generar-sbom-cyclonedx.sh \
     /mnt/scripts/instalar-hooks.sh \
     /mnt/scripts/limpieza.sh \
+    /mnt/scripts/make-docker.sh \
     /mnt/scripts/probar-prod-local.sh \
     /mnt/scripts/verificar-secretos.sh \
     /mnt/scripts/actualizar-grafos-graphify.sh \
     /mnt/scripts/ver-mapa-arquitectura.sh \
-    /mnt/fastapi/scripts/entrypoint.sh
+    /mnt/fastapi/scripts/entrypoint.sh \
+    /mnt/.agents/scripts/certify_task_completion.sh
 
 # 3. Actualización Incremental de Grafos de Conocimiento AST (Graphify en Docker)
 ./scripts/actualizar-grafos-graphify.sh
 
-# 4. Compuerta Integral de Certificación 11X (9 Etapas en Docker Efímero)
+# 4. Compuerta Integral de Certificación 11X (10 Etapas en Docker Efímero)
 ./.agents/scripts/certify_task_completion.sh --strict
 
 # 5. Pipeline de Validación Integral de Imágenes de Producción en Local
@@ -97,7 +101,7 @@ make test-frontend
 make test
 make audit
 
-# Ejecutar E2E Karate UI BDD full-stack (@smoke 15/15 y suite completa 133/133 via docker-compose.e2e.yml)
+# Ejecutar E2E Karate UI BDD full-stack (@smoke 15/15 y suite completa 134/134 via docker-compose.e2e.yml)
 ./scripts/make-docker.sh qa-ui-smoke
 ./scripts/make-docker.sh qa-ui
 ```
@@ -114,11 +118,11 @@ make audit
 | **Hito 23–27** | Topología L2, Syslog UDP, CVEs, Fixtures Trimodales, DAG B2B y WebFig v7 Total | >= 95% | 6 Routers Reales Evaluados + 28 Directivas CIS | ✅ Certificado |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | >= 95% | STIG V6R5 + OWASP v4.2 + CycloneDX SBOM | ✅ Certificado |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | >= 95% | Zero-Leak Bundle + Multi-Protocol SIEM | ✅ Certificado |
-| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust y Karate UI E2E `133/133` (`Specs 114–116`) | >= 95% | RLS Multi-Tx + WORM Seq + WCAG 2.1 AA + Karate `133/133` | ✅ **Certificado** |
+| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust, Karate `193`/`134` y Spec 117 (`30.45`) | 95.03% Back / 95.05% Front | RLS + WORM + WCAG 2.1 AA (`19/19`) + SBOM `1.7` + Certify `10/10` | ✅ **Certificado** |
 
 ---
 
-## 5. Desglose de Certificación — Hito 30 (`Specs 79 a 116`)
+## 5. Desglose de Certificación — Hito 30 (`Specs 79 a 117`)
 
 14. **Hito 30.1: Unificación del Isotipo de Alta Definición (`512×512` Mesh + Glow) en `RgBrandLogo.vue` para Cabecera Global y Login (`docs/specs/79`):**
     - **Frontend Vue 3 (`RgBrandLogo.vue`, `RgResponsiveShell.vue`, `RgBrandLogo.unit.ts`):**
@@ -304,3 +308,15 @@ make audit
       - **Backend (`./scripts/make-docker.sh test-backend`):** **`846 passed, 2 deselected`**, cobertura **`95.08%`** (`20617` sentencias / `1015` sin cubrir), `ruff check` (`0` issues), `ruff format --check` (`205` archivos) y `mypy` (`126` archivos, `0` errores).
       - **Frontend (`./scripts/make-docker.sh test-frontend`):** **`89` archivos / `665 passed`** (`0` fallos), cobertura **`95.08% lines`** / **`95.08% statements`** / `79.61% branches` / `57.56% functions`, `vue-tsc --noEmit` (`0` errores) y `eslint --max-warnings 0` (`0` warnings).
       - **Seguridad y AST:** `./scripts/auditar-infra.sh` (`Trivy HIGH/CRITICAL = 0`), `./scripts/verificar-secretos.sh` (`0` secretos en `356` archivos) y Graphify AST actualizado (`5582` nodos / `19843` aristas backend; `3062` nodos / `5502` aristas frontend).
+
+35. **Hito 30.45: Remediación Integral de Auditoría de Repositorio (Oleada 2) — Seguridad Zero-Trust, Safe Mode 2 Fases, Workers, Infraestructura Non-Root, SBOM Dual y Cierre Documental ([`docs/specs/117_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_WAVE2_SECURITY_SAFEMODE_AND_QA.md`](docs/specs/117_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_WAVE2_SECURITY_SAFEMODE_AND_QA.md)):**
+    - **Olas 1, 2, 3 y 4.1 completadas (`Ola 4.2` diferida a `Spec 118`):**
+      - **Ola 1 (`6d1d963`):** Endurecimiento WebFig L2 (traversal/parent bypass/flags), bloqueo recursivo en plantillas masivas, `CIS-CORP-8` aleatorio, RBAC *fail-closed*, re-cifrado TOTP AAD, cierre IDOR, lectura `X-Forwarded-For` derecha-a-izquierda, redacción WORM, límite `413` en idempotencia, CSRF y CIDR estricto en Syslog.
+      - **Ola 2 (`43e33d9`):** Cierre Step-Up 2FA UI$\leftrightarrow$Backend (`admin_totp_code`), Safe Mode 2 fases determinista (`SafeModeRollbackTriggeredError`), canal Pub/Sub unificado, liberación de sesiones DB antes de I/O en workers, rotación de bóveda en 2 fases, SSRF CGNAT/NAT64 asíncrono, sesiones STIG con heartbeat `NOC_MONITOR` y Lua atómico, erradicación de telemetría sintética y migración de 57 mutaciones Vue 3 a `handleMutationResponse`.
+      - **Ola 3 (`aae43a4`):** `GET /metrics` protegido con `ROSGRID_PROMETHEUS_SCRAPE_TOKEN`, `$forwarded_proto` en Nginx, SBOM CycloneDX `1.7` dual, eliminación de 3 scripts obsoletos en `.agents/scripts/`, `lint_test_antipatterns.py` (`0` antipatrones) y validación completa E2E/BDD.
+      - **Ola 4.1:** Documentación maestra (`Spec 117`, `06_REFERENCIA...`, `SECURITY.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/examples/**`, `.agents/` y grafos AST raíz/backend/frontend).
+    - **Métricas Vigentes Certificadas (Hito 30.45 / Spec 117):**
+      - **Backend (`make test-backend`):** **`868 passed`**, cobertura **`95.03%`**; integración PostgreSQL 17 RLS/Alembic (`make qa-integration`): **`2/2 passed`**.
+      - **Frontend (`make test-frontend`):** **`90 archivos / 680 passed`**, cobertura **`95.05%`** (`lines`/`statements`, `>= 78%` branches, `>= 55%` functions).
+      - **BDD y E2E en Docker Efímero:** Karate API (`fastapi/test/api_test.feature`): **`193/193 passed`** (`~@ignore`); Karate UI (`vue3/test/ui_business_flow.feature`): **`134/134 passed`**; Playwright E2E + Axe WCAG 2.1 AA (`vue3/e2e/`): **`19/19 passed`** (`0` violaciones); Lighthouse CI: **OK** (`Perf >= 0.90`, `A11y >= 0.95`).
+      - **Producción Local y Seguridad:** `./scripts/probar-prod-local.sh`: **`29/29 passed`**; `./scripts/auditar-infra.sh` (`Trivy`): **`0 HIGH/CRITICAL`**; SBOM CycloneDX `1.7` (`Trivy 0.76.2`): **`140 pkg:pypi/ + 58 pkg:npm/`**; `verify_no_orphan_api_endpoints.py`: **`0 huérfanos`** sobre `403` rutas; `lint_test_antipatterns.py`: **`0 antipatrones`**; y `./.agents/scripts/certify_task_completion.sh --strict`: **`10/10 PASSED`**.

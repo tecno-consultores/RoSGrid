@@ -1,79 +1,58 @@
-# Política de Seguridad (Security Policy)
+# Política de Seguridad en Entornos QA 11X (RoSGrid)
 
-En **Tecno Consultores**, la seguridad de nuestra infraestructura y del código que producimos es nuestra máxima prioridad. Este repositorio, **QA Testing Blueprints**, define la barrera arquitectónica que evita que código vulnerable llegue a nuestros entornos de producción.
-
-Si descubres una vulnerabilidad en nuestras imágenes base, en los scripts de limpieza o en la configuración de los orquestadores efímeros, te pedimos que nos lo notifiques de inmediato siguiendo el proceso de divulgación responsable.
+En **Tecno Consultores**, la seguridad de la infraestructura y del código de **RoSGrid** es la máxima prioridad. Este anexo normativo complementa a [`SECURITY.md`](../../../SECURITY.md) detallando las reglas de seguridad específicas para los orquestadores de pruebas QA en contenedores efímeros (**Regla Cero**).
 
 ---
 
 ## 🛡️ Versiones Soportadas
 
-Dado que este repositorio actúa como una plantilla arquitectónica y una base de conocimientos ("blueprints"), las actualizaciones de seguridad se aplican exclusivamente a la rama principal (`main`).
+Las actualizaciones de seguridad de **RoSGrid** y sus entornos QA 11X se mantienen activas en la rama principal (`main`) y la línea vigente (`1.3.0`).
 
 | Versión | Soportada |
-| ------- | ------------------ |
-| `main`  | ✅ Sí              |
-| `< 1.0` | ❌ No              |
-
-*Nota: Te recomendamos mantener siempre sincronizados los archivos de tu proyecto con el último commit de la rama `main` de este repositorio para heredar las reglas de SAST y dependencias más actualizadas.*
+| ------- | --------- |
+| `main` (`1.3.x`) | ✅ Sí |
+| `< 1.0` | ❌ No |
 
 ---
 
-## 🔒 Mejores Prácticas y Hardening (Obligatorio)
+## 🔒 Mejores Prácticas y Hardening en QA 11X (Obligatorio)
 
-Todo proyecto que implemente estos *blueprints* debe acatar las siguientes normativas de seguridad:
+Todo entorno de desarrollo y pruebas de RoSGrid debe acatar estas normas de seguridad:
 
 ### 1. Manejo Estricto de Secretos (`.env`)
-* **Prohibición de Commits:** Jamás se debe hacer commit de un archivo `.env` o `.env.*` (ej. `.env.test`, `.env.local`). Los archivos `.gitignore` incluidos en este repositorio están preconfigurados para bloquearlos.
-* **Plantillas Seguras:** Utiliza siempre archivos `.env.example` que contengan únicamente la estructura de las variables con valores ficticios (ej. `API_KEY=tu_api_key_aqui`).
-* **Inyección en CI/CD:** En entornos automatizados (GitHub Actions, GitLab CI), los secretos jamás deben escribirse en disco. Deben inyectarse en tiempo de ejecución utilizando el gestor de secretos de la plataforma (ej. `${{ secrets.PROD_API_KEY }}`).
+* **Prohibición de Commits:** Jamás se debe hacer commit de un archivo `.env` o `.env.*` (ej. `.env.test`, `.env.local`). El archivo `.gitignore` raíz bloquea cualquier archivo de secretos reales.
+* **Plantillas Seguras:** Utiliza siempre `.env.example` con marcadores ficticios (nunca valores reales).
+* **Inyección en CI/CD:** En GitHub Actions (`.github/workflows/00-iac-audit.yml`, `01-backend-qa.yml`, `02-frontend-qa.yml`), los secretos de prueba se generan efímeramente en memoria y nunca se persisten secretos productivos en disco.
 
 ### 2. Aislamiento de Volúmenes de Docker (Bind Mounts)
-Nuestros orquestadores `docker-compose.qa.yml` utilizan volúmenes enlazados (`- .:/app`) para que la IA y el código interactúen rápidamente. 
-* **Peligro de Propietario (Root):** Si un contenedor crea un archivo, por defecto pertenecerá a `root`. Nunca ejecutes scripts de terceros no confiables, ya que podrían sobrescribir archivos críticos del sistema anfitrión.
-* **Restricción de Montaje:** Tienes prohibido montar directorios sensibles del host dentro del contenedor efímero. Nunca montes `/var/run/docker.sock`, `/etc`, o el directorio `/` de la máquina host en el entorno de QA.
+Los orquestadores `fastapi/docker-compose.qa.yml`, `vue3/docker-compose.qa.yml` y `docker-compose.e2e.yml` usan volúmenes montados exclusivamente sobre el directorio de trabajo del proyecto (`./fastapi:/app`, `./vue3:/app`).
+* **Ejecución No-Root (`QA_UID:QA_GID`):** Todos los servicios QA (`qa-backend`, `qa-vue3`, `ui-e2e`, `zap`) corren con el `UID:GID` del usuario anfitrión (`${QA_UID:-1000}:${QA_GID:-1000}`) y `no-new-privileges:true` + `cap_drop: [ALL]`, evitando creación de artefactos `root:root`.
+* **Restricción de Montaje:** Está prohibido montar `/etc`, `/` o rutas sensibles del host dentro de contenedores QA.
 
-### 3. Permisos Extendidos del Kernel (Capabilities)
-Para ejecutar pruebas avanzadas de *Profiling* (como `py-spy` o `clinic.js`), algunos de nuestros blueprints requieren elevar privilegios con `cap_add: - SYS_PTRACE` y `security_opt: - seccomp:unconfined`.
-* **Regla de Entorno:** Estos privilegios **SOLO** están permitidos en el archivo `docker-compose.qa.yml`. Queda estrictamente prohibido utilizar estos flags en los contenedores o manifiestos de producción, ya que permitirían a un atacante inspeccionar la memoria de otros procesos.
+### 3. Permisos Extendidos del Kernel (`--profile chaos`)
+* En producción (`docker-compose.yml`, `docker-compose.prod.yml`, `docker-compose.prod.local.yml`) quedan estrictamente prohibidos `SYS_PTRACE`, `privileged: true` o montajes del socket Docker.
+* Únicamente bajo el perfil aislado `--profile chaos` en `fastapi/docker-compose.qa.yml` se permite que `pumba` acceda al socket Docker `:ro` para inyectar latencia/jitter de red en contenedores de prueba efímeros.
 
 ### 4. Contención de Agentes de IA
-Este repositorio está diseñado para orquestar agentes autónomos (Claude Code, Hermes).
-* **Sandboxing:** La IA nunca debe recibir credenciales de producción. El agente operará exclusivamente dentro de la red interna de contenedores efímeros.
-* **Aislamiento de Red (Mocking):** Para evitar filtraciones de datos o ataques involuntarios de Denegación de Servicio (DoS) orquestados por un agente de IA, las pruebas unitarias y de integración temprana deben utilizar librerías de intercepción (`nock`, `pytest-mock`, `bats-mock`).
+* **Sandboxing:** Ningún agente de IA recibe credenciales reales de producción ni acceso al host. Toda verificación se ejecuta en contenedores efímeros `--network none` o redes internas de Docker Compose.
+* **Aislamiento de Red (Mocking):** Las pruebas unitarias (`*.unit.py` y `*.unit.ts`) interceptan toda llamada de red externa con `pytest-mock` / `vi.mock`.
 
 ### 5. Auditoría de Infraestructura y Prevención de Fugas
-* **Escaneo IaC Obligatorio:** Todo cambio propuesto a los manifiestos de Docker o scripts en bash es auditado estáticamente por **Trivy** para detectar escalamiento de privilegios o contenedores inseguros.
-* **Barrera Pre-Commit (Lefthook):** Tienes estrictamente prohibido saltarte los hooks de Git. El hook de seguridad (`leaks-check`) interceptará de forma local cualquier intento de hacer commit de un archivo que contenga contraseñas en texto plano, tokens o API Keys, bloqueando la operación.
+* **Escaneo IaC Obligatorio:** Todo cambio en Dockerfiles, Compose o dependencias es auditado con **Trivy** mediante `./scripts/auditar-infra.sh` (`0` hallazgos `HIGH`/`CRITICAL`).
+* **Barrera Pre-Commit (`lefthook.yml` y `scripts/instalar-hooks.sh`):** El hook `leaks-check` ejecuta `./scripts/verificar-secretos.sh` sobre los archivos en staging, bloqueando cualquier intento de commit con tokens o claves reales.
 
 ---
 
 ## 🐛 Alcance de las Vulnerabilidades a Reportar
 
-Consideramos como incidentes críticos de seguridad en este repositorio:
-
-1. **Fugas de Aislamiento (Container Escapes):** Cualquier falla en los `docker-compose.qa.yml` que permita a un script escapar del contenedor y alcanzar el host.
-2. **Evasión de Políticas (Bypasses):** Métodos que permitan engañar a nuestros pipelines para aprobar Pull Requests con menos del 95% de cobertura real o ignorando alertas de SAST (Bandit, ESLint Security).
-3. **Imágenes Base Comprometidas (Supply Chain):** Identificación de malware inyectado en la cadena de suministro de nuestra flota de imágenes (`sinfallas/*`).
-4. **Ejecución de Comandos (RCE):** Fallos en los scripts auxiliares (`limpieza.sh`) que permitan inyección de comandos.
+1. **Fugas de Aislamiento (Container Escapes):** Fallos en los manifiestos QA o producción que permitan escapar del contenedor hacia el host.
+2. **Evasión de Políticas (Bypasses):** Evasiones de cobertura mínima (`95%`), SAST (`Bandit`, `ESLint Security`), RLS en PostgreSQL 17 o Maker-Checker.
+3. **Imágenes Base Comprometidas:** Vulnerabilidades críticas o compromiso en la cadena de suministro (`sinfallas/*`, `docs/sbom/rosgrid-sbom.cdx.json`).
+4. **Inyección de Comandos en Scripts:** Fallos en `scripts/*.sh` o `.agents/scripts/*`.
 
 ---
 
 ## 📩 Cómo reportar una vulnerabilidad
 
-Por favor, **NO** abras un "Issue" público ni un "Pull Request" para reportar una vulnerabilidad de seguridad, ya que esto expone la falla antes de que podamos mitigarla.
-
-Envía un correo electrónico directamente a nuestro equipo de seguridad:
-📧 **soporte@tecnoconsultores.net**
-
-**Formato recomendado para el reporte:**
-*   **Tipo de vulnerabilidad:** (Ej. Evasión de validación SAST, Escalada de privilegios).
-*   **Paso a paso para reproducirla:** Incluye comandos, los archivos afectados y un script de prueba de concepto (PoC).
-*   **Impacto potencial:** Qué podría lograr un atacante interno o una IA mal configurada explotando este fallo.
-
-## ⏱️ Nuestro Compromiso (SLA)
-
-1. **Recepción:** Acusaremos recibo en un plazo máximo de 48 horas laborables.
-2. **Evaluación:** Nuestro equipo evaluará la vulnerabilidad y confirmará su validez.
-3. **Resolución:** Trabajaremos en un parche y emitiremos las instrucciones de mitigación para todos los proyectos internos que dependan de estos *blueprints*.
-4. **Reconocimiento:** Una vez mitigado el problema, si lo deseas, te daremos crédito en nuestro archivo `CHANGELOG.md`.
+Por favor, **NO** abras un *Issue* ni *Pull Request* público para reportar vulnerabilidades de seguridad. Envía el reporte a:
+📧 **soporte@tecnoconsultores.net** (consulta también [`SECURITY.md`](../../../SECURITY.md) para el protocolo completo y SLA de 48 horas).

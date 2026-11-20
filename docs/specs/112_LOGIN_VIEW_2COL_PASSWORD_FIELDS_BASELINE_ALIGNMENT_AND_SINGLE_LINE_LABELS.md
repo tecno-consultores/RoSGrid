@@ -1,7 +1,7 @@
 # Especificación 112: Alineación Geométrica de Campos en Filas de 2 Columnas (`.form-row-2col`) y Etiquetas de Contraseña en 1 Línea sin Asterisco Huérfano en `LoginView.vue`
 
 > **Hito Asociado:** Hito 30.35 (Simetría Vertical de Inputs y Etiquetas de 1 Línea en Filas `.form-row-2col` de `LoginView.vue`)
-> **Estado:** Pendiente de Implementación (`[ ]` en `ROADMAP.md`)
+> **Estado:** `✅ Completado (Hito 30.35)`
 > **Prioridad:** Alta (Pulido Visual *Refactoring UI*, Simetría de Formularios y Aseguramiento de Calidad Level-11X)
 > **Archivos Afectados:**
 > - `vue3/src/views/LoginView.vue`

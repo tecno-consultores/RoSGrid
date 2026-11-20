@@ -44,7 +44,7 @@ This skill governs the authoring and continuous maintenance of all technical man
    - Integration manual for AI agents (**Hermes Agent**, **Claude Desktop / Claude Code**, **Cursor**) with `POST /api/v1/mcp`:
      * **Zero-Trust Security:** Exclusive to `SERVICE_ACCOUNT` with mandatory non-empty `allowed_cidr_list`, KeyDB rate-limiting (`30 req/min`), and *Split-Credential* isolation.
      * **23 Semantic MCP Tools:** 17 read/diagnostic/grounding tools (including `rosgrid_get_platform_diagnostics`) and **6 Level-3 mutation tools** (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit`, `rosgrid_execute_poe_aware_upgrade`), all strictly governed by **Maker-Checker (`AWAITING_APPROVAL` + 60s Safe Mode)**, plus **28 live CIS Benchmark directives** in `rosgrid_run_cis_audit`.
-9. **`docs/08` to `docs/12` & Root Guides (`INSTALL.md`, `FAQ.md`, `RESOURCES.md`):**
+9. **`docs/08` to `docs/12` & Guides (`docs/INSTALL.md`, `docs/FAQ.md`, `docs/RESOURCES.md`):**
    - Local production validation pipeline (`08`), UAT master plan (`09`), Python 3.15 (`10`) and Node 26 (`11`) reports, and L2 topology / ephemeral Syslog UDP `514`/`5514` / dual Prometheus observability (`12`).
 
 ---

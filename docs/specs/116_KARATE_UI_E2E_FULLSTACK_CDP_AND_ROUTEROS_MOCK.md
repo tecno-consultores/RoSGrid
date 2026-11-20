@@ -56,7 +56,7 @@ flowchart LR
    - `01928000-0000-7000-8000-000000000001` y `01928900-aaaa-7bbb-8ccc-111122223333` (routers principales vinculados al mock HTTPS con `ssl_cert_sha256` exacto y `ssl_trust_status = TRUSTED_PINNED`).
    - `00000000-0000-0000-0000-000000000001` (tenant/entidad base compatible con escenarios heredados).
    - `a2388bbf-f35e-46d0-9626-e4e111757f1a` (router/recurso específico referenciado en escenarios de cumplimiento/flujo).
-   - Usuarios RBAC (`SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `OPERATOR`), routers (incluyendo `CCR2004`), cajas NAP, abonados FTTH, prefijos IPAM, respaldos, plantillas Golden Config, aprobaciones Maker-Checker pendientes y alertas CVE.
+   - Usuarios RBAC (`SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `FIELD_TECH`), routers (incluyendo `CCR2004`), cajas NAP, abonados FTTH, prefijos IPAM, respaldos, plantillas Golden Config, aprobaciones Maker-Checker pendientes y alertas CVE.
 9. **Integración en `Makefile` (Solo Local):** Incorporar únicamente los objetivos locales `make qa-ui-smoke` (`-Dkarate.options="--tags @smoke"`) y `make qa-ui` (`133/133` escenarios completos), ambos compatibles con `./scripts/make-docker.sh`. No se agregan workflows E2E en `.github/workflows/` durante este hito.
 10. **Política de Implementación y Pausa por Aprobación:** Esta especificación registra el diseño consensuado previo a editar código. La ejecución de las sub-fases comenzará tras aprobación explícita del usuario.
 

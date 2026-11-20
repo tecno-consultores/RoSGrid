@@ -21,7 +21,7 @@ This document details the input parameters, schemas, and governance directives f
 - **Description:** Queries DDM optical diagnostics for SFP/SFP+ transceivers (`tx-power` and `rx-power` in dBm, laser temperature, and health rating: `OPTIMAL`, `WARNING`, `CRITICAL_LOW_LIGHT`).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
-  - `interface_name` (string, required): SFP interface name (e.g. `sfp-sfpplus1`).
+  - `interface_name` (string, optional, default `"sfp-sfpplus1"`): SFP interface name (e.g. `sfp-sfpplus1`).
 
 ---
 
@@ -93,19 +93,18 @@ This document details the input parameters, schemas, and governance directives f
 - **Description:** Queries Layer 2 physical interconnection graph discovered via MNDP, LLDP, and CDP. Returns verified port-to-port links, link state, and negotiated speed.
 - **Parameters:**
   - `router_id` (string UUID, optional): Filters direct adjacencies for that router when specified.
+  - `refresh` (boolean, optional, default `false`): Force live probe bypassing the 60s KeyDB cache.
 
 ### `rosgrid_check_fleet_cves`
 - **Description:** Proactively evaluates active RouterOS versions against the local sovereign CVE vulnerability catalog.
 - **Parameters:**
-  - `router_id` (string UUID, optional): Filter by router ID.
-  - `min_severity` (string enum: `["CRITICAL", "HIGH", "MEDIUM", "ALL"]`, optional, default `"HIGH"`).
+  - `router_id` (string UUID, optional): Filter by specific router ID; if omitted, evaluates the entire fleet.
 
 ### `rosgrid_get_recent_syslog`
 - **Description:** Reads recent Syslog events from the volatile KeyDB RingBuffer (up to 500 events per router in RAM).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
-  - `limit` (integer, optional, range 10-100, default 30): Number of recent entries to return.
-  - `topic_filter` (string, optional): Filter by topic.
+  - `limit` (integer, optional, range 1-200, default `50`): Number of recent entries to return.
 
 ---
 
@@ -115,15 +114,14 @@ This document details the input parameters, schemas, and governance directives f
 - **Description:** Searches the official MikroTik RouterOS v7 documentation index (`https://manual.mikrotik.com/llms.txt`). Returns titles, categories, snippets, and clean Markdown URLs.
 - **Parameters:**
   - `query` (string, required): RouterOS v7 command, menu, or concept.
-  - `ask` (string, optional): Specific question to resolve.
-  - `goal` (string, optional): Operational goal in the NOC workflow.
+  - `category` (string, optional): Optional documentation category filter.
+  - `max_results` (integer, optional, range 1-10, default `5`): Maximum number of results to return.
 
 ### `rosgrid_get_mikrotik_doc_topic`
 - **Description:** Retrieves the official Markdown documentation page from MikroTik (`https://manual.mikrotik.com/docs/*.md`) with anti-SSRF validation.
 - **Parameters:**
   - `doc_path_or_url` (string, required): Full URL or relative path under `https://manual.mikrotik.com/docs/`.
-  - `ask` (string, optional): Specific question to resolve.
-  - `goal` (string, optional): Operational goal in the NOC workflow.
+  - `max_characters` (integer, optional, range 256-32000, default `8000`): Maximum character limit to return.
 
 ### `rosgrid_get_platform_diagnostics`
 - **Description:** Queries a structured, `[REDACTED]`-sanitized summary of RoSGrid internal platform health (KeyDB, workers, frontend UI telemetry errors, SIEM status, and backend alerts) strictly scoped to the `SERVICE_ACCOUNT` tenant (Read-Only).
@@ -157,7 +155,7 @@ This document details the input parameters, schemas, and governance directives f
   - `subscriber_device_id` (string UUID, required): Subscriber device ID.
   - `idempotency_key` (string UUID, optional): Idempotency key.
 
-### `rosgrid_change_rate_limit`
+### `rosgrid_change_rate_limit` *(compatible alias: `rosgrid_change_subscriber_rate_limit`)*
 - **Description:** Queues an `ApprovalRequest` (`AWAITING_APPROVAL`) to modify a subscriber's bandwidth profile (Simple Queue / PCQ with Burst).
 - **Parameters:**
   - `subscriber_device_id` (string UUID, required): Subscriber device ID.
@@ -178,7 +176,9 @@ This document details the input parameters, schemas, and governance directives f
 - **Description:** Queues an `ApprovalRequest` (`AWAITING_APPROVAL`) to run a mass firmware upgrade with PoE-aware topological ordering (PD devices before PSE switches) and 1% Safety Stop.
 - **Parameters:**
   - `router_ids` (array of string UUID, required): Target router IDs.
-  - `target_version` (string, optional): Target RouterOS v7 version.
-  - `channel` (string, optional, default `"stable"`): Update channel.
-  - `safety_stop_threshold_percent` (float, optional, default 1.0): Failure percentage threshold to halt execution.
+  - `channel` (string enum: `["stable", "long-term", "testing", "development"]`, optional, default `"stable"`): Official RouterOS v7 update channel.
+  - `target_version` (string, optional): Target RouterOS v7 version (e.g. `7.18.2`).
+  - `auto_upgrade_firmware` (boolean, optional, default `true`): Automatically upgrade RouterBOOT firmware after reboot.
+  - `poe_aware` (boolean, optional, default `true`): Process in inverse DAG topological stages avoiding power loss on dependent PDs.
+  - `safety_stop_threshold_percent` (number, optional, range 0.1-100.0, default `1.0`): Failure percentage threshold to halt execution (also accepts alias `safety_stop_threshold_pct`).
   - `justification` (string, optional): Formal maintenance justification.

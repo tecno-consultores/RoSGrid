@@ -1,8 +1,8 @@
 # 06 — Referencia Completa de la API REST y WebSockets
 
 > **Nota de Seguridad de Producción y Certificación QA:**  
-> En cumplimiento del estándar de endurecimiento de RoSGrid, la documentación interactiva Swagger UI (`/docs`), ReDoc (`/redoc`) y la especificación abierta OpenAPI (`/openapi.json`) están **deshabilitadas de forma estricta e inmutable en entornos productivos** (`ROSGRID_ENV=production`). Este documento constituye la especificación formal y exhaustiva de todas las interfaces REST y WebSockets del sistema.  
-> El 100% de los endpoints y contratos aquí descritos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, 185 escenarios BDD integrales).
+> En cumplimiento del estándar de endurecimiento de RoSGrid, la documentación interactiva Swagger UI (`/docs`), ReDoc (`/redoc`) y la especificación abierta OpenAPI (`/openapi.json`) están **deshabilitadas de forma estricta e inmutable en entornos productivos** (`ROSGRID_ENV=production`). Este documento constituye la especificación formal de las interfaces REST y WebSockets del sistema (**403 rutas registradas en FastAPI**, verificadas mediante `.agents/scripts/verify_no_orphan_api_endpoints.py`).  
+> Los contratos operativos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, **193 escenarios BDD activos** más 1 escenario `@ignore` de subflujo multi-tenant).
 
 ---
 
@@ -520,10 +520,10 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 - **Salida (200 / 201):** Identificador del puerto creado en RouterOS.
 
-#### `GET/POST/PATCH/DELETE /api/v1/routers/{id}/webfig/layer2/resource/{ros_path}`
+#### `GET/POST/PATCH /api/v1/routers/{id}/webfig/layer2/resource/{ros_path}` y `PATCH/DELETE /api/v1/routers/{id}/webfig/layer2/resource/{ros_path}/{item_id}`
 
 - **Roles:** Lectura general / `can_write_layer2` en matriz de permisos para mutaciones (`POST`, `PATCH`, `DELETE`).
-- **Descripción:** Acceso universal a cualquier recurso o colección de Capa 2 (`/certificate`, `/mpls/interface`, `/snmp/community`, `/container`, `/zerotier`, etc.) con detección automática de menús *singleton*, soporte `?proplist=` para proyección de columnas y Safe Mode de 60s.
+- **Descripción:** Acceso universal a cualquier recurso o colección de Capa 2 (`/certificate`, `/mpls/interface`, `/snmp/community`, `/container`, `/zerotier`, etc.) con detección automática de menús *singleton*, soporte `?proplist=` para proyección de columnas y Safe Mode de 60s. Las operaciones sobre un ítem específico (`DELETE` y `PATCH` por registro) exigen el sufijo obligatorio `/{item_id}` (por ejemplo, `*1A`).
 
 #### `GET /api/v1/routers/{id}/webfig/layer2/inspect/{ros_path}` y `GET .../rpc-catalog/{ros_path}` (Hito 27.16 — Spec 54)
 
@@ -1650,10 +1650,6 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   - Registra el resultado por router (`SUCCESS`, `FAILED`, `ROLLED_BACK`) en la base de datos y la bitácora WORM.
 - **Respuesta (201 Created):** Objeto `BulkJobSummary` con `job_id`, `status`, `total_routers`, `success_count`, `failure_count` y marcas temporales.
 
-##### `GET /api/v1/operations/bulk-jobs`
-- **Propósito:** Consulta el historial paginado de trabajos masivos ejecutados en el tenant.
-- **Respuesta (200 OK):** Lista de trabajos con estado global y conteos de éxito/error.
-
 ##### `GET /api/v1/operations/bulk-jobs/{job_id}`
 - **Propósito:** Obtiene el reporte detallado router por router de la ejecución de un trabajo masivo.
 - **Respuesta (200 OK):** Detalle del trabajo incluyendo trazas de error individuales en caso de fallo.
@@ -1693,7 +1689,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Endpoint 1 — Plataforma RoSGrid (`GET /metrics`):**
   - **Propósito:** Exportación de métricas internas del motor FastAPI/Python (`http_requests_total`, `http_request_duration_seconds`, `http_requests_inprogress`, `process_resident_memory_bytes`, `process_cpu_seconds_total`) vía `prometheus_fastapi_instrumentator`.
-  - **Autenticación:** No requerida (restringida a red interna / reverse proxy).
+  - **Autenticación:** Cabecera `Authorization: Bearer <ROSGRID_PROMETHEUS_SCRAPE_TOKEN>` **obligatoria en producción y staging** (`ROSGRID_ENV` distinto de `development`, `local`, `test` o `qa`); si `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` no está configurado en producción/staging responde `401 Unauthorized`. En entornos locales de desarrollo/QA sin token definido permite scraping interno directo.
 - **Endpoint 2 — Flota de Routers MikroTik (`GET /api/v1/metrics/fleet`):**
   - **Propósito:** Exportación en formato OpenMetrics (`text/plain; version=0.0.4; charset=utf-8`) del estado operativo y salud de hardware de todos los routers MikroTik en estado `PRODUCTION` desde la memoria RAM de KeyDB (Zero-Metrics Storage):
     - `rosgrid_router_status`: Estado de alcanzabilidad (`1` = ONLINE, `0` = OFFLINE).
@@ -1760,7 +1756,9 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ---
 
-## 6. Catálogo de Módulos Especializados ISP, Cumplimiento Corporativo y MCP Zero-Trust
+## 6. Resumen de Módulos Especializados ISP, Cumplimiento Corporativo y MCP Zero-Trust
+
+> **Alcance del resumen final:** La siguiente tabla sintetiza los prefijos y rutas representativas de los módulos especializados y transversales de `fastapi/src/api/v1/` (el total completo expuesto por FastAPI es de **403 rutas registradas**, cubiertas por `193` escenarios BDD activos en `fastapi/test/api_test.feature` y validadas bidireccionalmente mediante `.agents/scripts/verify_no_orphan_api_endpoints.py`).
 
 | Prefijo / Router | Módulo (`fastapi/src/api/v1/`) | Endpoints Principales |
 | :--- | :--- | :--- |

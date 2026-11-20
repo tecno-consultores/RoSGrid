@@ -2,7 +2,7 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (`100%`, incluyendo subhitos `30.1` al `30.44` / `Spec 116` certificados para `v1.3.0`).
+- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (`100%`, incluyendo subhitos `30.1` al `30.45` / `Spec 117` certificados para `v1.3.0`).
 - **Fase Siguiente en Planificación:** Cierre final y publicación inmutable de imágenes en Docker Hub (`./scripts/build.sh`).
 - **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
 
@@ -42,13 +42,13 @@
 | **Hito 27** | WebFig v7 Táctico Total, 28 Directivas CIS, RBAC 30×11 y Observabilidad Dual | `Specs 46–55` | ✅ Completado | `100%` |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | `Specs 56–70, 73–78` | ✅ Completado | `100%` |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | `Specs 71–72` | ✅ Completado | `100%` |
-| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–116` | ✅ Completado | `100%` |
+| **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Remediación Integral 11X | `Specs 79–117` | ✅ Completado | `100%` |
 
 ---
 
-## ✅ HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 116`)
+## ✅ HITO 30: Refinamientos Visuales, Operativos y Remediación Integral Zero-Trust UAT Fase II (`Specs 79 a 117`)
 
-> **Archivos Guía:** `docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md` al `docs/specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md`
+> **Archivos Guía:** `docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md` al `docs/specs/117_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_WAVE2_SECURITY_SAFEMODE_AND_QA.md`
 
 - [x] **30.1** **Unificación del Isotipo de Alta Definición (`512×512` Mesh + Glow) en `RgBrandLogo.vue` para Cabecera Global (`RgResponsiveShell.vue`) y Pantalla de Acceso (`LoginView.vue`) (`docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md`):**
   - [x] **30.1.1 Diagnóstico Forense de Discrepancia Visual del Logo y Especificación Flash-Ready (`docs/specs/79_UNIFIED_HIGH_DETAIL_BRAND_LOGO_ACROSS_HEADER_LOGIN_AND_WALLBOARD.md`):** Identificación de por qué el logo en `NocWallboardView.vue` lucía detallado (`/favicon.svg` `512×512` con contenedor redondeado azul marino, retícula, malla poligonal de nodos, contornos `R`/`G` y filtro `neonGlow`), mientras que `RgBrandLogo.vue` (usado en la cabecera global `RgResponsiveShell.vue` y en `LoginView.vue`) renderizaba un `<svg viewBox="0 0 140 100">` simplificado de 15 líneas rectas y ocultaba `<img src="/favicon.svg">` con `opacity: 0`.
@@ -250,12 +250,17 @@
   - [x] **30.44.2 Simulador HTTPS/TOFU RouterOS v7 y Seeder Multi-Tenant (`scripts/e2e/`):** Micro-servicio `mikrotik_mock_server.py` (`/rest/*` + certificado TLS X.509 SHA-256 TOFU) y `seed_e2e_db.py` (UUIDs canónicos, `isp-demo`/`isp-branch-e2e`, plantillas iniciales, NAPs, abonados y políticas/directivas).
   - [x] **30.44.3 Helper de Sesión Real `vue3/test/auth_session.feature` y Alineación Completa (`vue3/test/ui_business_flow.feature` + espejo `docs/examples/vue3/test/`):** Autenticación `callonce` + 2FA TOTP RFC 6238 (`totp_rfc6238.js`, `browser_auth.js`), etiquetas de dominio y validación de los `133` escenarios sin pérdida de cobertura (`diff -rq` 0 diferencias).
   - [x] **30.44.4 Certificación Full-Stack `133/133` y Regresiones 11X:** Validación `qa-ui-smoke` (`15/15`) y `qa-ui` (`133/133`), corrección de fuga de conexiones Redis/KeyDB PubSub en WebSockets (`fastapi/src/api/v1/websockets.py`, `client.py`), Backend `846 passed` (`95.08%`), Frontend `89/665` (`95.08%`), `lint`, Trivy `0 HIGH/CRITICAL`, `0` secretos, Graphify AST y `certify_task_completion.sh --strict` `10/10`.
+- [x] **30.45** **Remediación Integral de Auditoría del Repositorio (Oleada 2) — Seguridad Zero-Trust, Safe Mode 2 Fases, Infraestructura Non-Root, QA 11X y Paridad Documental (`docs/specs/117_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_WAVE2_SECURITY_SAFEMODE_AND_QA.md` — Completado y Certificado Olas 1, 2, 3 y 4.1; Ola 4.2 diferida a `Spec 118`):**
+  - [x] **30.45.1 Ola 1 — Seguridad Crítica, Multi-Tenant e Integridad Forense (`6d1d963`):** Endurecimiento WebFig L2 (traversal/parent bypass/flags), bloqueo recursivo en plantillas masivas, `CIS-CORP-8` aleatorio, RBAC *fail-closed*, re-cifrado TOTP AAD, cierre IDOR, lectura `X-Forwarded-For` derecha-a-izquierda, sanitización WORM, límite `413` en idempotencia, CSRF y CIDR estricto en Syslog.
+  - [x] **30.45.2 Ola 2 — Confiabilidad Operativa, Telemetría Real y Estabilidad UI (`43e33d9`):** Cierre Step-Up 2FA UI$\leftrightarrow$Backend, Safe Mode 2 fases determinista (`SafeModeRollbackTriggeredError`), canal Pub/Sub unificado, cierre DB antes de I/O en workers, rotación de bóveda en 2 fases, SSRF CGNAT/NAT64 asíncrono, sesiones STIG Lua + `NOC_MONITOR`, eliminación de telemetría sintética y migración de 57 mutaciones Vue 3 a `handleMutationResponse`.
+  - [x] **30.45.3 Ola 3 — Infraestructura Docker/Nginx, WCAG 2.1 AA, SBOM Dual y Blindaje QA (`aae43a4`):** `GET /metrics` protegido con `ROSGRID_PROMETHEUS_SCRAPE_TOKEN`, `$forwarded_proto` en Nginx, SBOM CycloneDX `1.7` dual (`140 pypi + 58 npm`), poda de scripts obsoletos en `.agents/scripts/`, `lint_test_antipatterns.py` (`0` antipatrones), Backend `868/95.03%`, Frontend `90/680` (`95.05%`), Karate API `193/193`, Karate UI `134/134`, Playwright `19/19`, LHCI OK y `probar-prod-local.sh` `29/29`.
+  - [x] **30.45.4 Ola 4.1 — Documentación Maestra, `docs/examples/**`, Gobernanza `.agents/` y Cierre AST Graphify:** Creación de `Spec 117`, corrección de `docs/06_REFERENCIA...`, `prometheus.yml`, manuales `1.3.0`, `SECURITY.md`, `CONTRIBUTING.md`, resincronización `docs/examples/**` y `docs/specs/qa-11x/*`, alineación `mcp_tools.md`/`AGENTS.md`, grafos AST Graphify (`--all`) y compuerta `certify_task_completion.sh --strict` (`10/10`).
 
 ---
 
-## 📦 PROCESO DE CIERRE Y PUBLICACIÓN FINAL: Consolidación de `CHANGELOG.md`, Auditoría Trivy y Publicación en Docker Hub (`scripts/build.sh`)
+## 📦 NOTA OPERATIVA DE RELEASE Y PUBLICACIÓN INMUTABLE EN DOCKER HUB (`./scripts/build.sh`)
 
-> **Archivo Guía:** `docs/specs/01_DOCKER_INFRASTRUCTURE_AND_IMMUTABLE_IMAGES.md`
+> **Archivo Guía:** `docs/specs/01_DOCKER_INFRASTRUCTURE_AND_IMMUTABLE_IMAGES.md` *(Procedimiento operativo manual de release fuera del checklist de implementación del Hito 30).*
 
-- [x] **Cierre Documental de Versión (`[1.3.0]`):** Actualizar `CHANGELOG.md` consolidando los cambios de `[1.0.0]`, `[1.1.0]`, `[1.2.0]` y `[1.3.0]` con las métricas certificadas en `TESTING.md`.
-- [ ] **Construcción y Publicación Inmutable en Docker Hub (`./scripts/build.sh`):** Ejecutar `./scripts/build.sh` (como usuario no-root) con `docker buildx` (`container-builder` + `tonistiigi/binfmt`) para construir y publicar `sinfallas/rosgrid-backend:latest` (`:1.3.0`) y `sinfallas/rosgrid-frontend:latest` (`:1.3.0`) en Docker Hub y limpiar cachés con `prune -af`.
+- **Cierre Documental de Versión (`1.3.0`):** `CHANGELOG.md`, `ROADMAP.md`, `TESTING.md` y `docs/sbom/rosgrid-sbom.cdx.json` consolidados con las métricas certificadas en Docker efímero.
+- **Publicación Manual de Imágenes Multi-Arquitectura (`./scripts/build.sh 1.3.0`):** Al momento de publicar la release oficial en Docker Hub, ejecutar `./scripts/build.sh 1.3.0` (como usuario no-root) con `docker buildx` (`container-builder` + `tonistiigi/binfmt`) para validar `./scripts/probar-prod-local.sh` (`29/29`), construir y publicar `sinfallas/rosgrid-backend:latest` (`:1.3.0`) y `sinfallas/rosgrid-frontend:latest` (`:1.3.0`), y depurar cachés temporales.

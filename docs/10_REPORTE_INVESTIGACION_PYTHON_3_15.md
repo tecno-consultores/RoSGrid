@@ -17,8 +17,8 @@ Este informe técnico documenta la investigación exhaustiva sobre las innovacio
 
 ```mermaid
 timeline
-    title Evolución de CPython y Adopción en RoSGrid
-    section Python 3.13 (Actual)
+    title Evolución de CPython y Adopción Ejecutada en RoSGrid
+    section Python 3.13 (Base Previa)
         PEP 703 Experimental (Opt-in No-GIL) : Soporte Tier-3
         PEP 744 Copy-and-Patch JIT Inicial : Flags experimentales
         uv 0.4+ Integración : Empaquetado ultrarrápido
@@ -26,7 +26,7 @@ timeline
         PEP 649 Deferred Annotations : Introspección nativa
         Deprecación asyncio legacy : get_event_loop obsoleto
         Tier-2 JIT activo por defecto : Optimizaciones de traza
-    section Python 3.15 (Objetivo)
+    section Python 3.15 (Activo en v1.3.0)
         PEP 703 No-GIL Tier-1 : Free-Threading en producción
         PyO3 / Rust ABI Estable : orjson y pydantic-core nativos
         Adopción RoSGrid : sinfallas/base-python-uv:3.15
@@ -211,7 +211,7 @@ gantt
 ### Hitos de la Migración
 
 1. **Hito M1 (Laboratorio y Pre-Build):** Validar la compilación del lockfile `uv.lock` contra Python 3.15 en una rama aislada (`feature/python-3.15-upgrade`).
-2. **Hito M2 (Certificación QA 11X):** Ejecutar los 399 tests unitarios y de integración de backend dentro del contenedor efímero `sinfallas/base-python-uv:3.15`. Criterio de aceptación: **399/399 PASSED**.
+2. **Hito M2 (Certificación QA 11X):** Ejecutar los 399 tests iniciales de migración (ampliados a **868 pruebas unitarias + 2 de integración RLS** en `v1.3.0` con **`95.03%`** de cobertura y **193** escenarios BDD Karate API) dentro del contenedor efímero `sinfallas/base-python-uv:3.15`. Criterio de aceptación: **100% PASSED**.
 3. **Hito M3 (Pruebas de Carga y Concurrencia):** Ejecutar pruebas de estrés de telemetría y llamadas masivas a la REST API de MikroTik con el modo Free-Threading activo para certificar ausencia de fugas de memoria o condiciones de carrera (*race conditions*).
 4. **Hito M4 (Publicación Multi-Arch):** Compilar mediante `build.sh` para arquitecturas `linux/amd64` y `linux/arm64`.
 

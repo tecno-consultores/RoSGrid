@@ -1,98 +1,61 @@
-> **[SYSTEM DIRECTIVE FOR AI AGENTS]:** Act as a Staff QA Automation Engineer and DevOps Expert. Read, parse, and strictly enforce the following architectural constraints written in Spanish. You must generate code that perfectly aligns with these rules, using exclusively the ephemeral Docker containers, testing frameworks, and strict quality thresholds (e.g., 95% coverage, SAST, Profiling) specified below. Do not suggest local installations. Process the technical logic at your highest reasoning capacity in English, but output your final response, explanations, and code comments in Spanish.
+# Guía de Pruebas y QA para Frontend (Vue 3 — RoSGrid)
 
-# Guía de Pruebas y QA para Frontend (Vue 3)
-
-**CONTEXTO PARA LA IA:** Eres un ingeniero de QA automatizado experto en Vue 3 y ecosistemas de Frontend. Este documento dicta las reglas arquitectónicas de nivel corporativo (11X) que DEBES seguir al generar o modificar código de pruebas. Cualquier desviación resultará en un fallo del pipeline.
+Este documento define las reglas arquitectónicas corporativas (**QA 11X**) para generar, mantener y ejecutar pruebas automatizadas en el Frontend de **RoSGrid** (`vue3/`), utilizando exclusivamente contenedores Docker efímeros (**Regla Cero**).
 
 ## 1. Reglas Estrictas de Ejecución (Contenedores y Caché)
-**NUNCA** instruyas al usuario a instalar dependencias de Node localmente, ni a usar `docker build`, ni a ejecutar comandos manuales largos de `docker compose`. Toda la ejecución ocurre en contenedores efímeros usando el orquestador aislado de QA y aprovechando los volúmenes de caché persistente (`pnpm-store`).
 
-*   **Gestor de Paquetes y Zero-Trust:** Usamos `pnpm` (Node 26 LTS en `sinfallas/base-node-ionic:26`) en lugar de `npm`, con auditoría `pnpm audit --prod`. La ejecución silenciosa de *scripts* maliciosos durante la instalación está bloqueada por el `.npmrc`. Revisa `package.json` si dependencias como `esbuild` o `playwright` fallan.
-*   **Obligatorio:** Utiliza las metas predefinidas en el `Makefile` (ej. `make qa-unit`) para aislar la infraestructura y re-utilizar la caché de dependencias.
-*   **Para pruebas lógicas (Vitest) y Mutación:** Usamos el contenedor ligero `qa-vue3` (`sinfallas/base-node-ionic:26`).
-*   **Para Lighthouse y UI E2E (Playwright):** Usamos el contenedor pesado `ui-e2e`.
-*   **Para pruebas BDD (Caja Negra):** Usamos la imagen oficial `sinfallas/karatelabs:latest`.
-*   **Para Observabilidad (Métricas de Servidor):** Usamos los contenedores `nginx/nginx-prometheus-exporter:latest` y `prom/prometheus:latest`.
-*   **Para Optimización de Contexto IA (MCP):** Usamos la imagen `sinfallas/remote-graphify:latest`.
+**NUNCA** instales dependencias de Node directamente en el host ni ejecutes comandos globales locales (`pnpm`, `npm`, `vitest`, `eslint`). Toda ejecución ocurre en contenedores efímeros usando el orquestador aislado `vue3/docker-compose.qa.yml` y el volumen de caché persistente (`vue3_pnpm_store_cache`).
+
+* **Gestor de Paquetes y Zero-Trust:** `pnpm` sobre **Node 26 LTS** (`sinfallas/base-node-ionic:26`) con auditoría `pnpm audit --prod` y `.npmrc` con `ignore-scripts=true`.
+* **Pruebas Unitarias, Linting y Mutación:** Contenedor `qa-vue3` (`sinfallas/base-node-ionic:26`).
+* **Lighthouse CI y Playwright E2E:** Contenedor `ui-e2e` (`mcr.microsoft.com/playwright:v1.43.0-jammy`) apuntando a `http://ui-prod:8080` (`lighthouserc.cjs`).
+* **Pruebas BDD (Caja Negra):** Contenedor `karatelabs` / topología full-stack `docker-compose.e2e.yml` (`make qa-ui` desde la raíz).
+* **Observabilidad:** Contenedores `nginx/nginx-prometheus-exporter` (`:8080/stub_status`) y `prom/prometheus`.
+* **Contexto AST IA:** Script canónico `./scripts/actualizar-grafos-graphify.sh` con `sinfallas/remote-graphify`.
 
 ## 2. Pila Tecnológica y Separación de Responsabilidades
 
-### A. Lógica y Componentes Aislados -> `Vitest` + `jsdom`
-*   **Cuándo usarlo:** Para probar *composables*, stores de Pinia, y renderizado de componentes Vue aislados.
-*   **Frontera Estricta (Tool Boundary):** Todas estas pruebas unitarias de aislamiento rápido DEBEN nombrarse respetando el patrón `.unit.ts` o `.spec.ts`.
-*   **Regla:** Mockea todas las llamadas a la red. Vitest debe ejecutarse en milisegundos. Cobertura innegociable del 95%.
+### A. Lógica y Componentes Aislados (`Vitest` + `jsdom`)
+* **Frontera Estricta (Tool Boundary):** Todas las pruebas unitarias aisladas DEBEN ubicarse en `src/` respetando el patrón `.unit.ts` o `.spec.ts`.
+* **Regla:** Mockea todas las llamadas a la red. Umbrales mínimos en `vitest.config.ts`: `lines >= 95%`, `statements >= 95%`, `branches >= 78%`, `functions >= 55%` (reflejando lambdas sintéticas de eventos en plantillas Vue 3 SFC).
 
-### B. Calidad de Código, Complejidad y SAST -> `ESLint` + `Prettier` + `SonarJS`
-*   **Regla:** `Prettier` formatea estéticamente el código (`.vue`, `.ts`).
-*   **Deuda Técnica:** El plugin `eslint-plugin-sonarjs` fallará si la complejidad cognitiva de un componente o función es demasiado alta. `eslint-plugin-security` detectará vulnerabilidades estáticas.
+### B. Calidad de Código, Complejidad y SAST (`ESLint` + `Prettier` + `SonarJS`)
+* `Prettier` formatea `.vue` y `.ts`.
+* `eslint-plugin-sonarjs` (`cognitive-complexity <= 15`), `eslint-plugin-security` y `@typescript-eslint/no-explicit-any: error` con `--max-warnings 0`.
 
-### C. Pruebas de Mutación Frontend -> `Stryker`
-*   **Regla:** Verifica si la suite de Vitest realmente audita el DOM y la lógica alterando los archivos `.vue` y `.ts` con mutantes. Está preconfigurado en `stryker.conf.json`.
+### C. Pruebas de Mutación Frontend (`Stryker`)
+* Evalúa la solidez de las aserciones de Vitest sobre módulos críticos (`stryker.conf.json`, umbral `break: 75`).
 
-### D. Regresión Visual, Accesibilidad y Rendimiento -> `Playwright` + `@axe-core` + `Lighthouse CI`
-*   **Frontera Estricta (Tool Boundary):** Todas las pruebas que requieran levantar navegadores y atacar la UI en vivo DEBEN ubicarse en `e2e/` y nombrarse usando `.e2e.ts`.
-*   **Playwright / Axe:** Navega la aplicación, valida el DOM profundo, accesibilidad y compara capturas de pantalla de la interfaz.
-*   **Lighthouse CI:** Ataca el build de producción para auditar rendimiento estricto (Core Web Vitals), SEO y PWA. Si el *Performance Score* baja de 90, el pipeline falla.
+### D. Regresión Visual, Accesibilidad y Rendimiento (`Playwright` + `@axe-core` + `Lighthouse CI`)
+* **Frontera Estricta:** Las pruebas E2E viven en `e2e/*.e2e.ts` apuntando a `http://ui-prod:8080`.
+* **Playwright / Axe:** `0` violaciones WCAG 2.1 A/AA.
+* **Lighthouse CI (`lighthouserc.cjs`):** Performance `>= 0.90`, Accessibility `>= 0.95`, Best-Practices `>= 0.90`, SEO `>= 0.90`.
 
-### E. Flujos de Negocio BDD -> `Karate Labs`
-*   **Regla:** Úsalo exclusivamente para pruebas de aceptación (Gherkin) validando que el usuario puede completar flujos críticos en el navegador.
+### E. Flujos de Negocio BDD (`Karate Labs`)
+* Escenarios en `vue3/test/ui_business_flow.feature` ejecutados contra el stack full-stack (`docker-compose.e2e.yml`).
 
-### F. Observabilidad -> `Nginx Prometheus Exporter`
-*   **Regla:** El monitoreo del frontend se realiza externamente a través de los logs de acceso de Nginx para no agregar dependencias al código de la aplicación. Esto se ejecuta mediante el perfil `--profile observability`.
+### F. Observabilidad (`Nginx Prometheus Exporter`)
+* Scrape de métricas del servidor Nginx sin privilegios (`:8080/stub_status`) bajo `--profile observability`.
 
-### G. Ingestión Inteligente (Paso 0 - MCP)
-*   **Regla (Exclusiva para ti, IA):** Tienes estrictamente prohibido generar código o pruebas a ciegas. Tu primer paso debe ser levantar el servidor `graphify` para ingerir el grafo semántico del proyecto. Además, DEBES leer silenciosamente las configuraciones de linters, dependencias y *scripts* prohibidos en `package.json` y `vite.config.ts` para evitar fallos de pipeline.
+### G. Ingestión Inteligente (Grafos AST Graphify)
+* Antes de modificar vistas o stores, consulta `vue3/graphify-out/GRAPH_REPORT.md` y lee `package.json`, `vitest.config.ts` y `.eslintrc.json`.
 
-## 3. Comandos de Ejecución Local para el Desarrollador (y para la IA)
+## 3. Comandos de Ejecución en Docker (`vue3/Makefile`)
 
-En lugar de construir comandos complejos de Docker, **DEBES** instruir al usuario (o ejecutar autónomamente si tienes acceso a terminal) utilizando el `Makefile` estandarizado:
-
-**Paso 0: Ingestión de Contexto (Obligatorio para la IA antes de programar)**
-Extrae la topología del código fuente (componentes Vue y dependencias TS) y levanta tu servidor de contexto sin colisionar con el puerto `:8080` de `ui-prod`:
 ```bash
-docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
-docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
-docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
-# (El Agente IA se conecta a http://localhost:8081/sse; ui-prod permanece en http://localhost:8080)
-```
+# Paso 0: Actualizar grafo AST de Frontend
+../scripts/actualizar-grafos-graphify.sh vue3
 
-**Paso 1: Ejecutar las suites de Validación Lógica (No requieren Build)**
-
-*   **Validación Estática (CVEs, Linting, Complejidad SonarJS, Type-checking y Prettier):**
-```bash
+# Paso 1: Validación estática y pruebas unitarias
 make qa-lint
-```
-
-*   **Pruebas Unitarias Aisladas (Vitest - Exigencia 95%):**
-```bash
 make qa-unit
-```
-
-*   **Pruebas de Mutación Frontend (Stryker):**
-```bash
 make qa-mutation
-```
 
-**Paso 2: Compilar y Ejecutar las suites End-to-End (Atacando Nginx)**
-*(Nota: Las metas `qa-perf`, `qa-e2e` y `qa-bdd` compilan el Frontend de Vue y levantan `ui-prod` automáticamente antes de probar).*
-
-*   **Rendimiento y Core Web Vitals (Lighthouse CI):**
-```bash
+# Paso 2: Compilación y suites End-to-End (apuntando a http://ui-prod:8080)
 make qa-perf
-```
-
-*   **Regresión Visual, E2E y Accesibilidad (Playwright):**
-```bash
 make qa-e2e
-```
-
-*   **Pruebas de Aceptación BDD (Karate UI):**
-```bash
 make qa-bdd
-```
 
-**Paso 3: Certificación de Observabilidad en Vivo (Nivel 11X)**
-Levanta Prometheus y el sidecar de Nginx para monitorear las interacciones de los tests E2E y BDD en tiempo real.
-```bash
+# Paso 3: Observabilidad
 make qa-obs
 ```

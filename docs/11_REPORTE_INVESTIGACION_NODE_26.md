@@ -17,8 +17,8 @@ Este informe técnico detalla las características, mejoras de compilación, cam
 
 ```mermaid
 timeline
-    title Ciclo de Vida y Evolución de Node.js en RoSGrid
-    section Node.js 22 LTS (Actual)
+    title Ciclo de Vida y Evolución de Node.js en RoSGrid (Ejecutado)
+    section Node.js 22 LTS (Base Previa)
         V8 Engine 12.x : Soporte ESM / CJS Híbrido
         Corepack Experimental : Gestión asistida de pnpm
         Image : sinfallas/base-node-ionic:22
@@ -26,7 +26,7 @@ timeline
         require(esm) Estable : Interoperabilidad fluida
         Native Type Stripping : Bandera experimental
         Web Crypto & Fetch : Maduración nativa
-    section Node.js 26 LTS (Objetivo)
+    section Node.js 26 LTS (Activo en v1.3.0)
         V8 Engine 14.x : Temporal API & RegExp v-flag
         Type Stripping Estable : Ejecución directa de .ts
         Desacoplamiento Corepack : pnpm preinstalado en base
@@ -87,17 +87,17 @@ El modelo de permisos introducido experimentalmente (`--permission`) se consolid
 
 El frontend táctico de RoSGrid utiliza dependencias modernas de alto rendimiento. A continuación se resume la matriz de compatibilidad proyectada:
 
-| Paquete | Versión Actual | Estado en Node.js 26 | Consideraciones / Acciones |
+| Paquete | Versión Real en `vue3/package.json` | Estado en Node.js 26 | Consideraciones / Acciones |
 | :--- | :--- | :--- | :--- |
-| **`vue`** | `^3.5.x` | ✅ 100% Compatible | Reactividad nativa basada en Proxies; total compatibilidad con V8 14.x. |
-| **`vite`** | `^6.x` | ✅ 100% Compatible | Vite 6 soporta Node 26 nativamente utilizando el runtime ESM. |
-| **`pinia`** | `^2.3.x` | ✅ 100% Compatible | Gestión de estado sin dependencias de Node.js de bajo nivel. |
-| **`vue-router`** | `^4.5.x` | ✅ 100% Compatible | Enrutamiento SPA totalmente compatible. |
-| **`typescript`** | `^5.8.x` | ✅ 100% Compatible | Compatible con la resolución de tipos de Node.js 26. |
-| **`vitest`** | `^3.x` | ✅ 100% Compatible | Ejecuta pruebas unitarias ultrarrápidas sobre el motor nativo de Node.js. |
-| **`leaflet`** | `^1.9.x` | ✅ 100% Compatible | Renderizado en DOM / Canvas sin dependencias nativas de compilador. |
-| **`karate` (BDD)** | Karate UI Standalone | ✅ Aislado | Corre sobre JVM en contenedor independiente; cero impacto por versión de Node. |
-| **`axe-core`** | `^4.10.x` | ✅ 100% Compatible | Auditoría de accesibilidad WCAG 2.1 AA completamente homologada. |
+| **`vue`** | `^3.4.38` | ✅ 100% Compatible | Reactividad nativa basada en Proxies; total compatibilidad con V8 14.x. |
+| **`vite`** | `^5.1.0` | ✅ 100% Compatible | Vite 5 soporta Node 26 nativamente utilizando el runtime ESM. |
+| **`pinia`** | `^2.2.2` | ✅ 100% Compatible | Gestión de estado sin dependencias de Node.js de bajo nivel. |
+| **`vue-router`** | `^4.4.3` | ✅ 100% Compatible | Enrutamiento SPA totalmente compatible. |
+| **`typescript`** | `~5.4.5` | ✅ 100% Compatible | Compatible con la resolución de tipos de Node.js 26 (`vue-tsc ^1.8.27`). |
+| **`vitest`** | `^1.3.0` | ✅ 100% Compatible | Ejecuta pruebas unitarias ultrarrápidas sobre el motor nativo de Node.js (`@vitest/coverage-v8 ^1.3.1`). |
+| **`leaflet`** | `^1.9.4` | ✅ 100% Compatible | Renderizado en DOM / Canvas sin dependencias nativas de compilador. |
+| **`karate` (BDD)** | Karate UI `1.5.1` | ✅ Aislado | Corre sobre JVM en contenedor independiente (`docker-compose.e2e.yml` + Chromium CDP); cero impacto por versión de Node. |
+| **`@axe-core/playwright`** | `^4.9.1` | ✅ 100% Compatible | Auditoría de accesibilidad WCAG 2.1 AA completamente homologada (`@playwright/test 1.43.0`). |
 
 ---
 
@@ -160,17 +160,17 @@ El bundle estático generado por Vite bajo Node.js 26 aprovecha la división de 
 
 ```mermaid
 flowchart TD
-    Start["Inicio de Migración a Node.js 26"] --> DockerBuild["Compilación efímera con base-node-ionic:26"]
+    Start["Migración a Node.js 26 (Ejecutada)"] --> DockerBuild["Compilación efímera con base-node-ionic:26"]
     
     DockerBuild --> TypeCheck["1. vue-tsc --noEmit (0 errores de tipado)"]
-    TypeCheck --> UnitTests["2. Vitest: 38 suites / 262 pruebas unitarias (100% PASSED)"]
-    UnitTests --> Lint["3. Prettier & ESLint (Grado A)"]
+    TypeCheck --> UnitTests["2. Vitest: 90 suites / 680 pruebas unitarias (95.05% lines/statements)"]
+    UnitTests --> Lint["3. Prettier & ESLint (--max-warnings 0)"]
     Lint --> ProdBuild["4. pnpm build: Generación de bundle minificado"]
     
-    ProdBuild --> NginxProd["5. Despliegue en Nginx 1.27 Alpine"]
-    NginxProd --> AxeCore["6. @axe-core/playwright: 0 violaciones WCAG 2.1 AA"]
-    AxeCore --> Karate["7. Karate Labs: 16 escenarios BDD UI en Hito histórico (131 actuales)"]
-    Karate --> LocalProd["8. Pipeline ./scripts/probar-prod-local.sh"]
+    ProdBuild --> NginxProd["5. Despliegue en Nginx 1.27 Alpine Non-Root"]
+    NginxProd --> AxeCore["6. @axe-core/playwright: 19/19 E2E y 0 violaciones WCAG 2.1 AA"]
+    AxeCore --> Karate["7. Karate Labs: 16 escenarios históricos (134 actuales en v1.3.0)"]
+    Karate --> LocalProd["8. Pipeline ./scripts/probar-prod-local.sh (29/29)"]
 
     LocalProd --> SignOff["✅ Certificación QA 11X Aprobada para Producción"]
 ```
@@ -178,9 +178,9 @@ flowchart TD
 ### Criterios de Aceptación Innegociables
 
 1. **Regla Cero:** Ningún comando de `pnpm` o `node` se ejecutará en la máquina host Ubuntu; todo el proceso se certificará dentro del contenedor Docker efímero.
-2. **Cero Regresiones en Pruebas Unitarias:** Las suites y pruebas de Vitest deben reportar `100% passing`.
-3. **Accesibilidad y Rendimiento:** Cero violaciones WCAG 2.1 AA reportadas por `@axe-core` y puntuación Lighthouse CI `>= 90` en rendimiento y `>= 95` en accesibilidad.
-4. **Pruebas BDD Karate Labs:** Los escenarios integrales en `vue3/test/ui_business_flow.feature` (16 al momento de este reporte histórico; 131 en la versión actual v1.1.0) deben ejecutarse y aprobarse exitosamente.
+2. **Cero Regresiones en Pruebas Unitarias:** Las suites y pruebas de Vitest deben reportar `100% passing` (**90 suites / 680 pruebas** con `95.05%` de cobertura en `v1.3.0`).
+3. **Accesibilidad y Rendimiento:** Cero violaciones WCAG 2.1 AA reportadas por `@axe-core` (**19/19 E2E**) y puntuación Lighthouse CI `>= 90` en rendimiento y `>= 95` en accesibilidad.
+4. **Pruebas BDD Karate Labs:** Los escenarios integrales en `vue3/test/ui_business_flow.feature` (16 al momento de este reporte histórico; **134 en la versión vigente v1.3.0**) ejecutados y aprobados al 100%.
 
 ---
 

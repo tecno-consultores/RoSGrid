@@ -1,127 +1,105 @@
-# Solución de Problemas de Docker (Troubleshooting)
+# Solución de Problemas de Docker en RoSGrid (Troubleshooting)
 
-Este documento centraliza los fallos más comunes al operar con los *blueprints* de QA. Dado que nuestra arquitectura se basa en contenedores efímeros y volúmenes *bind*, la mayoría de los errores no provienen del código, sino de la interacción entre el demonio de Docker, la red interna y el sistema operativo anfitrión.
+Este documento centraliza los fallos más comunes al operar los orquestadores Docker de **RoSGrid** (`docker-compose.yml`, `docker-compose.e2e.yml`, `fastapi/docker-compose.qa.yml` y `vue3/docker-compose.qa.yml`).
 
 ---
 
-## 1. El Síndrome del Disco Lleno y las Redes Agotadas
+## 1. Disco Lleno o Redes Bridge Agotadas
 
-**Síntoma:** 
-Al intentar ejecutar una prueba, recibes errores como `no space left on device` o `could not find an available, non-overlapping IPv4 address pool`.
+**Síntoma:**
+Errores como `no space left on device` o `could not find an available, non-overlapping IPv4 address pool`.
 
 **¿Por qué sucede?**
-Docker sigue almacenando en caché de forma agresiva: imágenes colgantes (Dangling images), bases de datos temporales de Prometheus o Redes Bridge no destruidas. Además, los **nuevos volúmenes de caché persistentes** (`pnpm-store` y `uv-cache`) pueden crecer descontroladamente con el tiempo.
+Imágenes huérfanas, redes de pruebas previas sin limpiar o cachés acumulados en volúmenes (`fastapi_uv_cache`, `vue3_pnpm_store_cache`).
 
-**La Solución:**
-Ejecutar la purga profunda que apagará todos los perfiles ocultos y destruirá los volúmenes (`down -v`):
-
+**Solución (sin `sudo`):**
 ```bash
-sudo ./scripts/limpieza.sh
-# O utiliza la meta del Makefile en tu proyecto:
-make clean-cache
+./scripts/limpieza.sh
+# Si necesitas apagar también volúmenes de pruebas y el stack local:
+./scripts/limpieza.sh --deep
 ```
 
 ---
 
 ## 2. Permisos Denegados en Archivos Generados
 
-**Síntoma:** 
-Linux te dice: `Permission denied` al intentar manipular reportes generados.
+**Síntoma:**
+`Permission denied` al manipular artefactos o cachés tras ejecutar un contenedor.
 
 **¿Por qué sucede?**
-Efecto secundario de los volúmenes *bind*. El contenedor efímero se ejecuta con `root` y crea los archivos (y carpetas como `prometheus_data/` o `graphify-out/`) con ese propietario.
+Contenedores que escribieron archivos como UID `0` en volúmenes montados o inicialización de caché.
 
-**La Solución:**
-
-```bash
-sudo chown -R $USER:$USER .
-```
+**Solución:**
+Ejecuta `./scripts/limpieza.sh`, que normaliza automáticamente la propiedad en `fastapi/`, `vue3/`, `scripts/` y `.agents/` al `$(id -u):$(id -g)` actual mediante un contenedor efímero `alpine:3.21`.
 
 ---
 
-## 3. Conflicto de Puertos con Prometheus (9090) o Graphify (8080)
+## 3. Conflicto de Puertos (`8085`, `8080`, `9090`, `5514`)
 
 **Síntoma:**
-Error `Bind for 0.0.0.0:9090 failed: port is already allocated` al intentar lanzar el perfil de caos u observabilidad.
+`Bind for ... failed: port is already allocated` al iniciar `rosgrid-ui` (`8085:8080`), Prometheus QA (`9090`) o Syslog UDP (`5514`).
 
-**¿Por qué sucede?**
-Ya tienes una instancia de Prometheus o un servicio Nginx corriendo en tu máquina *host* o en otro proyecto Docker que olvidaste apagar.
-
-**La Solución:**
-Mata el contenedor secuestrador y baja toda la red del compose.
-
+**Solución:**
+Identifica el contenedor en conflicto y detén el stack QA previo antes de relanzar:
 ```bash
-docker ps | grep 9090
-docker kill <id_del_contenedor_conflictivo>
-docker compose -f docker-compose.qa.yml --profile chaos down
+docker ps
+./scripts/limpieza.sh
 ```
 
 ---
 
 ## 4. Salida Abrupta: "Exit Code 137" (OOM Killer)
 
-**Síntoma:** 
-El contenedor muere arrojando `Exit Code 137`. Suele ocurrir con Playwright o Karate Labs, y especialmente al inyectar concurrencia masiva con Artillery o Locust.
+**Síntoma:**
+Un contenedor de Playwright, Karate o Pytest termina con `Exit Code 137`.
 
 **¿Por qué sucede?**
-El *OOM Killer* de Linux asesinó al proceso por consumir toda la memoria RAM.
+Se excedió el `mem_limit` del contenedor o la memoria RAM disponible del host.
 
-**La Solución:**
-Limitar la concurrencia (`--workers=1`) o asignar más RAM al entorno de Docker.
+**Solución:**
+* En Karate UI (`docker-compose.e2e.yml`), la ejecución ya está fijada a `parallel(1)` en `SequentialUiTest.java`.
+* En Playwright (`vue3/playwright.config.ts`), reduce concurrencia con `--workers=1` si ejecutas en máquinas con poca RAM.
+* Asegúrate de que `shm_size: 1gb` esté activo en `ui-e2e` / `chrome-sidecar`.
 
 ---
 
-## 5. Errores de Permisos al Ejecutar Profilers (SYS_PTRACE)
+## 5. Errores de Permisos en Profilers (`SYS_PTRACE`)
 
 **Síntoma:**
-Al utilizar herramientas avanzadas de análisis de recursos y profiling como `py-spy` en Python o `clinic.js` en Node.js, el contenedor falla con mensajes de permisos denegados o errores de `ptrace(PTRACE_ATTACH)`.
+`py-spy` falla con errores de `ptrace(PTRACE_ATTACH)` o permisos denegados al perfilar `fastapi_api`.
 
-**¿Por qué sucede?**
-Por defecto, Docker aplica un perfil estricto de `seccomp` que prohíbe que un proceso inspeccione la memoria de otro proceso mediante llamadas al sistema de bajo nivel.
-
-**La Solución:**
-Debes otorgar capacidades extendidas temporalmente al contenedor en tu archivo `docker-compose.qa.yml`:
-
-```yaml
-    cap_add:
-      - SYS_PTRACE
-```
+**Solución:**
+En `fastapi/docker-compose.qa.yml` (exclusivamente en QA), si vas a perfilar con `py-spy`, añade temporalmente `cap_add: [SYS_PTRACE]` en el servicio `api` QA sin trasladarlo jamás a `docker-compose.yml` ni `docker-compose.prod.yml`.
 
 ---
 
-## 6. ZAP (DAST) falla al escribir el reporte HTML
+## 6. OWASP ZAP (`qa-dast`) falla al escribir `zap-report.html`
 
-**Síntoma:** 
-OWASP ZAP termina de auditar la API exitosamente, pero escupe un error de permisos `Permission Denied` al guardar el archivo `zap-report.html`.
+**Síntoma:**
+`Permission Denied` al escribir el reporte DAST en `/zap/wrk/`.
 
-**¿Por qué sucede?**
-El contenedor de ZAP corre por defecto con el usuario no privilegiado `zap` interno, el cual no tiene permisos de escritura en el volumen *bind* mapeado desde tu máquina host.
-
-**La Solución:**
-Asegúrate de que la directiva `user: root` esté declarada en el servicio `zap` dentro de tu `docker-compose.qa.yml`. Luego, ejecuta `sudo ./scripts/limpieza.sh` para restaurar los permisos locales.
+**Solución:**
+`fastapi/docker-compose.qa.yml` ejecuta `zap` con `user: "${QA_UID:-1000}:${QA_GID:-1000}"` y `HOME: /tmp` manteniendo `no-new-privileges:true` y `cap_drop: [ALL]`. Ejecuta `cd fastapi && make qa-dast` (que propaga `QA_UID`/`QA_GID` del host); si quedaron residuos previos, corre `./scripts/limpieza.sh`.
 
 ---
 
 ## 7. Pumba falla indicando "Cannot connect to the Docker daemon"
 
-**Síntoma:** 
-Al ejecutar la prueba de resiliencia (`docker compose --profile chaos up`), el contenedor de Pumba muere inmediatamente con un error de conexión al demonio.
+**Síntoma:**
+Al lanzar `make qa-chaos` en `fastapi/`, el servicio `pumba` no alcanza el demonio Docker.
 
-**¿Por qué sucede?**
-El demonio de Docker en distribuciones como Ubuntu Snap o Docker Desktop (Windows/Mac) a veces utiliza rutas virtuales distintas al socket estándar `/var/run/docker.sock`.
-
-**La Solución:**
-Asegúrate de que la ruta montada en tu orquestador coincida con tu configuración de host. Si usas WSL2 en Windows, debes activar la integración explícita de recursos y red en los ajustes de Docker Desktop.
+**Solución:**
+Verifica que tu usuario pertenezca al grupo `docker` y que `/var/run/docker.sock` exista en el host Linux (o habilita la integración Docker socket si usas un entorno raíz/rootless).
 
 ---
 
-## 8. Errores de Dependencias o Compilación en Node.js/Vue/React (Zero-Trust)
+## 8. Fallos de Dependencias en `vue3/` (`Zero-Trust .npmrc`)
 
 **Síntoma:**
-Al ejecutar `make qa-unit` o instalar dependencias, paquetes como `esbuild`, `prisma`, `cypress` o `bcrypt` fallan quejándose de que no pudieron ejecutar su script de post-instalación.
+Error al instalar o ejecutar un paquete binario (`esbuild`, `playwright`) por bloqueo de scripts post-install.
 
 **¿Por qué sucede?**
-Como medida de seguridad estricta, inyectamos un archivo `.npmrc` configurado con `ignore-scripts=true`. Esto bloquea los ataques de cadena de suministro, pero también detiene a las librerías legítimas que necesitan compilar binarios locales.
+`vue3/.npmrc` configura `ignore-scripts=true` por seguridad de cadena de suministro.
 
-**La Solución:**
-Identifica la librería que falló y permítela explícitamente en el `package.json` utilizando herramientas de lista blanca (como `pnpm` config o `npm rebuild <paquete>`), o reconstruye el paquete específico al vuelo dentro del `Makefile` de tu proyecto, manteniendo el bloqueo global intacto.
+**Solución:**
+Usa la imagen base oficial `sinfallas/base-node-ionic:26` y `mcr.microsoft.com/playwright:v1.43.0-jammy` con `pnpm install --frozen-lockfile`; los binarios oficiales de QA ya vienen resueltos en el ecosistema aprobado y auditados con `pnpm audit --prod`.

@@ -1,76 +1,62 @@
-# Preguntas Frecuentes (FAQ) - QA Testing Blueprints
+# Preguntas Frecuentes (FAQ) — QA 11X en RoSGrid
 
-Este documento resuelve las dudas arquitectónicas y los errores más comunes al implementar y ejecutar los ecosistemas de prueba estandarizados (Nivel 11X) en este repositorio.
+Este documento resuelve las dudas técnicas y operativas más comunes al ejecutar los flujos de pruebas y certificación QA 11X dentro del monorepo **RoSGrid** (complementario a [`docs/FAQ.md`](../../FAQ.md)).
 
 ## 🏗️ Filosofía y Ejecución
 
-### ¿Por qué no puedo ejecutar `npm install`, `pip install` o las pruebas directamente en mi máquina local?
-Para garantizar **inmutabilidad y paridad absoluta con producción**. El problema de "en mi máquina sí funciona" suele deberse a versiones globales ocultas de Node, Python o variables de entorno residuales. Al forzar el uso de contenedores efímeros (a través de los comandos simplificados como `make qa-unit`), el entorno nace completamente virgen, utilizando cachés aislados, ejecuta la suite y se autodestruye.
+### ¿Por qué no puedo ejecutar `pnpm install`, `uv sync` o `pytest` directamente en el host?
+Por la **Regla Cero**: garantiza inmutabilidad y paridad absoluta con los contenedores de producción (`sinfallas/rosgrid-backend` y `sinfallas/rosgrid-frontend`). Toda compilación, linting y prueba corre en contenedores efímeros (`make test`, `make lint`, `./scripts/make-docker.sh`).
 
-### Lefthook bloqueó mi `git commit`, ¿qué hago?
-Nuestra política es **"Fail & Forbid" (Rechazo Educativo)**. Si Lefthook detectó errores de formato o un secreto *hardcodeado*, abortará tu commit. NO intentes evadirlo con `--no-verify`. Debes ejecutar el comando sugerido en la terminal (ej. `ruff format` o `Prettier`), revisar que el código haya quedado bien, y volver a intentar hacer commit.
+### Lefthook o los hooks de Git bloquearon mi `git commit`, ¿qué hago?
+Nuestra política es **"Fail & Forbid"**. Si el hook pre-commit (`./scripts/verificar-secretos.sh`, `ruff`, `eslint`, `shellcheck`) o `commitlint` rechazó el commit, **no uses `--no-verify`**. Corrige el formato, secreto o cabecera Conventional Commits en minúsculas (`<= 72` caracteres) y vuelve a intentar.
 
-### Todo mi código funciona y mi cobertura está en 100%, ¿por qué el pipeline sigue arrojando fallo?
-Si superaste el 95% de cobertura, el pipeline ahora evalúa la **Deuda Técnica y Seguridad**. Es altamente probable que:
-1. Herramientas como `SonarJS` (Node) o `Radon` (Python) detectaron **Complejidad Ciclomática** alta (Código Espagueti). Tendrás que refactorizar las funciones muy largas.
-2. Fallaste los estándares de calidad de código visual (`Prettier`, `Ruff`).
-3. Introdujiste vulnerabilidades detectadas por `ESLint Security` o `bandit` (SAST), o fallaste el escaneo dinámico de `OWASP ZAP` (DAST).
-4. El rendimiento de Lighthouse (Vue3) bajó de 90.
+### La cobertura supera el 95%, ¿por qué sigue fallando `qa-lint` o `certify`?
+Además de la cobertura, el pipeline audita:
+1. Complejidad ciclomática (`Radon` Grado A promedio en Python) y cognitiva (`sonarjs/cognitive-complexity <= 15` en Vue 3/TS).
+2. Reglas de formato y tipado (`ruff format --check`, `mypy --strict`, `vue-tsc --noEmit`, `prettier`, `eslint --max-warnings 0`).
+3. Seguridad estática (`bandit`, `pip-audit`, `pnpm audit --prod`, `eslint-plugin-security`, `Trivy`).
+4. Rendimiento y accesibilidad (`Lighthouse CI >= 90 / >= 95 A11y`, `@axe-core/playwright` 0 violaciones).
+5. Guardrails arquitectónicos en `.agents/scripts/` (paridad ORM/Alembic, 0 endpoints huérfanos, 0 componentes Vue huérfanos, Anti-Silo y salud topológica AST).
 
-### ¿Qué significa "contenedor efímero" y cómo guardo los reportes si el contenedor se borra?
-Un contenedor efímero se crea dinámicamente con el flag `--rm`. Nace, ejecuta un comando único y muere. Los reportes (como la cobertura HTML o Flamegraphs de Profiling) no se pierden porque el `docker-compose.qa.yml` utiliza **volúmenes bind** (`- .:/app`), guardando los resultados directamente en tu disco duro físico.
+### ¿Qué significa "contenedor efímero" y cómo se preservan los reportes?
+Un contenedor efímero se crea con `--rm` y se destruye al finalizar. Los reportes y artefactos útiles (como cobertura o `graphify-out/`) se montan en volúmenes *bind* o se almacenan en `/tmp` dentro del contenedor para no contaminar el árbol Git.
 
 ## 🛡️ Herramientas y Casos Específicos
 
-### ¿Por qué estoy obligado a usar librerías de Mocking (`nock`, `pytest-mock`) si la API a la que llamo es rápida?
-Para garantizar el **determinismo y el aislamiento total**. Si tu prueba depende del internet o de una API de terceros que se cae temporalmente, tu prueba fallará (falso negativo) rompiendo el pipeline de CI/CD. Las pruebas unitarias jamás deben salir del contenedor.
+### ¿Por qué debo mockear la red en pruebas unitarias (`*.unit.py`, `*.unit.ts`)?
+Para garantizar **determinismo, velocidad y aislamiento (`--network none`)**. Las pruebas unitarias usan `pytest-mock` y `vi.mock` para simular MikroTik RouterOS v7, PostgreSQL y KeyDB sin latencia ni dependencias externas. Las pruebas reales contra PostgreSQL 17 RLS viven separadas en `make qa-integration`, y el E2E contra el simulador HTTPS/TOFU en `make qa-ui`.
 
-### Estoy probando un script en Bash que formatea discos o reinicia servicios. ¿No es peligroso?
-Es **extremadamente peligroso y está estrictamente prohibido**. Debes utilizar la técnica de *Mocking*. La imagen `sinfallas/base-bash-qa:latest` trae la librería `bats-mock` para interceptar binarios peligrosos e inyectar respuestas falsas.
+### ¿Qué diferencia hay entre SAST (`Bandit`/`ESLint`) y DAST (`OWASP ZAP`)?
+* **SAST (Estático):** Analiza el código fuente en reposo antes de ejecutarlo (`bandit`, `eslint-plugin-security`, `ruff`).
+* **DAST (Dinámico):** Ataca el contenedor FastAPI vivo en `http://api:8000` enviando peticiones reales para detectar cabeceras ausentes o fallos en tiempo de ejecución (`make qa-dast` en `fastapi/`).
 
-### ¿Qué diferencia hay entre SAST (Bandit/ESLint) y DAST (OWASP ZAP)?
-*   **SAST (Estático):** Escanea tu código fuente escrito como si fuera un libro, buscando vulnerabilidades de sintaxis o lógica antes de que el programa corra.
-*   **DAST (Dinámico):** Es un hacker automatizado. Necesita que tu API esté viva y corriendo. ZAP le envía peticiones maliciosas reales (XSS, SQLi) evaluando si el servidor se rompe o expone cabeceras inseguras en las respuestas HTTP.
+### ¿Qué son las Pruebas de Mutación (`mutmut` / `Stryker`)?
+Evalúan la calidad real de tus aserciones introduciendo fallos sintéticos (mutantes) en el código fuente y comprobando si las pruebas unitarias los detectan.
 
-### ¿Qué son las Pruebas de Mutación (Stryker / mutmut)?
-No prueban tu código, **prueban tus pruebas**. Alteran intencionalmente el código fuente original (cambian un `>` por `<`, o un `true` por `false`) y corren tu suite de pruebas de nuevo. Si tus pruebas unitarias dicen "Todo pasó" a pesar del daño, significa que tus pruebas tienen falsos positivos (no están auditando nada realmente).
+### ¿Para qué usar Karate Labs (BDD) si ya existen Pytest y Vitest?
+Pytest y Vitest prueban lógica interna en aislamiento (caja blanca). **Karate Labs** ejecuta escenarios Gherkin de caja negra contra los servicios reales: API REST (`fastapi/test/api_test.feature`) y navegador real Chromium CDP en `docker-compose.e2e.yml` (`vue3/test/ui_business_flow.feature`).
 
-### ¿Para qué utilizar Karate Labs (BDD) si ya tengo Vitest, Pytest o Supertest evaluando el código?
-Porque cumplen propósitos distintos. Vitest/Pytest prueban cajas blancas (conocen el código interno). Karate Labs evalúa cajas negras: ataca el puerto vivo de la aplicación emulando a un usuario real mediante lenguaje natural (Gherkin).
+### ¿Por qué FastAPI expone `/metrics` y Nginx `/stub_status`?
+Permiten recopilar métricas RED y de proxy durante pruebas de carga/caos (`Locust + Pumba`) y en observabilidad de producción con Prometheus/Grafana sin almacenar series temporales en PostgreSQL (*Zero-Metrics Storage*).
 
-### ¿Por qué me obligan a inyectar un middleware de Prometheus en mi código fuente?
-Porque la Ingeniería del Caos a ciegas no sirve de nada. Si inyectamos latencia o pérdida de paquetes con Pumba, necesitamos ver el impacto real en los tiempos de respuesta (Métricas RED) de forma instantánea. Los middlewares seleccionados (`express-prom-bundle`, `prometheus-fastapi-instrumentator`) son de impacto cero y no alteran tu lógica de negocio.
-*   **Nota para scripts (Bash/Python):** Para tareas efímeras que no levantan un servidor HTTP, no usamos middlewares. En su lugar, utilizamos inyecciones de comandos (ej. `curl`) para empujar las métricas hacia un **Pushgateway**, permitiendo que Prometheus las recolecte después de que el script haya terminado de ejecutarse.
-
-### ¿Por qué Pumba (Caos) necesita acceder al socket de Docker (`/var/run/docker.sock`) si nuestra política prohíbe esto?
-Porque la **Ingeniería del Caos** consiste en simular fallos catastróficos a nivel de infraestructura. Pumba necesita comunicarse con el demonio de Docker para interceptar el tráfico de red de otros contenedores o apagarlos abruptamente. Esta es una **excepción de seguridad documentada**, y es por ello que está oculta bajo el flag `--profile chaos` en el orquestador. Jamás se debe activar en un servidor de producción.
+### ¿Por qué Pumba (Caos) accede a `/var/run/docker.sock` en `fastapi/docker-compose.qa.yml`?
+Solo se habilita bajo el perfil explícito `--profile chaos` en QA para inyectar latencia/jitter de red en contenedores de prueba. Nunca existe en manifiestos de producción (`docker-compose.prod.yml` ni `docker-compose.yml`).
 
 ## 🚨 Resolución de Problemas (Troubleshooting)
 
-### Docker me da "Permission Denied" o "ptrace(PTRACE_ATTACH)" al ejecutar Profilers (`clinic.js` o `py-spy`).
-Por seguridad, el demonio de Docker bloquea la inspección de memoria entre procesos.
-**Solución:** Asegúrate de que el servicio en el `docker-compose.qa.yml` tenga habilitados los privilegios del kernel:
-```yaml
-    cap_add:
-      - SYS_PTRACE
-    security_opt:
-      - seccomp:unconfined
-```
-
-### ZAP (DAST) falla al escribir el `zap-report.html` (Permission Denied)
-El contenedor de ZAP corre por defecto con un usuario no privilegiado que no tiene permisos de escritura en el volumen *bind* del host.
-**Solución:** Asegúrate de incluir explícitamente la directiva `user: root` en la definición del servicio `zap` en tu `docker-compose.qa.yml`. Luego, ejecuta `sudo ./scripts/limpieza.sh` en tu host para restaurar los permisos.
-
-### Docker se quedó sin espacio, está muy lento o las pruebas fallan porque detectan código viejo.
-Los contenedores y gestores acumulan cachés masivos. 
-**Solución:** Ejecuta el script maestro de purga como administrador:
+### ZAP (`qa-dast`) o contenedores QA reportan "Permission Denied"
+Verifica que exportas `QA_UID=$(id -u)` y `QA_GID=$(id -g)` (los `Makefile` de `fastapi/` y `vue3/` ya lo hacen automáticamente) para evitar archivos propiedad de `root:root`. Si algún caché previo quedó bloqueado, ejecuta sin `sudo`:
 ```bash
-sudo ./scripts/limpieza.sh
+./scripts/limpieza.sh
 ```
-Esto fuerza un `docker system prune -af` y borra reportes y dependencias huérfanas, limpiando también los volúmenes nombrados de caché (`pnpm-store` o `uv-cache`).
 
-### El contenedor E2E de Vue 3 (Playwright / Lighthouse) se queja de un conflicto de red al intentar alcanzar la interfaz.
-Asegúrate de haber levantado primero el servidor mock de producción en segundo plano ejecutando `docker compose -f docker-compose.qa.yml up -d ui-prod` antes de lanzar el comando efímero a través del Makefile:
+### Docker se quedó sin espacio o hay redes/contenedores colgados
+Ejecuta el limpiador unificado no-root del repositorio:
 ```bash
-make qa-e2e
+./scripts/limpieza.sh --deep
 ```
+*(Usa `--deep` o `--all` solo cuando quieras desmontar también los volúmenes y el stack local de pruebas).*
+
+### El entorno E2E de Vue 3 falla por target de Nginx o Chromium
+* Para Playwright y Lighthouse en `vue3/`: utiliza `cd vue3 && make qa-e2e` o `make qa-perf` (levantan automáticamente `ui-prod` en `:8080`).
+* Para Karate UI BDD full-stack: utiliza desde la raíz `./scripts/make-docker.sh qa-ui-smoke` o `./scripts/make-docker.sh qa-ui` (orquesta `docker-compose.e2e.yml` con Chromium CDP sidecar `:9222` y simulador RouterOS v7).

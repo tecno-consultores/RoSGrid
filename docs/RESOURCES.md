@@ -26,7 +26,7 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 
 ### Enciclopedia de Especificaciones (`docs/specs/`)
 
-- [`docs/specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md`](./specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md) — Índice maestro, reglas globales, licencia GPLv3 y gobernanza QA 11X (**116 documentos**, Specs `00` a `115`).
+- [`docs/specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md`](./specs/00_MASTER_INDEX_AND_11X_GOVERNANCE.md) — Índice maestro, reglas globales, licencia GPLv3 y gobernanza QA 11X (**118 documentos**, Specs `00` a `117`).
 - `docs/specs/01` a `docs/specs/08` — Infraestructura Docker inmutable, esquema PostgreSQL 17 RLS/WORM/BRIN, KeyDB/RESP, criptografía, RBAC de 11 roles y cliente RouterOS v7 TOFU/Safe Mode con pool TLS Keep-Alive.
 - `docs/specs/09` a `docs/specs/17` — Arquitectura Backend FastAPI (`ORJSONResponse` + `uvloop`), endpoints de Capa 1, motor universal de Capa 2, Maker-Checker, Backups Diff Git, WebSockets de telemetría efímera y Workers asíncronos.
 - `docs/specs/18` a `docs/specs/23` — Arquitectura Frontend Vue 3 Zero-Trust (`shallowRef`), sistema de diseño táctico NOC (`WCAG 2.1 AA` + *Virtual Scrolling*), mapa OpenStreetMap (`Leaflet`), consola WebFig con `<KeepAlive :max="5">` y `TelemetryRingBuffer` sobre `<canvas>` 2D.
@@ -34,7 +34,7 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 - `docs/specs/30` a `docs/specs/55` — Servidor MCP protegido, despliegue distribuido, módulo ISP, suite corporativa, 19 Feature Flags, automatización de flota, grounding oficial MikroTik, WebFig L1/L2 Next-Gen, 28 directivas CIS, ayuda contextual y observabilidad Prometheus/Grafana.
 - `docs/specs/56` a `docs/specs/78` — Remediación CVE + actualización CHR/RouterBOARD, paridad FTTH/NAP/IPAM/BNG, Zero 403 Dead-Ends, endurecimiento DISA ASD STIG V6R5 / OWASP v4.2 (`Spec 68`), conector NIST NVD v2.0 (`Spec 71`), Support Bundle & SIEM (`Spec 72`), Safe Mode en 2 fases (`Spec 74`) y poller híbrido de abonados (`Spec 78`).
 - `docs/specs/79` a `docs/specs/112` — Evolución integral del Hito 30 (`30.1`–`30.35`): unificación visual, notificaciones in-app (`Alt+N`), pruebas Anti-Silo, prevención PPPoE fantasma, importación masiva CSV, coordenadas HQ por tenant, paridad Dual-Stack IPv4/IPv6, Wallboard HUD translúcido y temas `var(--rg-*)`.
-- `docs/specs/113` a `docs/specs/115` — Gobernanza Zero-Trust MCP (`Spec 113`), remediación integral de seguridad/RLS/WORM/WCAG (`Spec 114`) y cierre integral de auditoría de repositorio v1.3.0 / Hito `30.43` ([`Spec 115`](./specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md)).
+- `docs/specs/113` a `docs/specs/117` — Gobernanza Zero-Trust MCP (`Spec 113`), remediación integral de seguridad/RLS/WORM/WCAG (`Spec 114`), cierre de auditoría v1.3.0 ([`Spec 115`](./specs/115_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_SECURITY_TELEMETRY_WCAG_AND_GOVERNANCE.md)), rehabilitación E2E full-stack Karate UI ([`Spec 116`](./specs/116_KARATE_UI_E2E_FULLSTACK_CDP_AND_ROUTEROS_MOCK.md)) y remediación Oleada 2 / Hito `30.45` ([`Spec 117`](./specs/117_COMPREHENSIVE_REPO_AUDIT_REMEDIATION_WAVE2_SECURITY_SAFEMODE_AND_QA.md)).
 
 ### Herramientas y Scripts Canónicos de Automatización (`scripts/`)
 
@@ -52,7 +52,7 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 | `sinfallas/rosgrid-backend:latest` | Imagen oficial inmutable de producción para `rosgrid-api` y `rosgrid-worker` (usuario no-root `10001`, `uvloop` + `orjson`). |
 | `sinfallas/rosgrid-frontend:latest` | Imagen oficial inmutable de producción para `rosgrid-ui` sobre Nginx endurecido no-root (`8080`). |
 | `eqalpha/keydb:alpine` | Motor en memoria **Multi-Hilo predeterminado** (`--server-threads 2`, ~35 MB RAM, licencia BSD-3-Clause). |
-| `docker.dragonflydb.io/dragonflydb/dragonfly:latest` | Perfil opcional de **Alto Rendimiento** (*Shared-Nothing* `io_uring`) para flotas masivas ISP (> 300–500 routers). |
+| `docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2` | Perfil opcional de **Alto Rendimiento** (*Shared-Nothing* `io_uring`) para flotas masivas ISP (> 300–500 routers). |
 | `sinfallas/base-python-uv:3.15` | Imagen base de Python 3.15 + `uv` para desarrollo, construcción multi-stage y suite QA Backend. |
 | `sinfallas/base-node-ionic:26` | Imagen base de Node 26 + `pnpm` para etapa builder de Frontend y validación estática/unitaria. |
 | `sinfallas/karatelabs:latest` | Ejecutor de pruebas funcionales BDD Gherkin de caja negra para API y UI. |

@@ -2,7 +2,7 @@
 
 Bienvenido a la carpeta de configuración y gobernanza para **Agentes de Inteligencia Artificial** y **Desarrolladores Humanos** de RoSGrid.
 
-Este directorio implementa el estándar abierto de gobernanza para agentes autónomos (Google Antigravity, Claude Code / Claude Desktop, Hermes Agent, Cursor, Windsurf), consumiendo las 10 skills y compuertas globales de `@sinfallas/mcp-qa-11x` (`v3.1.0`) y aislando exclusivamente las reglas de dominio de RoSGrid en `.agents/rules/domain_rosgrid_rules.md`.
+Este directorio implementa el estándar abierto de gobernanza para agentes autónomos (Google Antigravity, Claude Code / Claude Desktop, Hermes Agent, Cursor, Windsurf), consumiendo las 11 skills y compuertas globales de `@sinfallas/mcp-qa-11x` (`v3.2.0`) y aislando exclusivamente las reglas de dominio de RoSGrid en `.agents/rules/domain_rosgrid_rules.md`.
 
 ---
 
@@ -23,16 +23,26 @@ Este directorio implementa el estándar abierto de gobernanza para agentes autó
 │   ├── mikrotik-webfig-safemode/                     # Reglas de dominio MikroTik v7.13+, Safe Mode 60s y RingBuffer
 │   ├── vue3-wcag-tactical-ui/                        # Arquitectura Vue 3 WinBox, WCAG 2.1 AA y Refactoring UI
 │   └── graphify-docs-api-writer/                     # Redacción y mantenimiento de manuales y API specs con Graphify AST
-└── scripts/                                          # Scripts de automatización y compuertas de calidad
-    ├── verify_alembic_orm_parity.py                  # Auditoría estricta: modelos ORM vs migraciones Alembic
-    ├── verify_json_no_duplicate_keys.py              # Auditoría estricta anti-colisión de claves duplicadas en JSON i18n
-    ├── verify_topological_health.py                  # Auditoría estricta de salud topológica, capas AST (incl. src/services/) y ciclos DFS
+└── scripts/                                          # 19 scripts vigentes de automatización y compuertas de calidad
+    ├── _budgets.py                                   # Presupuestos de contexto y métricas QA 11X
+    ├── audit_pagespeed_insights.py                   # Auditoría de métricas Web Vitals y PageSpeed
+    ├── certify_task_completion.sh                    # Compuerta de certificación pre-commit automatizada (10 etapas)
+    ├── checkpoint_ctl.py                             # Gestión de checkpoints y trazabilidad de sesiones
+    ├── compact_context_11x.py                        # Compactación inteligente de contexto QA 11X
+    ├── generate_pr_verdict.py                        # Generador de veredicto automatizado para PRs
     ├── inspect_blast_radius.py                       # Análisis de radio de impacto pre-refactorización (aristas entrantes)
-    ├── verify_zero_orphan_vue_components.py          # Auditoría estricta: 100% de componentes Vue 3 con pruebas unitarias
-    ├── verify_no_orphan_api_endpoints.py             # Auditoría bidireccional de paridad FastAPI <-> Vue 3 (0 rutas huérfanas)
+    ├── lint_test_antipatterns.py                     # Detector estático de antipatrones en pruebas
+    ├── release_readiness_gate.py                     # Compuerta de preparación de release QA 11X
+    ├── select_tests_by_blast_radius.py               # Selección inteligente de suites según radio de impacto AST
+    ├── track_findings_state.py                       # Seguimiento persistente de hallazgos de auditoría
+    ├── verify_alembic_orm_parity.py                  # Auditoría estricta: modelos ORM vs migraciones Alembic
     ├── verify_anti_silo_test_quality.py              # Auditoría estática anti-mocks ciegos de write_audit_log (Spec 83)
+    ├── verify_diff_coverage.py                       # Verificador de cobertura diferencial en cambios
+    ├── verify_json_no_duplicate_keys.py              # Auditoría estricta anti-colisión de claves duplicadas en JSON i18n
+    ├── verify_no_orphan_api_endpoints.py             # Auditoría bidireccional de paridad FastAPI <-> Vue 3 (0 rutas huérfanas)
     ├── verify_roadmap_consistency.py                 # Verificador de consistencia entre ROADMAP.md y ACTIVE_TASK.md
-    └── certify_task_completion.sh                    # Compuerta de certificación pre-commit automatizada (10 etapas)
+    ├── verify_topological_health.py                  # Auditoría estricta de salud topológica, capas AST (incl. src/services/) y ciclos DFS
+    └── verify_zero_orphan_vue_components.py          # Auditoría estricta: 100% de componentes Vue 3 con pruebas unitarias
 ```
 
 ---
