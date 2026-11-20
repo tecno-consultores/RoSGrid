@@ -6,14 +6,12 @@ Este documento detalla cómo evolucionar de una interacción manual a un flujo d
 Para que un agente comprenda las restricciones corporativas en tiempo real, los *blueprints* deben exponerse como recursos dinámicos.
 
 * **El Concepto:** Evita darle a la IA acceso irrestricto de lectura a todo tu disco duro. Usa un servidor MCP para exponer únicamente las reglas y el código que necesita de forma comprimida.
-* **Ejemplo Práctico 1 (Implementación Nivel 11X para Código):** En lugar de dar acceso de lectura a todo el disco, nuestro ecosistema integra el perfil oculto `--profile graphify`. Antes de programar, la IA debe extraer el grafo semántico y levantar el servidor MCP efímero:
+* **Ejemplo Práctico 1 (Implementación Nivel 11X para Código):** En lugar de dar acceso de lectura a todo el disco, nuestro ecosistema ejecuta la extracción AST aislada en contenedor Docker efímero (`--network none`) mediante el script canónico `./scripts/actualizar-grafos-graphify.sh` (o `make graphify`):
 
 ```bash
-  docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
-  docker compose -f docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
-  docker compose -f docker-compose.qa.yml --profile graphify up -d graphify
+  ./scripts/actualizar-grafos-graphify.sh --all
 ```
-* Luego, el agente se conecta al servidor MCP (o consulta `graphify-out/GRAPH_REPORT.md`) para inspeccionar la topología AST, ahorrando miles de tokens.
+* Luego, el agente se conecta vía MCP stdio usando las plantillas de `.agents/configs/` (o consulta `graphify-out/GRAPH_REPORT.md` / `.agents/scripts/inspect_blast_radius.py`) para inspeccionar la topología AST, ahorrando miles de tokens.
 * **Ejemplo Práctico 2 (Recursos Custom para Documentación):** Configura un servidor MCP que exponga los archivos `.md` como *Recursos* estáticos (URIs). Cuando el agente detecta un cambio en `fastapi/` o `vue3/`, consulta `fastapi/README.md` o `vue3/README.md` e inyecta la regla inquebrantable del 95% de cobertura.
 * **Ejemplo Práctico 3 (Lectura Proactiva de Configuraciones QA):** El servidor MCP (Graphify) no solo debe exponer la topología y las reglas del Blueprint. Debe exponer proactivamente los archivos de configuración de QA (como `pyproject.toml`, `.eslintrc.json`, `tsconfig.json`, `vitest.config.ts`) al Agente IA antes de que este genere código.
   * **Regla Inquebrantable a inyectar al Agente Developer:** "Si el Agente Developer va a escribir código, su primer paso autónomo debe ser leer las reglas de linters y tipado vía MCP, para generar código que cumpla con el estándar estricto (ej. `strict=true` en Mypy) desde el primer intento, ahorrando ciclos de auto-corrección (tokens)."

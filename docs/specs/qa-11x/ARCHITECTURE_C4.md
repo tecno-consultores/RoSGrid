@@ -47,7 +47,7 @@ graph LR
         Pumba["🌪️ Inyector de Caos \n (Pumba) \n Perfil: --profile chaos"]
         Prometheus["📊 Observabilidad \n (Prometheus) \n Perfil: --profile chaos"]
         PushGW["📤 Pushgateway \n (Caché de Métricas) \n Perfil: --profile observability"]
-        Graphify["🧠 Servidor MCP IA \n (Graphify) \n Perfil: --profile graphify"]
+        Graphify["🧠 Extractor / MCP AST IA \n (sinfallas/remote-graphify) \n actualizar-grafos-graphify.sh / .agents/configs/"]
         Cache["🗄️ Caché Persistente \n (pnpm-store / uv-cache) \n Volumen Nombrado"]
     end
 

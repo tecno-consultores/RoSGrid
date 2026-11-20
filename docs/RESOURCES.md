@@ -56,7 +56,7 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 | `sinfallas/base-python-uv:3.15` | Imagen base de Python 3.15 + `uv` para desarrollo, construcción multi-stage y suite QA Backend. |
 | `sinfallas/base-node-ionic:26` | Imagen base de Node 26 + `pnpm` para etapa builder de Frontend y validación estática/unitaria. |
 | `sinfallas/karatelabs:latest` | Ejecutor de pruebas funcionales BDD Gherkin de caja negra para API y UI. |
-| `sinfallas/remote-graphify:latest` | Extracción de grafos semánticos AST (`GRAPH_REPORT.md`) bajo el perfil `--profile graphify`. |
+| `sinfallas/remote-graphify:latest` | Extracción de grafos semánticos AST (`GRAPH_REPORT.md`) en Docker efímero vía `./scripts/actualizar-grafos-graphify.sh`. |
 
 ---
 

@@ -80,13 +80,20 @@ rosgrid/
 ├── commitlint.config.js                     # Reglas de Conventional Commits (Estándar 11X)
 ├── lefthook.yml                             # Barrera Pre-commit, Commit-msg y Pre-push
 │
-├── scripts/                                 # Scripts de compilación, instalación y compuertas QA
+├── scripts/                                 # Scripts de compilación, instalación, AST, QA y utilidades (13 archivos + e2e/)
+│   ├── actualizar-grafos-graphify.sh        # Extracción y actualización incremental de grafos AST Graphify
 │   ├── auditar-infra.sh                     # Escáner efímero Trivy IaC + FS (CRITICAL/HIGH = Exit 1)
+│   ├── auditar-pagespeed.sh                 # Auditoría automatizada de Core Web Vitals / PageSpeed Insights
 │   ├── build.sh                             # Script multi-arquitectura buildx para publicación en Docker Hub
-│   ├── instalar-hooks.sh                    # Instalador de Lefthook
-│   ├── instalar-rosgrid.sh                  # Asistente de instalación No-Root
+│   ├── e2e/                                 # Arneses Java/Node/Python para E2E CDP + RouterOS Mock
+│   ├── generar-sbom-cyclonedx.sh            # Generador SBOM CycloneDX 1.7 con Trivy en docs/sbom/
+│   ├── instalar-hooks.sh                    # Instalador de hooks Git (Lefthook) bajo Regla Cero
+│   ├── instalar-rosgrid.sh                  # Asistente de instalación No-Root para RoSGrid v1.3.0
 │   ├── limpieza.sh                          # Limpieza y purga unificada de cachés, temporales y contenedores
+│   ├── make-docker.sh                       # Wrapper de objetivos Makefile dentro de Docker efímero (DooD)
 │   ├── probar-prod-local.sh                 # Pipeline de validación de producción local en 6 fases
+│   ├── validar-flota-real.py                # Guardrail smoke E2E multi-dominio (Syslog, NetFlow, BGP/MPLS, Auth)
+│   ├── ver-mapa-arquitectura.sh             # Apertura rápida de mapas interactivos AST (graphify-out/)
 │   └── verificar-secretos.sh                # Detección preventiva de credenciales y secretos hardcodeados
 │
 ├── docs/                                    # DOCUMENTACIÓN OFICIAL DE ROSGRID

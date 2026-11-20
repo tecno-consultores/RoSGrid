@@ -174,7 +174,7 @@ Para que cualquier router de la flota reporte de inmediato sus eventos al recept
 
 ### 5.2. Pasos REST de Configuración v7 (`PUT /rest/*`)
 
-El trabajo masivo ejecuta 7 pasos transaccionales ordenados con idempotencia garantizada:
+El trabajo masivo ejecuta 11 pasos transaccionales ordenados con idempotencia garantizada (1 acción remota + los 10 tópicos Syslog canónicos):
 1. `PUT /system/logging/action`: Crea o actualiza la acción remota `rosgridsyslog` (`name: "rosgridsyslog"`, `target: "remote"`, `remote: "{{ rosgrid_server_ip }}"`, `remote-port: "{{ rosgrid_syslog_port }}"`, `remote-log-format: "syslog"`, `syslog-facility: "daemon"`).
 2. `PUT /system/logging`: Envía alertas críticas de corte de enlaces físicos (`topics: "interface,warning,critical"`, `action: "rosgridsyslog"`).
 3. `PUT /system/logging`: Reporta caídas de adyacencia de enrutamiento exterior (`topics: "route,bgp,warning"`, `action: "rosgridsyslog"`).
@@ -182,6 +182,10 @@ El trabajo masivo ejecuta 7 pasos transaccionales ordenados con idempotencia gar
 5. `PUT /system/logging`: Captura errores críticos de CPU, watchdog y almacenamiento (`topics: "system,error,critical"`, `action: "rosgridsyslog"`).
 6. `PUT /system/logging`: Advierte sobre agotamiento de pools y conflictos IP (`topics: "dhcp,critical"`, `action: "rosgridsyslog"`).
 7. `PUT /system/logging`: Reporta paquetes dropeados en listas de bloqueo perimetral (`topics: "firewall,warning"`, `action: "rosgridsyslog"`).
+8. `PUT /system/logging`: Captura eventos informativos de sistema y reinicios (`topics: "system,info"`, `action: "rosgridsyslog"`).
+9. `PUT /system/logging`: Registra accesos, altas y cambios de cuentas del equipo (`topics: "account"`, `action: "rosgridsyslog"`).
+10. `PUT /system/logging`: Reporta coincidencias informativas en firewall (`topics: "firewall,info"`, `action: "rosgridsyslog"`).
+11. `PUT /system/logging`: Monitorea negociaciones, sesiones y fallos PPPoE/PPP (`topics: "pppoe,ppp,info,warning,error"`, `action: "rosgridsyslog"`).
 
 El despachador de pasos en backend (`_execute_single_step`) verifica previamente las reglas instaladas para no crear reglas duplicadas ante re-ejecuciones.
 
@@ -205,6 +209,10 @@ add topics=route,ospf,warning action="rosgridsyslog"
 add topics=system,error,critical action="rosgridsyslog"
 add topics=dhcp,critical action="rosgridsyslog"
 add topics=firewall,warning action="rosgridsyslog"
+add topics=system,info action="rosgridsyslog"
+add topics=account action="rosgridsyslog"
+add topics=firewall,info action="rosgridsyslog"
+add topics=pppoe,ppp,info,warning,error action="rosgridsyslog"
 ```
 
 Esta plantilla se distribuye de forma masiva mediante el asistente de **Operaciones Masivas (*Bulk Ops*)**, protegiendo incondicionalmente la ejecución con **Safe Mode (60s)**.
@@ -249,7 +257,7 @@ Las organizaciones que requieren retención histórica de métricas por meses o 
 
 ```mermaid
 flowchart LR
-    Prometheus["Servidor Prometheus Externo\n(Scrape cada 15s)"] -->|"Job 1: GET /metrics\n(Métricas Internas FastAPI)"| RoSGridPlatform["Motor Plataforma RoSGrid\n(prometheus-fastapi-instrumentator)"]
+    Prometheus["Servidor Prometheus Externo\n(Scrape cada 15s)"] -->|"Job 1: GET /metrics\n(Bearer ROSGRID_PROMETHEUS_SCRAPE_TOKEN)"| RoSGridPlatform["Motor Plataforma RoSGrid\n(prometheus-fastapi-instrumentator)"]
     Prometheus -->|"Job 2: GET /api/v1/metrics/fleet\n(Bearer ROSGRID_PROMETHEUS_SCRAPE_TOKEN)"| RoSGridFleet["Exportador de Flota MikroTik\n(fastapi/src/api/v1/fleet_metrics.py)"]
     RoSGridFleet -->|"Lectura en Memoria (<1ms)"| KeyDBCache["KeyDB Telemetry Cache\n(rg:{tid}:router:{rid}:state)"]
     Prometheus --> Grafana["Dashboard Grafana / Alertmanager\n(Histórico a Largo Plazo)"]
@@ -278,9 +286,12 @@ flowchart LR
 ```yaml
 scrape_configs:
   # 1. Salud y latencia de la Plataforma RoSGrid (FastAPI)
-  - job_name: 'rosgrid-platform'
+  - job_name: 'rosgrid-platform-api'
     scrape_interval: 15s
     metrics_path: '/metrics'
+    authorization:
+      type: Bearer
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-api:8000']
 
@@ -290,7 +301,7 @@ scrape_configs:
     metrics_path: '/api/v1/metrics/fleet'
     authorization:
       type: Bearer
-      credentials: '<ROSGRID_PROMETHEUS_SCRAPE_TOKEN>'
+      credentials: '<TU_PROMETHEUS_SCRAPE_TOKEN>'
     static_configs:
       - targets: ['rosgrid-api:8000']
 ```

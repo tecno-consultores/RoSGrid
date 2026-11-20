@@ -199,20 +199,18 @@ Bajo la **Regla Cero**, la extracción y reclustering de comunidades funcionales
 
 ### 4.2 Secuencia de Extracción Interna
 
-El flujo automatizado realiza las siguientes fases sin requerir llaves externas de pago (`--code-only`):
+El flujo automatizado ejecuta `sinfallas/remote-graphify` en contenedores efímeros sin red (`--network none`, `--code-only`) para generar y reclusterizar los 3 grafos AST:
 
 1. **Backend (`fastapi/`):**
    ```bash
-   docker compose -f fastapi/docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
-   docker compose -f fastapi/docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
+   ./scripts/actualizar-grafos-graphify.sh fastapi
    ```
-   - Analiza el árbol Python completo del backend en paralelo con 12 workers.
+   - Analiza el árbol Python completo del backend (`graphify extract . --code-only && graphify cluster-only .`) en paralelo con 12 workers.
    - Genera `fastapi/graphify-out/graph.json` (`5.728` nodos, `20.993` aristas) y `fastapi/graphify-out/GRAPH_REPORT.md` (`527` comunidades funcionales).
 
 2. **Frontend (`vue3/`):**
    ```bash
-   docker compose -f vue3/docker-compose.qa.yml --profile graphify run --rm graphify graphify extract . --code-only
-   docker compose -f vue3/docker-compose.qa.yml --profile graphify run --rm graphify graphify cluster-only .
+   ./scripts/actualizar-grafos-graphify.sh vue3
    ```
    - Analiza el árbol completo de TypeScript, Vue SFC y stores Pinia.
    - Genera `vue3/graphify-out/graph.json` (`3.178` nodos, `5.728` aristas) y `vue3/graphify-out/GRAPH_REPORT.md` (`144` comunidades funcionales).
@@ -220,8 +218,8 @@ El flujo automatizado realiza las siguientes fases sin requerir llaves externas 
 3. **Grafo Monorepo Consolidado (`graphify-out/`):**
    - Indexa de forma consolidada todo el repositorio (raíz, `fastapi/`, `vue3/`, `scripts/` y `docs/`) en `graphify-out/graph.json` (`11.102` nodos, `31.193` aristas) y `graphify-out/GRAPH_REPORT.md` (`695` comunidades funcionales), aislado mediante hash SHA-256 propio respecto a los grafos de pila.
 
-3. **Normalización de Permisos:**
-   - Como el contenedor genera archivos con UID de contenedor, el script ejecuta un `chown` automático asignando la propiedad al usuario del host (`$(id -u):$(id -g)`).
+4. **Normalización de Permisos:**
+   - Como el contenedor genera archivos con UID de contenedor, el script ejecuta un `chown` automático asignando la propiedad al usuario del host (`$(id -u):$(id -g)`) y purga caches temporales.
 
 ### 4.3 Visualización Interactiva en el Navegador
 
@@ -230,14 +228,12 @@ Cada directorio de salida incluye un archivo HTML interactivo autónomo con visu
 * **Backend:** Abrir en el navegador local `fastapi/graphify-out/graph.html`
 * **Frontend:** Abrir en el navegador local `vue3/graphify-out/graph.html`
 
-Si se desea levantar el servidor web interactivo de Graphify para navegación asistida:
+Para abrir ambos mapas interactivos directamente con un solo comando (o consultar los enlaces locales):
 
 ```bash
-# Para Backend:
-docker compose -f fastapi/docker-compose.qa.yml --profile graphify up -d graphify
-# Acceder a: http://localhost:8080
-
-# Para detener el servidor al finalizar:
-docker compose -f fastapi/docker-compose.qa.yml --profile graphify down -v
+./scripts/ver-mapa-arquitectura.sh
+# (Opcionalmente si make está disponible: make map)
 ```
+
+*(Para consumo por agentes IA mediante MCP sin demonio persistente, utiliza las plantillas stdio efímeras en `.agents/configs/claude_desktop_graphify.json` y `.agents/configs/hermes_agent_graphify.yaml`).*
 

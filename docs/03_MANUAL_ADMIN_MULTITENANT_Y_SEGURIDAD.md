@@ -299,8 +299,8 @@ flowchart TD
 
     subgraph "Capa de Frontera: Reverse Proxy Nginx :8080"
         Nginx["Nginx Reverse Proxy"]
-        NginxWS["location /ws/ : Propaga X-Forwarded-For & X-Forwarded-Proto"]
-        NginxFile["Límite de Carga: client_max_body_size 2M"]
+        NginxWS["location /api/, /health, /ws/ : Propaga $forwarded_proto"]
+        NginxFile["Límite HTTP: client_max_body_size 4m / CSV 2MB"]
     end
 
     subgraph "Capa de Aplicación: FastAPI Hardened Core"

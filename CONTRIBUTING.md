@@ -26,7 +26,7 @@ Para garantizar reproducibilidad absoluta y proteger el sistema operativo anfitr
 
 ## 2. Límites Arquitectónicos Innegociables
 
-Antes de proponer una nueva funcionalidad, verifica que cumpla estas 6 reglas de arquitectura de RoSGrid:
+Antes de proponer una nueva funcionalidad, verifica que cumpla estas 7 reglas de arquitectura de RoSGrid:
 
 1. **Prohibición de Terminales Interactivas Libres (SSH / Telnet / CLI sin filtro):** No se aceptarán PRs que abran sesiones interactivas crudas hacia los equipos MikroTik que permitan evadir el modelo *Split-Credential*, el flujo *Maker-Checker*, el *Safe Mode* o la bitácora inmutable WORM. Toda operación nueva sobre RouterOS v7 debe pasar por Capa 1 o por el Motor Universal de Capa 2 (`/webfig/layer2/*`).
 2. **Aislamiento Multi-Tenant (`RLS`):** Cualquier tabla nueva en PostgreSQL 17 que almacene datos de un Tenant debe incluir `tenant_id` e implementar `ENABLE` y `FORCE ROW LEVEL SECURITY` en su migración de Alembic.

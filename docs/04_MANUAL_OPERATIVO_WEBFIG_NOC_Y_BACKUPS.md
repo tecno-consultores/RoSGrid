@@ -263,7 +263,7 @@ El asistente de operaciones masivas (`/bulk-ops`) incorpora un catálogo de plan
 - **Previsualización de Comandos Dual REST y CLI:**
   - El operador puede alternar entre la vista de llamadas estructuradas REST (`PUT /rest/system/logging/*`) y el script CLI nativo equivalente antes de la ejecución.
 - **Ejecución Protegida por Safe Mode:**
-  - Cada router aplica los 7 pasos de configuración bajo un temporizador transaccional de reversión automática a 60 segundos (`rosgrid_safemode_*`), impidiendo que un error de sintaxis o bloqueo de firewall interrumpa la conectividad administrativa de la flota.
+  - Cada router aplica los 11 pasos de configuración bajo un temporizador transaccional de reversión automática a 60 segundos (`rosgrid_safemode_*`), impidiendo que un error de sintaxis o bloqueo de firewall interrumpa la conectividad administrativa de la flota.
 
 ---
 

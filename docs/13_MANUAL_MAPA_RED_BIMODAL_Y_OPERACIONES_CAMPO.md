@@ -144,7 +144,7 @@ En lugar de forzar al usuario a ver todo junto o nada, el mapa de red ofrece 3 b
 
 ### 6.2. Control de Acceso RBAC en el Mapa
 * **Técnicos de Campo (`FIELD_TECH` / `SUPPORT_L1`):** Al tocar un router en el mapa pueden ver su dirección IP, latencia, modelo y si se encuentra encendido o apagado para entender contingencias de zona, pero el botón de acceso a la consola **WebFig se encuentra completamente oculto y bloqueado**.
-* **Personal de Ingeniería / NOC (`TENANT_ADMIN`, `NETWORK_ADMIN`):** Disponen del botón de enlace directo para abrir WebFig, Safe Mode y Terminal.
+* **Personal de Ingeniería / NOC (`TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`):** Disponen del botón de enlace directo para abrir WebFig y Safe Mode (sin terminal libre, cumpliendo el guardarraíl Zero-Terminal).
 
 ### 6.3. Correlación de Alarmas y Causa Raíz (RCA estilo Zabbix)
 * Si un router MikroTik se apaga o pierde conectividad con RoSGrid, el sistema detecta de forma inteligente la relación padre-hijo:
