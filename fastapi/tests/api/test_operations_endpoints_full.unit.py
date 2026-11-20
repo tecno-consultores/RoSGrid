@@ -639,8 +639,9 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
     mock_items_l2 = MagicMock()
     mock_items_l2.scalars.return_value.all.return_value = []
     db.execute.side_effect = [mock_tpl_res, mock_perm_res, mock_items_l2]
-    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()):
+    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_l2_audit:
         job_l2 = await api_bulk.create_bulk_job(job_create, claims=l2_claims, db=db)
+        mock_l2_audit.assert_awaited_once()
     assert job_l2.status == BulkJobStatusEnum.AWAITING_APPROVAL.value
     db.execute.side_effect = None
     db.get.side_effect = None
@@ -720,7 +721,7 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
     with (
         patch("src.api.v1.bulk_and_updates.get_router_and_client", return_value=(ctx["router"], ctx["client"])),
         patch("src.api.v1.bulk_and_updates._perform_pre_upgrade_backup", return_value=False),
-        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_abort_audit,
     ):
         exec_fail = await api_bulk.execute_fleet_updates(
             RosUpdateExecuteRequest(
@@ -732,11 +733,12 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
             db=db,
         )
         assert exec_fail.results[0]["status"] == "ABORTED_PRE_BACKUP_FAILED"
+        mock_abort_audit.assert_awaited_once()
 
     # Fleet updates: exception -> FAILED
     with (
         patch("src.api.v1.bulk_and_updates.get_router_and_client", side_effect=RuntimeError("MikroTik timeout")),
-        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_err_audit,
     ):
         exec_err = await api_bulk.execute_fleet_updates(
             RosUpdateExecuteRequest(
@@ -748,6 +750,7 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
             db=db,
         )
         assert exec_err.results[0]["status"] == "FAILED"
+        mock_err_audit.assert_awaited_once()
 
     # Test _execute_single_step: auto-redirección de snmp a snmp/set
     ctx["client"].post.reset_mock()

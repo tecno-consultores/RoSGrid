@@ -28,15 +28,15 @@ audit:
 
 test-backend:
 	@echo "🧪 [Test Backend] Ejecutando pytest (>=95% cobertura) en contenedor efímero..."
-	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -v $$(pwd)/fastapi:/app -v $$(pwd):/workspace:ro -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "not integration" --cov=src --cov-fail-under=95 tests/
+	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -v $(CURDIR)/fastapi:/app -v $(CURDIR):/workspace:ro -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "not integration" --cov=src --cov-fail-under=95 tests/
 
 test-frontend:
 	@echo "🧪 [Test Frontend] Ejecutando vitest con cobertura en contenedor efímero..."
-	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vitest run --coverage"
+	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $(CURDIR)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vitest run --coverage"
 
 qa-integration:
 	@echo "🧪 [QA Integration] Ejecutando pruebas de integración PostgreSQL RLS y Alembic en Docker..."
-	@docker run --rm --network host --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -e ROSGRID_DATABASE_URL="postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@127.0.0.1:5432/rosgrid" -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio pytest -o addopts="--strict-markers --import-mode=importlib" -o cache_dir=/tmp/pytest-cache -m "integration" --no-cov tests/integration/
+	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f fastapi/docker-compose.qa.yml down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; cleanup; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f fastapi/docker-compose.qa.yml up -d --wait rosgrid-db; DB_NET=$$(docker inspect fastapi_qa_db --format "{{json .NetworkSettings.Networks}}" | sed "s/^{\"//; s/\":.*//"); docker run --rm --network "$$DB_NET" --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -e ROSGRID_DATABASE_URL="postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid" -e ROSGRID_SYNC_DATABASE_URL="postgresql://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid" -v "$(CURDIR)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="--strict-markers --import-mode=importlib" -o cache_dir=/tmp/pytest-cache -m "integration" --no-cov tests/integration/'
 
 qa-ui-smoke:
 	@echo "🧪 [QA UI Smoke] Ejecutando escenarios @smoke Karate UI BDD contra stack full-stack + Chromium CDP..."
@@ -54,10 +54,10 @@ test: test-backend test-frontend
 
 lint:
 	@echo "🔍 [Lint] Ejecutando ruff, mypy, vue-tsc y eslint..."
-	@docker run --rm --entrypoint ruff -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
-	@docker run --rm --entrypoint ruff -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test format --check --no-cache src/ tests/
-	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v $$(pwd)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --cache-dir=/tmp/mypy src/
-	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $$(pwd)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vue-tsc --noEmit && npx eslint src --ext .ts,.vue --max-warnings 0"
+	@docker run --rm --entrypoint ruff -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
+	@docker run --rm --entrypoint ruff -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test format --check --no-cache src/ tests/
+	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --cache-dir=/tmp/mypy src/
+	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $(CURDIR)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vue-tsc --noEmit && npx eslint src --ext .ts,.vue --max-warnings 0"
 
 certify:
 	@./.agents/scripts/certify_task_completion.sh

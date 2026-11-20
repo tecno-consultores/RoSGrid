@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import FleetCveMatrix from './FleetCveMatrix.vue';
 import { http, type ApiResponse } from '@/api/httpClient';
@@ -114,7 +114,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
   it('renderiza tarjetas KPI con los valores evaluados de la flota', async () => {
     const wrapper = mount(FleetCveMatrix);
     // Esperar resolución de promesas
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const kpiCards = wrapper.findAll('.kpi-card');
@@ -129,7 +129,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('lista las vulnerabilidades únicas en la tabla táctica', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const rows = wrapper.findAll('.cve-row');
@@ -140,7 +140,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('permite filtrar por severidad de vulnerabilidad', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const select = wrapper.find('#cve-severity-filter');
@@ -155,7 +155,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('permite filtrar por fuente oficial de vulnerabilidad (MikroTik vs NIST NVD)', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const sourceSelect = wrapper.find('#cve-source-filter');
@@ -186,7 +186,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('muestra las insignias de fuente y el enlace oficial a NIST NVD en el detalle desplegado', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     // Insignias en tabla
@@ -211,7 +211,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('expande detalles al hacer clic en botón de detalle', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const toggleBtn = wrapper.find('.btn-toggle-details');
@@ -225,12 +225,12 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('ejecuta sincronización remota al pulsar botón de sincronizar', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const syncBtn = wrapper.find('.btn-sync-cve');
     await syncBtn.trigger('click');
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     expect(http.post).toHaveBeenCalledWith('/api/v1/inventory/cves/sync');
@@ -241,7 +241,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('navega hacia operaciones masivas al pulsar botón de actualizar flota', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const remediateBtn = wrapper.find('.btn-remediate-fleet');
@@ -260,7 +260,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
   it('despliega el badge de estado de caché de 24 horas vigente con tiempo restante', async () => {
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const badge = wrapper.find('[data-testid="cve-cache-badge"]');
@@ -280,7 +280,7 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
     });
 
     const wrapper = mount(FleetCveMatrix);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const banner = wrapper.find('.banner-success');

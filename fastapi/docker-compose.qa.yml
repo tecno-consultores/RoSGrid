@@ -249,7 +249,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    command: netem --tc-image gaiadocker/iproute2:latest --duration 1m delay --time 500 --jitter 50 re2:^fastapi_api$
+    command: netem --tc-image gaiadocker/iproute2@sha256:d0cd5819fbeaf2e7501dcb223bb5bad4fda7c1e76ff9877baba6e559c70b6d1e --duration 1m delay --time 500 --jitter 50 re2:^fastapi_api$
 
   prometheus:
     image: prom/prometheus:v2.55.1

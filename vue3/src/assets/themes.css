@@ -164,7 +164,7 @@
 
   --rg-text-primary: #0F172A;
   --rg-text-secondary: #334155;
-  --rg-text-muted: #64748B;
+  --rg-text-muted: #475569;
 
   --rg-status-online: #059669;
   --rg-status-online-text: #065F46;
@@ -253,8 +253,8 @@
   --rg-success: #34D399;
 
   --rg-status-warning: #FBBF24;
-  --rg-status-warning-text: #000000;
-  --rg-status-warning-bg: #F59E0B;
+  --rg-status-warning-text: #FEF3C7;
+  --rg-status-warning-bg: #78350F;
   --rg-warning: #FBBF24;
 
   --rg-status-critical: #F87171;
@@ -263,8 +263,8 @@
   --rg-danger: #F87171;
 
   --rg-status-info: #38BDF8;
-  --rg-status-info-text: #000000;
-  --rg-status-info-bg: #38BDF8;
+  --rg-status-info-text: #E0F2FE;
+  --rg-status-info-bg: #075985;
 
   --rg-inset-highlight: none;
   --rg-inset-well: none;
@@ -751,6 +751,18 @@ tr.rg-row--active {
   color: #581C87;
 }
 
+[data-theme="light"] .btn-rg--cyan {
+  background: #ECFEFF;
+  border-color: #0E7490;
+  color: #155E75;
+}
+
+[data-theme="light"] .btn-rg--amber {
+  background: #FEF3C7;
+  border-color: #D97706;
+  color: #92400E;
+}
+
 [data-theme="noc-high-contrast"] .rg-btn,
 [data-theme="noc-high-contrast"] .btn-rg,
 [data-theme="noc-high-contrast"] .form-select,
@@ -772,6 +784,12 @@ tr.rg-row--active {
   background: #2E1065;
   border: 2px solid #D8B4FE;
   color: #F3E8FF;
+}
+
+[data-theme="noc-high-contrast"] .btn-rg--amber {
+  background: #78350F;
+  border-color: #FBBF24;
+  color: #FEF3C7;
 }
 
 [data-theme="noc-high-contrast"] :focus-visible {

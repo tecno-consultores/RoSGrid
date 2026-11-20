@@ -465,6 +465,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="themeStore.timeFormat === '24h'"
                   :class="{ 'toggle-btn--active': themeStore.timeFormat === '24h' }"
                   @click="themeStore.setTimeFormat('24h')"
                 >
@@ -473,6 +475,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="themeStore.timeFormat === '12h'"
                   :class="{ 'toggle-btn--active': themeStore.timeFormat === '12h' }"
                   @click="themeStore.setTimeFormat('12h')"
                 >
@@ -488,6 +492,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="themeStore.theme === 'dark'"
                   :class="{ 'toggle-btn--active': themeStore.theme === 'dark' }"
                   :title="t('user_menu.theme_dark_title')"
                   @click="themeStore.setTheme('dark')"
@@ -497,6 +503,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="themeStore.theme === 'light'"
                   :class="{ 'toggle-btn--active': themeStore.theme === 'light' }"
                   :title="t('user_menu.theme_light_title')"
                   @click="themeStore.setTheme('light')"
@@ -506,6 +514,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="themeStore.theme === 'noc-high-contrast'"
                   :class="{ 'toggle-btn--active': themeStore.theme === 'noc-high-contrast' }"
                   :title="t('user_menu.theme_noc_title')"
                   @click="themeStore.setTheme('noc-high-contrast')"
@@ -522,6 +532,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="locale === 'es'"
                   :class="{ 'toggle-btn--active': locale === 'es' }"
                   @click="locale !== 'es' && toggleLocale()"
                 >
@@ -530,6 +542,8 @@
                 <button
                   type="button"
                   class="toggle-btn"
+                  role="radio"
+                  :aria-checked="locale === 'en'"
                   :class="{ 'toggle-btn--active': locale === 'en' }"
                   @click="locale !== 'en' && toggleLocale()"
                 >

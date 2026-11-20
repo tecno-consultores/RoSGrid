@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import RouterSyslogTerminalView from './RouterSyslogTerminalView.vue';
 import { http, type ApiResponse } from '@/api/httpClient';
@@ -77,7 +77,7 @@ describe('RouterSyslogTerminalView.vue — Hito 23.5 Consola Syslog en Vivo', ()
 
   it('renderiza la lista de eventos en el terminal con badges de severidad', async () => {
     const wrapper = mount(RouterSyslogTerminalView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const lines = wrapper.findAll('.log-line');
@@ -90,7 +90,7 @@ describe('RouterSyslogTerminalView.vue — Hito 23.5 Consola Syslog en Vivo', ()
 
   it('filtra eventos por severidad en la consola', async () => {
     const wrapper = mount(RouterSyslogTerminalView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const select = wrapper.find('#syslog-severity-filter');
@@ -105,12 +105,12 @@ describe('RouterSyslogTerminalView.vue — Hito 23.5 Consola Syslog en Vivo', ()
 
   it('abre el modal con la plantilla CLI de aprovisionamiento RouterOS', async () => {
     const wrapper = mount(RouterSyslogTerminalView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const tplBtn = wrapper.find('.btn-template');
     await tplBtn.trigger('click');
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('.modal-dialog').exists()).toBe(true);
@@ -119,7 +119,7 @@ describe('RouterSyslogTerminalView.vue — Hito 23.5 Consola Syslog en Vivo', ()
 
   it('limpia el buffer visual al pulsar el botón de limpiar', async () => {
     const wrapper = mount(RouterSyslogTerminalView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const clearBtn = wrapper.find('.btn-clear');

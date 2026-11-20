@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity */
   import type { WebFigDynamic } from '@/types';
-  import { ref, onMounted, computed } from 'vue';
+  import { ref, onBeforeUnmount, onMounted, computed } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
   import type {
@@ -342,8 +342,23 @@
     }
   }
 
+  function handleEscapeModal(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    if (isTestModalOpen.value) closeTestModal();
+    if (isCreateModalOpen.value) closeCreateModal();
+  }
+
   onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeModal);
+    }
     fetchChannels();
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeModal);
+    }
   });
 </script>
 
@@ -489,6 +504,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-channel-title"
+      @click.self="closeCreateModal"
     >
       <div class="modal-card">
         <header class="modal-header">
@@ -706,6 +722,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="test-channel-title"
+      @click.self="closeTestModal"
     >
       <div class="modal-card">
         <header class="modal-header">
@@ -1053,7 +1070,7 @@
     display: flex;
     justify-content: space-between;
     font-size: 0.75rem;
-    color: #64748b;
+    color: var(--rg-text-muted, #94a3b8);
   }
 
   .meta-val {
@@ -1198,7 +1215,7 @@
 
   .input-hint {
     font-size: 0.72rem;
-    color: #64748b;
+    color: var(--rg-text-muted, #94a3b8);
   }
 
   .tactical-input,

@@ -1141,7 +1141,7 @@
     </div>
 
     <!-- Barra de Pestañas Tácticas (Módulos dinámicos por Feature Flags + RBAC) -->
-    <nav class="tactical-tabs-nav" :aria-label="t('enterprise.tabs_aria', 'Módulos de Cumplimiento')">
+    <nav class="tactical-tabs-nav" role="tablist" :aria-label="t('enterprise.tabs_aria', 'Módulos de Cumplimiento')">
       <button
         v-if="isTabAllowed('drift')"
         id="tab-btn-drift"
@@ -3636,7 +3636,7 @@
     color: #facc15;
   }
   .text-subtle {
-    color: #64748b;
+    color: var(--rg-text-muted, #94a3b8);
   }
   .text-center {
     text-align: center;

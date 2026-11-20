@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-# Generador automatizado de Software Bill of Materials (SBOM) CycloneDX 1.5 (OWASP DevGuide 5.3.4 / DISA STIG V-222658)
+# Generador automatizado de Software Bill of Materials (SBOM) CycloneDX 1.6 (OWASP DevGuide 5.3.4 / DISA STIG V-222658)
 
 LC_ALL=C
 set -euo pipefail
@@ -32,4 +32,23 @@ docker run --rm \
   --output /out/rosgrid-sbom.cdx.json \
   /workspace
 
-echo "[OK] SBOM CycloneDX v${VERSION} (fastapi/ + vue3/) generado en docs/sbom/rosgrid-sbom.cdx.json"
+PYPI_COUNT=$(docker run --rm --network none --entrypoint python3 \
+  -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "${OUT_DIR}:/out:ro" \
+  sinfallas/base-python-uv:3.15 -c '
+import json, sys
+with open("/out/rosgrid-sbom.cdx.json", encoding="utf-8") as fh:
+    bom = json.load(fh)
+comps = bom.get("components", [])
+pypi = sum(1 for c in comps if "pkg:pypi/" in c.get("purl", ""))
+npm = sum(1 for c in comps if "pkg:npm/" in c.get("purl", ""))
+print(f"{pypi} {npm}")
+if pypi == 0 or npm == 0:
+    sys.exit(1)
+') || {
+  echo "[ERROR] SBOM CycloneDX incompleto: se requieren componentes >0 pkg:pypi/ y >0 pkg:npm/." >&2
+  exit 1
+}
+
+read -r PYPI_TOTAL NPM_TOTAL <<< "${PYPI_COUNT}"
+echo "[OK] SBOM CycloneDX 1.6 v${VERSION} verificado (${PYPI_TOTAL} pkg:pypi/, ${NPM_TOTAL} pkg:npm/) en docs/sbom/rosgrid-sbom.cdx.json"

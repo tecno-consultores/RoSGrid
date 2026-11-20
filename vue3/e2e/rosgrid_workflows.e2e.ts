@@ -86,28 +86,51 @@ async function installWorkflowMocks(page: Page): Promise<void> {
   });
 
   await page.route('**/api/v1/inventory/routers**', async (route) => {
+    const mockRouter = {
+      id: '01928900-aaaa-7bbb-8ccc-111122223333',
+      tenant_id: MOCK_USER.tenant_id,
+      display_name: 'RB4011-Borde-Naguanagua',
+      ros_identity: 'MK-BORDE-01',
+      ip_address: '10.10.0.1',
+      api_port: 443,
+      network_role: 'WAN_BALANCER',
+      admin_state: 'PRODUCTION',
+      operational_status: 'ONLINE',
+      is_reachable: true,
+      ros_version: '7.16.1',
+      ssl_trust_status: 'TRUSTED_PINNED',
+    };
+    const isDetail = /\/inventory\/routers\/[^/?]+/.test(route.request().url());
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({
-        items: [
-          {
-            id: '01928900-aaaa-7bbb-8ccc-111122223333',
-            tenant_id: MOCK_USER.tenant_id,
-            display_name: 'RB4011-Borde-Naguanagua',
-            ros_identity: 'MK-BORDE-01',
-            ip_address: '10.10.0.1',
-            api_port: 443,
-            network_role: 'WAN_BALANCER',
-            admin_state: 'PRODUCTION',
-            operational_status: 'ONLINE',
-            is_reachable: true,
-            ros_version: '7.16.1',
-            ssl_trust_status: 'TRUSTED_PINNED',
-          },
-        ],
-      }),
+      body: JSON.stringify(isDetail ? mockRouter : { items: [mockRouter] }),
     });
+  });
+
+  await page.route('**/api/v1/ipam/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+
+  await page.route('**/api/v1/compliance/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ active_profile: 'STANDARD', policies: [], findings: [], items: [] }),
+    });
+  });
+
+  await page.route('**/api/v1/routers/*/webfig/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/safemode/status')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ active: false, remaining_seconds: 0 }),
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) });
   });
 
   await page.route('**/api/v1/optical-boxes**', async (route) => {
@@ -184,6 +207,48 @@ test.describe('Flujos de Negocio E2E Críticos de RoSGrid (docs/specs/28)', () =
       await expect(page).not.toHaveURL(/\/login/);
       await expect(page.locator('.audit-view')).toBeVisible();
       await expect(page.locator('button.btn--verify')).toBeVisible();
+    });
+
+    test('4. Flujo WebFig v7 con Safe Mode y Landmark Único (Spec 117)', async ({ page }) => {
+      await page.goto('/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live');
+      await page.waitForLoadState('networkidle');
+      await expect(page).not.toHaveURL(/\/login/);
+      await expect(page.locator('.webfig-layout')).toBeVisible();
+      await expect(page.locator('.router-context-header')).toBeVisible();
+      await expect(page.getByRole('banner')).toHaveCount(1);
+    });
+
+    test('5. Navegación Maker-Checker, IPAM y Cumplimiento Normativo', async ({ page }) => {
+      await page.goto('/approvals');
+      await page.waitForLoadState('networkidle');
+      await expect(page).not.toHaveURL(/\/login/);
+      await expect(page.locator('#main-content')).toBeVisible();
+
+      await page.goto('/ipam');
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('.ipam-management-view')).toBeVisible();
+
+      await page.goto('/enterprise/compliance');
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('.enterprise-compliance-view')).toBeVisible();
+    });
+
+    test('6. Conmutación Dinámica de Temas Accesibles (Oscuro / Claro / NOC)', async ({ page }) => {
+      await page.goto('/dashboard');
+      await page.waitForLoadState('networkidle');
+      await page.locator('#user-profile-trigger').click();
+      const themeSection = page.locator('.dropdown-section--theme');
+      await expect(themeSection).toBeVisible();
+
+      const radios = themeSection.locator('button[role="radio"]');
+      await expect(radios).toHaveCount(3);
+
+      await radios.nth(1).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+      await radios.nth(2).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'noc-high-contrast');
+      await radios.nth(0).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     });
   });
 });

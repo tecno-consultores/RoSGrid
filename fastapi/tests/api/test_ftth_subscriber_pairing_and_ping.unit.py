@@ -354,7 +354,8 @@ def ftth_auth(fake_redis: FakeAsyncRedis) -> dict[str, Any]:
 async def test_subscriber_device_registration_with_assigned_ipv4(
     async_client: AsyncClient, ftth_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = ftth_auth["tenant_id"]
     headers = ftth_auth["headers"]
     mock_db = MockFtthDbSession(tid)
@@ -402,6 +403,7 @@ async def test_subscriber_device_registration_with_assigned_ipv4(
         assert data["onu_mac_address"] == "AA:BB:CC:11:22:33"
         assert len(mock_db.addresses) == 1
         assert str(mock_db.addresses[0].address) == "10.250.3.55"
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -410,7 +412,8 @@ async def test_subscriber_device_registration_with_assigned_ipv4(
 async def test_subscriber_device_patch_pairing_network(
     async_client: AsyncClient, ftth_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = ftth_auth["tenant_id"]
     headers = ftth_auth["headers"]
     mock_db = MockFtthDbSession(tid)
@@ -445,6 +448,7 @@ async def test_subscriber_device_patch_pairing_network(
         data = res.json()
         assert data["assigned_ipv4"] == "10.250.3.60"
         assert data["onu_mac_address"] == "BB:CC:DD:22:33:44"
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -682,7 +686,8 @@ async def test_create_subscriber_inherits_coordinates_from_box_or_router(
     headers = ftth_auth["headers"]
     mock_db = MockFtthDbSession(tid)
     app.dependency_overrides[get_tenant_db_session] = lambda: mock_db
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
 
     router_id = mock_db.routers[0].id
 
@@ -728,6 +733,7 @@ async def test_create_subscriber_inherits_coordinates_from_box_or_router(
         data2 = res2.json()
         assert float(data2["latitude"]) == pytest.approx(10.480600, rel=1e-4)
         assert float(data2["longitude"]) == pytest.approx(-66.903600, rel=1e-4)
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -832,7 +838,8 @@ async def test_subscriber_device_patch_provisions_dhcp_lease_on_mikrotik(
     """Verifica que al guardar emparejamiento con provision_on_router=True en modo DHCP,
     se aprovisiona la reserva estática en /ip/dhcp-server/lease del router MikroTik.
     """
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = ftth_auth["tenant_id"]
     headers = ftth_auth["headers"]
     mock_db = MockFtthDbSession(tid)
@@ -877,6 +884,7 @@ async def test_subscriber_device_patch_provisions_dhcp_lease_on_mikrotik(
             and payload.get("mac-address") == "AA:BB:CC:22:33:44"
             for ep, payload in mock_client.posted
         )
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -888,7 +896,8 @@ async def test_subscriber_device_patch_provisions_pppoe_secret_on_mikrotik(
     """Verifica que al guardar emparejamiento con provision_on_router=True en modo PPPoE,
     se aprovisiona el secreto PPPoE en /ppp/secret con caller-id igual a la MAC de la ONU.
     """
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = ftth_auth["tenant_id"]
     headers = ftth_auth["headers"]
     mock_db = MockFtthDbSession(tid)
@@ -934,6 +943,7 @@ async def test_subscriber_device_patch_provisions_pppoe_secret_on_mikrotik(
             and payload.get("remote-address") == "10.250.3.70"
             for ep, payload in mock_client.posted
         )
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 

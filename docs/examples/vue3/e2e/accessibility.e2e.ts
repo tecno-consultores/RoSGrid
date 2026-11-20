@@ -11,9 +11,15 @@ const CRITICAL_ROUTES = [
   '/login',
   '/dashboard',
   '/inventory/routers',
-  '/operations/approvals',
+  '/inventory/cves',
+  '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live',
+  '/approvals',
   '/noc-wallboard',
   '/audit-logs',
+  '/users',
+  '/admin/tenants',
+  '/ipam',
+  '/enterprise/compliance',
 ];
 
 const MOCK_AUTHENTICATED_USER = {
@@ -69,6 +75,15 @@ const STATIC_OSM_TILE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 async function installApiAndAssetMocks(page: Page): Promise<void> {
+  // Playwright evalúa page.route() en orden LIFO: el catch-all debe registrarse primero.
+  await page.route('**/api/**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'mocked', items: [] }),
+    });
+  });
+
   await page.route('**/api/v1/auth/me', async (apiRoute) => {
     await apiRoute.fulfill({
       status: 200,
@@ -100,19 +115,57 @@ async function installApiAndAssetMocks(page: Page): Promise<void> {
     });
   });
 
-  await page.route('**/api/v1/tenants/*/features', async (apiRoute) => {
+  await page.route('**/api/v1/tenants**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    if (url.includes('/features')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(MOCK_AUTHENTICATED_USER.tenant_feature_flags),
+      });
+      return;
+    }
     await apiRoute.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(MOCK_AUTHENTICATED_USER.tenant_feature_flags),
+      body: JSON.stringify({
+        items: [
+          {
+            id: MOCK_AUTHENTICATED_USER.tenant_id,
+            slug: MOCK_AUTHENTICATED_USER.tenant_slug,
+            name: 'ISP Norte',
+            status: 'ACTIVE',
+            max_routers_quota: 50,
+            max_users_quota: 25,
+          },
+        ],
+      }),
     });
   });
 
   await page.route('**/api/v1/inventory/routers**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    const isDetail = /\/inventory\/routers\/[^/?]+/.test(url);
     await apiRoute.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ items: MOCK_ROUTERS }),
+      body: JSON.stringify(isDetail ? MOCK_ROUTERS[0] : { items: MOCK_ROUTERS }),
+    });
+  });
+
+  await page.route('**/api/v1/inventory/cves**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        auto_synced: false,
+        total_cves: 0,
+        affected_routers: 0,
+        critical_count: 0,
+        high_count: 0,
+        last_synced_at: null,
+        items: [],
+      }),
     });
   });
 
@@ -121,6 +174,122 @@ async function installApiAndAssetMocks(page: Page): Promise<void> {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({ roles: ['CORE', 'WAN_BALANCER'], custom_roles: [] }),
+    });
+  });
+
+  await page.route('**/api/v1/approvals**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [], total: 0, pending_count: 0 }),
+    });
+  });
+
+  await page.route('**/api/v1/operations/approvals**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [], total: 0, pending_count: 0 }),
+    });
+  });
+
+  await page.route('**/api/v1/audit/logs**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [], total: 0 }),
+    });
+  });
+
+  await page.route('**/api/v1/rbac/**', async (apiRoute) => {
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+
+  await page.route('**/api/v1/users**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    if (url.includes('registration-toggle')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ registration_enabled: true }),
+      });
+      return;
+    }
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [MOCK_AUTHENTICATED_USER] }),
+    });
+  });
+
+  await page.route('**/api/v1/ipam/**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    if (url.includes('next-available')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ next_available: '10.10.0.2', is_subnet: false, message: 'ok' }),
+      });
+      return;
+    }
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+
+  await page.route('**/api/v1/compliance/**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    if (url.includes('cis-policies')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ active_profile: 'STANDARD', policies: [], custom_rules: [] }),
+      });
+      return;
+    }
+    if (url.includes('golden-templates')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'ok', findings: [], items: [] }),
+    });
+  });
+
+  await page.route('**/api/v1/switching/**', async (apiRoute) => {
+    await apiRoute.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+
+  await page.route('**/api/v1/sla/**', async (apiRoute) => {
+    await apiRoute.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+
+  await page.route('**/api/v1/routers/*/webfig/**', async (apiRoute) => {
+    const url = apiRoute.request().url();
+    if (url.includes('/safemode/status')) {
+      await apiRoute.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ active: false, remaining_seconds: 0 }),
+      });
+      return;
+    }
+    await apiRoute.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [] }),
     });
   });
 
@@ -137,14 +306,6 @@ async function installApiAndAssetMocks(page: Page): Promise<void> {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify([]),
-    });
-  });
-
-  await page.route('**/api/**', async (apiRoute) => {
-    await apiRoute.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ status: 'mocked', items: MOCK_ROUTERS }),
     });
   });
 

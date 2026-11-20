@@ -192,7 +192,9 @@ const server = http.createServer(async (req, res) => {
   );
 
   proxyReq.on('error', (err) => {
-    res.writeHead(502, { 'Content-Type': 'text/plain' });
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'text/plain' });
+    }
     res.end(`CDP proxy error: ${err.message}`);
   });
   req.pipe(proxyReq);

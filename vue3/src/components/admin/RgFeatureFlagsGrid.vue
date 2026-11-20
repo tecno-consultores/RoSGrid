@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import type { TenantFeatureFlags } from '@/types';
 
   const props = defineProps<{
@@ -281,6 +281,24 @@
     isImpactModalOpen.value = false;
     pendingCriticalFlag.value = null;
   }
+
+  function handleEscapeImpactModal(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && isImpactModalOpen.value) {
+      cancelDisableCritical();
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeImpactModal);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeImpactModal);
+    }
+  });
 
   function applyToggle(key: keyof TenantFeatureFlags, value: boolean): void {
     const updated = { ...props.modelValue, [key]: value };

@@ -27,11 +27,11 @@ def test_genesis_audit_hash() -> None:
 def test_sanitize_sensitive_data_keys() -> None:
     payload = {
         "username": "admin",
-        "password": "ClearTextPassword123",
+        "password": "ClearTextPassword123",  # qa-secret-fixture-ok
         "api_secret": "my-secret-key",
         "access_token": "jwt.header.payload.sig",
         "authorization": "Bearer xxx",
-        "ssh_private_key": "-----BEGIN RSA PRIVATE KEY-----",
+        "ssh_private_key": "-----BEGIN RSA PRIVATE KEY-----",  # qa-secret-fixture-ok
         "safe_field": 42,
         "nested": {
             "token_expiration": 3600,

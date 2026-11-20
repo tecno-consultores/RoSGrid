@@ -980,7 +980,7 @@ async def test_extended_coverage_helpers() -> None:
     u_req = CreateUserRequest(
         username="coverage_user",
         email="cov@example.com",
-        password="ValidPassword123!",
+        password="ValidPassword123!",  # qa-secret-fixture-ok
         role=SystemRoleEnum.NOC_MONITOR,
         full_name="   ",
     )
@@ -990,7 +990,7 @@ async def test_extended_coverage_helpers() -> None:
     u_req2 = CreateUserRequest(
         username="coverage_user2",
         email="cov2@example.com",
-        temporary_password="TempPassword123!",
+        temporary_password="TempPassword123!",  # qa-secret-fixture-ok
         role=SystemRoleEnum.NOC_MONITOR,
         full_name="Full Name Two",
     )

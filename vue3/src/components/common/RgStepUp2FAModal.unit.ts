@@ -69,13 +69,15 @@ describe('RgStepUp2FAModal.vue — Step-Up 2FA Modal & 30s Auto-Purge', () => {
     const wrapper = mount(RgStepUp2FAModal, {
       props: {
         isOpen: true,
-        revealedSecret: 'WPA3-Preshared-Key-Secret-Value',
+        revealedSecret: 'WPA3-Preshared-Key-Secret-Value', // qa-secret-fixture-ok
         autoPurgeSeconds: 30,
       },
     });
 
     expect(wrapper.find('.revealed-container').exists()).toBe(true);
     expect(wrapper.find('.secret-val').text()).toBe('WPA3-Preshared-Key-Secret-Value');
+    const progress = wrapper.find('[role="progressbar"]');
+    expect(progress.attributes('aria-label')).toBeTruthy();
 
     // Avanzar el tiempo 30s
     vi.advanceTimersByTime(31000);

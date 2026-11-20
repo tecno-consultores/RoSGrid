@@ -153,6 +153,19 @@
     },
   );
 
+  watch(query, () => {
+    selectedIndex.value = 0;
+  });
+
+  watch(
+    () => filteredCommands.value.length,
+    (len) => {
+      if (selectedIndex.value >= len) {
+        selectedIndex.value = 0;
+      }
+    },
+  );
+
   function handleKeyDown(e: KeyboardEvent): void {
     // Atajo global Ctrl+K o Cmd+K
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -220,10 +233,13 @@
           ref="searchInputRef"
           v-model="query"
           type="search"
+          role="combobox"
           autocomplete="off"
           :placeholder="t('command_palette.placeholder', 'Escribe un router, IP o comando (ej. RB4011, firewall, noc)...')"
           aria-autocomplete="list"
+          :aria-expanded="themeStore.isCommandPaletteOpen"
           aria-controls="cmd-palette-results"
+          :aria-activedescendant="filteredCommands[selectedIndex]?.id ? `cmd-opt-${filteredCommands[selectedIndex].id}` : undefined"
         />
         <kbd class="rg-kbd" aria-hidden="true">ESC</kbd>
       </header>
@@ -236,6 +252,7 @@
       >
         <li
           v-for="(item, idx) in filteredCommands"
+          :id="`cmd-opt-${item.id}`"
           :key="item.id"
           class="rg-palette__item"
           :class="{ 'rg-palette__item--selected': idx === selectedIndex }"
@@ -356,7 +373,7 @@
   .item-badge {
     font-size: 10px;
     font-family: var(--rg-font-mono);
-    color: var(--rg-accent-cyan);
+    color: var(--rg-status-info-text);
     background: var(--rg-status-info-bg);
     padding: 2px 6px;
     border-radius: 4px;

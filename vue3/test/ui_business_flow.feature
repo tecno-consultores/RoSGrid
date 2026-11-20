@@ -473,9 +473,9 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And match text(".view-title") contains 'Administración de Empresas'
     And click("#user-profile-trigger")
     And waitFor(".dropdown-section--lang")
-    When click(".dropdown-section--lang button:nth-child(2)")
+    When click("//div[contains(@class, 'dropdown-section--lang')]//button[contains(., 'English')]")
     Then waitForText(".view-title", "Enterprise Administration")
-    When click(".dropdown-section--lang button:nth-child(1)")
+    When click("//div[contains(@class, 'dropdown-section--lang')]//button[contains(., 'Español')]")
     Then waitForText(".view-title", "Administración de Empresas")
 
   @enterprise
@@ -496,7 +496,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Then waitFor(".dependency-alert")
     And match text(".features-grid-container") contains 'Requiere activar previamente'
     # Navegación a Pestaña de Historial WORM de Modificaciones
-    When click(".studio-tabs-nav button:nth-child(2)")
+    When click("//nav[contains(@class, 'studio-tabs-nav')]//button[contains(., 'Historial de Modificaciones')]")
     Then waitFor(".tenant-audit-tab")
     And waitFor(".tab-title")
     And match text(".tab-title") contains 'Historial Forense WORM de Módulos'
@@ -875,7 +875,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("//button[contains(@class, 'tab-btn') and contains(., 'Planes de Ancho de Banda')]")
     When click("//button[contains(@class, 'tab-btn') and contains(., 'Planes de Ancho de Banda')]")
     Then waitFor(".bandwidth-section")
-    When click(".ipam-tabs-nav .tab-btn:nth-child(2)")
+    When click("//nav[contains(@class, 'ipam-tabs-nav')]//button[contains(., 'Servicios de Abonados')]")
     Then waitFor("#btn-simulate-dhcp-subscribers")
     # 2. Verificación de Telemetría Beacon en Administración de Empresas (Hito 28.10)
     Given driver baseUrl + '/admin/tenants'
@@ -970,7 +970,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 85. Emparejamiento de Red FTTH (DHCP / PPPoE / IPAM), Modal Táctico y Diagnóstico Ping 1-Click (Hito 28.15)
     Given driver baseUrl + '/ipam'
     And waitFor(".ipam-management-view")
-    When click(".tab-btn:nth-child(2)")
+    When click("//nav[contains(@class, 'ipam-tabs-nav')]//button[contains(., 'Servicios de Abonados')]")
     Then waitFor(".subscribers-section")
     And waitFor(".rg-table")
     When click(".btn-rg--cyan.btn-sm")
@@ -1167,9 +1167,9 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("#user-profile-trigger")
     When click("#user-profile-trigger")
     Then waitFor(".dropdown-section--lang")
-    When click(".dropdown-section--lang button:nth-child(2)")
+    When click("//div[contains(@class, 'dropdown-section--lang')]//button[contains(., 'English')]")
     Then match script("document.documentElement.lang") == 'en'
-    When click(".dropdown-section--lang button:nth-child(1)")
+    When click("//div[contains(@class, 'dropdown-section--lang')]//button[contains(., 'Español')]")
     Then match script("document.documentElement.lang") == 'es'
 
   @i18n
@@ -1276,6 +1276,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor(".login-wrapper")
     And waitFor(".login-card")
     And waitFor("svg.rg-brand-logo-svg")
+    Then match script("(() => { const w = document.querySelector('.login-wrapper').getBoundingClientRect(); const l = document.querySelector('svg.rg-brand-logo-svg').getBoundingClientRect(); return l.width > 0 && l.height > 0 && l.top >= w.top && l.bottom <= window.innerHeight; })()") == true
 
   @noc
   Scenario: 124. Aislamiento de contexto de apilamiento entre menú de usuario superior y HUD flotante de eventos en Wallboard NOC (Spec 110)
@@ -1283,6 +1284,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("header.rg-header")
     And waitFor("main#main-content.rg-main")
     And waitFor(".wallboard-events-overlay")
+    Then match script("Number(getComputedStyle(document.querySelector('header.rg-header')).zIndex || 0) > Number(getComputedStyle(document.querySelector('.wallboard-events-overlay')).zIndex || 0)") == true
 
   @noc
   Scenario: 125. Herencia dinámica de tema Claro, Oscuro y Alto Contraste con tokens semánticos (Spec 111)
@@ -1291,6 +1293,12 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("#user-profile-trigger")
     When click("#user-profile-trigger")
     Then waitFor(".dropdown-section--theme")
+    When click("//div[contains(@class, 'dropdown-section--theme')]//button[contains(., 'Claro') or contains(., 'Light')]")
+    Then match script("document.documentElement.getAttribute('data-theme')") == 'light'
+    When click("//div[contains(@class, 'dropdown-section--theme')]//button[contains(., 'NOC')]")
+    Then match script("document.documentElement.getAttribute('data-theme')") == 'noc-high-contrast'
+    When click("//div[contains(@class, 'dropdown-section--theme')]//button[contains(., 'Oscuro') or contains(., 'Dark')]")
+    Then match script("document.documentElement.getAttribute('data-theme')") == 'dark'
 
   @auth
   Scenario: 126. Alineación horizontal simétrica de campos de clave en LoginView (Spec 112)
@@ -1298,18 +1306,24 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Given driver baseUrl + '/login'
     And waitFor(".login-card")
     And waitFor("#login-password")
+    And waitFor("#login-email")
+    Then match script("(() => { const e = document.querySelector('#login-email').getBoundingClientRect(); const p = document.querySelector('#login-password').getBoundingClientRect(); return Math.abs(e.left - p.left) <= 2 && Math.abs(e.width - p.width) <= 2; })()") == true
 
   @inventory
   Scenario: 127. Sanitización defensiva DOM y defensa en profundidad XSS en mapas Leaflet (Hito 30.36)
     Given driver baseUrl + '/inventory'
     And waitFor(".inventory-view")
     And match script("document.querySelector('meta[name=\"robots\"]').getAttribute('content')") contains 'noindex'
+    And match script("document.querySelectorAll('.inventory-view script').length") == 0
 
   @operations
   Scenario: 128. Centrado cartográfico de sede principal en FieldTechMobileView (Spec 113)
     Given driver baseUrl + '/field-ops'
     And waitFor(".field-mobile-view")
     And waitFor("#tab-btn-map")
+    When click("#tab-btn-map")
+    Then waitFor(".tab-pane-map")
+    And match script("document.querySelector('.tab-pane-map').getBoundingClientRect().width > 0") == true
 
   @auth
   Scenario: 129. Hitos semánticos WCAG 2.1 AA, landmark main único y protección anti-indexación (Spec 114)
@@ -1317,13 +1331,18 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Given driver baseUrl + '/login'
     And waitFor("#main-content")
     Then match script("document.querySelectorAll('#main-content').length") == 1
+    And match script("document.querySelector('#main-content').getAttribute('aria-labelledby')") == 'login-heading'
     And match script("document.querySelector('meta[name=\"theme-color\"]').getAttribute('content')") == '#0B111E'
+    And match script("document.querySelector('meta[name=\"robots\"]').getAttribute('content')") contains 'noindex'
 
   @webfig
   Scenario: 130. Aislamiento de caché KeepAlive por routerId en WebFig (Hito 30.39)
     Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
     And waitFor(".webfig-layout")
     And waitFor("#webfig-main-view")
+    And waitFor(".router-context-header")
+    Then match script("document.querySelectorAll('header[role=\"banner\"], [role=\"banner\"]').length") == 1
+    And match script("document.querySelector('.router-context-header').tagName") == 'SECTION'
 
   @auth
   Scenario: 131. Exclusión de confirm-enrollment del refresh 401 y limpieza de sesión en bootstrap (Hito 30.40)
@@ -1331,6 +1350,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Given driver baseUrl + '/login'
     And waitFor("#login-heading")
     And waitFor("#tenant-slug")
+    Then match script("!localStorage.getItem('rosgrid_user') && !localStorage.getItem('rosgrid_session_id')") == true
 
   @noc
   Scenario: 132. Semitransparencia táctica real Glass HUD en cinta de eventos de Wallboard NOC (Hito 30.42)

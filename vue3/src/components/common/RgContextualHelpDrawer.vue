@@ -270,7 +270,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--rg-accent-cyan, #22d3ee);
+    color: var(--rg-status-info-text, #bae6fd);
     background: var(--rg-status-info-bg, #0c4a6e);
     border: 1px solid var(--rg-accent-cyan-border, #06b6d4);
     padding: 2px 8px;

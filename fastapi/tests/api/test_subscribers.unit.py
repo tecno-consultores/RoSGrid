@@ -234,7 +234,8 @@ def subscriber_auth(fake_redis: FakeAsyncRedis) -> dict[str, Any]:
 async def test_bandwidth_profiles_crud_and_scripts(
     async_client: AsyncClient, subscriber_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = subscriber_auth["tenant_id"]
     headers = subscriber_auth["headers"]
     mock_db = MockSubscribersDbSession(tid)
@@ -303,6 +304,7 @@ async def test_bandwidth_profiles_crud_and_scripts(
         mock_db.profiles.clear()
         res_nf = await async_client.get(f"/api/v1/bandwidth-profiles/{uuid.uuid4()}", headers=headers)
         assert res_nf.status_code == 404
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -311,7 +313,8 @@ async def test_bandwidth_profiles_crud_and_scripts(
 async def test_subscriber_devices_crud_and_queue_provisioning(
     async_client: AsyncClient, subscriber_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = subscriber_auth["tenant_id"]
     headers = subscriber_auth["headers"]
     mock_db = MockSubscribersDbSession(tid)
@@ -412,6 +415,7 @@ async def test_subscriber_devices_crud_and_queue_provisioning(
             headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res_bad_router.status_code == 404
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -446,7 +450,8 @@ async def test_subscribers_feature_flag_disabled_403(
 async def test_subscriber_device_ftth_registration_and_port_conflict(
     async_client: AsyncClient, subscriber_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
     tid = subscriber_auth["tenant_id"]
     headers = subscriber_auth["headers"]
     mock_db = MockSubscribersDbSession(tid)
@@ -523,6 +528,7 @@ async def test_subscriber_device_ftth_registration_and_port_conflict(
         )
         assert res_invalid.status_code == 422
         assert "excede la capacidad de la caja" in res_invalid.json()["detail"]
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -532,8 +538,10 @@ async def test_subscriber_ipv4_pairing_persistence_and_ipam_list_sync(
     async_client: AsyncClient, subscriber_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verifica la persistencia real de IPv4 asignada tanto en PATCH subscriber-devices como en GET /ipam/customer-services."""
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", fake_audit)
-    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", fake_audit)
+    mock_sub_audit = make_asserting_audit_mock()
+    mock_ipam_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_sub_audit)
+    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", mock_ipam_audit)
 
     mock_ip_id = uuid.uuid4()
 
@@ -601,6 +609,8 @@ async def test_subscriber_ipv4_pairing_persistence_and_ipam_list_sync(
         assert create_res.status_code == 201
         create_data = create_res.json()
         assert create_data["assigned_ipv4"] == "10.250.3.56"
+        mock_sub_audit.assert_awaited()
+        mock_ipam_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 

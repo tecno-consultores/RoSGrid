@@ -580,7 +580,7 @@ async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, 
         patch("src.api.v1.webfig_layer2.get_router_and_client", return_value=(r, client)),
         patch("src.api.v1.webfig_layer2.cached_mikrotik_get", return_value=[{"name": "mpls1"}]),
         patch("src.api.v1.webfig_layer2.execute_safe_mutation", return_value={"ret": "*1"}),
-        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()) as mock_wf_audit,
         patch("src.api.v1.webfig_layer2.from_deps_redis", return_value=AsyncMock()),
     ):
         catalog = await api_wf_l2.get_catalog(r.id, False, claims=claims, db=db)
@@ -608,6 +608,7 @@ async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, 
         )
         assert r.ros_identity == "L2-New-Ident"
         assert r.display_name == "L2-New-Ident"
+        assert mock_wf_audit.await_count >= 1
 
 
 # ============================================================================

@@ -16,11 +16,50 @@ Verifica:
 
 from __future__ import annotations
 
+import ast
 import glob
-from pathlib import Path
+import re
 import sys
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SETATTR_VAR_RE = re.compile(r'setattr\([^,]+write_audit_log[^,]*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)')
+
+
+def _enclosing_func_source(tree: ast.AST, lines: list[str], line_no: int) -> str:
+    best: ast.FunctionDef | ast.AsyncFunctionDef | None = None
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.lineno <= line_no <= (node.end_lineno or line_no)
+            and (best is None or node.lineno > best.lineno)
+        ):
+            best = node
+    if best is None:
+        return "\n".join(lines[max(0, line_no - 5) : line_no + 25])
+    return "\n".join(lines[best.lineno - 1 : best.end_lineno or line_no])
+
+
+def _is_valid_audit_mock_line(stripped: str, line_no: int, tree: ast.AST, lines: list[str]) -> bool:
+    if " as " in stripped or "fake_audit" in stripped or "make_asserting_audit_mock" in stripped:
+        return True
+    match = _SETATTR_VAR_RE.search(stripped)
+    if not match:
+        return False
+    var_name = match.group(1)
+    func_src = _enclosing_func_source(tree, lines, line_no)
+    has_factory = f"{var_name} = make_asserting_audit_mock" in func_src or f"{var_name} = fake_audit" in func_src
+    has_assert = any(
+        tok in func_src
+        for tok in (
+            f"{var_name}.assert_",
+            f"{var_name}.call_args",
+            f"{var_name}.await_args",
+            f"{var_name}.await_count",
+            f"{var_name}.call_count",
+        )
+    )
+    return has_factory or has_assert
 
 
 def check_no_blind_audit_mocks() -> list[str]:
@@ -30,17 +69,17 @@ def check_no_blind_audit_mocks() -> list[str]:
         rel = Path(file_path).relative_to(REPO_ROOT)
         if rel.name == "conftest.py":
             continue
-        lines = Path(file_path).read_text(encoding="utf-8").splitlines()
+        source = Path(file_path).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        lines = source.splitlines()
         for idx, line in enumerate(lines, 1):
             stripped = line.strip()
-            if "write_audit_log" in stripped and ("patch(" in stripped or "setattr(" in stripped):
-                has_capture = (
-                    " as " in stripped
-                    or "fake_audit" in stripped
-                    or "make_asserting_audit_mock" in stripped
-                )
-                if not has_capture:
-                    errors.append(f"{rel}:{idx} -> Mock ciego de write_audit_log sin aserción: {stripped}")
+            if (
+                "write_audit_log" in stripped
+                and ("patch(" in stripped or "setattr(" in stripped)
+                and not _is_valid_audit_mock_line(stripped, idx, tree, lines)
+            ):
+                errors.append(f"{rel}:{idx} -> Mock ciego de write_audit_log sin aserción: {stripped}")
     return errors
 
 

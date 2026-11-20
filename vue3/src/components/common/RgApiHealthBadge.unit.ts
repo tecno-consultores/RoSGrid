@@ -27,7 +27,9 @@ describe('RgApiHealthBadge.vue — Indicador Táctico de Disponibilidad de API',
     expect(badge.classes()).toContain('rg-health-badge--online');
     expect(wrapper.text()).toContain('API');
     expect(wrapper.text()).toContain('18ms');
-    expect(badge.attributes('role')).toBe('status');
+    expect(badge.attributes('role')).toBeUndefined();
+    const liveStatus = wrapper.find('[role="status"][aria-live="polite"]');
+    expect(liveStatus.exists()).toBe(true);
   });
 
   it('renderiza con estado OFFLINE cuando el backend no responde', async () => {

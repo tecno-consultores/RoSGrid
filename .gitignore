@@ -141,6 +141,7 @@ rosgrid_support_bundle_*
 /ACTIVE_TASK.md
 ACTIVE_TASK.md
 .agents/ACTIVE_TASK.md
+.agents/.cache/
 .agents/*.scratchpad.md
 .agents/proposals/
 .task_scratchpad.md

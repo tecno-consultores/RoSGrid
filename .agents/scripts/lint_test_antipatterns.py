@@ -38,6 +38,12 @@ TARGET_EXTENSIONS: frozenset[str] = frozenset(
 SCOPE_DIR_PARTS: frozenset[str] = frozenset(
     {"cypress", "e2e", "pages", "playwright", "screenplay", "test", "tests"}
 )
+NON_UI_INFRA_SCRIPTS: frozenset[str] = frozenset(
+    {
+        "scripts/e2e/chrome_cdp_proxy.mjs",
+        "scripts/e2e/seed_e2e_db.py",
+    }
+)
 AUTO_DETECT_DIRS: tuple[str, ...] = (
     "vue3",
     "react-frontend",
@@ -100,7 +106,7 @@ RE_XPATH_RAW = re.compile(
 )
 RE_CSS_FRAGILE = re.compile(
     r"['\"`][^'\"`\n]*(?::nth-child\(|:nth-of-type\(|"
-    r"[a-zA-Z0-9_.\-#\]]+(?<!-)\s*>\s*[a-zA-Z0-9_.\-#\]]+(?<!-)\s*>\s*"
+    r"(?<![<a-zA-Z0-9_.\-#\]/])[a-zA-Z0-9_.\-#\]]+(?<!-)\s*>\s*[a-zA-Z0-9_.\-#\]]+(?<!-)\s*>\s*"
     r"[a-zA-Z0-9_.\-#\]]+)[^'\"`\n]*['\"`]"
 )
 
@@ -218,6 +224,8 @@ def _is_page_object_file(rel_posix: str) -> bool:
 
 
 def _is_ui_test_scope(rel_posix: str) -> bool:
+    if rel_posix in NON_UI_INFRA_SCRIPTS:
+        return False
     if (
         _is_test_spec(rel_posix)
         or _is_screenplay_support(rel_posix)
@@ -612,10 +620,16 @@ def _assign_targets_audit(targets: Sequence[ast.expr]) -> bool:
 
 def _extract_audit_patch_targets(call: ast.Call) -> set[str]:
     targets = {"write_audit_log"}
+    if (
+        len(call.args) >= 2
+        and isinstance(call.args[1], ast.Name)
+        and not _expr_mentions_write_audit(call.args[1])
+    ):
+        targets.add(call.args[1].id)
     if len(call.args) >= 3 and isinstance(call.args[2], ast.Name):
         targets.add(call.args[2].id)
     for kw in call.keywords:
-        if kw.arg == "new" and isinstance(kw.value, ast.Name):
+        if kw.arg in {"new", "side_effect"} and isinstance(kw.value, ast.Name):
             targets.add(kw.value.id)
     return targets
 
@@ -623,8 +637,19 @@ def _extract_audit_patch_targets(call: ast.Call) -> set[str]:
 def _extract_assertion_receiver(node: ast.AST) -> str | None:
     if not isinstance(node, ast.Attribute):
         return None
-    is_mock_attr = node.attr.startswith(("assert_called", "assert_awaited")) or (
-        node.attr in {"call_args", "call_args_list"}
+    is_mock_attr = node.attr.startswith(
+        ("assert_called", "assert_awaited", "assert_not_", "assert_any_", "assert_has_")
+    ) or (
+        node.attr
+        in {
+            "call_args",
+            "call_args_list",
+            "await_args",
+            "await_args_list",
+            "call_count",
+            "await_count",
+            "called",
+        }
     )
     if not is_mock_attr:
         return None
@@ -644,13 +669,46 @@ def _collect_asserted_mock_receivers(scope: ast.AST) -> set[str]:
     return receivers
 
 
+def _collect_asserted_names(scope: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Assert):
+            for child in ast.walk(node.test):
+                if isinstance(child, ast.Name):
+                    names.add(child.id)
+    return names
+
+
+def _has_recorder_assertion(scope: ast.AST, expected_targets: set[str]) -> bool:
+    asserted_names = _collect_asserted_names(scope)
+    if not asserted_names:
+        return False
+    skip = {"None", "True", "False", "dict", "list", "str", "int", "bool", "set", "tuple"}
+    for node in ast.walk(scope):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name not in expected_targets:
+            continue
+        param_names = {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+        captured_names = {
+            sub.id
+            for sub in ast.walk(node)
+            if isinstance(sub, ast.Name) and sub.id not in param_names and sub.id not in skip
+        }
+        if captured_names & asserted_names:
+            return True
+    return False
+
+
 def _has_audit_mock_assertion(
     scope: ast.AST, expected_targets: set[str] | None = None
 ) -> bool:
     asserted = _collect_asserted_mock_receivers(scope)
     if expected_targets is None:
         return bool(asserted)
-    return bool(asserted & expected_targets)
+    if asserted & expected_targets:
+        return True
+    return _has_recorder_assertion(scope, expected_targets)
 
 
 def _with_item_audit_site(item: ast.withitem) -> tuple[int, set[str]] | None:

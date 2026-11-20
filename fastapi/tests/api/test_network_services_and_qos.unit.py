@@ -464,7 +464,7 @@ async def test_publish_network_service_event() -> None:
 @pytest.mark.asyncio
 async def test_send_signed_webhook_payload() -> None:
     webhook_url = "https://billing.isp.local/webhook"
-    secret = "secret-token-key-123"
+    secret = "secret-token-key-123"  # qa-secret-fixture-ok
 
     mock_resp = MagicMock()
     mock_resp.is_success = True

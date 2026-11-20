@@ -38,7 +38,7 @@ export default defineConfig({
         '**/*.d.ts',
         '*.config.ts',
         '*.config.js',
-        'lighthouserc.js',
+        'lighthouserc.cjs',
         'src/main.ts',
       ],
     },

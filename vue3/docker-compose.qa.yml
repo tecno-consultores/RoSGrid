@@ -3,24 +3,75 @@ services:
     image: nginx:1.27-alpine
     container_name: vue_ui_prod
     hostname: vue_ui_prod
+    user: "101:101"
     pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
     environment:
       TZ: 'America/Caracas'
+    tmpfs:
+      - /var/cache/nginx:mode=1777,noexec,nosuid,nodev
+      - /var/run:mode=1777,noexec,nosuid,nodev
+      - /var/log/nginx:mode=1777,noexec,nosuid,nodev
     volumes:
       - ./dist:/usr/share/nginx/html:ro
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - nginx-logs:/var/log/nginx
+      - ./nginx/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
     ports:
-      - "8085:8080"
+      - "127.0.0.1:8085:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  pnpm-cache-init:
+    image: sinfallas/base-node-ionic:26
+    pull_policy: if_not_present
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    volumes:
+      - pnpm-store:/pnpm
+    command: ["sh", "-c", "chown -R ${QA_UID:-1000}:${QA_GID:-1000} /pnpm && chmod 0750 /pnpm"]
 
   qa-vue3:
     image: sinfallas/base-node-ionic:26
     container_name: vue_qa_frontend
     hostname: vue_qa_frontend
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
     pull_policy: if_not_present
+    depends_on:
+      pnpm-cache-init:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 512
+    mem_limit: 3g
+    cpus: 2.0
     environment:
+      HOME: /tmp
+      NODE_OPTIONS: "--max-old-space-size=2048"
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
+      pnpm_config_store_dir: /pnpm
+      pnpm_config_manage_package_manager_versions: 'false'
       PATH: /pnpm:/usr/local/bin:/usr/bin:/bin
     volumes:
       - .:/app
@@ -32,14 +83,29 @@ services:
     image: mcr.microsoft.com/playwright:v1.43.0-jammy
     container_name: vue_ui_e2e
     hostname: vue_ui_e2e
+    user: "${QA_UID:-1000}:${QA_GID:-1000}"
     pull_policy: if_not_present
+    depends_on:
+      pnpm-cache-init:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 1024
+    shm_size: 1gb
+    mem_limit: 4g
+    cpus: 2.0
     environment:
+      HOME: /tmp
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
-      PATH: /pnpm:/usr/local/bin:/usr/bin:/bin
+      pnpm_config_store_dir: /pnpm
+      pnpm_config_manage_package_manager_versions: 'false'
+      PATH: /tmp/corepack-bin:/pnpm:/usr/local/bin:/usr/bin:/bin
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
       CHROME_PATH: /ms-playwright/chromium-1112/chrome-linux/chrome
-    entrypoint: ["bash", "-c", "corepack enable >/dev/null 2>&1 && exec \"$@\"", "--"]
+    entrypoint: ["bash", "-c", "mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin >/dev/null 2>&1 || true; exec \"$@\"", "--"]
     volumes:
       - .:/app
       - pnpm-store:/pnpm
@@ -51,31 +117,58 @@ services:
     container_name: vue_ui_karate
     hostname: vue_ui_karate
     pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 1.5
     depends_on:
-      - ui-prod
+      ui-prod:
+        condition: service_healthy
     environment:
       - UI_BASE_URL=http://ui-prod:8080
     volumes:
-      - ./test:/app/src/test/java/examples/test
+      - ./test:/app/src/test/java/examples/test:ro
     command: bash -c "echo 'Contenedor Karate listo. Usa docker compose run --rm karatelabs mvn clean test'; sleep infinity"
 
   nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:latest
+    image: nginx/nginx-prometheus-exporter:1.3.0@sha256:6477cf3bddc4e042d3496856fb2e8e382301bac47fb18cb83924389717261cb1
     container_name: vue_nginx_exporter
     hostname: vue_nginx_exporter
+    user: "65534:65534"
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
     profiles:
       - observability
     command:
       - "-nginx.scrape-uri=http://ui-prod:8080/stub_status"
     ports:
-      - "9113:9113"
+      - "127.0.0.1:9113:9113"
     depends_on:
-      - ui-prod
+      ui-prod:
+        condition: service_healthy
 
   prometheus:
     image: prom/prometheus:v2.55.1
     container_name: vue_prometheus
     hostname: vue_prometheus
+    user: "65534:65534"
+    pull_policy: if_not_present
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 0.5
     profiles:
       - observability
     entrypoint:
@@ -92,7 +185,7 @@ services:
         " > /tmp/prometheus.yml
         /bin/prometheus --config.file=/tmp/prometheus.yml
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
       - nginx-exporter
 
@@ -101,6 +194,5 @@ networks:
     driver: bridge
 
 volumes:
-  nginx-logs:
   pnpm-store:
     name: vue3_pnpm_store_cache

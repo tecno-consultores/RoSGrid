@@ -271,12 +271,18 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
       },
     });
 
+    const { useI18n } = await import('@/composables/useI18n');
+    const { locale, setLocale } = useI18n();
+    setLocale('es');
+
     await wrapper.find('.user-profile-btn').trigger('click');
-    const langButtons = wrapper.findAll('.dropdown-section:nth-of-type(3) .toggle-btn');
+    const langButtons = wrapper.findAll('.dropdown-section--lang .toggle-btn');
     expect(langButtons.length).toBe(2);
 
     await langButtons[1].trigger('click');
+    expect(locale.value).toBe('en');
     expect(wrapper.find('.user-dropdown-menu').exists()).toBe(true);
+    setLocale('es');
   });
 
   it('abre los modales de seguridad (clave, 2FA, MCP) desde el menú de usuario', async () => {

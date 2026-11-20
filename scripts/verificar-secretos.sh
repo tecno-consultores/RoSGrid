@@ -147,9 +147,9 @@ is_test_file() {
     [[ "$path" =~ \.feature$ ]]
 }
 
-SECRET_REGEX='-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|((npm|ghp|gho|ghu|ghs)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|sk-proj-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,})|(password|passwd|secret|api_key|token)[=:] *["'\'']?[A-Za-z0-9_/-]{16,}["'\'']?'
+SECRET_REGEX='-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|((npm|ghp|gho|ghu|ghs)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|sk-proj-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,})|(password|passwd|secret|api_key|token)[[:space:]]*[=:][[:space:]]*["'\''][A-Za-z0-9_+/=!@#%^&*?-]{16,}["'\'']|^[[:space:]]*(-[[:space:]]+|export[[:space:]]+)?[A-Za-z0-9_]*(password|passwd|secret|api_key|token)=[A-Za-z0-9_+/=!@#%^&*?-]{16,}([[:space:]]*(#.*)?)$'
 SAFE_URL_REGEX='https?://(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|([A-Za-z0-9-]+\.)?example\.(com|org|net))[^[:space:]"'\'']*'
-PLACEHOLDER_REGEX='(TU_TOKEN|tu_clave_aqui|tu_token_aqui|CHANGE[_-]?ME|EXAMPLE_ONLY|example_placeholder|YOUR_TOKEN_EXAMPLE|TU_TOKEN_EXAMPLE|sk-proj-placeholder|placeholder|dummy|00000000|test-load-token|mock|fake|ephemeral|xxxxxx|<[^>]+>|https?://(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|([a-z0-9-]+\.)?example\.(com|org|net))|env\.|process\.env|os\.environ|\$\{)'
+PLACEHOLDER_REGEX='(TU_TOKEN|tu_clave_aqui|tu_token_aqui|cambiar_en_entorno_local|reemplazar_con_|tu_api_key_|CambiarPor|CAMBIAR_POR_|ClaveRobusta|new_password_123|CHANGE[_-]?ME|EXAMPLE_ONLY|example_placeholder|YOUR_TOKEN_EXAMPLE|TU_TOKEN_EXAMPLE|sk-proj-placeholder|placeholder|dummy|00000000|test-load-token|mock|fake|ephemeral|xxxxxx|<[^>]+>|https?://(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|([a-z0-9-]+\.)?example\.(com|org|net))|env\.|process\.env|os\.environ|\$\{)'
 
 MATCHED_FILES=()
 for f in "${FILTERED_FILES[@]}"; do
@@ -162,7 +162,7 @@ for f in "${FILTERED_FILES[@]}"; do
   fi
   HITS=""
   if [ -n "${CANDIDATE_LINES}" ]; then
-    HITS=$(printf '%s\n' "${CANDIDATE_LINES}" | grep -oiE -e "${SECRET_REGEX}" | grep -viE -e "${PLACEHOLDER_REGEX}" || true)
+    HITS=$(printf '%s\n' "${CANDIDATE_LINES}" | grep -viE -e "${PLACEHOLDER_REGEX}" || true)
   fi
   if [ -n "${HITS}" ]; then
     MATCHED_FILES+=("$f")

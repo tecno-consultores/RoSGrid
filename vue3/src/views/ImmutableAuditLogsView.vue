@@ -324,7 +324,7 @@
     <!-- Contenedor Principal: Tabla + Inspector Lateral -->
     <div class="audit-layout">
       <!-- Tabla de Registros -->
-      <section class="logs-table-container" aria-label="Lista de registros de auditoría">
+      <section class="logs-table-container" tabindex="0" aria-label="Lista de registros de auditoría">
         <div v-if="loading" class="text-muted p-4">Cargando bitácora de auditoría...</div>
 
         <table v-else class="audit-table">

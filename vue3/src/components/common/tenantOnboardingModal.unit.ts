@@ -56,6 +56,11 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
     expect(wrapper.find('.custom-flags-section').exists()).toBe(true);
     expect(wrapper.text()).toContain('Personalización Fina de Feature Flags');
     expect(wrapper.text()).toContain('Módulo de Clientes ISP & Suscripciones');
+
+    const checkboxes = wrapper.findAll('.custom-flags-section input[type="checkbox"]');
+    expect((checkboxes[1].element as HTMLInputElement).disabled).toBe(true);
+    await checkboxes[0].setValue(true);
+    expect((checkboxes[1].element as HTMLInputElement).disabled).toBe(false);
   });
 
   it('envía la configuración y emite completed al confirmar', async () => {
@@ -73,6 +78,9 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
     expect(http.patch).toHaveBeenCalledWith(
       `/api/v1/tenants/${T_ID}/features`,
       expect.objectContaining({
+        isp_module_enabled: false,
+        bgp_looking_glass_enabled: false,
+        sla_tracker_enabled: false,
         onboarding_completed: true,
       }),
     );

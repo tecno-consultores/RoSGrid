@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
@@ -35,7 +35,7 @@
     cis_audit_enabled: true,
     sdwan_orchestrator_enabled: true,
     capsman_wifi_enabled: true,
-    sla_tracker_enabled: true,
+    sla_tracker_enabled: false,
     mass_outage_threshold: 3,
     default_locale: 'es',
     l2_topology_enabled: true,
@@ -56,7 +56,7 @@
       form.value.cis_audit_enabled = true;
       form.value.sdwan_orchestrator_enabled = true;
       form.value.capsman_wifi_enabled = true;
-      form.value.sla_tracker_enabled = true;
+      form.value.sla_tracker_enabled = false;
       form.value.auto_safemode_enforced = true;
       form.value.enforce_maker_checker = true;
     } else if (archetype === 'ISP') {
@@ -73,6 +73,16 @@
       form.value.enforce_maker_checker = false;
     }
   }
+
+  watch(
+    () => form.value.isp_module_enabled,
+    (ispEnabled) => {
+      if (!ispEnabled) {
+        form.value.bgp_looking_glass_enabled = false;
+        form.value.sla_tracker_enabled = false;
+      }
+    },
+  );
 
   const tenantName = computed(
     () => authStore.user?.tenant_slug || t('onboarding.default_tenant', 'Tenant Principal'),
@@ -239,7 +249,12 @@
             </label>
 
             <label class="flag-item">
-              <input v-model="form.bgp_looking_glass_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.bgp_looking_glass_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+                :disabled="!form.isp_module_enabled"
+              />
               <div>
                 <strong>{{ t('onboarding.flag_bgp_title', 'BGP Looking Glass') }}</strong>
                 <small>{{ t('onboarding.flag_bgp_desc', 'Consultas en vivo de tablas BGP y estado de peers') }}</small>

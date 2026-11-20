@@ -240,7 +240,7 @@ def test_build_router_from_csv(test_tenant_id: uuid.UUID, test_user_id: uuid.UUI
         online_since_date=date.today(),
         serial_number="CSV-SN-123",
         api_username="admin",
-        api_password="SuperSecretPassword",
+        api_password="SuperSecretPassword",  # qa-secret-fixture-ok
         tags=["edge", "distribution"],
     )
     r, tags, vault = build_router_from_csv(item, test_tenant_id, test_user_id)
@@ -291,7 +291,7 @@ def test_build_router_from_csv_with_custom_role(test_tenant_id: uuid.UUID, test_
         online_since_date=date.today(),
         serial_number="SN-CUSTOM-L1-002",
         api_username="admin",
-        api_password="StrongPassword123!",
+        api_password="StrongPassword123!",  # qa-secret-fixture-ok
     )
     r, tags, vault = build_router_from_csv(item, test_tenant_id, test_user_id)
     assert r.display_name == "Router-Custom-Role"

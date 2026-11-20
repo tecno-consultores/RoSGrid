@@ -198,6 +198,14 @@ describe('RgCommandPalette.vue — Accesibilidad (Ctrl+K)', () => {
     expect(cmdWrapper.text()).toContain('Router Inventory');
     expect(cmdWrapper.text()).toContain('Toggle Visual Theme');
 
+    const comboInput = cmdWrapper.find('#cmd-palette-input');
+    expect(comboInput.attributes('role')).toBe('combobox');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await cmdWrapper.vm.$nextTick();
+    await comboInput.setValue('Wallboard');
+    await cmdWrapper.vm.$nextTick();
+    expect(comboInput.attributes('aria-activedescendant')).toBe('cmd-opt-nav-wallboard');
+
     setLocale('es');
   });
 });

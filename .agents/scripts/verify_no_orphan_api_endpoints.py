@@ -214,10 +214,10 @@ def extract_frontend_calls(repo_root: str) -> List[Tuple[str, str, str, int]]:
     vue_src = os.path.join(repo_root, "vue3", "src")
     calls: List[Tuple[str, str, str, int]] = []
     
-    # Patrón para detectar llamadas http.<method>(`...`) o http.<method>('...')
+    # Patrón para detectar llamadas http.<method>(`...`) o http\n.<method><Generic<T>>('...')
     call_pattern = re.compile(
-        r'\bhttp\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\s*\(\s*([`\'"])(.*?)\2',
-        re.DOTALL
+        r'\bhttp\s*\.\s*(get|post|put|patch|delete)\s*(?:<(?:[^<>()]|import\([^)]*\)|<[^<>()]*>)*>\s*)?\(\s*([`\'"])(.*?)\2',
+        re.DOTALL,
     )
 
     for root, _, files in os.walk(vue_src):
@@ -370,11 +370,12 @@ def main() -> int:
             orphan_backend.append((r_verb, r_path, r_file))
 
     if orphan_backend:
-        print(f"\n⚠️ Advertencia: Se detectaron {len(orphan_backend)} endpoint(s) de backend sin interfaz frontend directa ni whitelist:")
+        print(f"\n❌ Error: Se detectaron {len(orphan_backend)} endpoint(s) de backend huérfano(s) sin interfaz frontend directa ni whitelist:")
         for r_verb, r_path, r_file in orphan_backend[:15]:
             print(f"   - [{r_verb}] {r_path} ({r_file})")
         if len(orphan_backend) > 15:
             print(f"   ... y {len(orphan_backend) - 15} más.")
+        return 1
 
     print("✔ [2/2] Paridad Backend -> Frontend: Endpoints operativos verificados.")
     print("══════════════════════════════════════════════════════════════════════")

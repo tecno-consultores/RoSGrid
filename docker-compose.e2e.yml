@@ -20,7 +20,7 @@ services:
     cpus: 0.25
     volumes:
       - e2e_shared:/tmp/e2e-shared
-    command: ["sh", "-c", "mkdir -p /tmp/e2e-shared && chmod 0777 /tmp/e2e-shared"]
+    command: ["sh", "-c", "mkdir -p /tmp/e2e-shared && chown ${QA_UID:-1000}:${QA_GID:-1000} /tmp/e2e-shared && chmod 0750 /tmp/e2e-shared"]
     networks:
       - rosgrid_e2e_net
 
@@ -207,7 +207,7 @@ services:
       ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
       E2E_CERT_FP_PATH: /tmp/e2e-shared/mikrotik_cert.sha256
       E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
-      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}"
+      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}" # secret-scan-ignore
       E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
     volumes:
       - ./scripts/e2e:/app/e2e_scripts:ro
@@ -281,6 +281,7 @@ services:
 
   karatelabs-ui:
     image: sinfallas/karatelabs:1.5.1
+    # Nota: no se fuerza user non-root porque /root/.m2 tiene permisos 0700 (dependencias Maven offline) y /app/target es propiedad de root en la imagen base.
     container_name: rosgrid_e2e_karate_ui
     hostname: karatelabs-ui
     pull_policy: if_not_present
@@ -306,7 +307,7 @@ services:
       E2E_ADMIN_USERNAME: "e2e_superadmin"
       E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
       E2E_AUTH_TESTER_USER: "e2e_auth_tester"
-      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}"
+      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}" # secret-scan-ignore
       E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
       KARATE_TAGS: "${KARATE_TAGS:-~@ignore}"
     volumes:

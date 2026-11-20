@@ -27,7 +27,7 @@
     "mutate": "stryker run",
     "audit:deps": "pnpm audit --prod",
     "test:e2e": "playwright test",
-    "test:perf": "lhci autorun"
+    "test:perf": "lhci autorun --config=./lighthouserc.cjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4",

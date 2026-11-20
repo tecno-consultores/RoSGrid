@@ -52,7 +52,7 @@
 </script>
 
 <template>
-  <header class="router-context-header" role="banner" :aria-label="t('webfig.header_role_banner')">
+  <section class="router-context-header" :aria-label="t('webfig.header_role_banner')">
     <!-- Identidad y Selector de Equipo -->
     <div class="header-section header-identity">
       <div class="identity-badge">
@@ -145,7 +145,7 @@
         </span>
       </button>
     </div>
-  </header>
+  </section>
 </template>
 
 <style scoped>

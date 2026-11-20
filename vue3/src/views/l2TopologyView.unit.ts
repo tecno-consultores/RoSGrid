@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import L2TopologyView from './L2TopologyView.vue';
 import { http, type ApiResponse } from '@/api/httpClient';
@@ -122,7 +122,7 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
 
   it('carga los datos de topología y actualiza el resumen accesible', async () => {
     const wrapper = mount(L2TopologyView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     expect(http.get).toHaveBeenCalledWith('/api/v1/topology/l2');
@@ -134,19 +134,19 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
 
   it('ejecuta refresco forzado al pulsar el botón de refrescar', async () => {
     const wrapper = mount(L2TopologyView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const refreshBtn = wrapper.find('.btn-refresh-topo');
     await refreshBtn.trigger('click');
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
 
     expect(http.get).toHaveBeenCalledWith('/api/v1/topology/l2?refresh=true');
   });
 
   it('permite filtrar nodos mediante el buscador', async () => {
     const wrapper = mount(L2TopologyView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const searchInput = wrapper.find('#topo-search');
@@ -160,7 +160,7 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
 
   it('selecciona y arrastra nodos, selecciona enlaces PoE, hace pan y zoom sobre el canvas', async () => {
     const wrapper = mount(L2TopologyView);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
     await wrapper.vm.$nextTick();
 
     const canvas = wrapper.find('canvas.topology-canvas');

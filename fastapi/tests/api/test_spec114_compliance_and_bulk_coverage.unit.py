@@ -603,7 +603,7 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
         patch("src.api.v1.compliance.get_tenant_cis_policies_helper", AsyncMock(return_value=datacenter_policy)),
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, err_client))),
         patch("src.api.v1.compliance.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
-        patch("src.api.v1.compliance.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.compliance.write_audit_log", make_asserting_audit_mock()) as mock_audit,
     ):
         res_partial = await auto_harden_router(
             r_obj.id,
@@ -615,6 +615,7 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
             claims=claims,
         )
     assert res_partial.executed_under_safemode is True
+    mock_audit.assert_awaited_once()
 
     # 4. Excepción externa en get_router_and_client se propaga fuera del try (fail-closed permisos/conexión)
     with (
@@ -766,7 +767,7 @@ async def test_bulk_and_updates_helpers_and_templates_crud() -> None:
     assert exc_dup_upd.value.status_code == 400
 
     db.execute.return_value = _MockResult(single=None)
-    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()):
+    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_tpl_audit:
         upd_tpl = await update_template(
             tpl_obj.id,
             ConfigTemplateUpdateRequest(
@@ -782,6 +783,7 @@ async def test_bulk_and_updates_helpers_and_templates_crud() -> None:
             db=db,
         )
     assert upd_tpl.name == "TPL-RENAMED"
+    mock_tpl_audit.assert_awaited_once()
 
     # delete_template: 404
     db.get.return_value = None
@@ -946,7 +948,7 @@ async def test_execute_single_step_and_fleet_upgrade_branches() -> None:
     db.get.return_value = job
     with (
         patch("src.api.v1.webfig_common.publish_maker_checker_event", AsyncMock()) as mock_pub,
-        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_job_audit,
     ):
         await create_bulk_job(
             BulkJobCreateRequest(
@@ -958,6 +960,7 @@ async def test_execute_single_step_and_fleet_upgrade_branches() -> None:
             db=db,
         )
         mock_pub.assert_awaited_once()
+        mock_job_audit.assert_awaited_once()
     db.execute.side_effect = None
 
     # 8. get_fleet_updates_status, _probe_routerboard_safe, _resolve_package_update_versions, check_fleet_updates_by_channel
@@ -1134,12 +1137,13 @@ async def test_backups_and_approvals_missing_branches() -> None:
     with (
         patch("src.api.v1.backups.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
         patch("src.api.v1.backups.export_router_rsc", AsyncMock(return_value="/ip service set telnet disabled=yes")),
-        patch("src.api.v1.backups.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.backups.write_audit_log", make_asserting_audit_mock()) as mock_bk_audit,
     ):
         _, trig_res = await _execute_router_backup_core(
             r_obj.id, tid, uid, "admin", "TENANT_ADMIN", "127.0.0.1", claims, db
         )
     assert trig_res.status == "CREATED"
+    mock_bk_audit.assert_awaited_once()
 
     req = MagicMock()
     req.client.host = "127.0.0.1"
@@ -1256,7 +1260,7 @@ async def test_backups_and_approvals_missing_branches() -> None:
         patch("src.api.v1.vault._verify_admin_totp", AsyncMock()) as mock_totp,
         patch("src.api.v1.approvals.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
         patch("src.api.v1.approvals.execute_bulk_job_on_fleet", AsyncMock(return_value=failed_job)),
-        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_app_fail_audit,
         patch("src.api.v1.approvals.publish_maker_checker_event", AsyncMock()),
     ):
         app_res_fail = await approve_request(
@@ -1268,13 +1272,14 @@ async def test_backups_and_approvals_missing_branches() -> None:
         )
     assert app_res_fail.status == ApprovalStatusEnum.APPROVED_EXECUTION_FAILED.value
     mock_totp.assert_awaited_once()
+    mock_app_fail_audit.assert_awaited_once()
 
     # approve_request: BULK_MULTI_ROUTER_EXECUTION sin BulkJob adjunto (líneas 435-438)
     app_bulk.status = ApprovalStatusEnum.PENDING
     db.execute.side_effect = [_MockResult(single=None)]
     with (
         patch("src.api.v1.approvals.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
-        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_app_nojob_audit,
         patch("src.api.v1.approvals.publish_maker_checker_event", AsyncMock()),
     ):
         app_res_nojob = await approve_request(
@@ -1285,13 +1290,14 @@ async def test_backups_and_approvals_missing_branches() -> None:
             db=db,
         )
     assert app_res_nojob.execution_result == {"status": "NO_BULK_JOB_ATTACHED"}
+    mock_app_nojob_audit.assert_awaited_once()
 
     # reject_request: con totp_code y BULK_MULTI_ROUTER_EXECUTION marcando job FAILED (líneas 503-505, 552-555)
     app_bulk.status = ApprovalStatusEnum.PENDING
     db.execute.side_effect = [_MockResult(single=failed_job)]
     with (
         patch("src.api.v1.vault._verify_admin_totp", AsyncMock()),
-        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_rej_audit,
         patch("src.api.v1.approvals.publish_maker_checker_event", AsyncMock()),
     ):
         rej_res = await reject_request(
@@ -1302,3 +1308,4 @@ async def test_backups_and_approvals_missing_branches() -> None:
             db=db,
         )
     assert rej_res.status == ApprovalStatusEnum.REJECTED.value
+    mock_rej_audit.assert_awaited_once()

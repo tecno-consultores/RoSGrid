@@ -818,10 +818,10 @@ async def test_ws_metrics_users_and_safemode_extra_coverage() -> None:
     assert exc_missing.value.status_code == 400
 
     with pytest.raises(HTTPException) as exc_wrong_pwd:
-        await _verify_self_2fa_reset(db_u, tid, uid, u_self, Reset2FARequest(current_password="WrongPassword999"))  # type: ignore[arg-type]
+        await _verify_self_2fa_reset(db_u, tid, uid, u_self, Reset2FARequest(current_password="WrongPassword999"))  # type: ignore[arg-type]  # qa-secret-fixture-ok
     assert exc_wrong_pwd.value.status_code == 401
 
-    await _verify_self_2fa_reset(db_u, tid, uid, u_self, Reset2FARequest(current_password="ValidPassw0rd123!"))  # type: ignore[arg-type]
+    await _verify_self_2fa_reset(db_u, tid, uid, u_self, Reset2FARequest(current_password="ValidPassw0rd123!"))  # type: ignore[arg-type]  # qa-secret-fixture-ok
 
     # 4. Vault client MissingRouterVaultError branch
     from src.mikrotik.vault_client import MissingRouterVaultError, create_client_from_vault

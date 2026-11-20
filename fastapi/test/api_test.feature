@@ -1831,6 +1831,44 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response.user.tenant_slug == 'isp-beta-qa'
     * def switchedCsrf = response.csrf_token
 
+    # Verificaciones autenticadas positivas multi-tenant (Spec 117 Ola 3)
+    Given path '/api/v1/rbac/actions'
+    When method get
+    Then status 200
+    And match response == '#[30]'
+
+    Given path '/api/v1/rbac/roles'
+    When method get
+    Then status 200
+    And match response == '#[11]'
+
+    Given path '/api/v1/inventory/routers'
+    When method get
+    Then status 200
+    And match response == '#array'
+
+    Given path '/api/v1/audit/logs'
+    When method get
+    Then status 200
+    And match response.items == '#array'
+
+    Given path '/api/v1/system/telemetry-beacon/status'
+    When method get
+    Then status 200
+    And match response.instance_id == '#string'
+
+    Given path '/api/v1/system/version-check'
+    When method get
+    Then status 200
+
+    # El heartbeat continuo solo permite rol NOC_MONITOR en /noc-wallboard (403 para SUPERADMIN_GLOBAL)
+    Given path '/api/v1/sessions/heartbeat'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { current_view_path: '/noc-wallboard' }
+    When method post
+    Then status 403
+
     Given path '/api/v1/auth/session-closing'
     And request { session_id: 'current' }
     When method post
@@ -1866,6 +1904,41 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And request { current_view_path: '/noc-wallboard' }
     When method post
     Then status 401
+
+  Scenario: 189. Catálogo RBAC (/api/v1/rbac/actions y /roles) exige sesión autenticada (401) (Spec 117 Ola 3)
+    Given path '/api/v1/rbac/actions'
+    When method get
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+    Given path '/api/v1/rbac/roles'
+    When method get
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+  Scenario: 190. Endpoints de telemetría anónima y diagnóstico SIEM exigen sesión autenticada (401) (Spec 117 Ola 3)
+    Given path '/api/v1/system/telemetry-beacon/status'
+    When method get
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+    Given path '/api/v1/system/telemetry-beacon/trigger'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method post
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+  Scenario: 191. Operaciones WebFig Layer2 Bulk y SafeMode exigen autenticación (401) (Spec 117 Ola 3)
+    Given path '/api/v1/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/layer2/catalog'
+    When method get
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+    Given path '/api/v1/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/system/safemode/verify'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method post
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
 
 

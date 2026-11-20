@@ -4,7 +4,7 @@
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection, sonarjs/cognitive-complexity */
   import type { WebFigDynamic } from '@/types';
-  import { ref, watch, computed } from 'vue';
+  import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
   import { useAuthStore } from '@/stores/useAuthStore';
   import type { FirewallRuleItem } from '@/types';
 
@@ -154,10 +154,22 @@
   );
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && props.isOpen) {
       emit('close');
     }
   }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleKeydown);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleKeydown);
+    }
+  });
 
   function handleSubmit() {
     const payload: WebFigDynamic = {
@@ -204,6 +216,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="rule-modal-title"
+    @click.self="emit('close')"
     @keydown="handleKeydown"
   >
     <div class="modal-card" @click.stop>

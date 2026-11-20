@@ -1765,7 +1765,7 @@
   .geo-badge--none {
     background: rgba(148, 163, 184, 0.08);
     border: 1px dashed rgba(148, 163, 184, 0.25);
-    color: #64748b;
+    color: var(--rg-text-muted, #94a3b8);
   }
   .btn-row-geo {
     background: transparent;

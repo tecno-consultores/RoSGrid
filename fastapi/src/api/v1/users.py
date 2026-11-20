@@ -1143,7 +1143,19 @@ async def update_user_feature_flags(
     except Exception as exc:
         logger.warning("Fallo al invalidar cache user_perms en KeyDB: %s", exc)
 
-    actor_username = str(claims.get("preferred_username") or claims.get("sub"))
+    actor_uid = uuid.UUID(claims["sub"])
+    actor_username = str(claims.get("preferred_username") or claims.get("username") or "").strip()
+    if not actor_username:
+        if hasattr(db, "get"):
+            try:
+                caller_obj = await db.get(User, actor_uid)
+                uname = getattr(caller_obj, "username", None)
+                if isinstance(uname, str) and uname.strip():
+                    actor_username = uname.strip()
+            except Exception:
+                actor_username = ""
+        if not actor_username:
+            actor_username = "operator"
     await write_audit_log(
         session=db,
         tenant_id=target_user.tenant_id,
@@ -1152,7 +1164,7 @@ async def update_user_feature_flags(
         actor_ip=get_client_ip(request),
         event_category="USER_MANAGEMENT",
         event_action="USER_PROFILE_FLAGS_UPDATED",
-        actor_user_id=uuid.UUID(claims["sub"]),
+        actor_user_id=actor_uid,
         before_state={"feature_flags_override": old_overrides},
         after_state={"feature_flags_override": target_user.feature_flags_override},
         status_code=200,

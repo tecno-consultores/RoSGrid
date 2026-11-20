@@ -9,12 +9,16 @@ definido en `fastapi/docker-compose.qa.yml` (`make qa-integration`).
 
 import os
 import subprocess
+import uuid
+from datetime import date
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from src.models import Base
+from src.models.core import Tenant
+from src.models.inventory import Router
 
 pytestmark = pytest.mark.integration
 
@@ -111,42 +115,97 @@ async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
 
 @pytest.mark.asyncio
 async def test_postgres_rls_tenant_isolation_under_rosgrid_app_role() -> None:
-    """Verifica aislamiento estricto entre Tenant A y Tenant B bajo SET LOCAL ROLE rosgrid_app."""
+    """Verifica aislamiento estricto (1 propio / 0 ajeno) entre Tenant A y Tenant B bajo SET LOCAL ROLE rosgrid_app."""
     db_url = os.environ.get(
         "ROSGRID_DATABASE_URL",
         "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
     )
     engine = create_async_engine(db_url, echo=False)
-    tenant_a = "11111111-1111-1111-1111-111111111111"
-    tenant_b = "22222222-2222-2222-2222-222222222222"
+    tenant_a = uuid.uuid4()
+    tenant_b = uuid.uuid4()
+    router_a = uuid.uuid4()
+    router_b = uuid.uuid4()
+    suffix = tenant_a.hex[:8]
     try:
-        async with engine.connect() as conn:
-            # Contexto Tenant A: consultas que intenten leer filas de Tenant B no devuelven nada
-            await conn.execute(text("SET LOCAL ROLE rosgrid_app"))
-            await conn.execute(
-                text(
-                    "SELECT set_config('app.current_tenant_id', :tid, true), set_config('app.is_superadmin_global', 'false', true)"
-                ),
-                {"tid": tenant_a},
-            )
-            res_a = await conn.execute(
-                text("SELECT count(*) FROM routers WHERE tenant_id = :tid_b"),
-                {"tid_b": tenant_b},
-            )
-            assert res_a.scalar() == 0
+        async with AsyncSession(engine, expire_on_commit=False) as seed_session:
+            async with seed_session.begin():
+                seed_session.add_all(
+                    [
+                        Tenant(id=tenant_a, slug=f"rls-a-{suffix}", name=f"Tenant A {suffix}"),
+                        Tenant(id=tenant_b, slug=f"rls-b-{suffix}", name=f"Tenant B {suffix}"),
+                        Router(
+                            id=router_a,
+                            tenant_id=tenant_a,
+                            display_name=f"RLS-R1-A-{suffix}",
+                            api_base_url=f"https://rls-a-{suffix}.local:443",
+                            api_port=443,
+                            network_role="CORE",
+                            physical_location="Rack-A",
+                            online_since_date=date(2026, 1, 1),
+                            serial_number=f"SN-RLSA-{suffix}",
+                        ),
+                        Router(
+                            id=router_b,
+                            tenant_id=tenant_b,
+                            display_name=f"RLS-R2-B-{suffix}",
+                            api_base_url=f"https://rls-b-{suffix}.local:443",
+                            api_port=443,
+                            network_role="CORE",
+                            physical_location="Rack-B",
+                            online_since_date=date(2026, 1, 1),
+                            serial_number=f"SN-RLSB-{suffix}",
+                        ),
+                    ]
+                )
 
-            # Contexto Tenant B: consultas que intenten leer filas de Tenant A no devuelven nada
-            await conn.execute(text("SET LOCAL ROLE rosgrid_app"))
-            await conn.execute(
+        # Contexto Tenant A: ve su router (1) y NO ve el de Tenant B (0)
+        async with engine.begin() as conn_a:
+            await conn_a.execute(text("SET LOCAL ROLE rosgrid_app"))
+            await conn_a.execute(
                 text(
                     "SELECT set_config('app.current_tenant_id', :tid, true), set_config('app.is_superadmin_global', 'false', true)"
                 ),
-                {"tid": tenant_b},
+                {"tid": str(tenant_a)},
             )
-            res_b = await conn.execute(
-                text("SELECT count(*) FROM routers WHERE tenant_id = :tid_a"),
-                {"tid_a": tenant_a},
+            own_a = await conn_a.execute(
+                text("SELECT count(*) FROM routers WHERE id = :rid"),
+                {"rid": router_a},
             )
-            assert res_b.scalar() == 0
+            assert own_a.scalar() == 1
+            foreign_a = await conn_a.execute(
+                text("SELECT count(*) FROM routers WHERE id = :rid"),
+                {"rid": router_b},
+            )
+            assert foreign_a.scalar() == 0
+
+        # Contexto Tenant B: ve su router (1) y NO ve el de Tenant A (0)
+        async with engine.begin() as conn_b:
+            await conn_b.execute(text("SET LOCAL ROLE rosgrid_app"))
+            await conn_b.execute(
+                text(
+                    "SELECT set_config('app.current_tenant_id', :tid, true), set_config('app.is_superadmin_global', 'false', true)"
+                ),
+                {"tid": str(tenant_b)},
+            )
+            own_b = await conn_b.execute(
+                text("SELECT count(*) FROM routers WHERE id = :rid"),
+                {"rid": router_b},
+            )
+            assert own_b.scalar() == 1
+            foreign_b = await conn_b.execute(
+                text("SELECT count(*) FROM routers WHERE id = :rid"),
+                {"rid": router_a},
+            )
+            assert foreign_b.scalar() == 0
     finally:
+        async with engine.begin() as cleanup_conn:
+            await cleanup_conn.execute(text("SELECT set_config('app.is_superadmin_global', 'true', true)"))
+            await cleanup_conn.execute(
+                text("DELETE FROM routers WHERE id = :ra OR id = :rb"),
+                {"ra": router_a, "rb": router_b},
+            )
+            await cleanup_conn.execute(
+                text("DELETE FROM tenants WHERE id = :ta OR id = :tb"),
+                {"ta": tenant_a, "tb": tenant_b},
+            )
         await engine.dispose()

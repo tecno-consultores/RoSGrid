@@ -112,7 +112,7 @@ describe('ChangePasswordModal.vue — Cambio Seguro de Contraseña', () => {
       '/api/v1/users/change-password',
       expect.objectContaining({
         current_password: 'ActualPass123!',
-        new_password: 'NuevaClaveSegura2026!',
+        new_password: 'NuevaClaveSegura2026!', // qa-secret-fixture-ok
       }),
     );
   });

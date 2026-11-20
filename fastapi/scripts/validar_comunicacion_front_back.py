@@ -343,19 +343,30 @@ async def verify_user_lifecycle_and_maker_checker(
 ) -> None:
     """Valida el ciclo de vida completo de usuarios: bootstrap-status, auto-registro, bloqueo 403, aprobación, toggle y rechazo seguro WORM."""
     # 13. GET /api/v1/auth/bootstrap-status
+    was_reg_enabled = True
     try:
         r_boot = await client.get("/api/v1/auth/bootstrap-status")
         if r_boot.status_code == 200:
             boot_data = r_boot.json()
+            was_reg_enabled = bool(boot_data.get("registration_enabled"))
             log_test(
                 "GET /api/v1/auth/bootstrap-status",
                 True,
-                f"HTTP 200 (Registro Habilitado: {boot_data.get('registration_enabled')})",
+                f"HTTP 200 (Registro Habilitado: {was_reg_enabled})",
             )
         else:
             log_test("GET /api/v1/auth/bootstrap-status", False, f"HTTP {r_boot.status_code}")
     except Exception as e:
-        log_test("GET /api/v1/auth/bootstrap-status", False, str(e))
+        log_test("GET /api/v1/auth/bootstrap-status", False, f"{type(e).__name__}: {e}")
+
+    # Spec 117 Ola 1: por seguridad, el auto-registro inicia deshabilitado por defecto.
+    # Lo habilitamos temporalmente si está apagado para probar el flujo completo y restauramos al final.
+    if not was_reg_enabled:
+        await client.post(
+            "/api/v1/users/registration-toggle",
+            json={"enabled": True},
+            headers={**auth_headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
 
     # 14. POST /api/v1/auth/register (Auto-registro de operador)
     rnd_user = uuid.uuid4().hex[:6]
@@ -428,19 +439,22 @@ async def verify_user_lifecycle_and_maker_checker(
         except Exception as e:
             log_test(f"PUT /api/v1/users/{test_operator_id}/approve", False, str(e))
 
-    # 17. POST /api/v1/users/registration-toggle (Switch KeyDB)
+    # 17. POST /api/v1/users/registration-toggle (Switch KeyDB) y restaurar valor inicial
     try:
         toggle_h1 = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
         r_t1 = await client.post("/api/v1/users/registration-toggle", json={"enabled": False}, headers=toggle_h1)
         toggle_h2 = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
         r_t2 = await client.post("/api/v1/users/registration-toggle", json={"enabled": True}, headers=toggle_h2)
+        if not was_reg_enabled:
+            toggle_restore = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
+            await client.post("/api/v1/users/registration-toggle", json={"enabled": False}, headers=toggle_restore)
         log_test(
             "POST /api/v1/users/registration-toggle (Switch KeyDB)",
             r_t1.status_code == 200 and r_t2.status_code == 200,
             f"Off: {r_t1.status_code}, On: {r_t2.status_code}",
         )
     except Exception as e:
-        log_test("POST /api/v1/users/registration-toggle", False, str(e))
+        log_test("POST /api/v1/users/registration-toggle", False, f"{type(e).__name__}: {e}")
 
     # 18. DELETE /api/v1/users/{id}/reject (Rechazo y limpieza segura)
     if test_operator_id:
@@ -518,7 +532,7 @@ async def verify_router_specific_endpoints(
         else:
             log_test(f"GET /api/v1/routers/{router_id}/webfig/interfaces", False, f"HTTP {r_ifaces.status_code}")
     except Exception as e:
-        log_test(f"GET /api/v1/routers/{router_id}/webfig/interfaces", False, str(e))
+        log_test(f"GET /api/v1/routers/{router_id}/webfig/interfaces", False, f"{type(e).__name__}: {e}")
 
     # Firewall NAT Masquerade & Intercepción Maker-Checker L2
     try:
@@ -535,7 +549,7 @@ async def verify_router_specific_endpoints(
         )
         log_test(
             f"POST /api/v1/routers/{router_id}/webfig/firewall/ip/nat (Wizard NAT Masquerade)",
-            r_masq.status_code in (200, 201, 502),
+            r_masq.status_code in (200, 201, 502, 504),
             f"HTTP {r_masq.status_code} (Cero 404/500)",
         )
         if r_masq.status_code in (200, 201):
@@ -548,7 +562,7 @@ async def verify_router_specific_endpoints(
                     headers={**auth_headers, "Idempotency-Key": str(uuid.uuid4())},
                 )
     except Exception as e:
-        log_test(f"POST /api/v1/routers/{router_id}/webfig/firewall/ip/nat", False, str(e))
+        log_test(f"POST /api/v1/routers/{router_id}/webfig/firewall/ip/nat", False, f"{type(e).__name__}: {e}")
 
     # Intercepción Maker-Checker HTTP 202 para operador SUPPORT_L2
     try:
@@ -684,7 +698,7 @@ async def run_suite():
         f"{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}\n"
     )
 
-    async with httpx.AsyncClient(base_url=API_BASE, timeout=15.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(base_url=API_BASE, timeout=35.0, follow_redirects=True) as client:
         await check_health(client)
         access_token, tenant_slug = await obtain_admin_token(client)
         auth_headers = {

@@ -70,8 +70,8 @@ def test_redact_sensitive_diagnostic_text_patterns() -> None:
     """Verifica que el motor de sanitización expurge Bearer tokens, contraseñas y llaves maestras."""
     raw = (
         "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.xyz\n"
-        '{"password": "supersecretpassword123", "api_key": "secret-key-abc", "safe": "value"}\n'
-        "password=plain_pass_value; ROSGRID_MASTER_VAULT_KEY=vaultkey999\n"
+        '{"password": "supersecretpassword123", "api_key": "secret-key-abc", "safe": "value"}\n'  # qa-secret-fixture-ok
+        "password=plain_pass_value; ROSGRID_MASTER_VAULT_KEY=vaultkey999\n"  # qa-secret-fixture-ok
     )
     clean, count = redact_sensitive_diagnostic_text(raw)
     assert count >= 4
@@ -229,7 +229,7 @@ async def test_siem_config_and_test_event() -> None:
         host="127.0.0.1",
         port=12201,
         min_level="ERROR",
-        auth_token="token-secreto-siem",
+        auth_token="token-secreto-siem",  # qa-secret-fixture-ok
     )
     updated = await update_siem_forwarder_config("tenant-siem-test", update_req)
     assert updated.enabled is True

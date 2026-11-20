@@ -6,8 +6,13 @@
 LC_ALL=C
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+else
+    SCRIPT_DIR="$(pwd)"
+    REPO_ROOT="$(pwd)"
+fi
 
 # Si el script se ejecuta dentro de un clon local del repositorio, nos posicionamos en la raíz
 if [[ -f "${REPO_ROOT}/.env.example" && -f "${REPO_ROOT}/docker-compose.prod.yml" ]]; then
@@ -37,7 +42,7 @@ leer_entrada() {
 
     if [[ -t 0 ]]; then
         read -r -p "$prompt" respuesta || true
-    elif [[ -c /dev/tty ]] && read -r -p "$prompt" respuesta < /dev/tty 2>/dev/null; then
+    elif [[ -c /dev/tty ]] && { read -r -p "$prompt" respuesta < /dev/tty; } 2>/dev/null; then
         :
     else
         respuesta="$valor_defecto"
@@ -191,6 +196,9 @@ set +a
 if [[ "$RECREAR_VOLUMENES" == "true" ]]; then
     echo -e "\e[33m[INFO] Purgando contenedores y volúmenes antiguos de base de datos...\e[0m"
     docker compose -f docker-compose.prod.yml down -v --remove-orphans 2>/dev/null || true
+    if [[ -f "docker-compose.prod.local.yml" ]]; then
+        docker compose -f docker-compose.prod.local.yml down -v --remove-orphans 2>/dev/null || true
+    fi
     echo "✔ Volúmenes anteriores purgados exitosamente."
 fi
 

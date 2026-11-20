@@ -100,6 +100,8 @@ describe('RouterContextHeader.vue — Identidad, Telemetría y Safe Mode', () =>
       },
     });
 
+    expect(wrapper.find('section.router-context-header').exists()).toBe(true);
+    expect(wrapper.find('[role="banner"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('—');
     expect(wrapper.text()).not.toContain('14d 06:32:11');
     expect(wrapper.text()).not.toContain('38°C');

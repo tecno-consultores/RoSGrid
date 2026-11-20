@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   import type { WebFigDynamic } from '@/types';
-  import { ref, watch } from 'vue';
+  import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
   import type { SimpleQueueItem } from '@/types';
 
   const props = defineProps<{
@@ -69,10 +69,22 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && props.isOpen) {
       emit('close');
     }
   }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleKeydown);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleKeydown);
+    }
+  });
 
   function handleSubmit() {
     const payload: WebFigDynamic = {
@@ -96,6 +108,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="queue-modal-title"
+    @click.self="emit('close')"
     @keydown="handleKeydown"
   >
     <div class="modal-card" @click.stop>

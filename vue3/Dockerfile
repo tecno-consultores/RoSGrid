@@ -25,10 +25,11 @@ LABEL org.opencontainers.image.title="RoSGrid Frontend UI" \
       org.opencontainers.image.created="${BUILD_DATE}"
 
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Ajustar permisos para ejecución sin root (Cumplimiento Trivy DS002 / contenido estático solo lectura)
-RUN chmod -R a+rX /usr/share/nginx/html /etc/nginx/conf.d && \
+RUN chmod -R a+rX /usr/share/nginx/html /etc/nginx/conf.d /etc/nginx/snippets && \
     mkdir -p /var/cache/nginx /var/log/nginx && \
     chown -R nginx:nginx /var/cache/nginx /var/log/nginx && \
     touch /var/run/nginx.pid && \

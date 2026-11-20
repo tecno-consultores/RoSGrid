@@ -602,7 +602,7 @@ async def test_users_sessions_superadmin_immutability_and_totp_aad_reencryption(
     with (
         patch("src.api.v1.users.set_tenant_context", AsyncMock()),
         patch("src.api.v1.users.kill_all_user_sessions", AsyncMock()),
-        patch("src.api.v1.users.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.users.write_audit_log", make_asserting_audit_mock()) as mock_reassign_audit,
     ):
         await reassign_user_tenant(
             u_id,
@@ -611,6 +611,7 @@ async def test_users_sessions_superadmin_immutability_and_totp_aad_reencryption(
             claims={"tid": str(t_old), "sub": str(sa_id), "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value},
             db=db_move,
         )
+        mock_reassign_audit.assert_awaited_once()
     assert moved_user.tenant_id == t_new
     decrypted_with_new_aad = decrypt_aes_gcm(
         moved_user.totp_secret_ciphertext,

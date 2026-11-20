@@ -11,12 +11,12 @@ pre-commit:
     python-lint:
       root: "fastapi/"
       glob: "*.py"
-      run: docker run --rm --network none --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd)/fastapi:/app:ro" -w /app sinfallas/base-python-uv:3.15 check --no-cache {staged_files}
+      run: docker run --rm --network none --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-python-uv:3.15 check --no-cache {staged_files}
 
     vue3-lint:
       root: "vue3/"
       glob: "*.{js,ts,vue}"
-      run: docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd)/vue3:/app" -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] && npx eslint --max-warnings=0 src --ext .ts,.vue || echo 'Omitido eslint (sin node_modules)'"
+      run: docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] && npx eslint --max-warnings=0 src --ext .ts,.vue || echo 'Omitido eslint (sin node_modules)'"
 
     bash-lint:
       glob: "{scripts,fastapi/scripts,.agents/scripts}/**/*.sh"

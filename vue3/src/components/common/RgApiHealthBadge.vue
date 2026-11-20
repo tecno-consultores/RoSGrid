@@ -98,6 +98,7 @@
     role="region"
     :aria-label="t('health_badge.region_aria', 'Indicador de salud y disponibilidad del API')"
   >
+    <span class="sr-only" role="status" aria-live="polite">{{ statusAriaText }}</span>
     <button
       id="api-health-badge"
       type="button"
@@ -106,8 +107,6 @@
         `rg-health-badge--${heartbeatStore.status}`,
         { 'rg-health-badge--active': isPopoverOpen },
       ]"
-      role="status"
-      aria-live="polite"
       :aria-label="`${statusAriaText}. ${t('health_badge.click_for_details', 'Haga clic para ver detalles o reintentar ping.')}`"
       :aria-expanded="isPopoverOpen"
       aria-haspopup="dialog"
@@ -565,5 +564,17 @@
       width: auto;
       max-width: calc(100dvw - 16px);
     }
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 </style>

@@ -390,9 +390,10 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
     ]
     with (
         patch("src.api.v1.subscribers._get_router_client", return_value=empty_lease_cli),
-        patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_sync_audit,
     ):
         await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
+        mock_sync_audit.assert_awaited_once()
     db.execute.side_effect = None
 
     db.execute.side_effect = [
@@ -401,8 +402,9 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
         _MockResult(items=[dev_existing]),
         _MockResult(single=1),
     ]
-    with patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()):
+    with patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_sync2_audit:
         sync_isp = await sync_dhcp_clients(reset_existing=False, db=db, claims=claims)
+        mock_sync2_audit.assert_awaited_once()
     assert sync_isp.updated_count == 1
     db.execute.side_effect = None
 
@@ -434,8 +436,9 @@ async def test_subscribers_bandwidth_filters_sync_and_simulate() -> None:
         _MockResult(single=dev_existing),
         _MockResult(single=1),
     ]
-    with patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()):
+    with patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_sim_audit:
         sim_res = await simulate_subscribers_from_dhcp(reset_existing=False, db=db, claims=claims)
+        mock_sim_audit.assert_awaited_once()
     assert sim_res.updated_count == 1
     db.execute.side_effect = None
 
@@ -976,9 +979,10 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
     reprov_cli.post = AsyncMock(side_effect=RuntimeError("prov err"))
     with (
         patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(r_obj, reprov_cli))),
-        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()) as mock_reprov_audit,
     ):
         rep_res = await reprovision_capsman_fleet(r_obj.id, db=db, claims=claims)
+        mock_reprov_audit.assert_awaited_once()
     assert rep_res.provisioned_radios_count == 1
 
     # delete_wifi_client: fallback a /caps-man y /interface/wireless + excepción 502 (líneas 1250-1265)
@@ -1002,7 +1006,7 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
     with (
         patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(r_obj, qs_mod_cli))),
         patch("src.api.v1.wifi.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
-        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()) as mock_qs_mod_audit,
     ):
         await quick_setup_wifi(
             r_obj.id,
@@ -1016,6 +1020,7 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
             db=db,
             claims=claims,
         )
+        mock_qs_mod_audit.assert_awaited_once()
 
     qs_leg_cli = AsyncMock()
     qs_leg_cli.__aenter__ = AsyncMock(return_value=qs_leg_cli)
@@ -1026,7 +1031,7 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
     with (
         patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(r_obj, qs_leg_cli))),
         patch("src.api.v1.wifi.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
-        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()) as mock_qs_leg_audit,
     ):
         qs_leg_ok = await quick_setup_wifi(
             r_obj.id,
@@ -1040,13 +1045,14 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
             db=db,
             claims=claims,
         )
+        mock_qs_leg_audit.assert_awaited_once()
     assert qs_leg_ok.corporate_ssid == "Corp"
 
     qs_leg_cli.put = AsyncMock(side_effect=RuntimeError("legacy put err"))
     with (
         patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(r_obj, qs_leg_cli))),
         patch("src.api.v1.wifi.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
-        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()) as mock_qs_err_audit,
     ):
         await quick_setup_wifi(
             r_obj.id,
@@ -1060,6 +1066,7 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
             db=db,
             claims=claims,
         )
+        mock_qs_err_audit.assert_awaited_once()
 
 
 # ============================================================================
@@ -1529,7 +1536,7 @@ async def test_webfig_layer2_missing_branches() -> None:
         patch("src.api.v1.webfig_layer2.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
         patch("src.api.v1.webfig_layer2.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
         patch("src.api.v1.webfig_layer2.invalidate_webfig_cache", AsyncMock()),
-        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()) as mock_l2_audit,
     ):
         await update_resource(
             r_obj.id,
@@ -1574,6 +1581,7 @@ async def test_webfig_layer2_missing_branches() -> None:
             claims=claims,
             db=db,
         )
+        assert mock_l2_audit.await_count >= 1
 
     # 4. _fetch_live_submenu_rsc, _fetch_latest_backup_section, _resolve_rpc_target_and_args y execute_command (líneas 1255-1399)
     client.post = AsyncMock(return_value={"ret": "/mpls interface\nadd mpls-mtu=1500"})

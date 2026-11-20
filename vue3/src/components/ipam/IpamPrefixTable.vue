@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { onMounted, ref } from 'vue';
+  import { onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
   import type { IPAMPrefix, IPFamily, IPPrefixRole } from '@/types';
 
@@ -31,11 +31,26 @@
     message: string;
   } | null>(null);
 
+  function handleEscapeModal(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    if (nextAvailableModalOpen.value) nextAvailableModalOpen.value = false;
+    if (newPrefixModalOpen.value) newPrefixModalOpen.value = false;
+  }
+
   onMounted(async () => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeModal);
+    }
     await ipamStore.fetchVrfs();
     await ipamStore.fetchPrefixes();
     if (ipamStore.vrfs.length > 0 && !newPrefix.value.vrf_id) {
       newPrefix.value.vrf_id = ipamStore.vrfs[0].id;
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeModal);
     }
   });
 
@@ -311,6 +326,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-pfx-title"
+      @click.self="newPrefixModalOpen = false"
     >
       <div class="rg-modal">
         <header class="modal-header">
@@ -422,6 +438,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="next-avail-modal-title"
+      @click.self="nextAvailableModalOpen = false"
     >
       <div class="rg-modal rg-modal--sm">
         <header class="modal-header">

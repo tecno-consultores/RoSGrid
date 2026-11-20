@@ -83,7 +83,7 @@ async def test_get_rbac_roles_and_actions(
         res_actions = await async_client.get("/api/v1/rbac/actions", headers=headers)
         assert res_actions.status_code == 200, res_actions.text
         actions_data = res_actions.json()
-        assert len(actions_data) >= 19
+        assert len(actions_data) == 30
         actions_keys = {a["key"] for a in actions_data}
         assert "CRITICAL_NETWORK_ACTIONS" in actions_keys
         assert "WEBFIG_L2_UNIVERSAL" in actions_keys

@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
@@ -25,8 +25,11 @@
   const isLoading = ref(false);
   const isSwitching = ref(false);
   const searchQuery = ref('');
+  const activeIndex = ref(0);
   const tenantsList = ref<TenantSummary[]>([]);
   const containerRef = ref<HTMLElement | null>(null);
+  const triggerBtnRef = ref<HTMLButtonElement | null>(null);
+  const searchInputRef = ref<HTMLInputElement | null>(null);
 
   const isSuperAdmin = computed(() => authStore.currentRole === 'SUPERADMIN_GLOBAL');
 
@@ -51,6 +54,10 @@
     }
   }
 
+  watch(searchQuery, () => {
+    activeIndex.value = 0;
+  });
+
   function toggleDropdown(): void {
     if (!isSuperAdmin.value) return;
     isOpen.value = !isOpen.value;
@@ -59,11 +66,41 @@
     }
     if (isOpen.value) {
       searchQuery.value = '';
+      activeIndex.value = 0;
+      nextTick(() => {
+        searchInputRef.value?.focus();
+      });
     }
   }
 
   function closeDropdown(): void {
     isOpen.value = false;
+  }
+
+  function handleListboxKeydown(e: KeyboardEvent): void {
+    if (!isOpen.value) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeDropdown();
+      triggerBtnRef.value?.focus();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (filteredTenants.value.length > 0) {
+        activeIndex.value = (activeIndex.value + 1) % filteredTenants.value.length;
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filteredTenants.value.length > 0) {
+        activeIndex.value =
+          (activeIndex.value - 1 + filteredTenants.value.length) % filteredTenants.value.length;
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = filteredTenants.value[activeIndex.value];
+      if (target) {
+        void handleSelectTenant(target);
+      }
+    }
   }
 
   async function handleSelectTenant(target: TenantSummary): Promise<void> {
@@ -126,6 +163,7 @@
   <!-- Conmutador Interactivo Táctico para SuperAdmin Global -->
   <div v-else ref="containerRef" class="tenant-switcher-wrapper">
     <button
+      ref="triggerBtnRef"
       type="button"
       class="tenant-switcher-btn"
       :class="{ 'tenant-switcher-btn--open': isOpen, 'tenant-switcher-btn--loading': isSwitching }"
@@ -134,6 +172,7 @@
       :aria-expanded="isOpen"
       :title="t('tenant_switcher.btn_title', { slug: authStore.tenantSlug || '' })"
       @click="toggleDropdown"
+      @keydown.down.prevent="if (!isOpen) toggleDropdown();"
     >
       <span class="switcher-icon" aria-hidden="true">🏢</span>
       <strong class="switcher-slug">{{ authStore.tenantSlug }}</strong>
@@ -142,7 +181,7 @@
 
     <!-- Menú Desplegable Flotante (Tactical NOC Popover) -->
     <transition name="fade-slide">
-      <div v-if="isOpen" class="tenant-switcher-popover">
+      <div v-if="isOpen" class="tenant-switcher-popover" @keydown="handleListboxKeydown">
         <div class="popover-header">
           <span class="popover-title">{{ t('tenant_switcher.title', 'Conmutar Organización') }}</span>
           <span class="popover-badge">SuperAdmin</span>
@@ -150,8 +189,14 @@
 
         <div class="popover-search">
           <input
+            ref="searchInputRef"
             v-model="searchQuery"
             type="text"
+            role="combobox"
+            :aria-expanded="isOpen"
+            aria-autocomplete="list"
+            :aria-controls="filteredTenants.length > 0 ? 'tenant-switcher-listbox' : undefined"
+            :aria-activedescendant="filteredTenants[activeIndex] ? `tenant-opt-${filteredTenants[activeIndex].id}` : undefined"
             :placeholder="t('tenant_switcher.search_placeholder', '🔍 Buscar empresa...')"
             :aria-label="t('tenant_switcher.search_aria', 'Buscar organización para conmutar')"
             class="search-input"
@@ -164,17 +209,23 @@
 
         <ul
           v-else-if="filteredTenants.length > 0"
+          id="tenant-switcher-listbox"
           class="tenant-items-list"
           role="listbox"
           :aria-label="t('tenant_switcher.title', 'Conmutar Organización')"
         >
           <li
-            v-for="tItem in filteredTenants"
+            v-for="(tItem, idx) in filteredTenants"
+            :id="`tenant-opt-${tItem.id}`"
             :key="tItem.id"
             class="tenant-option"
-            :class="{ 'tenant-option--active': tItem.slug === authStore.tenantSlug }"
+            :class="{
+              'tenant-option--active': tItem.slug === authStore.tenantSlug,
+              'tenant-option--highlighted': idx === activeIndex,
+            }"
             role="option"
             :aria-selected="tItem.slug === authStore.tenantSlug"
+            @mouseenter="activeIndex = idx"
             @click="handleSelectTenant(tItem)"
           >
             <span class="option-indicator">{{ tItem.slug === authStore.tenantSlug ? '●' : '○' }}</span>
@@ -355,7 +406,8 @@
     transition: background 0.15s ease;
   }
 
-  .tenant-option:hover {
+  .tenant-option:hover,
+  .tenant-option--highlighted {
     background: rgba(6, 182, 212, 0.12);
   }
 

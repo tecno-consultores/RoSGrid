@@ -192,7 +192,7 @@ async def test_patch_user_feature_flags_endpoint(
 
     fake_audit = make_asserting_audit_mock()
     monkeypatch.setattr("src.api.v1.users.get_redis_client", lambda: fake_redis)
-    monkeypatch.setattr("src.core.audit.write_audit_log", fake_audit)
+    monkeypatch.setattr("src.api.v1.users.write_audit_log", fake_audit)
 
     sess_key = f"rg:{tenant_id}:sess:{session_id}"
     await fake_redis.hset(
@@ -271,6 +271,10 @@ async def test_patch_user_feature_flags_endpoint(
             },
         )
         assert resp_bad.status_code == 400
+        assert fake_audit.await_count == 2
+        assert all(
+            call.kwargs.get("event_action") == "USER_PROFILE_FLAGS_UPDATED" for call in fake_audit.await_args_list
+        )
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 

@@ -113,8 +113,8 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
       data: {
         next_step: 'ENROLL_2FA_REQUIRED',
         challenge_id: 'ch-123',
-        totp_provisioning_uri: 'otpauth://totp/RoSGrid:admin?secret=JBSWY3DPEHPK3PXP',
-        totp_secret: 'JBSWY3DPEHPK3PXP',
+        totp_provisioning_uri: 'otpauth://totp/RoSGrid:admin?secret=JBSWY3DPEHPK3PXP', // qa-secret-fixture-ok
+        totp_secret: 'JBSWY3DPEHPK3PXP', // qa-secret-fixture-ok
         backup_codes: ['1111-2222', '3333-4444'],
       },
       headers: new Headers(),
@@ -497,8 +497,8 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
         status: 'success',
         tenant_slug: 'master',
         admin_username: 'superadmin',
-        totp_secret: 'JBSWY3DPEHPK3PXP',
-        totp_provisioning_uri: 'otpauth://totp/RoSGrid:superadmin?secret=JBSWY3DPEHPK3PXP',
+        totp_secret: 'JBSWY3DPEHPK3PXP', // qa-secret-fixture-ok
+        totp_provisioning_uri: 'otpauth://totp/RoSGrid:superadmin?secret=JBSWY3DPEHPK3PXP', // qa-secret-fixture-ok
         backup_codes: ['AAAA-1111', 'BBBB-2222'],
       },
       headers: new Headers(),

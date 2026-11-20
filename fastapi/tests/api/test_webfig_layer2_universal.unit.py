@@ -311,7 +311,7 @@ async def test_layer2_nextgen_endpoints_integration() -> None:
         patch("src.api.v1.webfig_layer2.get_router_and_client", AsyncMock(return_value=(router_obj, client))),
         patch("src.api.v1.webfig_layer2.from_deps_redis", return_value=AsyncMock(get=AsyncMock(return_value=None))),
         patch("src.api.v1.webfig_layer2.cached_mikrotik_get", AsyncMock(return_value=[])),
-        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()) as mock_l2_audit,
         patch(
             "src.api.v1.webfig_layer2.execute_safe_mutation",
             AsyncMock(side_effect=_fake_safe_mutation),
@@ -337,6 +337,7 @@ async def test_layer2_nextgen_endpoints_integration() -> None:
         await delete_resource(
             router_id, "mpls/interface", "*10", req, idempotency_key=str(uuid.uuid4()), claims=claims, db=db
         )
+        assert mock_l2_audit.await_count >= 1
 
         # 1. Catálogo RPC
         rpc_cat = await get_rpc_catalog(router_id, "certificate", claims=claims, db=db)

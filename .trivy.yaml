@@ -12,6 +12,3 @@ scan:
     - "**/.venv"
     - "**/mutants"
     - docs/examples
-  skip-files:
-    # Excepción documentada temporal para entorno QA Vue 3 (propiedad del flujo frontend E2E con Playwright/Prometheus)
-    - vue3/docker-compose.qa.yml

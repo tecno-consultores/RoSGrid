@@ -46,7 +46,7 @@ for f in "${STAGED_FILES[@]}"; do
   case "$f" in
     fastapi/*.py | fastapi/**/*.py) PY_FILES+=("${f#fastapi/}") ;;
     vue3/*.ts | vue3/**/*.ts | vue3/*.vue | vue3/**/*.vue | vue3/*.js | vue3/**/*.js) VUE_FILES+=("$f") ;;
-    scripts/*.sh | .agents/scripts/*.sh | fastapi/scripts/*.sh) SH_FILES+=("$f") ;;
+    scripts/*.sh | scripts/**/*.sh | .agents/scripts/*.sh | fastapi/scripts/*.sh) SH_FILES+=("$f") ;;
   esac
 done
 
@@ -61,7 +61,7 @@ fi
 
 if [ "${#VUE_FILES[@]}" -gt 0 ] && [ -d "${REPO_ROOT}/vue3/node_modules" ]; then
   docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "${REPO_ROOT}/vue3:/app" -w /app sinfallas/base-node-ionic:26 \
+    -v "${REPO_ROOT}/vue3:/app:ro" -w /app sinfallas/base-node-ionic:26 \
     npx eslint --max-warnings=0 src --ext .ts,.vue
 fi
 
@@ -70,10 +70,17 @@ if [ "${#SH_FILES[@]}" -gt 0 ]; then
     docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
       -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-bash-qa:latest \
       shellcheck -x "${SH_FILES[@]}"
+  elif docker image inspect sinfallas/base-python-uv:3.15 >/dev/null 2>&1; then
+    docker run --rm --network none --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
+      -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 \
+      -c 'for shf in "$@"; do bash -n "$shf"; done' -- "${SH_FILES[@]}"
+  elif docker image inspect sinfallas/base-node-ionic:26 >/dev/null 2>&1; then
+    docker run --rm --network none --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
+      -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-node-ionic:26 \
+      -c 'for shf in "$@"; do bash -n "$shf"; done' -- "${SH_FILES[@]}"
   else
-    for shf in "${SH_FILES[@]}"; do
-      bash -n "${shf}"
-    done
+    echo "❌ Error (Regla Cero): se requiere imagen Docker (sinfallas/base-bash-qa:latest o base-*) para validar shell scripts." >&2
+    exit 1
   fi
 fi
 EOF

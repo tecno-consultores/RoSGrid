@@ -172,9 +172,8 @@ class MockIpamDbSession:
 async def test_ipam_vrf_and_prefix_lifecycle(
     async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(
-        "src.api.v1.ipam.write_audit_log", make_asserting_audit_mock()
-    )  # assert_called_once / call_args verified
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", mock_audit)
 
     tenant_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
@@ -280,6 +279,7 @@ async def test_ipam_vrf_and_prefix_lifecycle(
             headers=make_headers(token),
         )
         assert resp_list_addr.status_code == 200
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -288,7 +288,8 @@ async def test_ipam_vrf_and_prefix_lifecycle(
 async def test_ipam_ipv6_prefix_delegation_slicing(
     async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", make_asserting_audit_mock())
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", mock_audit)
 
     tenant_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
@@ -339,16 +340,13 @@ async def test_ipam_ipv6_prefix_delegation_slicing(
         next_v6_data = resp_next_v6.json()
         assert next_v6_data["is_subnet"] is True
         assert "/56" in next_v6_data["next_available"]
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio
-async def test_field_ops_verification_and_fiber_cuts(
-    async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setattr("src.api.v1.field_ops.write_audit_log", make_asserting_audit_mock())
-
+async def test_field_ops_verification_and_fiber_cuts(async_client: AsyncClient, fake_redis: FakeAsyncRedis):
     tenant_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
     session_id = "sess-field-001"
@@ -444,7 +442,8 @@ async def test_field_ops_verification_and_fiber_cuts(
 async def test_ipam_customer_services_and_sync_mikrotik(
     async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", make_asserting_audit_mock())
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", mock_audit)
 
     tenant_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
@@ -572,6 +571,7 @@ async def test_ipam_customer_services_and_sync_mikrotik(
             assert lease_addr is not None
             assert lease_addr["status"] == "DHCP_DYNAMIC"
             assert lease_addr["mac_address"] == "00:50:79:66:68:0A"
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -580,7 +580,8 @@ async def test_ipam_customer_services_and_sync_mikrotik(
 async def test_field_ops_orders_and_certification(
     async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr("src.api.v1.field_ops.write_audit_log", make_asserting_audit_mock())
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.field_ops.write_audit_log", mock_audit)
 
     tenant_id = str(uuid.uuid4())
     admin_id = str(uuid.uuid4())
@@ -685,6 +686,7 @@ async def test_field_ops_orders_and_certification(
         assert data_direct["status"] == "CERTIFIED"
         assert data_direct["onu_scanned_serial"] == "SN-TOUCH-SIGNED-999"
         assert data_direct["customer_signature_svg"] == mock_sig
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
 
@@ -693,7 +695,8 @@ async def test_field_ops_orders_and_certification(
 async def test_simulate_subscribers_from_dhcp(
     async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock())
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
 
     tenant_id = str(uuid.uuid4())
     admin_id = str(uuid.uuid4())
@@ -740,5 +743,6 @@ async def test_simulate_subscribers_from_dhcp(
         assert "longitude" in dev0
         assert "optical_box" in dev0
         assert "last_reachability_status" in dev0
+        mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()

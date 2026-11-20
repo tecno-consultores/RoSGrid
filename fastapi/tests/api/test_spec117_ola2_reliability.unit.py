@@ -1722,7 +1722,7 @@ async def test_ola2_review_remediations_wifi_l2_siem_governor_mcp() -> None:
         patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(MagicMock(display_name="R"), wifi_cli))),
         patch("src.api.v1.wifi.intercept_maker_checker_if_needed", AsyncMock(return_value=None)),
         patch("src.api.v1.wifi.execute_safe_mutation", side_effect=_fake_safe_mut),
-        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.wifi.write_audit_log", make_asserting_audit_mock()) as mock_wifi_audit,
     ):
         await wifi.create_capsman_configuration(
             rid,
@@ -1745,6 +1745,7 @@ async def test_ola2_review_remediations_wifi_l2_siem_governor_mcp() -> None:
             claims=claims_admin,
             request=fake_req,
         )
+        assert mock_wifi_audit.await_count == 3
 
     assert len(captured_states) == 3
     for menu, bstate in captured_states:
@@ -1780,7 +1781,7 @@ async def test_ola2_review_remediations_wifi_l2_siem_governor_mcp() -> None:
         patch("src.api.v1.webfig_layer2.execute_safe_mutation", side_effect=_fake_l2_safe),
         patch("src.api.v1.webfig_layer2.invalidate_webfig_cache", AsyncMock()),
         patch("src.api.v1.webfig_layer2.from_deps_redis", return_value=FakeAsyncRedis()),
-        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.webfig_layer2.write_audit_log", make_asserting_audit_mock()) as mock_l2_audit,
     ):
         await webfig_layer2.create_resource(
             rid,
@@ -1791,6 +1792,7 @@ async def test_ola2_review_remediations_wifi_l2_siem_governor_mcp() -> None:
             claims=claims_admin,
             db=l2_db,
         )
+        mock_l2_audit.assert_awaited_once()
     assert l2_states == [{"name": "br-lab"}]
     assert (
         _build_create_command("interface/bridge", None, l2_states[0]) == '/interface/bridge/remove [find name="br-lab"]'

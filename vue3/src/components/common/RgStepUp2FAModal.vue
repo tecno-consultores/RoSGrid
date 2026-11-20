@@ -206,6 +206,7 @@
             <div
               class="progress-bar-track"
               role="progressbar"
+              :aria-label="t('stepup_2fa.purge_label', 'Autodestrucción de memoria en')"
               :aria-valuenow="remainingSeconds"
               :aria-valuemax="autoPurgeSeconds"
               aria-valuemin="0"
@@ -314,7 +315,7 @@
   }
 
   .btn-submit {
-    background: var(--rg-accent-cyan-dark);
+    background: #0e7490;
     color: #ffffff;
     border: none;
     padding: 10px 18px;

@@ -153,7 +153,43 @@ describe('RgTenantSwitcher.vue — Conmutador Rápido de Contexto de Tenant', ()
 
     setLocale('en');
     await wrapper.vm.$nextTick();
-    expect(searchInput.attributes('aria-label')).toContain('Search organization');
+    expect(wrapper.find('.search-input').attributes('aria-label')).toContain('Search organization');
     setLocale('es');
+  });
+
+  it('permite navegar opciones con teclado (ArrowDown, ArrowUp, Enter, Escape)', async () => {
+    const authStore = useAuthStore();
+    authStore.currentRole = 'SUPERADMIN_GLOBAL';
+    authStore.tenantSlug = 'sistemas';
+
+    const inventoryStore = useInventoryStore();
+    const nocStore = useNocEventsStore();
+    const switchSpy = vi.spyOn(authStore, 'switchTenant').mockResolvedValue(true);
+    vi.spyOn(inventoryStore, 'fetchRouters').mockResolvedValue();
+    vi.spyOn(nocStore, 'fetchRecentAuditLogs').mockResolvedValue();
+
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [
+        { id: 't-1', name: 'Sistemas Central', slug: 'sistemas', status: 'ACTIVE' },
+        { id: 't-2', name: 'Fibra Norte', slug: 'fibra-norte', status: 'ACTIVE' },
+      ],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RgTenantSwitcher);
+    await wrapper.find('.tenant-switcher-btn').trigger('click');
+    await flushPromises();
+
+    const searchInput = wrapper.find('.search-input');
+    expect(searchInput.attributes('aria-activedescendant')).toBe('tenant-opt-t-1');
+
+    await searchInput.trigger('keydown', { key: 'ArrowDown' });
+    expect(searchInput.attributes('aria-activedescendant')).toBe('tenant-opt-t-2');
+
+    await searchInput.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(switchSpy).toHaveBeenCalledWith('t-2');
+    expect(wrapper.find('.tenant-switcher-popover').exists()).toBe(false);
   });
 });

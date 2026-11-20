@@ -38,9 +38,12 @@ ACTIVE_TASK_MAX_LINES: int = int(_load_budgets_module().ACTIVE_TASK_MAX_LINES)
 
 SCHEMA_VERSION = "1.0"
 STATUS_IN_PROGRESS = "IN_PROGRESS"
+STATUS_BLOCKED = "BLOCKED"
+STATUS_FAILED_GATE = "FAILED_GATE"
 STATUS_CERTIFIED_CLEAN = "CERTIFIED_CLEAN"
 MAX_INTENT_LEN = 140
 MAX_TASK_ID_LEN = 64
+MAX_STEP_LEN = 256
 CHECKPOINT_REL = Path(".agents") / ".cache" / "session_checkpoint.json"
 ACTIVE_TASK_REL = Path(".agents") / "ACTIVE_TASK.md"
 ACTIVE_TASK_TEMPLATE_REL = Path(".agents") / "ACTIVE_TASK.md.example"
@@ -101,7 +104,7 @@ _LAST_RUN_REQUIRED_KEYS = frozenset(
     {"cmd", "exit_code", "timestamp", "summary_1line"}
 )
 _VALID_CHECKPOINT_STATUSES = frozenset(
-    {STATUS_IN_PROGRESS, STATUS_CERTIFIED_CLEAN}
+    {STATUS_IN_PROGRESS, STATUS_BLOCKED, STATUS_FAILED_GATE, STATUS_CERTIFIED_CLEAN}
 )
 
 
@@ -431,10 +434,17 @@ def _resolve_hydrated_status(
     low = content.lower()
     is_closed = "certified_clean" in low or "completed" in low
     completed = is_closed and not pending
-    status = STATUS_CERTIFIED_CLEAN if completed else STATUS_IN_PROGRESS
+    if completed:
+        status = STATUS_CERTIFIED_CLEAN
+    elif STATUS_FAILED_GATE.lower() in low:
+        status = STATUS_FAILED_GATE
+    elif STATUS_BLOCKED.lower() in low:
+        status = STATUS_BLOCKED
+    else:
+        status = STATUS_IN_PROGRESS
     fallback = done[-1] if done else "F1"
     active = pending[0] if pending else fallback
-    return status, active[:MAX_TASK_ID_LEN]
+    return status, active[:MAX_STEP_LEN]
 
 
 def hydrate_from_active_task(
@@ -603,11 +613,16 @@ def _build_step_lines(ckpt: CheckpointData, budget: int) -> list[str]:
 def render_active_task_markdown(ckpt: CheckpointData) -> str:
     """Proyecta .agents/ACTIVE_TASK.md determinista <= 40 líneas en español."""
     date_part = ckpt.updated_at[:10]
-    estado = (
-        STATUS_CERTIFIED_CLEAN
-        if ckpt.status == STATUS_CERTIFIED_CLEAN
-        else STATUS_IN_PROGRESS
-    )
+    if ckpt.last_script_run is not None and ckpt.last_script_run.exit_code != 0:
+        estado = (
+            ckpt.status
+            if ckpt.status in {STATUS_BLOCKED, STATUS_FAILED_GATE}
+            else STATUS_FAILED_GATE
+        )
+    elif ckpt.status in {STATUS_CERTIFIED_CLEAN, STATUS_BLOCKED, STATUS_FAILED_GATE}:
+        estado = ckpt.status
+    else:
+        estado = STATUS_IN_PROGRESS
     header = [
         "# SPDX-License-Identifier: MIT",
         (
@@ -664,8 +679,8 @@ def _require_len_bound(val: str, limit: int, label: str) -> str:
 def _validate_set_request(req: SetRequest) -> tuple[str, str]:
     if not TASK_ID_RE.match(req.task_id) or len(req.task_id) > MAX_TASK_ID_LEN:
         raise ValueError("task_id inválido (use ^[A-Za-z0-9._-]+$, <= 64 chars).")
-    _require_len_bound(req.step, MAX_TASK_ID_LEN, "step")
-    clean_step = _require_len_bound(sanitize_text(req.step), MAX_TASK_ID_LEN, "step")
+    _require_len_bound(req.step, MAX_STEP_LEN, "step")
+    clean_step = _require_len_bound(sanitize_text(req.step), MAX_STEP_LEN, "step")
     raw_intent = _require_len_bound(req.intent, MAX_INTENT_LEN, "intent")
     clean_intent = sanitize_text(raw_intent)[:MAX_INTENT_LEN]
     if not clean_intent:
@@ -744,6 +759,10 @@ def handle_record_cmd(
         )
         planned: tuple[str, ...] = ()
         status = STATUS_CERTIFIED_CLEAN
+    elif exit_code != 0:
+        done = prev.completed_steps
+        planned = prev.planned_steps
+        status = STATUS_FAILED_GATE
     else:
         done = prev.completed_steps
         planned = prev.planned_steps

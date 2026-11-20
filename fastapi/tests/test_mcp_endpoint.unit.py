@@ -335,7 +335,7 @@ async def test_tool_rosgrid_get_router_health(mcp_context: dict[str, Any]) -> No
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -344,6 +344,7 @@ async def test_tool_rosgrid_get_router_health(mcp_context: dict[str, Any]) -> No
         assert data["cpu_load"] == 12
         assert data["temperature_c"] == 42.5
         assert data["voltage_v"] == 24.1
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -371,7 +372,7 @@ async def test_tool_rosgrid_check_sfp_optical_ddm(mcp_context: dict[str, Any]) -
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -379,6 +380,7 @@ async def test_tool_rosgrid_check_sfp_optical_ddm(mcp_context: dict[str, Any]) -
         data = content["data"]
         assert data["sfp_rx_power_dbm"] == -22.5
         assert data["optical_status"] == "WARNING"
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -409,7 +411,7 @@ async def test_tool_rosgrid_inspect_routing_bgp_ospf(mcp_context: dict[str, Any]
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -417,6 +419,7 @@ async def test_tool_rosgrid_inspect_routing_bgp_ospf(mcp_context: dict[str, Any]
         data = content["data"]
         assert len(data["bgp_sessions"]) == 1
         assert len(data["ospf_neighbors"]) == 1
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -449,7 +452,7 @@ async def test_tool_rosgrid_run_live_diagnostic(mcp_context: dict[str, Any]) -> 
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -457,6 +460,7 @@ async def test_tool_rosgrid_run_live_diagnostic(mcp_context: dict[str, Any]) -> 
         data = content["data"]
         assert data["tool"] == "ping"
         assert data["count"] == 4
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -506,7 +510,7 @@ async def test_tool_rosgrid_compare_config_diff(mcp_context: dict[str, Any]) -> 
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
         patch("src.api.v1.mcp._decrypt_backup_rsc", return_value="/ip firewall filter add chain=input action=drop"),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -515,6 +519,7 @@ async def test_tool_rosgrid_compare_config_diff(mcp_context: dict[str, Any]) -> 
         assert "lines_added" in data
         assert "lines_removed" in data
         assert len(data["unified_diff"]) > 0
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -547,7 +552,7 @@ async def test_tool_rosgrid_reconnect_pppoe_client(mcp_context: dict[str, Any]) 
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_router_and_client", return_value=(mcp_context["router"], client)),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -556,6 +561,7 @@ async def test_tool_rosgrid_reconnect_pppoe_client(mcp_context: dict[str, Any]) 
         assert "approval_request_id" in content["data"]
         client.post.assert_not_awaited()
         db.add.assert_called_once()
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -586,7 +592,7 @@ async def test_tool_rosgrid_propose_network_change_maker_checker(mcp_context: di
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -596,6 +602,7 @@ async def test_tool_rosgrid_propose_network_change_maker_checker(mcp_context: di
         assert "approval_request_id" in data
         db.add.assert_called_once()
         db.flush.assert_awaited_once()
+        mock_mcp_audit.assert_awaited_once()
 
 
 # ============================================================================
@@ -874,7 +881,7 @@ async def test_tool_rosgrid_isolate_subscriber(mcp_context: dict[str, Any]) -> N
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -883,6 +890,7 @@ async def test_tool_rosgrid_isolate_subscriber(mcp_context: dict[str, Any]) -> N
         assert content["data"]["status"] == "AWAITING_APPROVAL"
         assert content["data"]["service_id"] == str(sub_id)
         db.add.assert_called_once()
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -908,7 +916,7 @@ async def test_tool_rosgrid_restore_subscriber(mcp_context: dict[str, Any]) -> N
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -917,6 +925,7 @@ async def test_tool_rosgrid_restore_subscriber(mcp_context: dict[str, Any]) -> N
         assert content["data"]["status"] == "AWAITING_APPROVAL"
         assert content["data"]["service_id"] == str(sub_id)
         db.add.assert_called_once()
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -947,13 +956,14 @@ async def test_tool_rosgrid_change_rate_limit(mcp_context: dict[str, Any]) -> No
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
         content = json.loads(resp.result["content"][0]["text"])
         assert content["status"] == "OK"
         assert content["data"]["status"] == "AWAITING_APPROVAL"
+        mock_mcp_audit.assert_awaited_once()
 
     # Test alias name
     body_alias = McpJsonRpcRequest(
@@ -970,13 +980,14 @@ async def test_tool_rosgrid_change_rate_limit(mcp_context: dict[str, Any]) -> No
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp_alias = await api_mcp.mcp_endpoint(mcp_context["request"], body_alias, mcp_context["claims"], db)
         assert resp_alias.result is not None
         content_alias = json.loads(resp_alias.result["content"][0]["text"])
         assert content_alias["status"] == "OK"
         assert content_alias["data"]["status"] == "AWAITING_APPROVAL"
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1019,13 +1030,14 @@ async def test_tool_rosgrid_query_bgp_looking_glass(mcp_context: dict[str, Any])
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_looking_glass_route", new_callable=AsyncMock, return_value=mock_route),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body_route, mcp_context["claims"], db)
         assert resp.result is not None
         content = json.loads(resp.result["content"][0]["text"])
         assert content["status"] == "OK"
         assert content["data"]["prefix"] == "1.1.1.0/24"
+        mock_mcp_audit.assert_awaited_once()
 
     # 2. query_type = "advertised"
     body_adv = McpJsonRpcRequest(
@@ -1044,13 +1056,14 @@ async def test_tool_rosgrid_query_bgp_looking_glass(mcp_context: dict[str, Any])
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.get_looking_glass_advertised", new_callable=AsyncMock, return_value=mock_adv),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_adv_audit,
     ):
         resp_adv = await api_mcp.mcp_endpoint(mcp_context["request"], body_adv, mcp_context["claims"], db)
         assert resp_adv.result is not None
         content_adv = json.loads(resp_adv.result["content"][0]["text"])
         assert content_adv["status"] == "OK"
         assert content_adv["data"]["peer"] == "ISP-UPLINK-1"
+        mock_mcp_adv_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1082,13 +1095,14 @@ async def test_tool_rosgrid_check_config_drift(mcp_context: dict[str, Any]) -> N
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.check_config_drift", new_callable=AsyncMock, return_value=mock_drift),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
         content = json.loads(resp.result["content"][0]["text"])
         assert content["status"] == "OK"
         assert content["data"]["drift_detected"] is False
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1120,13 +1134,14 @@ async def test_tool_rosgrid_run_cis_audit(mcp_context: dict[str, Any]) -> None:
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.run_cis_audit", new_callable=AsyncMock, return_value=mock_cis),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
         content = json.loads(resp.result["content"][0]["text"])
         assert content["status"] == "OK"
         assert content["data"]["security_score"] == 92
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1162,7 +1177,7 @@ async def test_tool_rosgrid_detect_mass_outage(mcp_context: dict[str, Any]) -> N
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
         patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
         patch("src.api.v1.mcp.detect_fiber_cuts_engine", new_callable=AsyncMock, return_value=[mock_incident]),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
+        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()) as mock_mcp_audit,
     ):
         resp = await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert resp.result is not None
@@ -1170,6 +1185,7 @@ async def test_tool_rosgrid_detect_mass_outage(mcp_context: dict[str, Any]) -> N
         assert content["status"] == "OK"
         assert content["data"]["total_incidents"] == 1
         assert content["data"]["incidents"][0]["pon_port"] == "gpon1"
+        mock_mcp_audit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1511,10 +1527,7 @@ async def test_poe_upgrade_rejects_foreign_or_missing_router_and_invalid_channel
     assert exc_chan.value.status_code == 422
 
     # Caso C: canal válido y alias de threshold -> persiste en request_payload
-    with (
-        patch("src.api.v1.mcp._resolve_upgrade_stages", AsyncMock(return_value=[[r_id]])),
-        patch("src.api.v1.mcp.write_audit_log", make_asserting_audit_mock()),
-    ):
+    with patch("src.api.v1.mcp._resolve_upgrade_stages", AsyncMock(return_value=[[r_id]])):
         db_valid.add = MagicMock()
         res = await api_mcp._handle_execute_poe_aware_upgrade(
             db_valid,

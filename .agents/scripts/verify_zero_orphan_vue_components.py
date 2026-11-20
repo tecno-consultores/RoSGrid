@@ -204,7 +204,7 @@ def _report_orphans(orphans: list[str], ui_count: int, unit_count: int) -> int:
         print(f"   - {orphan}")
     print(
         "Directiva Incumplida: Invariante de Cero Componentes UI Huérfanos "
-        "(.agents/rules/mandatory_qa_pyramid_and_doc_sync.md)"
+        "(.agents/rules/domain_rosgrid_rules.md)"
     )
     return 1
 

@@ -196,7 +196,7 @@
 
   .btn-confirm-accept {
     border: 1px solid transparent;
-    background: var(--rg-accent-cyan, #0e7490);
+    background: #0e7490;
     color: #ffffff;
   }
 

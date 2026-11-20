@@ -105,6 +105,14 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# 1. Comprobar herramientas CLI antes de generar secretos efímeros
+for cmd in docker curl openssl; do
+    if ! command -v "$cmd" &> /dev/null; then
+        echo -e "\e[31m[ERROR] Comando requerido no encontrado en el sistema: $cmd\e[0m" >&2
+        exit 1
+    fi
+done
+
 export ROSGRID_WEB_PORT="$UI_PORT"
 export ROSGRID_HTTP_PORT="$UI_PORT"
 export ROSGRID_ENV="${ROSGRID_ENV:-production}"
@@ -112,6 +120,7 @@ export ROSGRID_MCP_ENABLED="${ROSGRID_MCP_ENABLED:-true}"
 export ROSGRID_MASTER_VAULT_KEY="${ROSGRID_MASTER_VAULT_KEY:-$(openssl rand -base64 32)}"
 export ROSGRID_JWT_SECRET_KEY="${ROSGRID_JWT_SECRET_KEY:-$(openssl rand -hex 32)}"
 export ROSGRID_CSRF_HMAC_SECRET="${ROSGRID_CSRF_HMAC_SECRET:-$(openssl rand -hex 32)}"
+export ROSGRID_PROMETHEUS_SCRAPE_TOKEN="${ROSGRID_PROMETHEUS_SCRAPE_TOKEN:-$(openssl rand -hex 24)}"
 
 echo "=============================================================================="
 echo "      🚀 Pipeline de Pruebas Locales de Producción RoSGrid (QA 11X)         "
@@ -122,14 +131,6 @@ echo "  • Recompilar Imágenes:  $([ "$SKIP_BUILD" = true ] && echo "NO (usand
 echo "  • Auditoría Trivy IaC:  $([ "$RUN_AUDIT" = true ] && echo "SÍ (auditar-infra.sh)" || echo "Omitida")"
 echo "  • Modo Keep-Alive:      $([ "$KEEP_ALIVE" = true ] && echo "ACTIVO (no se apagará al terminar)" || echo "DESACTIVADO (desmantelamiento automático)")"
 echo "------------------------------------------------------------------------------"
-
-# 1. Comprobar herramientas CLI
-for cmd in docker curl; do
-    if ! command -v "$cmd" &> /dev/null; then
-        echo -e "\e[31m[ERROR] Comando requerido no encontrado en el sistema: $cmd\e[0m" >&2
-        exit 1
-    fi
-done
 
 # Función de captura de errores para desmantelamiento seguro si algo falla
 # shellcheck disable=SC2329
@@ -202,9 +203,14 @@ docker exec rosgrid_api_local python3 /app/scripts/test_production_boot_smoke.py
 curl -fsS http://127.0.0.1:8000/health > /dev/null
 echo "✔ Endpoint /health respondiendo HTTP 200 (healthy)."
 
-# Prueba 2: Instrumentación de Métricas Prometheus
-curl -fsS http://127.0.0.1:8000/metrics | grep -q "http_request"
-echo "✔ Endpoint /metrics exportando métricas Prometheus correctamente."
+# Prueba 2: Instrumentación de Métricas Prometheus (autenticada con Bearer Token)
+METRICS_UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/metrics)
+if [ "$METRICS_UNAUTH_CODE" -ne 401 ]; then
+    echo -e "\e[31m[ERROR] /metrics sin token devolvió HTTP $METRICS_UNAUTH_CODE (se esperaba 401).\e[0m" >&2
+    exit 1
+fi
+curl -fsS -H "Authorization: Bearer ${ROSGRID_PROMETHEUS_SCRAPE_TOKEN}" http://127.0.0.1:8000/metrics | grep -q "http_request"
+echo "✔ Endpoint /metrics rechaza acceso sin token (401) y exporta métricas Prometheus con Bearer (200)."
 
 # Prueba 3: Consulta de Estado Bootstrap inicial (debe ser false)
 BOOTSTRAP_STATUS=$(curl -fsS http://127.0.0.1:8000/api/v1/auth/bootstrap-status)
@@ -212,7 +218,21 @@ echo "Estado inicial de bootstrap: $BOOTSTRAP_STATUS"
 echo "$BOOTSTRAP_STATUS" | grep -q '"is_bootstrapped":false'
 echo "✔ Endpoint /api/v1/auth/bootstrap-status reporta correctamente que el sistema requiere inicio."
 
-# Prueba 4: Servidor Web Nginx Frontend y Cabeceras de Seguridad
+# Prueba 4: Esperar healthcheck de rosgrid_ui_local y validar Nginx Frontend + Cabeceras
+UI_ATTEMPT=0
+UI_MAX_ATTEMPTS=25
+until [ "$UI_ATTEMPT" -ge "$UI_MAX_ATTEMPTS" ]; do
+    UI_STATUS=$(docker inspect --format='{{json .State.Health.Status}}' rosgrid_ui_local 2>/dev/null || echo '"unknown"')
+    if [ "$UI_STATUS" = '"healthy"' ]; then
+        break
+    fi
+    UI_ATTEMPT=$((UI_ATTEMPT + 1))
+    sleep 2
+done
+if [ "$UI_ATTEMPT" -ge "$UI_MAX_ATTEMPTS" ]; then
+    echo -e "\e[31m[ERROR] Tiempo de espera agotado esperando estado healthy en rosgrid_ui_local (estado: ${UI_STATUS:-unknown}).\e[0m" >&2
+    exit 1
+fi
 curl -fsS "http://127.0.0.1:${UI_PORT}/" | grep -q "RoSGrid"
 UI_HEADERS=$(curl -sI "http://127.0.0.1:${UI_PORT}/")
 echo "$UI_HEADERS" | grep -iq "x-frame-options: DENY"
@@ -306,13 +326,15 @@ else
     # Inspección de logs de API y Worker en busca de excepciones no controladas
     echo "Comprobando ausencia de errores críticos y tracebacks en logs de API y Worker..."
     if docker logs rosgrid_api_local 2>&1 | grep -iE "(Traceback \(most recent call last\)|CRITICAL|Unhandled exception)" | grep -v "test_"; then
-        echo -e "\e[31m[ADVERTENCIA] Se detectaron errores o tracebacks sospechosos en los logs de la API.\e[0m" >&2
+        echo -e "\e[31m[ERROR] Se detectaron errores críticos o tracebacks en los logs de rosgrid_api_local.\e[0m" >&2
+        exit 1
     else
         echo "✔ Logs de rosgrid_api_local limpios sin tracebacks de runtime."
     fi
 
     if docker logs rosgrid_worker_local 2>&1 | grep -iE "(Traceback \(most recent call last\)|CRITICAL|Unhandled exception)" | grep -v "test_"; then
-        echo -e "\e[31m[ADVERTENCIA] Se detectaron errores o tracebacks sospechosos en los logs del Worker.\e[0m" >&2
+        echo -e "\e[31m[ERROR] Se detectaron errores críticos o tracebacks en los logs de rosgrid_worker_local.\e[0m" >&2
+        exit 1
     else
         echo "✔ Logs de rosgrid_worker_local limpios sin tracebacks de runtime."
     fi

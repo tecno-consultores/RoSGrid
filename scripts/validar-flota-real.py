@@ -26,8 +26,27 @@ from typing import Any
 import httpx
 
 API_BASE_URL = os.environ.get("ROSGRID_API_URL", "http://127.0.0.1:8000")
-TENANT_ID = os.environ.get("ROSGRID_TENANT_ID", "a2388bbf-f35e-46d0-9626-e4e111757f1a")
-TENANT_SLUG = os.environ.get("ROSGRID_TENANT_SLUG", "sistemas")
+TENANT_ID = os.environ.get("ROSGRID_TENANT_ID", "")
+TENANT_SLUG = os.environ.get("ROSGRID_TENANT_SLUG", "default")
+SMOKE_USER_ID = os.environ.get("ROSGRID_SMOKE_USER_ID", str(uuid.uuid4()))
+SMOKE_USERNAME = os.environ.get("ROSGRID_SMOKE_USERNAME", "rosgrid-smoke")
+SMOKE_FULL_NAME = os.environ.get("ROSGRID_SMOKE_FULL_NAME", "RoSGrid Smoke Validator")
+EXPECTED_SYSLOG_ACTIVE = {
+    s.strip()
+    for s in os.environ.get("ROSGRID_EXPECTED_SYSLOG_ACTIVE", "r1,r2,r3").split(",")
+    if s.strip()
+}
+EXPECTED_SYSLOG_INACTIVE = {
+    s.strip()
+    for s in os.environ.get("ROSGRID_EXPECTED_SYSLOG_INACTIVE", "r4,r5,r6,caps1").split(",")
+    if s.strip()
+}
+CAPSMAN_PROBE_ROUTER = os.environ.get("ROSGRID_CAPSMAN_PROBE_ROUTER", "r4")
+ROS_UPDATES_PROBE_ROUTERS = [
+    s.strip()
+    for s in os.environ.get("ROSGRID_UPDATES_PROBE_ROUTERS", "caps1,r1").split(",")
+    if s.strip()
+]
 
 
 def generate_direct_token() -> str:
@@ -40,10 +59,11 @@ def generate_direct_token() -> str:
     from src.redis_layer.sessions import create_session
 
     async def _register_session() -> tuple[str, str, str, str]:
-        tenant_id = TENANT_ID
+        tenant_id = TENANT_ID or str(uuid.uuid4())
         tenant_slug = TENANT_SLUG
-        user_id = "d7512cfc-71c4-4dd5-acc4-f9af7cfd45f0"
-        username = "sinfallas"
+        user_id = SMOKE_USER_ID
+        username = SMOKE_USERNAME
+        full_name = SMOKE_FULL_NAME
         try:
             async with async_session_maker() as session:
                 u_res = await session.execute(select(User).where(User.role == "SUPERADMIN_GLOBAL").limit(1))
@@ -52,18 +72,19 @@ def generate_direct_token() -> str:
                     user_id = str(u_obj.id)
                     tenant_id = str(u_obj.tenant_id)
                     username = u_obj.username
+                    full_name = u_obj.full_name or username
                     t_res = await session.execute(select(Tenant).where(Tenant.id == u_obj.tenant_id))
                     t_obj = t_res.scalar_one_or_none()
                     if t_obj:
                         tenant_slug = t_obj.slug
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"⚠️ Error consultando usuario/tenant en PostgreSQL para smoke test: {exc}", file=sys.stderr)
 
         sess_id, _, _ = await create_session(
             tenant_id=tenant_id,
             user_id=user_id,
             username=username,
-            full_name="SuperAdmin Sinfallas",
+            full_name=full_name,
             role="SUPERADMIN_GLOBAL",
             ip_address="127.0.0.1",
             user_agent="RoSGrid-SmokeTest/1.0",
@@ -87,8 +108,8 @@ def validate_fleet_syslog(routers: list[dict[str, Any]]) -> tuple[bool, dict[str
     print(f"🔍 [SMOKE TEST 1/5] Syslog Telemetría & Alcanzabilidad ({len(routers)} routers)")
     print(f"=======================================================")
 
-    expected_syslog_active = {"r1", "r2", "r3"}
-    expected_syslog_inactive = {"r4", "r5", "r6", "caps1"}
+    expected_syslog_active = EXPECTED_SYSLOG_ACTIVE
+    expected_syslog_inactive = EXPECTED_SYSLOG_INACTIVE
 
     failures = []
     online_count = 0
@@ -141,7 +162,10 @@ def validate_fleet_syslog(routers: list[dict[str, Any]]) -> tuple[bool, dict[str
     total = len(routers)
     avail_pct = round((online_count / total) * 100) if total > 0 else 0
     print(f"📊 Flota API: {online_count}/{total} en línea ({avail_pct}% disponibilidad)")
-    print(f"📡 Sensores Syslog: {syslog_active_count} Activos (r1, r2, r3) | {syslog_inactive_count} Sin Syslog (r4, r5, r6, caps1)")
+    print(
+        f"📡 Sensores Syslog: {syslog_active_count} Activos ({', '.join(sorted(expected_syslog_active))}) "
+        f"| {syslog_inactive_count} Sin Syslog ({', '.join(sorted(expected_syslog_inactive))})"
+    )
 
     if syslog_active_count != len(expected_syslog_active):
         failures.append(
@@ -163,9 +187,9 @@ def validate_capsman_negative_invariant(client: httpx.Client, headers: dict[str,
     print(f"🔍 [SMOKE TEST 2/5] CAPsMAN & WiFi (Invariante Negativa en Fábrica)")
     print(f"=======================================================")
 
-    r4_id = router_id_map.get("r4")
+    r4_id = router_id_map.get(CAPSMAN_PROBE_ROUTER)
     if not r4_id:
-        print("❌ Error FAIL-CLOSED: r4 no encontrado en el mapa de routers para invariante negativa CAPsMAN.")
+        print(f"❌ Error FAIL-CLOSED: {CAPSMAN_PROBE_ROUTER} no encontrado en el mapa de routers para invariante negativa CAPsMAN.")
         return False
 
     url = f"{API_BASE_URL}/api/v1/wifi/capsman/{r4_id}/overview"
@@ -178,17 +202,17 @@ def validate_capsman_negative_invariant(client: httpx.Client, headers: dict[str,
         capsman_running = data.get("capsman_running", True)
         managed_aps = data.get("managed_aps_count", 0)
         clients = data.get("connected_clients_count", 0)
-        print(f"📡 r4 CAPsMAN: running={capsman_running}, APs={managed_aps}, Clientes={clients}")
+        print(f"📡 {CAPSMAN_PROBE_ROUTER} CAPsMAN: running={capsman_running}, APs={managed_aps}, Clientes={clients}")
         if capsman_running is True or managed_aps > 0 or clients > 0:
             print(
-                f"🚨 FALSO POSITIVO CRÍTICO (FAIL-CLOSED): r4 de fábrica reportó CAPsMAN activo "
+                f"🚨 FALSO POSITIVO CRÍTICO (FAIL-CLOSED): {CAPSMAN_PROBE_ROUTER} de fábrica reportó CAPsMAN activo "
                 f"(running={capsman_running}, APs={managed_aps}, clientes={clients})."
             )
             return False
         print("🎉 CAPsMAN: Invariante negativa en equipo de fábrica verificada (0 falsos positivos).")
         return True
     else:
-        print(f"❌ Error FAIL-CLOSED consultando CAPsMAN en r4: HTTP {resp.status_code} - {resp.text}")
+        print(f"❌ Error FAIL-CLOSED consultando CAPsMAN en {CAPSMAN_PROBE_ROUTER}: HTTP {resp.status_code} - {resp.text}")
         return False
 
 
@@ -244,9 +268,9 @@ def validate_chr_ros_updates_check(
     print(f"🔍 [SMOKE TEST 5/5] Actualizador RouterOS v7 & Detección CHR (Hito 30.8)")
     print(f"=======================================================")
 
-    target_id = router_id_map.get("caps1") or router_id_map.get("r1")
+    target_id = next((router_id_map.get(name) for name in ROS_UPDATES_PROBE_ROUTERS if router_id_map.get(name)), None)
     if not target_id:
-        print("⚠️ No se encontró caps1 ni r1 en inventario para validar ros-updates/check.")
+        print(f"⚠️ No se encontró ninguno de {ROS_UPDATES_PROBE_ROUTERS} en inventario para validar ros-updates/check.")
         return True
 
     url = f"{API_BASE_URL}/api/v1/operations/ros-updates/check"

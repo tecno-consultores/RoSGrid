@@ -16,7 +16,9 @@ function setupBrowserAuth(drv, targetBase, sess, mode, opts) {
   }
 
   if (authMode === 'unauth') {
+    drv.clearCookies();
     drv.script('localStorage.clear(); sessionStorage.clear();');
+    if (sess) sess.needsReinject = true;
     return;
   }
 

@@ -6,7 +6,7 @@
 Verifica de forma estricta las Invariantes Negativas sobre routers de fábrica y
 el comportamiento nominal en los 8 dominios críticos de RoSGrid conforme a:
 - docs/specs/43_REAL_FLEET_SMOKE_TESTS_GROUND_TRUTH_FIXTURES_AND_DETERMINISTIC_SENSING.md
-- .agents/rules/ground_truth_fixtures_and_negative_invariants.md
+- .agents/rules/domain_rosgrid_rules.md
 """
 
 import difflib

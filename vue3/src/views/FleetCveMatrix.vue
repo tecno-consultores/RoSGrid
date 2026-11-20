@@ -671,12 +671,12 @@ onMounted(() => {
 }
 
 .btn-remediate-fleet {
-  background-color: #0284c7;
+  background-color: #0369a1;
   color: #ffffff;
 }
 
 .btn-remediate-fleet:hover {
-  background-color: #0369a1;
+  background-color: #075985;
 }
 
 .btn-refresh {
