@@ -134,4 +134,20 @@ describe('RgStepUp2FAModal.vue — Step-Up 2FA Modal & 30s Auto-Purge', () => {
     setLocale('es');
     wrapper.unmount();
   });
+
+  it('muestra banner role="alert" cuando recibe errorMessage y lo oculta cuando está vacío (Spec 117)', async () => {
+    const wrapper = mount(RgStepUp2FAModal, {
+      props: {
+        isOpen: true,
+        errorMessage: 'Código 2FA incorrecto o expirado',
+      },
+    });
+    const alert = wrapper.find('[role="alert"]');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toContain('Código 2FA incorrecto o expirado');
+
+    await wrapper.setProps({ errorMessage: '' });
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

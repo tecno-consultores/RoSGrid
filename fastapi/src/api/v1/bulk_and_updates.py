@@ -6,7 +6,6 @@ Las entradas de texto son validadas con normalización canónica Unicode NFKC co
 """
 
 import hashlib
-import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -17,9 +16,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import require_roles
-from src.api.v1.webfig_common import _create_client_from_vault, get_router_and_client
+from src.api.deps import require_action, require_roles
+from src.api.v1.vault import _verify_admin_totp
+from src.api.v1.webfig_common import (
+    _check_router_permission,
+    _create_client_from_vault,
+    execute_safe_mutation,
+    get_router_and_client,
+)
 from src.core.audit import write_audit_log
+from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import (
@@ -92,18 +98,36 @@ def _ensure_admin_operations_role(claims: dict[str, Any]) -> None:
         )
 
 
-def _render_template_steps(steps: list[dict[str, Any]], vars_dict: dict[str, Any]) -> list[dict[str, Any]]:
-    rendered: list[dict[str, Any]] = []
-    raw_str = json.dumps(steps)
-    for k, v in vars_dict.items():
-        variants = {str(k), str(k).upper(), str(k).lower()}
-        for var_key in variants:
-            placeholder = f"{{{{ {var_key} }}}}"
-            raw_str = raw_str.replace(placeholder, str(v))
-            placeholder_no_space = f"{{{{{var_key}}}}}"
-            raw_str = raw_str.replace(placeholder_no_space, str(v))
-    rendered = json.loads(raw_str)
+def _render_string_template(value: str, replacements: dict[str, str]) -> str:
+    rendered = value
+    for placeholder, val_str in replacements.items():
+        rendered = rendered.replace(placeholder, val_str)
     return rendered
+
+
+def _render_value_recursive(node: Any, replacements: dict[str, str]) -> Any:
+    if isinstance(node, str):
+        return _render_string_template(node, replacements)
+    if isinstance(node, list):
+        return [_render_value_recursive(item, replacements) for item in node]
+    if isinstance(node, dict):
+        return {
+            _render_string_template(str(k), replacements) if isinstance(k, str) else k: _render_value_recursive(
+                v, replacements
+            )
+            for k, v in node.items()
+        }
+    return node
+
+
+def _render_template_steps(steps: list[dict[str, Any]], vars_dict: dict[str, Any]) -> list[dict[str, Any]]:
+    replacements: dict[str, str] = {}
+    for k, v in vars_dict.items():
+        val_str = str(v)
+        for var_key in {str(k), str(k).upper(), str(k).lower()}:
+            replacements[f"{{{{ {var_key} }}}}"] = val_str
+            replacements[f"{{{{{var_key}}}}}"] = val_str
+    return [_render_value_recursive(step, replacements) for step in steps]
 
 
 async def _resolve_target_router_ids(
@@ -285,8 +309,9 @@ async def _fetch_latest_version_via_http_fallback(
         res = await client.post(
             "tool/fetch",
             {
-                "url": f"http://upgrade.mikrotik.com/routeros/NEWESTa7.{channel}",
+                "url": f"https://upgrade.mikrotik.com/routeros/NEWESTa7.{channel}",
                 "output": "user",
+                "check-certificate": "yes" if settings.ROSGRID_MIKROTIK_FETCH_VERIFY_TLS else "no",
             },
             timeout=20.0,
         )
@@ -319,8 +344,16 @@ async def _install_routeros_via_fetch_fallback(
         return {"status": "UP_TO_DATE", "installed_version": clean_inst, "latest_version": ver}
 
     pkg_name = _resolve_npk_package_filename(ver, getattr(r_obj, "architecture_name", None))
-    pkg_url = f"http://upgrade.mikrotik.com/routeros/{ver}/{pkg_name}"
-    await client.post("tool/fetch", {"url": pkg_url, "dst-path": pkg_name}, timeout=180.0)
+    pkg_url = f"https://upgrade.mikrotik.com/routeros/{ver}/{pkg_name}"
+    await client.post(
+        "tool/fetch",
+        {
+            "url": pkg_url,
+            "dst-path": pkg_name,
+            "check-certificate": "yes" if settings.ROSGRID_MIKROTIK_FETCH_VERIFY_TLS else "no",
+        },
+        timeout=180.0,
+    )
 
     try:
         await client.post("system/reboot", {})
@@ -1262,7 +1295,11 @@ _DEFAULT_STARTER_TEMPLATES = [
 ]
 
 
-@router.get("/templates", response_model=list[ConfigTemplateResponse])
+@router.get(
+    "/templates",
+    response_model=list[ConfigTemplateResponse],
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS", allow_read_only=True))],
+)
 async def list_templates(
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -1309,7 +1346,11 @@ async def list_templates(
     ]
 
 
-@router.get("/templates/presets", response_model=list[ConfigTemplatePresetResponse])
+@router.get(
+    "/templates/presets",
+    response_model=list[ConfigTemplatePresetResponse],
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS", allow_read_only=True))],
+)
 async def list_template_presets(
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
 ) -> list[dict[str, Any]]:
@@ -1317,7 +1358,11 @@ async def list_template_presets(
     return _DEFAULT_STARTER_TEMPLATES
 
 
-@router.post("/templates/seed-defaults", response_model=list[ConfigTemplateResponse])
+@router.post(
+    "/templates/seed-defaults",
+    response_model=list[ConfigTemplateResponse],
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def seed_default_templates(
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_OPERATIONS_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -1367,7 +1412,11 @@ async def seed_default_templates(
     ]
 
 
-@router.get("/templates/{template_id}", response_model=ConfigTemplateResponse)
+@router.get(
+    "/templates/{template_id}",
+    response_model=ConfigTemplateResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS", allow_read_only=True))],
+)
 async def get_template(
     template_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
@@ -1394,7 +1443,12 @@ async def get_template(
     )
 
 
-@router.post("/templates", response_model=ConfigTemplateResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/templates",
+    response_model=ConfigTemplateResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def create_template(
     payload: ConfigTemplateCreateRequest,
     request: Request,
@@ -1459,7 +1513,11 @@ async def create_template(
     )
 
 
-@router.put("/templates/{template_id}", response_model=ConfigTemplateResponse)
+@router.put(
+    "/templates/{template_id}",
+    response_model=ConfigTemplateResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def update_template(
     template_id: uuid.UUID,
     payload: ConfigTemplateUpdateRequest,
@@ -1532,7 +1590,11 @@ async def update_template(
     )
 
 
-@router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def delete_template(
     template_id: uuid.UUID,
     request: Request,
@@ -1567,7 +1629,11 @@ async def delete_template(
     await db.commit()
 
 
-@router.post("/templates/{template_id}/render-preview", response_model=TemplateRenderPreviewResponse)
+@router.post(
+    "/templates/{template_id}/render-preview",
+    response_model=TemplateRenderPreviewResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def preview_template(
     template_id: uuid.UUID,
     payload: TemplateRenderPreviewRequest,
@@ -1589,24 +1655,38 @@ async def preview_template(
 # ============================================================================
 
 
-async def _execute_single_step(
-    client: MikrotikRestClient,
-    step: dict[str, Any] | str,
-    endpoint: str | None = None,
-    payload: dict[str, Any] | None = None,
-) -> Any:
-    """Ejecuta un paso individual REST tolerando endpoints singulares e idempotencia en RouterOS v7."""
-    if isinstance(step, dict):
-        method = step.get("method", "PATCH").upper()
-        target_endpoint = step.get("endpoint", "").strip("/")
-        body_payload = step.get("payload", {})
-    else:
-        method = str(step).upper()
-        target_endpoint = str(endpoint or "").strip("/")
-        body_payload = payload or {}
+_FORBIDDEN_BULK_STEP_PREFIXES = (
+    "user",
+    "system/reset-configuration",
+    "system/license",
+)
 
-    endpoint = target_endpoint
-    payload = body_payload
+
+def _validate_bulk_step_endpoint(raw_endpoint: str) -> str:
+    trimmed = raw_endpoint.strip()
+    cleaned = trimmed.strip("/")
+    if not cleaned or ".." in trimmed or "?" in trimmed or "#" in trimmed or "//" in trimmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Endpoint de plantilla masiva inválido o sospechoso: '{raw_endpoint}'",
+        )
+    lowered = cleaned.lower()
+    for forbidden in _FORBIDDEN_BULK_STEP_PREFIXES:
+        if lowered == forbidden or lowered.startswith(f"{forbidden}/"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Endpoint prohibido en ejecución masiva de plantillas: '/{cleaned}'",
+            )
+    return cleaned
+
+
+async def _execute_single_step_raw(
+    client: MikrotikRestClient,
+    method: str,
+    endpoint: str,
+    payload: dict[str, Any],
+) -> Any:
+    """Despacha un paso individual REST tolerando endpoints singulares e idempotencia en RouterOS v7."""
 
     # Auto-redirección de endpoints singulares que no admiten PATCH en RouterOS v7
     singleton_menus = (
@@ -1735,11 +1815,47 @@ async def _execute_single_step(
         raise ValueError(f"Método REST no soportado: {method}")
 
 
+async def _execute_single_step(
+    client: MikrotikRestClient,
+    step: dict[str, Any] | str,
+    endpoint: str | None = None,
+    payload: dict[str, Any] | None = None,
+    *,
+    use_safe_mode: bool = False,
+) -> Any:
+    """Valida el endpoint de paso masivo y ejecuta la llamada REST (opcionalmente bajo Safe Mode)."""
+    if isinstance(step, dict):
+        method = str(step.get("method", "PATCH")).upper()
+        raw_endpoint = str(step.get("endpoint") or step.get("path") or "")
+        raw_payload = step.get("payload") if "payload" in step else step.get("data", {})
+        body_payload = raw_payload if isinstance(raw_payload, dict) else {}
+    else:
+        method = str(step).upper()
+        raw_endpoint = str(endpoint or "")
+        body_payload = payload if isinstance(payload, dict) else {}
+
+    clean_endpoint = _validate_bulk_step_endpoint(raw_endpoint)
+
+    async def _run_step() -> Any:
+        return await _execute_single_step_raw(client, method, clean_endpoint, body_payload)
+
+    if use_safe_mode and method in {"PUT", "POST", "PATCH", "DELETE"}:
+        return await execute_safe_mutation(
+            client=client,
+            menu=f"/{clean_endpoint}",
+            action=method.lower(),
+            coro_fn=_run_step,
+        )
+    return await _run_step()
+
+
 async def _run_router_template_steps(
     client: MikrotikRestClient,
     router_obj: Router,
     rendered_steps: list[dict[str, Any]],
     vars_dict: dict[str, Any],
+    *,
+    use_safe_mode: bool = False,
 ) -> dict[str, Any]:
     """Ejecuta los pasos de una plantilla omitiendo comandos RouterBOOT si el equipo es CHR."""
     is_chr = _is_chr_router(router_obj)
@@ -1751,7 +1867,7 @@ async def _run_router_template_steps(
         if _should_skip_step_for_router(step, is_chr, vars_dict):
             skipped_chr += 1
             continue
-        res = await _execute_single_step(client, step)
+        res = await _execute_single_step(client, step, use_safe_mode=use_safe_mode)
         ep = str(step.get("endpoint", "")).strip("/").lower()
         if ep == "system/package/update/install" and "error" in _extract_update_status_text(res).lower():
             await _install_routeros_via_fetch_fallback(client, router_obj, channel)
@@ -1786,11 +1902,18 @@ async def execute_bulk_job_on_fleet(
     if job.template_id:
         obj = await db.get(ConfigTemplate, job.template_id)
         if isinstance(obj, ConfigTemplate):
+            if obj.tenant_id != job.tenant_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="La plantilla de configuración no pertenece al tenant actual",
+                )
             template = obj
 
     rest_steps_template: list[dict[str, Any]] = []
+    use_safe_mode = False
     if template and getattr(template, "rest_steps_template", None):
         rest_steps_template = list(template.rest_steps_template)
+        use_safe_mode = bool(getattr(template, "requires_safemode", True))
     else:
         # Búsqueda fallback por nombre de plantilla predefinida en el catálogo
         title_str = str(job.title or "")
@@ -1799,6 +1922,7 @@ async def execute_bulk_job_on_fleet(
                 raw_steps = st["rest_steps_template"]
                 if isinstance(raw_steps, list):
                     rest_steps_template = [dict(s) for s in raw_steps]
+                use_safe_mode = bool(st.get("requires_safemode", False))
                 break
 
     vars_dict: dict[str, Any] = {}
@@ -1853,8 +1977,18 @@ async def execute_bulk_job_on_fleet(
 
         client: MikrotikRestClient | None = None
         try:
+            if claims is not None:
+                await _check_router_permission(
+                    db, job.tenant_id, uuid.UUID(str(claims["sub"])), router_obj.id, claims, require_write=True
+                )
             client = _create_client_from_vault(router_obj, job.tenant_id)
-            summary = await _run_router_template_steps(client, router_obj, rendered_steps, vars_dict)
+            summary = await _run_router_template_steps(
+                client,
+                router_obj,
+                rendered_steps,
+                vars_dict,
+                use_safe_mode=use_safe_mode,
+            )
 
             item.status = "SUCCESS"
             item.response_summary = summary
@@ -1885,7 +2019,12 @@ async def execute_bulk_job_on_fleet(
     return job
 
 
-@router.post("/bulk-jobs", response_model=BulkJobDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/bulk-jobs",
+    response_model=BulkJobDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def create_bulk_job(
     payload: BulkJobCreateRequest,
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
@@ -1896,9 +2035,31 @@ async def create_bulk_job(
     user_id = uuid.UUID(claims["sub"])
     role = claims.get("rol")
 
+    if payload.template_id is not None:
+        stmt_tpl = select(ConfigTemplate).where(
+            ConfigTemplate.id == payload.template_id,
+            ConfigTemplate.tenant_id == tenant_id,
+        )
+        tpl_obj = (await db.execute(stmt_tpl)).scalar_one_or_none()
+        if not isinstance(tpl_obj, ConfigTemplate):
+            cand_tpl = await db.get(ConfigTemplate, payload.template_id)
+            if isinstance(cand_tpl, ConfigTemplate) and cand_tpl.tenant_id != tenant_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="La plantilla de configuración no pertenece al tenant actual",
+                )
+            if not isinstance(cand_tpl, ConfigTemplate):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Plantilla de configuración no encontrada en este tenant",
+                )
+
     target_ids = await _resolve_target_router_ids(db, tenant_id, payload)
     if not target_ids:
         raise HTTPException(status_code=400, detail="No se encontraron routers objetivo con los criterios dados")
+
+    for rid in target_ids:
+        await _check_router_permission(db, tenant_id, user_id, rid, claims, require_write=True)
 
     is_l2 = role == SystemRoleEnum.SUPPORT_L2.value
     job_status = BulkJobStatusEnum.AWAITING_APPROVAL if is_l2 else BulkJobStatusEnum.QUEUED
@@ -1948,6 +2109,24 @@ async def create_bulk_job(
         )
         db.add(item)
 
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        actor_username=str(claims.get("preferred_username") or "unknown"),
+        actor_role=role or SystemRoleEnum.SUPPORT_L3.value,
+        actor_ip="internal-api",
+        event_category="BULK_OPERATIONS",
+        event_action="BULK_JOB_CREATED",
+        after_state={
+            "bulk_job_id": str(bulk_job.id),
+            "title": payload.title,
+            "job_type": payload.job_type,
+            "total_routers": len(target_ids),
+            "status": job_status.value if hasattr(job_status, "value") else str(job_status),
+        },
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(bulk_job)
 
@@ -1970,7 +2149,11 @@ async def create_bulk_job(
     return await get_bulk_job(bulk_job.id, claims, db)
 
 
-@router.get("/bulk-jobs/{job_id}", response_model=BulkJobDetailResponse)
+@router.get(
+    "/bulk-jobs/{job_id}",
+    response_model=BulkJobDetailResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS", allow_read_only=True))],
+)
 async def get_bulk_job(
     job_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
@@ -2024,7 +2207,11 @@ async def get_bulk_job(
 # ============================================================================
 
 
-@router.get("/ros-updates/status", response_model=RosFleetUpdateStatusResponse)
+@router.get(
+    "/ros-updates/status",
+    response_model=RosFleetUpdateStatusResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS", allow_read_only=True))],
+)
 async def get_fleet_updates_status(
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -2189,7 +2376,11 @@ async def _probe_single_router_update(
     )
 
 
-@router.post("/ros-updates/check", response_model=RosUpdateChannelCheckResponse)
+@router.post(
+    "/ros-updates/check",
+    response_model=RosUpdateChannelCheckResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def check_fleet_updates_by_channel(
     payload: RosUpdateChannelCheckRequest,
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
@@ -2272,7 +2463,7 @@ async def _execute_single_router_upgrade(
 ) -> tuple[dict[str, Any], bool]:
     """Ejecuta backup e instalación para un router individual respetando auto-detección CHR."""
     try:
-        r_obj, client = await get_router_and_client(rid, claims, db)
+        r_obj, client = await get_router_and_client(rid, claims, db, require_write=True)
         backup_ok = await _perform_pre_upgrade_backup(client, r_obj, tenant_id, user_id, db)
         if not backup_ok:
             return {"router_id": str(rid), "status": "ABORTED_PRE_BACKUP_FAILED", "stage": stage_idx}, False
@@ -2342,19 +2533,46 @@ async def _process_upgrade_stages(
     return results, False
 
 
-@router.post("/ros-updates/execute", response_model=RosUpdateExecuteResponse)
+@router.post(
+    "/ros-updates/execute",
+    response_model=RosUpdateExecuteResponse,
+    dependencies=[Depends(require_action("BULK_ACTIONS_UPGRADE_ROS"))],
+)
 async def execute_fleet_updates(
     payload: RosUpdateExecuteRequest,
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_OPERATIONS_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> RosUpdateExecuteResponse:
-    """Lanza la actualización segura de RouterOS con backup previo obligatorio y orden PoE-aware."""
+    """Lanza la actualización segura de RouterOS con backup previo obligatorio, Step-Up 2FA y orden PoE-aware."""
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
+
+    if not payload.totp_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Se requiere código 2FA TOTP vigente (totp_code) para actualizar firmware de flota",
+        )
+    await _verify_admin_totp(db, tenant_id, user_id, payload.totp_code)
 
     ordered_stages = await _resolve_upgrade_stages(tenant_id, payload.router_ids, payload.poe_aware)
     results, safety_stop_triggered = await _process_upgrade_stages(
         ordered_stages, payload, claims, db, tenant_id, user_id
+    )
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        actor_username=str(claims.get("preferred_username") or "unknown"),
+        actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN.value),
+        actor_ip="internal-api",
+        event_category="FIRMWARE_UPGRADE",
+        event_action="FLEET_ROS_UPDATE_EXECUTED",
+        after_state={
+            "channel": payload.channel,
+            "router_count": len(payload.router_ids),
+            "safety_stop_triggered": safety_stop_triggered,
+        },
+        status_code=200,
     )
     await db.commit()
 

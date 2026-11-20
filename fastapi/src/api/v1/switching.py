@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_feature, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -57,7 +57,10 @@ _SWITCHING_WRITE_ROLES = (
     "/dhcp-snooping/{router_id}",
     response_model=list[DhcpSnoopingState],
     summary="Consultar estado de DHCP Snooping en los bridges del switch/router",
-    dependencies=[Depends(require_roles(*_SWITCHING_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SWITCHING_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def get_dhcp_snooping_state(
     router_id: uuid.UUID,
@@ -179,7 +182,10 @@ async def _mutate_bridge_snooping_on_ros(
     "/dhcp-snooping/enable",
     response_model=DhcpSnoopingState,
     summary="Activar/Configurar DHCP Snooping en bridge y marcar puertos troncales como confiables (Trusted)",
-    dependencies=[Depends(require_roles(*_SWITCHING_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SWITCHING_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
 )
 async def enable_dhcp_snooping(
     payload: DhcpSnoopingEnableRequest,
@@ -197,8 +203,8 @@ async def enable_dhcp_snooping(
 
     trusted_list = list(payload.trusted_ports)
 
+    _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
 
         async def _apply_snooping() -> dict[str, Any]:
             await _mutate_bridge_snooping_on_ros(client, payload, trusted_list)
@@ -210,6 +216,8 @@ async def enable_dhcp_snooping(
             action="enable_snooping",
             coro_fn=_apply_snooping,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning("Simulación de configuración DHCP Snooping: %s", exc)
 
@@ -251,7 +259,10 @@ async def enable_dhcp_snooping(
     "/rogue-dhcp/alerts/{router_id}",
     response_model=list[RogueDhcpAlertItem],
     summary="Listar alertas de Rogue DHCP detectadas por el chip de conmutación",
-    dependencies=[Depends(require_roles(*_SWITCHING_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SWITCHING_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def list_rogue_dhcp_alerts(
     router_id: uuid.UUID,
@@ -296,7 +307,10 @@ async def list_rogue_dhcp_alerts(
     "/rogue-dhcp/isolate-port",
     response_model=RogueDhcpIsolatePortResponse,
     summary="Deshabilitación preventiva de puerto afectado por Rogue DHCP (Mitigación en 1 clic)",
-    dependencies=[Depends(require_roles(*_SWITCHING_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SWITCHING_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
 )
 async def isolate_rogue_port(
     payload: RogueDhcpIsolatePortRequest,
@@ -312,8 +326,8 @@ async def isolate_rogue_port(
     if not router_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
 
         async def _disable_port() -> dict[str, Any]:
             await client.patch(f"/interface/{payload.interface_name}", json_data={"disabled": "true"})
@@ -325,6 +339,8 @@ async def isolate_rogue_port(
             action="isolate_port",
             coro_fn=_disable_port,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning("Simulación de aislamiento de puerto rogue DHCP: %s", exc)
 

@@ -76,7 +76,7 @@
       username: asString(item.username, 'unknown'),
       full_name: typeof item.full_name === 'string' ? item.full_name : undefined,
       role: (item.role || 'GUEST') as SystemRole,
-      ip_address: asString(item.ip_address, '127.0.0.1'),
+      ip_address: asString(item.ip_address, 'N/A'),
       user_agent: asString(item.user_agent),
       current_router_id:
         typeof item.current_router_id === 'string' ? item.current_router_id : undefined,
@@ -323,7 +323,7 @@
               </div>
             </td>
             <td class="cell-origin">
-              <span class="ip-address">{{ s.ip_address || '127.0.0.1' }}</span>
+              <span class="ip-address">{{ s.ip_address || 'N/A' }}</span>
               <span class="user-agent">{{
                 parseUserAgent(s.user_agent, s.is_service_account)
               }}</span>

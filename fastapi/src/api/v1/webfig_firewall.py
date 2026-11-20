@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -36,6 +36,7 @@ router = APIRouter(prefix="/routers/{router_id}/webfig/firewall", tags=["WebFig 
 
 _VALID_PROTOS = {"ip", "ipv6"}
 _VALID_TABLES = {"filter", "nat", "mangle", "raw"}
+_RESERVED_FIREWALL_FIELDS = {"chain", "action", "disabled"}
 
 
 def _validate_firewall_params(proto: str, table_type: str) -> None:
@@ -63,6 +64,310 @@ def _check_input_chain_permission(chain: str | None, role: str) -> None:
             )
 
 
+def _build_firewall_patch_data(payload: FirewallRuleUpdateRequest) -> dict[str, Any]:
+    mapping: dict[str, Any] = {
+        "chain": payload.chain,
+        "action": payload.action,
+        "src-address": payload.src_address,
+        "dst-address": payload.dst_address,
+        "protocol": payload.protocol,
+        "src-port": payload.src_port,
+        "dst-port": payload.dst_port,
+        "in-interface": payload.in_interface,
+        "out-interface": payload.out_interface,
+        "to-addresses": payload.to_addresses,
+        "to-ports": payload.to_ports,
+        "comment": payload.comment,
+        "disabled": payload.disabled,
+    }
+    patch_data = {k: v for k, v in mapping.items() if v is not None}
+    for k, v in payload.extra_params.items():
+        if k.strip().lower() not in _RESERVED_FIREWALL_FIELDS:
+            patch_data[k] = v
+    return patch_data
+
+
+# ============================================================================
+# ADDRESS LISTS (registradas ANTES de /{proto}/{table_type} para evitar colisión)
+# ============================================================================
+
+
+@router.get("/{proto}/address-lists")
+@router.get("/{proto}/address-list")
+async def list_address_lists(
+    router_id: uuid.UUID,
+    proto: str,
+    list_name: str | None = Query(default=None, alias="list"),
+    address: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Lista entradas de Address-List del Firewall."""
+    if proto not in _VALID_PROTOS:
+        raise HTTPException(status_code=400, detail="Protocolo inválido")
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    _, client = await get_router_and_client(router_id, claims, db)
+    endpoint = f"/{proto}/firewall/address-list"
+    async with client:
+        res = await cached_mikrotik_get(redis, tenant_id, router_id, endpoint, client, refresh)
+        if isinstance(res, list):
+            if list_name:
+                res = [item for item in res if item.get("list") == list_name]
+            if address:
+                res = [item for item in res if item.get("address") == address]
+        return res
+
+
+@router.post(
+    "/{proto}/address-lists",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+@router.post(
+    "/{proto}/address-list",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def create_address_list(
+    router_id: uuid.UUID,
+    proto: str,
+    payload: AddressListCreateRequest,
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+            SystemRoleEnum.SUPPORT_L1,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Agrega una IP o prefijo a una Address-List bajo Safe Mode o Maker-Checker (L2)."""
+    if proto not in _VALID_PROTOS:
+        raise HTTPException(status_code=400, detail="Protocolo inválido")
+    body: dict[str, Any] = {"list": payload.list, "address": payload.address}
+    if payload.timeout:
+        body["timeout"] = payload.timeout
+    if payload.comment:
+        body["comment"] = payload.comment
+
+    menu = f"{proto}/firewall/address-list"
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Agregar Address-List {payload.list}: {payload.address}",
+            ros_rest_method="PUT",
+            ros_rest_path=f"/{menu}",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        res = await execute_safe_mutation(
+            client=client,
+            menu=menu,
+            action="create",
+            before_state=body,
+            coro_fn=lambda: client.put(f"/{menu}", json_data=body),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    return res
+
+
+@router.patch(
+    "/{proto}/address-lists/{item_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+@router.patch(
+    "/{proto}/address-list/{item_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def update_address_list(
+    router_id: uuid.UUID,
+    proto: str,
+    item_id: str,
+    payload: AddressListUpdateRequest,
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+            SystemRoleEnum.SUPPORT_L1,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Modifica una entrada existente de Address-List bajo Safe Mode o Maker-Checker."""
+    if proto not in _VALID_PROTOS:
+        raise HTTPException(status_code=400, detail="Protocolo inválido")
+    patch_data: dict[str, Any] = {}
+    if payload.list is not None:
+        patch_data["list"] = payload.list
+    if payload.address is not None:
+        patch_data["address"] = payload.address
+    if payload.timeout is not None:
+        patch_data["timeout"] = payload.timeout
+    if payload.disabled is not None:
+        patch_data["disabled"] = payload.disabled
+    if payload.comment is not None:
+        patch_data["comment"] = payload.comment
+
+    menu = f"{proto}/firewall/address-list"
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar entrada Address-List {proto.upper()} ({item_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/{menu}/{item_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/{menu}/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu=menu,
+            action="update",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.patch(f"/{menu}/{item_id}", json_data=patch_data),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    return res
+
+
+@router.delete(
+    "/{proto}/address-lists/{item_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+@router.delete(
+    "/{proto}/address-list/{item_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def delete_address_list(
+    router_id: uuid.UUID,
+    proto: str,
+    item_id: str,
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+            SystemRoleEnum.SUPPORT_L1,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Elimina una entrada de Address-List bajo Safe Mode o Maker-Checker (L2)."""
+    if proto not in _VALID_PROTOS:
+        raise HTTPException(status_code=400, detail="Protocolo inválido")
+    menu = f"{proto}/firewall/address-list"
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar entrada Address-List {proto.upper()} ({item_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/{menu}/{item_id}",
+            request_payload={".id": item_id},
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        before = await client.get(f"/{menu}/{item_id}")
+        res = await execute_safe_mutation(
+            client=client,
+            menu=menu,
+            action="delete",
+            item_id=item_id,
+            before_state=before if isinstance(before, dict) else {},
+            coro_fn=lambda: client.delete(f"/{menu}/{item_id}"),
+        )
+    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
+    return res
+
+
+# ============================================================================
+# CONNECTION TRACKING (registradas ANTES de /{proto}/{table_type})
+# ============================================================================
+
+
+@router.get("/connections")
+@router.get("/{proto}/connections")
+@router.get("/{proto}/connection")
+async def list_connections(
+    router_id: uuid.UUID,
+    proto: str = "ip",
+    refresh: bool = Query(default=False),
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Consulta la tabla de Connection Tracking (IPv4 /ip/firewall/connection o IPv6 /ipv6/firewall/connection)."""
+    tenant_id = uuid.UUID(claims["tid"])
+    redis = get_redis_client()
+    _, client = await get_router_and_client(router_id, claims, db)
+    ros_proto = "ipv6" if proto == "ipv6" else "ip"
+    async with client:
+        return await cached_mikrotik_get(
+            redis, tenant_id, router_id, f"/{ros_proto}/firewall/connection", client, refresh
+        )
+
+
+@router.delete(
+    "/connections/{conn_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+@router.delete(
+    "/{proto}/connections/{conn_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def delete_connection(
+    router_id: uuid.UUID,
+    conn_id: str,
+    proto: str = "ip",
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Elimina/cierra una conexión activa de la tabla de Connection Tracking (IPv4 o IPv6)."""
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    ros_proto = "ipv6" if proto == "ipv6" else "ip"
+    async with client:
+        return await client.delete(f"/{ros_proto}/firewall/connection/{conn_id}")
+
+
+delete_firewall_connection = delete_connection
+
+
 # ============================================================================
 # REGLAS DE FIREWALL (FILTER, NAT, MANGLE, RAW)
 # ============================================================================
@@ -81,7 +386,7 @@ async def list_rules(
     if table_type in {"address-list", "address-lists"}:
         return await list_address_lists(router_id=router_id, proto=proto, refresh=refresh, claims=claims, db=db)
     if table_type in {"connection", "connections"}:
-        return await list_connections(router_id=router_id, refresh=refresh, claims=claims, db=db)
+        return await list_connections(router_id=router_id, proto=proto, refresh=refresh, claims=claims, db=db)
     _validate_firewall_params(proto, table_type)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
@@ -91,7 +396,11 @@ async def list_rules(
         return await cached_mikrotik_get(redis, tenant_id, router_id, endpoint, client, refresh)
 
 
-@router.post("/{proto}/{table_type}", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{proto}/{table_type}",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_rule(
     router_id: uuid.UUID,
     proto: str,
@@ -135,27 +444,29 @@ async def create_rule(
         body["to-addresses"] = payload.to_addresses
     if payload.to_ports:
         body["to-ports"] = payload.to_ports
-    body.update(payload.extra_params)
+    for k, v in payload.extra_params.items():
+        if k.strip().lower() not in _RESERVED_FIREWALL_FIELDS:
+            body[k] = v
 
     menu = f"{proto}/firewall/{table_type}"
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Crear regla Firewall {proto.upper()}/{table_type} (chain={payload.chain}, action={payload.action})",
-        ros_rest_method="PUT",
-        ros_rest_path=f"/{menu}",
-        request_payload=body,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-        requester_justification=payload.comment,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _check_input_chain_permission(payload.chain, claims.get("rol", ""))
-
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear regla Firewall {proto.upper()}/{table_type} (chain={payload.chain}, action={payload.action})",
+            ros_rest_method="PUT",
+            ros_rest_path=f"/{menu}",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        _check_input_chain_permission(str(body.get("chain") or ""), claims.get("rol", ""))
+
         res = await execute_safe_mutation(
             client=client,
             menu=menu,
@@ -167,28 +478,86 @@ async def create_rule(
     return res
 
 
-def _build_firewall_patch_data(payload: FirewallRuleUpdateRequest) -> dict[str, Any]:
-    mapping: dict[str, Any] = {
-        "chain": payload.chain,
-        "action": payload.action,
-        "src-address": payload.src_address,
-        "dst-address": payload.dst_address,
-        "protocol": payload.protocol,
-        "src-port": payload.src_port,
-        "dst-port": payload.dst_port,
-        "in-interface": payload.in_interface,
-        "out-interface": payload.out_interface,
-        "to-addresses": payload.to_addresses,
-        "to-ports": payload.to_ports,
-        "comment": payload.comment,
-        "disabled": payload.disabled,
-    }
-    patch_data = {k: v for k, v in mapping.items() if v is not None}
-    patch_data.update(payload.extra_params)
-    return patch_data
+@router.post(
+    "/{proto}/{table_type}/move",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def move_rule(
+    router_id: uuid.UUID,
+    proto: str,
+    table_type: str,
+    payload: FirewallRuleMoveRequest,
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+            SystemRoleEnum.SUPPORT_L1,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Reordena una regla de Firewall (Drag & Drop) bajo Safe Mode o Maker-Checker."""
+    _validate_firewall_params(proto, table_type)
+    menu = f"{proto}/firewall/{table_type}"
+    body = {"numbers": payload.numbers, "destination": payload.destination}
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Reordenar regla Firewall {proto.upper()}/{table_type} ({payload.numbers} -> {payload.destination})",
+            ros_rest_method="POST",
+            ros_rest_path=f"/{menu}/move",
+            request_payload=body,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
+        return await execute_safe_mutation(
+            client=client,
+            menu=menu,
+            action="move",
+            before_state=body,
+            coro_fn=lambda: client.post(f"/{menu}/move", json_data=body),
+        )
 
 
-@router.patch("/{proto}/{table_type}/{rule_id}")
+@router.post(
+    "/{proto}/{table_type}/reset-counters",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
+async def reset_counters(
+    router_id: uuid.UUID,
+    proto: str,
+    table_type: str,
+    claims: dict[str, Any] = Depends(
+        require_roles(
+            SystemRoleEnum.SUPERADMIN_GLOBAL,
+            SystemRoleEnum.TENANT_ADMIN,
+            SystemRoleEnum.SUPERVISOR,
+            SystemRoleEnum.SUPPORT_L3,
+            SystemRoleEnum.SUPPORT_L2,
+        )
+    ),
+    db: AsyncSession = Depends(get_tenant_db_session),
+) -> Any:
+    """Reinicia a cero contadores de bytes y paquetes de las reglas de Firewall."""
+    _validate_firewall_params(proto, table_type)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    endpoint = f"/{proto}/firewall/{table_type}/reset-counters-all"
+    async with client:
+        return await client.post(endpoint)
+
+
+@router.patch(
+    "/{proto}/{table_type}/{rule_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def update_rule(
     router_id: uuid.UUID,
     proto: str,
@@ -212,25 +581,28 @@ async def update_rule(
     patch_data = _build_firewall_patch_data(payload)
     menu = f"{proto}/firewall/{table_type}"
 
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Modificar regla Firewall {proto.upper()}/{table_type} ({rule_id})",
-        ros_rest_method="PATCH",
-        ros_rest_path=f"/{menu}/{rule_id}",
-        request_payload=patch_data,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-        requester_justification=payload.comment,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _check_input_chain_permission(payload.chain, claims.get("rol", ""))
-
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Modificar regla Firewall {proto.upper()}/{table_type} ({rule_id})",
+            ros_rest_method="PATCH",
+            ros_rest_path=f"/{menu}/{rule_id}",
+            request_payload=patch_data,
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+            requester_justification=payload.comment,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/{menu}/{rule_id}")
+        role = claims.get("rol", "")
+        _check_input_chain_permission(payload.chain, role)
+        if isinstance(before, dict):
+            _check_input_chain_permission(before.get("chain"), role)
+
         res = await execute_safe_mutation(
             client=client,
             menu=menu,
@@ -243,7 +615,10 @@ async def update_rule(
     return res
 
 
-@router.delete("/{proto}/{table_type}/{rule_id}")
+@router.delete(
+    "/{proto}/{table_type}/{rule_id}",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def delete_rule(
     router_id: uuid.UUID,
     proto: str,
@@ -273,21 +648,21 @@ async def delete_rule(
     _validate_firewall_params(proto, table_type)
     menu = f"{proto}/firewall/{table_type}"
 
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Eliminar regla Firewall {proto.upper()}/{table_type} ({rule_id})",
-        ros_rest_method="DELETE",
-        ros_rest_path=f"/{menu}/{rule_id}",
-        request_payload={".id": rule_id},
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar regla Firewall {proto.upper()}/{table_type} ({rule_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/{menu}/{rule_id}",
+            request_payload={".id": rule_id},
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
+
         before = await client.get(f"/{menu}/{rule_id}")
         if isinstance(before, dict):
             _check_input_chain_permission(before.get("chain"), claims.get("rol", ""))
@@ -301,328 +676,3 @@ async def delete_rule(
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
     return res
-
-
-@router.post("/{proto}/{table_type}/move")
-async def move_rule(
-    router_id: uuid.UUID,
-    proto: str,
-    table_type: str,
-    payload: FirewallRuleMoveRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Reordena una regla de Firewall (Drag & Drop) bajo Safe Mode o Maker-Checker."""
-    _validate_firewall_params(proto, table_type)
-    menu = f"{proto}/firewall/{table_type}"
-    body = {"numbers": payload.numbers, "destination": payload.destination}
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Reordenar regla Firewall {proto.upper()}/{table_type} ({payload.numbers} -> {payload.destination})",
-        ros_rest_method="POST",
-        ros_rest_path=f"/{menu}/move",
-        request_payload=body,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with client:
-        return await execute_safe_mutation(
-            client=client,
-            menu=menu,
-            action="move",
-            before_state=body,
-            coro_fn=lambda: client.post(f"/{menu}/move", json_data=body),
-        )
-
-
-@router.post("/{proto}/{table_type}/reset-counters")
-async def reset_counters(
-    router_id: uuid.UUID,
-    proto: str,
-    table_type: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Reinicia a cero contadores de bytes y paquetes de las reglas de Firewall."""
-    _validate_firewall_params(proto, table_type)
-    _, client = await get_router_and_client(router_id, claims, db)
-    endpoint = f"/{proto}/firewall/{table_type}/reset-counters-all"
-    async with client:
-        return await client.post(endpoint)
-
-
-# ============================================================================
-# ADDRESS LISTS
-# ============================================================================
-
-
-@router.get("/{proto}/address-lists")
-@router.get("/{proto}/address-list")
-async def list_address_lists(
-    router_id: uuid.UUID,
-    proto: str,
-    list_name: str | None = Query(default=None, alias="list"),
-    address: str | None = Query(default=None),
-    refresh: bool = Query(default=False),
-    claims: dict[str, Any] = Depends(get_current_user_claims),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Lista entradas de Address-List del Firewall."""
-    if proto not in _VALID_PROTOS:
-        raise HTTPException(status_code=400, detail="Protocolo inválido")
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
-    endpoint = f"/{proto}/firewall/address-list"
-    async with client:
-        res = await cached_mikrotik_get(redis, tenant_id, router_id, endpoint, client, refresh)
-        if isinstance(res, list):
-            if list_name:
-                res = [item for item in res if item.get("list") == list_name]
-            if address:
-                res = [item for item in res if item.get("address") == address]
-        return res
-
-
-@router.post("/{proto}/address-lists", status_code=status.HTTP_201_CREATED)
-@router.post("/{proto}/address-list", status_code=status.HTTP_201_CREATED)
-async def create_address_list(
-    router_id: uuid.UUID,
-    proto: str,
-    payload: AddressListCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Agrega una IP o prefijo a una Address-List bajo Safe Mode o Maker-Checker (L2)."""
-    if proto not in _VALID_PROTOS:
-        raise HTTPException(status_code=400, detail="Protocolo inválido")
-    body: dict[str, Any] = {"list": payload.list, "address": payload.address}
-    if payload.timeout:
-        body["timeout"] = payload.timeout
-    if payload.comment:
-        body["comment"] = payload.comment
-
-    menu = f"{proto}/firewall/address-list"
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Agregar Address-List {payload.list}: {payload.address}",
-        ros_rest_method="PUT",
-        ros_rest_path=f"/{menu}",
-        request_payload=body,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-        requester_justification=payload.comment,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with client:
-        res = await execute_safe_mutation(
-            client=client,
-            menu=menu,
-            action="create",
-            before_state=body,
-            coro_fn=lambda: client.put(f"/{menu}", json_data=body),
-        )
-    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
-    return res
-
-
-@router.patch("/{proto}/address-lists/{item_id}")
-@router.patch("/{proto}/address-list/{item_id}")
-async def update_address_list(
-    router_id: uuid.UUID,
-    proto: str,
-    item_id: str,
-    payload: AddressListUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Modifica una entrada existente de Address-List bajo Safe Mode o Maker-Checker."""
-    if proto not in _VALID_PROTOS:
-        raise HTTPException(status_code=400, detail="Protocolo inválido")
-    patch_data: dict[str, Any] = {}
-    if payload.list is not None:
-        patch_data["list"] = payload.list
-    if payload.address is not None:
-        patch_data["address"] = payload.address
-    if payload.timeout is not None:
-        patch_data["timeout"] = payload.timeout
-    if payload.disabled is not None:
-        patch_data["disabled"] = payload.disabled
-    if payload.comment is not None:
-        patch_data["comment"] = payload.comment
-
-    menu = f"{proto}/firewall/address-list"
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Modificar entrada Address-List {proto.upper()} ({item_id})",
-        ros_rest_method="PATCH",
-        ros_rest_path=f"/{menu}/{item_id}",
-        request_payload=patch_data,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-        requester_justification=payload.comment,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with client:
-        before = await client.get(f"/{menu}/{item_id}")
-        res = await execute_safe_mutation(
-            client=client,
-            menu=menu,
-            action="update",
-            item_id=item_id,
-            before_state=before if isinstance(before, dict) else {},
-            coro_fn=lambda: client.patch(f"/{menu}/{item_id}", json_data=patch_data),
-        )
-    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
-    return res
-
-
-@router.delete("/{proto}/address-lists/{item_id}")
-@router.delete("/{proto}/address-list/{item_id}")
-async def delete_address_list(
-    router_id: uuid.UUID,
-    proto: str,
-    item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Elimina una entrada de Address-List bajo Safe Mode o Maker-Checker (L2)."""
-    if proto not in _VALID_PROTOS:
-        raise HTTPException(status_code=400, detail="Protocolo inválido")
-    menu = f"{proto}/firewall/address-list"
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=router_id,
-        summary=f"Eliminar entrada Address-List {proto.upper()} ({item_id})",
-        ros_rest_method="DELETE",
-        ros_rest_path=f"/{menu}/{item_id}",
-        request_payload={".id": item_id},
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted
-
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with client:
-        before = await client.get(f"/{menu}/{item_id}")
-        res = await execute_safe_mutation(
-            client=client,
-            menu=menu,
-            action="delete",
-            item_id=item_id,
-            before_state=before if isinstance(before, dict) else {},
-            coro_fn=lambda: client.delete(f"/{menu}/{item_id}"),
-        )
-    await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
-    return res
-
-
-# ============================================================================
-# CONNECTION TRACKING
-# ============================================================================
-
-
-@router.get("/connections")
-@router.get("/{proto}/connections")
-@router.get("/{proto}/connection")
-async def list_connections(
-    router_id: uuid.UUID,
-    proto: str = "ip",
-    refresh: bool = Query(default=False),
-    claims: dict[str, Any] = Depends(get_current_user_claims),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Consulta la tabla de Connection Tracking (IPv4 /ip/firewall/connection o IPv6 /ipv6/firewall/connection)."""
-    tenant_id = uuid.UUID(claims["tid"])
-    redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
-    ros_proto = "ipv6" if proto == "ipv6" else "ip"
-    async with client:
-        return await cached_mikrotik_get(
-            redis, tenant_id, router_id, f"/{ros_proto}/firewall/connection", client, refresh
-        )
-
-
-@router.delete("/connections/{conn_id}")
-@router.delete("/{proto}/connections/{conn_id}")
-async def delete_connection(
-    router_id: uuid.UUID,
-    conn_id: str,
-    proto: str = "ip",
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-        )
-    ),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Elimina/cierra una conexión activa de la tabla de Connection Tracking (IPv4 o IPv6)."""
-    _, client = await get_router_and_client(router_id, claims, db)
-    ros_proto = "ipv6" if proto == "ipv6" else "ip"
-    async with client:
-        return await client.delete(f"/{ros_proto}/firewall/connection/{conn_id}")
-
-
-delete_firewall_connection = delete_connection

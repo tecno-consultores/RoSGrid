@@ -68,6 +68,7 @@
   // Modales de Gestión de Cuenta y Seguridad
   const isChangePasswordModalOpen = ref(false);
   const isReset2FAModalOpen = ref(false);
+  const reset2faError = ref('');
   const isMcpTokenModalOpen = ref(false);
 
   // Estado para Ocultar / Mostrar la Barra Lateral Izquierda (Desktop/Tablet)
@@ -103,6 +104,7 @@
 
   function openReset2FAModal(): void {
     closeUserMenu();
+    reset2faError.value = '';
     isReset2FAModalOpen.value = true;
   }
 
@@ -113,12 +115,19 @@
 
   async function handleStepUpReset2FA(totpCode: string): Promise<void> {
     if (!authStore.user?.id) return;
+    reset2faError.value = '';
     try {
-      await http.post(`/api/v1/users/${authStore.user.id}/reset-2fa`, { admin_totp_code: totpCode });
+      await http.post(`/api/v1/users/${authStore.user.id}/reset-2fa`, { totp_code: totpCode });
       isReset2FAModalOpen.value = false;
       handleLogout();
-    } catch {
-      // Manejado por el modal
+    } catch (err: unknown) {
+      const detail = (err as { data?: { detail?: unknown } })?.data?.detail;
+      reset2faError.value =
+        typeof detail === 'string' && detail.trim()
+          ? detail
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Código 2FA inválido o error al reiniciar 2FA.';
     }
   }
 
@@ -735,7 +744,11 @@
     <RgStepUp2FAModal
       :is-open="isReset2FAModalOpen"
       title="Step-Up 2FA: Confirmar Reseteo de 2FA"
-      @close="isReset2FAModalOpen = false"
+      :error-message="reset2faError"
+      @close="
+        isReset2FAModalOpen = false;
+        reset2faError = '';
+      "
       @submit-totp="handleStepUpReset2FA"
     />
 

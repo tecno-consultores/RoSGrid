@@ -3,6 +3,7 @@
 
 """Esquemas Pydantic v2 para WebFig Capa 2: Motor Dinámico Universal de RouterOS v7."""
 
+import re
 import unicodedata
 import uuid
 from typing import Any, Literal
@@ -124,12 +125,46 @@ class DynamicLayer2WriteRequest(StrictBaseModel):
         return data
 
 
+_L2_ITEM_ID_PATTERN = re.compile(r"^[A-Za-z0-9*._:-]{1,128}$")
+_L2_ACTION_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _validate_item_id_value(raw: str) -> str:
+    cleaned = unicodedata.normalize("NFKC", raw).strip()
+    if not _L2_ITEM_ID_PATTERN.match(cleaned) or ".." in cleaned:
+        raise ValueError(f"Identificador item_id inválido o sospechoso: '{raw}'")
+    return cleaned
+
+
 class DynamicLayer2CommandRequest(StrictBaseModel):
     model_config = ConfigDict(extra="forbid")
     arguments: dict[str, Any] = Field(default_factory=dict)
-    action: str | None = Field(default=None, max_length=80)
-    item_id: str | None = Field(default=None, max_length=80)
+    action: str | None = Field(default=None, max_length=64)
+    item_id: str | None = Field(default=None, max_length=128)
     enable_safemode: bool = False
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _validate_command_action(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError("action debe ser una cadena de texto")
+        cleaned = unicodedata.normalize("NFKC", v).strip()
+        if not cleaned:
+            return ""
+        if not _L2_ACTION_PATTERN.match(cleaned) or ".." in cleaned:
+            raise ValueError(f"Acción RPC inválida: '{v}'")
+        return cleaned
+
+    @field_validator("item_id", mode="before")
+    @classmethod
+    def _validate_command_item_id(cls, v: Any) -> str | None:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if not isinstance(v, str):
+            raise ValueError("item_id debe ser una cadena de texto")
+        return _validate_item_id_value(v)
 
 
 # ============================================================================
@@ -165,6 +200,13 @@ class DynamicLayer2BulkRequest(StrictBaseModel):
     item_ids: list[str] = Field(..., min_length=1, max_length=100)
     comment: str | None = Field(default=None, max_length=255)
     enable_safemode: bool = True
+
+    @field_validator("item_ids", mode="before")
+    @classmethod
+    def _validate_bulk_item_ids(cls, v: Any) -> Any:
+        if not isinstance(v, list):
+            return v
+        return [_validate_item_id_value(str(item)) if isinstance(item, str) else item for item in v]
 
 
 class DynamicLayer2BulkResponse(StrictBaseModel):

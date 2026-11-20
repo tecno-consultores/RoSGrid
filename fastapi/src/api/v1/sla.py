@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import get_router_and_client
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -190,7 +190,10 @@ _SLA_WRITE_ROLES = (
     "/targets/{router_id}",
     response_model=list[SlaDiscoveredTargetItem],
     summary="Autodescubrir Gateways WAN reales (/ip/route, /ip/dns) del router y presets públicos SLA",
-    dependencies=[Depends(require_roles(*_SLA_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SLA_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def get_sla_discovered_targets(
     router_id: uuid.UUID,
@@ -208,8 +211,8 @@ async def get_sla_discovered_targets(
     discovered: list[SlaDiscoveredTargetItem] = []
     seen_hosts: set[str] = set()
 
+    _, client = await get_router_and_client(router_obj.id, claims, db)
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
         routes = await client.get("/ip/route")
         if isinstance(routes, list):
             _parse_route_gateways(routes, seen_hosts, discovered)
@@ -219,6 +222,8 @@ async def get_sla_discovered_targets(
             _parse_dns_servers(dns_cfg, seen_hosts, discovered)
     except Exception as exc:
         logger.debug("Autodescubrimiento de destinos SLA en router %s omitido: %s", router_id, exc)
+    finally:
+        await client.close()
 
     for preset in _PUBLIC_SLA_REFERENCE_TARGETS:
         if preset.target_host not in seen_hosts:
@@ -232,7 +237,10 @@ async def get_sla_discovered_targets(
     "/metrics/{router_id}",
     response_model=list[SlaMetricItem],
     summary="Consultar métricas continuas de SLA (Uptime, Jitter, P95/P99) de un enlace",
-    dependencies=[Depends(require_roles(*_SLA_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SLA_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def get_sla_metrics(
     router_id: uuid.UUID,
@@ -283,7 +291,10 @@ async def get_sla_metrics(
     response_model=SlaMetricItem,
     status_code=status.HTTP_201_CREATED,
     summary="Ejecutar ciclo de sondeo de prueba y registrar métricas de SLA",
-    dependencies=[Depends(require_roles(*_SLA_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SLA_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
 )
 async def run_sla_probe(
     payload: SlaProbeRunRequest,
@@ -310,8 +321,8 @@ async def run_sla_probe(
     # Acotar a 5 paquetes máximo en sondeos interactivos para prevenir timeout HTTP en RouterOS v7
     actual_count = min(count, 5)
 
+    _, client = await get_router_and_client(router_obj.id, claims, db, required_perm_flag="can_execute_diagnostics")
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
         ping_res = await client.post(
             "/ping",
             json_data={"address": payload.target_host, "count": actual_count},
@@ -344,6 +355,8 @@ async def run_sla_probe(
                 loss_pct = 100.0
     except Exception as exc:
         logger.debug("Sondeo ping en SLA probe: %s. Utilizando cálculo de contingencia.", exc)
+    finally:
+        await client.close()
 
     compliance = "COMPLIANT" if (p95_ms <= threshold and loss_pct <= 1.0) else "BREACHED"
     uptime = 100.0 if loss_pct == 0.0 else max(0.0, 100.0 - loss_pct)
@@ -390,7 +403,10 @@ async def run_sla_probe(
     "/reports/export",
     response_model=SlaReportSummary,
     summary="Generar informe formal de cumplimiento de SLA para auditoría o penalización de carrier",
-    dependencies=[Depends(require_roles(*_SLA_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SLA_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def export_sla_report(
     router_id: uuid.UUID | None = None,

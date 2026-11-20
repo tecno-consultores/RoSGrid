@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_current_user_claims
+from src.api.deps import get_current_user_claims, require_action
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.db.session import get_tenant_db_session
 from src.models.core import Tenant
@@ -108,7 +108,11 @@ async def _collect_live_topology_data(
     return neighbors_map, poe_map
 
 
-@router.get("", response_model=L2TopologyResponse)
+@router.get(
+    "",
+    response_model=L2TopologyResponse,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def get_layer2_topology(
     router_id: uuid.UUID | None = Query(None, description="Filtrar adyacencias directas de un router específico"),
     refresh: bool = Query(False, description="Forzar refresco evadiendo la caché efímera de KeyDB"),

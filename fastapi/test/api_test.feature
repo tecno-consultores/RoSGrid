@@ -1829,6 +1829,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     When method post
     Then status 200
     And match response.user.tenant_slug == 'isp-beta-qa'
+    * def switchedCsrf = response.csrf_token
 
     Given path '/api/v1/auth/session-closing'
     And request { session_id: 'current' }
@@ -1836,6 +1837,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 202
 
     Given path '/api/v1/auth/logout'
+    And header X-CSRF-Token = switchedCsrf
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
     When method post
     Then status 204

@@ -14,11 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles
 from src.api.v1.rbac import ACTIONS_METADATA, _get_tenant_role_overrides
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.core.crypto import (
+    decrypt_aes_gcm,
+    encrypt_aes_gcm,
     hash_password_async,
     verify_password_async,
 )
@@ -107,7 +109,11 @@ async def _check_tenant_user_quota(db: AsyncSession, tenant_id: uuid.UUID, tenan
         )
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get(
+    "",
+    response_model=list[UserResponse],
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def list_users(
     role: SystemRoleEnum | None = None,
     is_active: bool | None = None,
@@ -164,7 +170,12 @@ async def list_users(
     return items
 
 
-@router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def create_user(
     body: CreateUserRequest,
     request: Request = None,  # type: ignore[assignment]
@@ -253,7 +264,10 @@ async def create_user(
     return resp
 
 
-@router.get("/{user_id}/router-permissions")
+@router.get(
+    "/{user_id}/router-permissions",
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def get_user_router_permissions(
     user_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
@@ -320,7 +334,10 @@ async def get_user_router_permissions(
     }
 
 
-@router.put("/{user_id}/router-permissions")
+@router.put(
+    "/{user_id}/router-permissions",
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def assign_router_permissions(
     user_id: uuid.UUID,
     body: AssignUserRoutersRequest,
@@ -339,6 +356,11 @@ async def assign_router_permissions(
     target_user = u_res.scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    if not is_sa and target_user.role == SystemRoleEnum.SUPERADMIN_GLOBAL:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Un Administrador de Organización no puede modificar permisos de un SUPERADMIN_GLOBAL.",
+        )
 
     target_tenant_id = target_user.tenant_id
     target_user.has_all_routers_access = body.has_all_routers_access
@@ -346,21 +368,16 @@ async def assign_router_permissions(
     if body.router_assignments and type(db) is AsyncSession:
         from src.models.inventory import Router
 
-        try:
-            assigned_ids = [item.router_id for item in body.router_assignments]
-            stmt_chk = select(Router.id).where(Router.id.in_(assigned_ids), Router.tenant_id == target_tenant_id)
-            res_chk = await db.execute(stmt_chk)
-            valid_ids = set(res_chk.scalars().all())
-            invalid = [str(rid) for rid in assigned_ids if rid not in valid_ids]
-            if invalid:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Los siguientes routers no pertenecen a la empresa del usuario: {', '.join(invalid)}",
-                )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+        assigned_ids = [item.router_id for item in body.router_assignments]
+        stmt_chk = select(Router.id).where(Router.id.in_(assigned_ids), Router.tenant_id == target_tenant_id)
+        res_chk = await db.execute(stmt_chk)
+        valid_ids = set(res_chk.scalars().all())
+        invalid = [str(rid) for rid in assigned_ids if rid not in valid_ids]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Los siguientes routers no pertenecen a la empresa del usuario: {', '.join(invalid)}",
+            )
 
     # Limpiar asignaciones previas y crear nuevas
     stmt_del = delete(UserRouterPermission).where(
@@ -482,6 +499,8 @@ async def reset_user_2fa(
             detail="No tienes permisos para reiniciar el 2FA de otro usuario.",
         )
 
+    await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
+
     if is_admin and caller_id != user_id:
         caller_user = await _load_caller_for_admin_reset(db, caller_id)
         if caller_user and getattr(caller_user, "totp_enabled", False):
@@ -493,8 +512,6 @@ async def reset_user_2fa(
             from src.api.v1.vault import _verify_admin_totp
 
             await _verify_admin_totp(db, tenant_id, caller_id, body.admin_totp_code)
-
-    await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
 
     stmt = select(User).where(User.id == user_id)
     if not is_sa:
@@ -649,7 +666,10 @@ async def change_password(
     return {"status": "password_changed", "message": "Contraseña actualizada exitosamente."}
 
 
-@router.post("/registration-toggle")
+@router.post(
+    "/registration-toggle",
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def toggle_registration(
     body: ToggleRegistrationRequest,
     request: Request = None,  # type: ignore[assignment]
@@ -666,6 +686,8 @@ async def toggle_registration(
     else:
         await redis.set(f"rg:{tenant_id}:config:public_registration_enabled", val)
     if db is not None and hasattr(db, "add") and hasattr(db, "commit"):
+        if hasattr(db, "execute"):
+            await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
         await write_audit_log(
             session=db,
             tenant_id=tenant_id,
@@ -682,7 +704,11 @@ async def toggle_registration(
     return {"registration_enabled": body.enabled}
 
 
-@router.put("/{user_id}/approve", response_model=UserResponse)
+@router.put(
+    "/{user_id}/approve",
+    response_model=UserResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def approve_user(
     user_id: uuid.UUID,
     body: ApproveUserRequest,
@@ -753,7 +779,11 @@ async def approve_user(
     return UserResponse.model_validate(target_user)
 
 
-@router.delete("/{user_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{user_id}/reject",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def reject_user(
     user_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
@@ -829,7 +859,11 @@ async def reject_user(
             await db.commit()
 
 
-@router.post("/{user_id}/mcp-token", response_model=McpTokenResponse)
+@router.post(
+    "/{user_id}/mcp-token",
+    response_model=McpTokenResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def generate_user_mcp_token(
     user_id: uuid.UUID,
     body: GenerateMcpTokenRequest | None = None,
@@ -844,11 +878,21 @@ async def generate_user_mcp_token(
 ) -> McpTokenResponse:
     """Emite un token Bearer JWT de larga duración para operar el endpoint MCP y registra la sesión en KeyDB."""
     caller_role = claims.get("rol")
+    caller_id = uuid.UUID(str(claims["sub"]))
     caller_tenant_id = uuid.UUID(claims["tid"])
     caller_username = claims.get("preferred_username") or claims.get("sub") or "admin"
     is_sa = caller_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
 
     await set_tenant_context(db, caller_tenant_id, is_superadmin=is_sa)
+
+    if not body or not body.totp_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Se requiere código 2FA TOTP vigente (totp_code) para emitir un token MCP",
+        )
+    from src.api.v1.vault import _verify_admin_totp
+
+    await _verify_admin_totp(db, caller_tenant_id, caller_id, body.totp_code)
 
     if is_sa:
         stmt = select(User).where(User.id == user_id)
@@ -1007,7 +1051,10 @@ def _sanitize_user_flag_overrides(
     return merged
 
 
-@router.get("/{user_id}/effective-permissions")
+@router.get(
+    "/{user_id}/effective-permissions",
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def get_user_effective_permissions(
     user_id: uuid.UUID,
     claims: dict[str, Any] = Depends(
@@ -1054,7 +1101,10 @@ async def get_user_effective_permissions(
     }
 
 
-@router.patch("/{user_id}/feature-flags")
+@router.patch(
+    "/{user_id}/feature-flags",
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def update_user_feature_flags(
     user_id: uuid.UUID,
     body: UpdateUserFeatureFlagsRequest,
@@ -1074,6 +1124,11 @@ async def update_user_feature_flags(
     target_user = res.scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    if not is_sa and target_user.role == SystemRoleEnum.SUPERADMIN_GLOBAL:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Un Administrador de Organización no puede modificar flags de un SUPERADMIN_GLOBAL.",
+        )
 
     valid_keys = {action["key"] for action in ACTIONS_METADATA}
     old_overrides = dict(target_user.feature_flags_override or {})
@@ -1112,7 +1167,11 @@ async def update_user_feature_flags(
     }
 
 
-@router.patch("/{user_id}/tenant", response_model=UserResponse)
+@router.patch(
+    "/{user_id}/tenant",
+    response_model=UserResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def reassign_user_tenant(
     user_id: uuid.UUID,
     body: AssignUserTenantRequest,
@@ -1169,6 +1228,20 @@ async def reassign_user_tenant(
             )
         except Exception as exc:
             logger.warning("Fallo al revocar sesiones en KeyDB para usuario transferido %s: %s", target_user.id, exc)
+
+        if target_user.totp_secret_ciphertext and target_user.totp_secret_iv and target_user.totp_secret_tag:
+            old_aad = f"{old_tenant_id}:{target_user.id}".encode()
+            new_aad = f"{target_tenant.id}:{target_user.id}".encode()
+            raw_secret = decrypt_aes_gcm(
+                target_user.totp_secret_ciphertext,
+                target_user.totp_secret_iv,
+                target_user.totp_secret_tag,
+                old_aad,
+            )
+            new_ct, new_iv, new_tag = encrypt_aes_gcm(raw_secret, new_aad)
+            target_user.totp_secret_ciphertext = new_ct
+            target_user.totp_secret_iv = new_iv
+            target_user.totp_secret_tag = new_tag
 
         target_user.tenant_id = target_tenant.id
 

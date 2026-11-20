@@ -7,6 +7,7 @@ import logging
 import os
 import time
 import uuid
+from urllib.parse import urlparse
 
 import jwt
 from fastapi import Request, Response
@@ -19,11 +20,9 @@ logger = logging.getLogger(__name__)
 
 _EXCLUDED_PATHS = {
     "/api/v1/auth/login",
-    "/api/v1/auth/logout",
     "/api/v1/auth/register",
     "/api/v1/auth/2fa/verify",
     "/api/v1/auth/2fa/confirm-enrollment",
-    "/api/v1/auth/refresh",
     "/api/v1/auth/session-closing",
     "/api/v1/auth/bootstrap",
     "/api/v1/mcp",
@@ -32,6 +31,12 @@ _EXCLUDED_PATHS = {
     "/docs",
     "/redoc",
     "/openapi.json",
+}
+
+_ORIGIN_GUARDED_AUTH_PATHS = {
+    "/api/v1/auth/logout",
+    "/api/v1/auth/refresh",
+    "/api/v1/auth/session-closing",
 }
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -70,7 +75,24 @@ def validate_csrf_token(
     return hmac.compare_digest(signature, expected_sig)
 
 
-def _extract_cookie_session(request: Request) -> tuple[str | None, str | None]:
+def _is_same_origin_request(request: Request) -> bool:
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site and sec_fetch_site != "same-origin":
+        return False
+
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        parsed_origin = urlparse(origin)
+        origin_netloc = parsed_origin.netloc.lower()
+        req_host = (request.headers.get("Host") or request.url.netloc or "").strip().lower()
+        allowed_origins = [o.lower() for o in settings.cors_origins_list if o != "*"]
+        origin_base = f"{parsed_origin.scheme.lower()}://{origin_netloc}"
+        if req_host and origin_netloc != req_host and origin_base not in allowed_origins:
+            return False
+    return True
+
+
+def _extract_cookie_session(request: Request, *, verify_exp: bool = True) -> tuple[str | None, str | None]:
     raw_cookie = request.cookies.get("__Host-rg_at") or request.cookies.get("rg_at")
     session_id = getattr(request.state, "session_id", None)
     tenant_id = getattr(request.state, "tenant_id", None)
@@ -87,7 +109,7 @@ def _extract_cookie_session(request: Request) -> tuple[str | None, str | None]:
                 raw_cookie,
                 settings.ROSGRID_JWT_SECRET_KEY,
                 algorithms=["HS256"],
-                options={"verify_signature": True},
+                options={"verify_signature": True, "verify_exp": verify_exp},
             )
             if payload.get("typ") != "access":
                 return None, None
@@ -115,10 +137,19 @@ def _extract_cookie_session(request: Request) -> tuple[str | None, str | None]:
 
 class CSRFProtectionMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.method not in _MUTATING_METHODS or request.url.path in _EXCLUDED_PATHS:
+        if request.method not in _MUTATING_METHODS:
             return await call_next(request)
 
-        session_id, tenant_id = _extract_cookie_session(request)
+        if request.url.path in _ORIGIN_GUARDED_AUTH_PATHS and not _is_same_origin_request(request):
+            return JSONResponse(
+                status_code=403, content={"detail": "Origen o Sec-Fetch-Site inválido para petición de sesión"}
+            )
+
+        if request.url.path in _EXCLUDED_PATHS:
+            return await call_next(request)
+
+        verify_exp = request.url.path != "/api/v1/auth/refresh"
+        session_id, tenant_id = _extract_cookie_session(request, verify_exp=verify_exp)
         csrf_header = request.headers.get("X-CSRF-Token")
         if (
             session_id

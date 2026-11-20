@@ -246,15 +246,18 @@ async def test_compliance_templates_and_config_drift_branches() -> None:
     assert drift_ok.drift_detected is False
     fake_client.close.assert_awaited_once()
 
-    # check_config_drift: excepción al exportar activa simulación de drift (líneas 297-305)
+    # check_config_drift: excepción al exportar retorna 502 real sin simular drift ficticio (Spec 117)
     db.execute.side_effect = [_MockResult(single=r_obj), _MockResult(single=None)]
     fake_client_err = AsyncMock()
     fake_client_err.request = AsyncMock(side_effect=RuntimeError("Router unreachable"))
     fake_client_err.close = AsyncMock()
-    with patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, fake_client_err))):
-        drift_sim = await check_config_drift(r_obj.id, db=db, claims=claims)
-    assert drift_sim.drift_detected is True
-    assert drift_sim.total_drift_lines > 0
+    with (
+        patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, fake_client_err))),
+        pytest.raises(HTTPException) as exc_drift_502,
+    ):
+        await check_config_drift(r_obj.id, db=db, claims=claims)
+    assert exc_drift_502.value.status_code == 502
+    fake_client_err.close.assert_awaited_once()
 
     # revert_config_drift: 404 Router no encontrado (línea 367)
     req = MagicMock()
@@ -306,19 +309,33 @@ async def test_compliance_templates_and_config_drift_branches() -> None:
     assert revert_client.patch.await_count == 2
     mock_audit.assert_awaited_once()
 
-    # revert_config_drift: excepción en Safe Mode (líneas 402-403)
+    # revert_config_drift: get_router_and_client se ejecuta fuera del try (fail-closed permisos/conexión)
     db.execute.side_effect = [_MockResult(single=r_obj)]
     with (
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(side_effect=RuntimeError("Offline"))),
-        patch("src.api.v1.compliance.write_audit_log", make_asserting_audit_mock()),
+        pytest.raises(RuntimeError, match="Offline"),
     ):
-        rev_err_res = await revert_config_drift(
+        await revert_config_drift(
             ConfigDriftRevertRequest(router_id=r_obj.id),
             request=req,
             db=db,
             claims=claims,
         )
-    assert rev_err_res.executed_safemode is True
+
+    # revert_config_drift: error dentro de Safe Mode retorna HTTP 502 real y cierra cliente
+    db.execute.side_effect = [_MockResult(single=r_obj)]
+    with (
+        patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, revert_client))),
+        patch("src.api.v1.compliance.execute_safe_mutation", AsyncMock(side_effect=RuntimeError("SafeMode down"))),
+        pytest.raises(HTTPException) as exc_rev_502,
+    ):
+        await revert_config_drift(
+            ConfigDriftRevertRequest(router_id=r_obj.id),
+            request=req,
+            db=db,
+            claims=claims,
+        )
+    assert exc_rev_502.value.status_code == 502
 
 
 @pytest.mark.asyncio
@@ -599,20 +616,19 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
         )
     assert res_partial.executed_under_safemode is True
 
-    # 4. Excepción externa en get_router_and_client (líneas 1932-1933)
+    # 4. Excepción externa en get_router_and_client se propaga fuera del try (fail-closed permisos/conexión)
     with (
         patch("src.api.v1.compliance.get_tenant_cis_policies_helper", AsyncMock(return_value=datacenter_policy)),
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(side_effect=RuntimeError("No client"))),
-        patch("src.api.v1.compliance.write_audit_log", make_asserting_audit_mock()),
+        pytest.raises(RuntimeError, match="No client"),
     ):
-        res_outer_err = await auto_harden_router(
+        await auto_harden_router(
             r_obj.id,
             CisAutoHardenRequest(router_id=r_obj.id, directive_codes_to_apply=["CIS-1.1"]),
             request=req,
             db=db,
             claims=claims,
         )
-    assert res_outer_err.applied_directives_count == 1
 
 
 # ============================================================================
@@ -900,12 +916,38 @@ async def test_execute_single_step_and_fleet_upgrade_branches() -> None:
     assert res_job.succeeded_count == 1
     assert res_job.failed_count == 1
 
-    # 7. create_bulk_job como SUPPORT_L2 (líneas 1852-1859)
+    # 7. create_bulk_job como SUPPORT_L2 (verifica permiso por router + aprobación)
+    from src.models.core import UserRouterPermission
+
     l2_claims = {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SUPPORT_L2.value}
     db.execute.side_effect = None
-    db.execute.return_value = _MockResult(items=[])
+    db.execute.return_value = _MockResult(single=None)
+    with pytest.raises(HTTPException) as exc_l2_deny:
+        await create_bulk_job(
+            BulkJobCreateRequest(
+                job_type="TEMPLATE_APPLY",
+                title="L2 Denied Job",
+                target_router_ids=[str(r_ok.id)],
+            ),
+            claims=l2_claims,
+            db=db,
+        )
+    assert exc_l2_deny.value.status_code == 403
+
+    l2_perm = UserRouterPermission(
+        tenant_id=tid,
+        user_id=uid,
+        router_id=r_ok.id,
+        can_read=True,
+        can_write_layer1=True,
+        can_write_layer2=True,
+    )
+    db.execute.side_effect = [_MockResult(single=l2_perm), _MockResult(items=[])]
     db.get.return_value = job
-    with patch("src.api.v1.webfig_common.publish_maker_checker_event", AsyncMock()) as mock_pub:
+    with (
+        patch("src.api.v1.webfig_common.publish_maker_checker_event", AsyncMock()) as mock_pub,
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
+    ):
         await create_bulk_job(
             BulkJobCreateRequest(
                 job_type="TEMPLATE_APPLY",
@@ -916,6 +958,7 @@ async def test_execute_single_step_and_fleet_upgrade_branches() -> None:
             db=db,
         )
         mock_pub.assert_awaited_once()
+    db.execute.side_effect = None
 
     # 8. get_fleet_updates_status, _probe_routerboard_safe, _resolve_package_update_versions, check_fleet_updates_by_channel
     db.execute.return_value = _MockResult(items=[r_obj])

@@ -20,8 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
-from src.api.v1.webfig_common import _create_client_from_vault
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
+from src.api.v1.webfig_common import _check_router_permission, _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
@@ -110,7 +110,11 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
 # ============================================================================
 
 
-@bandwidth_router.get("", response_model=list[BandwidthProfileResponse])
+@bandwidth_router.get(
+    "",
+    response_model=list[BandwidthProfileResponse],
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def list_bandwidth_profiles(
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
@@ -128,7 +132,12 @@ async def list_bandwidth_profiles(
     return list(res.scalars().all())
 
 
-@bandwidth_router.post("", response_model=BandwidthProfileResponse, status_code=status.HTTP_201_CREATED)
+@bandwidth_router.post(
+    "",
+    response_model=BandwidthProfileResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def create_bandwidth_profile(
     payload: BandwidthProfileCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -179,7 +188,11 @@ async def create_bandwidth_profile(
     return profile
 
 
-@bandwidth_router.get("/{profile_id}", response_model=BandwidthProfileResponse)
+@bandwidth_router.get(
+    "/{profile_id}",
+    response_model=BandwidthProfileResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def get_bandwidth_profile(
     profile_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -200,7 +213,11 @@ async def get_bandwidth_profile(
     return profile
 
 
-@bandwidth_router.patch("/{profile_id}", response_model=BandwidthProfileResponse)
+@bandwidth_router.patch(
+    "/{profile_id}",
+    response_model=BandwidthProfileResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def update_bandwidth_profile(
     profile_id: uuid.UUID,
     payload: BandwidthProfileUpdate,
@@ -236,7 +253,11 @@ async def update_bandwidth_profile(
     return profile
 
 
-@bandwidth_router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+@bandwidth_router.delete(
+    "/{profile_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def delete_bandwidth_profile(
     profile_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -261,7 +282,10 @@ async def delete_bandwidth_profile(
     await db.commit()
 
 
-@bandwidth_router.get("/{profile_id}/mikrotik-script")
+@bandwidth_router.get(
+    "/{profile_id}/mikrotik-script",
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def generate_mikrotik_bandwidth_script(
     profile_id: uuid.UUID,
     target_ip: Optional[str] = Query("100.64.0.2", description="IP objetivo de prueba"),
@@ -321,7 +345,11 @@ async def generate_mikrotik_bandwidth_script(
 # ============================================================================
 
 
-@subscribers_router.get("", response_model=list[SubscriberDeviceResponse])
+@subscribers_router.get(
+    "",
+    response_model=list[SubscriberDeviceResponse],
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def list_subscriber_devices(
     router_id: Optional[uuid.UUID] = None,
     pon_port: Optional[str] = None,
@@ -373,7 +401,11 @@ def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
     return MikrotikRestClient(host=host, port=r.api_port, username="admin", password="")
 
 
-@subscribers_router.post("/sync-dhcp", response_model=SyncDhcpClientsResponse)
+@subscribers_router.post(
+    "/sync-dhcp",
+    response_model=SyncDhcpClientsResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def sync_dhcp_clients(
     reset_existing: bool = Query(False, description="Eliminar clientes sincronizados no manuales antes de refrescar"),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -533,7 +565,11 @@ async def sync_dhcp_clients(
     )
 
 
-@subscribers_router.post("/simulate-from-dhcp", response_model=SimulateSubscribersResponse)
+@subscribers_router.post(
+    "/simulate-from-dhcp",
+    response_model=SimulateSubscribersResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def simulate_subscribers_from_dhcp(
     reset_existing: bool = Query(False, description="Eliminar clientes simulados anteriores antes de crear nuevos"),
     request: Request = None,  # type: ignore[assignment]
@@ -846,7 +882,12 @@ async def _resolve_or_create_subscriber_ipv4(
     return new_addr.id
 
 
-@subscribers_router.post("", response_model=SubscriberDeviceResponse, status_code=status.HTTP_201_CREATED)
+@subscribers_router.post(
+    "",
+    response_model=SubscriberDeviceResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def create_subscriber_device(
     payload: SubscriberDeviceCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -1270,7 +1311,10 @@ def _validate_subscriber_csv_row(
     )
 
 
-@subscribers_router.get("/template-csv")
+@subscribers_router.get(
+    "/template-csv",
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def download_subscribers_csv_template(
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> Response:
@@ -1321,7 +1365,11 @@ async def _load_subscriber_csv_context(
     return routers_by_key, boxes_by_code, existing_endpoints, existing_serials
 
 
-@subscribers_router.post("/import-csv/dry-run", response_model=SubscriberCsvDryRunResponse)
+@subscribers_router.post(
+    "/import-csv/dry-run",
+    response_model=SubscriberCsvDryRunResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def import_subscribers_csv_dry_run(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -1373,7 +1421,11 @@ async def import_subscribers_csv_dry_run(
     )
 
 
-@subscribers_router.post("/import-csv/commit", response_model=SubscriberCsvCommitResponse)
+@subscribers_router.post(
+    "/import-csv/commit",
+    response_model=SubscriberCsvCommitResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def import_subscribers_csv_commit(
     request: Request,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -1501,7 +1553,11 @@ async def import_subscribers_csv_commit(
     )
 
 
-@subscribers_router.get("/{device_id}/live-candidates", response_model=SubscriberLiveCandidatesResponse)
+@subscribers_router.get(
+    "/{device_id}/live-candidates",
+    response_model=SubscriberLiveCandidatesResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def get_subscriber_live_pairing_candidates(
     device_id: uuid.UUID,
     bng_router_id: Optional[uuid.UUID] = Query(default=None),
@@ -1605,7 +1661,11 @@ async def get_subscriber_live_pairing_candidates(
     )
 
 
-@subscribers_router.get("/{device_id}", response_model=SubscriberDeviceResponse)
+@subscribers_router.get(
+    "/{device_id}",
+    response_model=SubscriberDeviceResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def get_subscriber_device(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -1630,7 +1690,11 @@ async def get_subscriber_device(
     return device
 
 
-@subscribers_router.patch("/{device_id}", response_model=SubscriberDeviceResponse)
+@subscribers_router.patch(
+    "/{device_id}",
+    response_model=SubscriberDeviceResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def update_subscriber_device(
     device_id: uuid.UUID,
     payload: SubscriberDeviceUpdate,
@@ -1858,7 +1922,11 @@ async def _discover_and_pair_live_ip_from_router(
     return discovered_ip
 
 
-@subscribers_router.post("/{device_id}/ping", response_model=SubscriberDevicePingResponse)
+@subscribers_router.post(
+    "/{device_id}/ping",
+    response_model=SubscriberDevicePingResponse,
+    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+)
 async def ping_subscriber_device_live(
     device_id: uuid.UUID,
     force: bool = Query(False, description="Forzar nueva prueba e invalidar caché previa (orden de NOC)"),
@@ -1878,14 +1946,38 @@ async def ping_subscriber_device_live(
     except Exception:
         user_id = uuid.uuid4()
 
-    # 1. Rate Limit por usuario/técnico (máximo 60 diagnósticos/min)
+    # 1. Validar pertenencia del dispositivo al tenant y permisos granulares sobre su router
+    stmt = (
+        select(SubscriberDevice)
+        .options(selectinload(SubscriberDevice.ipv4_address))
+        .where(
+            SubscriberDevice.id == device_id,
+            SubscriberDevice.tenant_id == tenant_id,
+        )
+    )
+    dev = (await db.execute(stmt)).scalar_one_or_none()
+    if not dev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dispositivo de red no encontrado")
+
+    if getattr(dev, "router_id", None):
+        await _check_router_permission(
+            db,
+            tenant_id,
+            user_id,
+            dev.router_id,
+            claims,
+            require_write=False,
+            required_perm_flag="can_execute_diagnostics",
+        )
+
+    # 2. Rate Limit por usuario/técnico (máximo 60 diagnósticos/min)
     await DiagnosticGovernor.check_user_rate_limit(tenant_id, user_id)
 
     # Si se solicita forzar la prueba (orden de NOC), invalidar caché previa
     if force:
         await DiagnosticGovernor.invalidate_cached_ping(tenant_id, device_id)
 
-    # 2. Comprobar Caché Táctico Anti-Saturación en KeyDB (15s) si no se fuerza
+    # 3. Comprobar Caché Táctico Anti-Saturación en KeyDB (15s) si no se fuerza
     if not force:
         cached = await DiagnosticGovernor.get_cached_ping(tenant_id, device_id)
         if cached:
@@ -1905,18 +1997,6 @@ async def ping_subscriber_device_live(
                 dns_check=cached.get("dns_check"),
                 mtu_test=cached.get("mtu_test"),
             )
-
-    stmt = (
-        select(SubscriberDevice)
-        .options(selectinload(SubscriberDevice.ipv4_address))
-        .where(
-            SubscriberDevice.id == device_id,
-            SubscriberDevice.tenant_id == tenant_id,
-        )
-    )
-    dev = (await db.execute(stmt)).scalar_one_or_none()
-    if not dev:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dispositivo de red no encontrado")
 
     stmt_r = (
         select(Router)
@@ -2089,7 +2169,11 @@ async def ping_subscriber_device_live(
     return resp
 
 
-@subscribers_router.get("/{device_id}/operational-status", response_model=OperationalStatusResponse)
+@subscribers_router.get(
+    "/{device_id}/operational-status",
+    response_model=OperationalStatusResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def get_device_operational_status(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -2130,7 +2214,11 @@ async def get_device_operational_status(
     )
 
 
-@subscribers_router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+@subscribers_router.delete(
+    "/{device_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def delete_subscriber_device(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -2146,7 +2234,10 @@ async def delete_subscriber_device(
     await db.commit()
 
 
-@subscribers_router.get("/{device_id}/mikrotik-queue-script")
+@subscribers_router.get(
+    "/{device_id}/mikrotik-queue-script",
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def generate_subscriber_mikrotik_queue_script(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),

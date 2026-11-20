@@ -25,6 +25,8 @@ const BASE_USER: UserInfo = {
   totp_enabled: false,
 };
 
+const OFFICIAL_RELEASES_URL = 'https://github.com/tecno-consultores/RoSGrid/releases';
+
 describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -114,7 +116,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
         current_version: '1.3.0',
         latest_version: '1.4.0',
         update_available: true,
-        release_url: 'https://github.com/tecno-consultores/RoSGrid/releases',
+        release_url: OFFICIAL_RELEASES_URL,
         release_name: 'v1.4.0',
         published_at: '2026-12-01T00:00:00Z',
         last_checked_at: '2026-12-01T01:00:00Z',
@@ -137,7 +139,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
         current_version: '1.3.0',
         latest_version: '1.5.0',
         update_available: true,
-        release_url: 'https://github.com/tecno-consultores/RoSGrid/releases',
+        release_url: OFFICIAL_RELEASES_URL,
         release_name: 'v1.5.0',
         published_at: '2026-12-05T00:00:00Z',
         last_checked_at: '2026-12-05T01:00:00Z',
@@ -149,5 +151,34 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     expect(http.post).toHaveBeenCalledWith('/api/v1/system/version-check/refresh', {});
     expect(store.latestVersion).toBe('1.5.0');
     expect(store.isRefreshing).toBe(false);
+  });
+
+  it('rechaza release_url fuera del repositorio oficial GitHub de RoSGrid (Spec 117)', () => {
+    const store = useVersionCheckStore();
+    store.applyStatus({
+      enabled: true,
+      current_version: '1.3.0',
+      latest_version: '1.6.0',
+      update_available: true,
+      release_url: 'https://evil.example.com/fake-rosgrid-release',
+      release_name: 'Phishing',
+      published_at: null,
+      last_checked_at: null,
+      last_status: 'ok',
+    });
+    expect(store.releaseUrl).toBe(OFFICIAL_RELEASES_URL);
+
+    store.applyStatus({
+      enabled: true,
+      current_version: '1.3.0',
+      latest_version: '1.6.0',
+      update_available: true,
+      release_url: 'javascript:alert(1)',
+      release_name: 'XSS',
+      published_at: null,
+      last_checked_at: null,
+      last_status: 'ok',
+    });
+    expect(store.releaseUrl).toBe(OFFICIAL_RELEASES_URL);
   });
 });

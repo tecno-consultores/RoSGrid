@@ -10,8 +10,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import (
+    _check_router_permission,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -125,7 +126,7 @@ async def list_interfaces(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface", client, refresh)
 
 
-@router.patch("/{item_id}")
+@router.patch("/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_interface(
     router_id: uuid.UUID,
     item_id: str,
@@ -144,6 +145,14 @@ async def update_interface(
 ) -> Any:
     """Modifica MTU, comentario o estado disabled de una interfaz bajo Safe Mode o Maker-Checker."""
     patch_data = payload.model_dump(exclude_unset=True)
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -159,7 +168,7 @@ async def update_interface(
         return intercepted
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/{item_id}")
         res = await execute_safe_mutation(
@@ -199,7 +208,10 @@ async def list_ethernet(
 @router.post(
     "/ethernet/{item_id}/sfp-monitor",
     response_model=SfpDiagnosticsResponse,
-    dependencies=[Depends(require_feature("sfp_ddm_telemetry_enabled"))],
+    dependencies=[
+        Depends(require_action("LIVE_DIAGNOSTICS")),
+        Depends(require_feature("sfp_ddm_telemetry_enabled")),
+    ],
 )
 async def sfp_monitor(
     router_id: uuid.UUID,
@@ -208,14 +220,18 @@ async def sfp_monitor(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SfpDiagnosticsResponse:
     """Diagnóstico óptico DDM para puertos SFP/SFP+ (potencias TX/RX en dBm y salud óptica)."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     async with client:
         res = await client.post("/interface/ethernet/monitor", json_data={"numbers": item_id, "once": True})
         raw = res[0] if isinstance(res, list) and res else (res if isinstance(res, dict) else {})
         return _parse_sfp_diagnostics(item_id, raw)
 
 
-@router.post("/ethernet/{item_id}/cable-test", response_model=CableTestResponse)
+@router.post(
+    "/ethernet/{item_id}/cable-test",
+    response_model=CableTestResponse,
+    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+)
 async def cable_test(
     router_id: uuid.UUID,
     item_id: str,
@@ -234,7 +250,7 @@ async def cable_test(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CableTestResponse:
     """Ejecuta prueba TDR de integridad de pares de cable de cobre."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     async with client:
         res = await client.post("/interface/ethernet/cable-test", json_data={"numbers": item_id, "once": True})
         raw = res[0] if isinstance(res, list) and res else (res if isinstance(res, dict) else {})
@@ -256,7 +272,7 @@ async def list_vlans(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/vlan", client, refresh)
 
 
-@router.post("/vlan", status_code=status.HTTP_201_CREATED)
+@router.post("/vlan", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def create_vlan(
     router_id: uuid.UUID,
     payload: VlanCreateRequest,
@@ -279,6 +295,14 @@ async def create_vlan(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -295,7 +319,7 @@ async def create_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -311,7 +335,7 @@ async def create_vlan(
     return res
 
 
-@router.patch("/vlan/{item_id}")
+@router.patch("/vlan/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_vlan(
     router_id: uuid.UUID,
     item_id: str,
@@ -343,6 +367,14 @@ async def update_vlan(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -359,7 +391,7 @@ async def update_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -378,7 +410,7 @@ async def update_vlan(
     return res
 
 
-@router.delete("/vlan/{item_id}")
+@router.delete("/vlan/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_vlan(
     router_id: uuid.UUID,
     item_id: str,
@@ -395,6 +427,14 @@ async def delete_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una VLAN bajo Safe Mode con deshabilitación preventiva o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -410,7 +450,7 @@ async def delete_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -443,7 +483,7 @@ async def list_bridges(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/bridge", client, refresh)
 
 
-@router.post("/bridge", status_code=status.HTTP_201_CREATED)
+@router.post("/bridge", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def create_bridge(
     router_id: uuid.UUID,
     payload: BridgeCreateRequest,
@@ -471,6 +511,14 @@ async def create_bridge(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -487,7 +535,7 @@ async def create_bridge(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -503,7 +551,7 @@ async def create_bridge(
     return res
 
 
-@router.patch("/bridge/{item_id}")
+@router.patch("/bridge/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_bridge(
     router_id: uuid.UUID,
     item_id: str,
@@ -535,6 +583,14 @@ async def update_bridge(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -551,7 +607,7 @@ async def update_bridge(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/{item_id}")
         res = await execute_safe_mutation(
@@ -570,7 +626,7 @@ async def update_bridge(
     return res
 
 
-@router.delete("/bridge/{item_id}")
+@router.delete("/bridge/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_bridge(
     router_id: uuid.UUID,
     item_id: str,
@@ -587,6 +643,14 @@ async def delete_bridge(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz Bridge bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -602,7 +666,7 @@ async def delete_bridge(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/{item_id}")
         res = await execute_safe_mutation(
@@ -635,7 +699,11 @@ async def list_bridge_ports(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/bridge/port", client, refresh)
 
 
-@router.post("/bridge/ports", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/bridge/ports",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("L1_OPERATIONS"))],
+)
 async def create_bridge_port(
     router_id: uuid.UUID,
     payload: BridgePortCreateRequest,
@@ -663,6 +731,14 @@ async def create_bridge_port(
     if payload.ingress_filtering is not None:
         body["ingress-filtering"] = "yes" if payload.ingress_filtering else "no"
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -678,7 +754,7 @@ async def create_bridge_port(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -694,7 +770,7 @@ async def create_bridge_port(
     return res
 
 
-@router.patch("/bridge/ports/{item_id}")
+@router.patch("/bridge/ports/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_bridge_port(
     router_id: uuid.UUID,
     item_id: str,
@@ -732,6 +808,14 @@ async def update_bridge_port(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -748,7 +832,7 @@ async def update_bridge_port(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/port/{item_id}")
         res = await execute_safe_mutation(
@@ -767,7 +851,7 @@ async def update_bridge_port(
     return res
 
 
-@router.delete("/bridge/ports/{item_id}")
+@router.delete("/bridge/ports/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_bridge_port(
     router_id: uuid.UUID,
     item_id: str,
@@ -784,6 +868,14 @@ async def delete_bridge_port(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Saca/desvincula un puerto miembro de un Bridge bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -799,7 +891,7 @@ async def delete_bridge_port(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/port/{item_id}")
         res = await execute_safe_mutation(
@@ -832,7 +924,11 @@ async def list_bridge_vlans(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/bridge/vlan", client, refresh)
 
 
-@router.post("/bridge/vlans", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/bridge/vlans",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("L1_OPERATIONS"))],
+)
 async def create_bridge_vlan(
     router_id: uuid.UUID,
     payload: BridgeVlanCreateRequest,
@@ -861,6 +957,14 @@ async def create_bridge_vlan(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -877,7 +981,7 @@ async def create_bridge_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -893,7 +997,7 @@ async def create_bridge_vlan(
     return res
 
 
-@router.patch("/bridge/vlans/{item_id}")
+@router.patch("/bridge/vlans/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_bridge_vlan(
     router_id: uuid.UUID,
     item_id: str,
@@ -925,6 +1029,14 @@ async def update_bridge_vlan(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -941,7 +1053,7 @@ async def update_bridge_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -960,7 +1072,7 @@ async def update_bridge_vlan(
     return res
 
 
-@router.delete("/bridge/vlans/{item_id}")
+@router.delete("/bridge/vlans/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_bridge_vlan(
     router_id: uuid.UUID,
     item_id: str,
@@ -977,6 +1089,14 @@ async def delete_bridge_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una entrada de la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -992,7 +1112,7 @@ async def delete_bridge_vlan(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/bridge/vlan/{item_id}")
         res = await execute_safe_mutation(
@@ -1040,7 +1160,11 @@ async def list_wireguard(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/wireguard", client, refresh)
 
 
-@router.post("/wireguard", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/wireguard",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("L1_OPERATIONS"))],
+)
 async def create_wireguard(
     router_id: uuid.UUID,
     payload: WireGuardCreateRequest,
@@ -1063,6 +1187,14 @@ async def create_wireguard(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1079,7 +1211,7 @@ async def create_wireguard(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -1095,7 +1227,7 @@ async def create_wireguard(
     return res
 
 
-@router.patch("/wireguard/{item_id}")
+@router.patch("/wireguard/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_wireguard(
     router_id: uuid.UUID,
     item_id: str,
@@ -1125,6 +1257,14 @@ async def update_wireguard(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1141,7 +1281,7 @@ async def update_wireguard(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/{item_id}")
         res = await execute_safe_mutation(
@@ -1160,7 +1300,7 @@ async def update_wireguard(
     return res
 
 
-@router.delete("/wireguard/{item_id}")
+@router.delete("/wireguard/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_wireguard(
     router_id: uuid.UUID,
     item_id: str,
@@ -1177,6 +1317,14 @@ async def delete_wireguard(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1192,7 +1340,7 @@ async def delete_wireguard(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/{item_id}")
         res = await execute_safe_mutation(
@@ -1225,7 +1373,11 @@ async def list_wireguard_peers(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/wireguard/peers", client, refresh)
 
 
-@router.post("/wireguard/peers", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/wireguard/peers",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("L1_OPERATIONS"))],
+)
 async def create_wireguard_peer(
     router_id: uuid.UUID,
     payload: WireGuardPeerCreateRequest,
@@ -1257,6 +1409,14 @@ async def create_wireguard_peer(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1273,7 +1433,7 @@ async def create_wireguard_peer(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -1289,7 +1449,7 @@ async def create_wireguard_peer(
     return res
 
 
-@router.patch("/wireguard/peers/{item_id}")
+@router.patch("/wireguard/peers/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def update_wireguard_peer(
     router_id: uuid.UUID,
     item_id: str,
@@ -1326,6 +1486,14 @@ async def update_wireguard_peer(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1342,7 +1510,7 @@ async def update_wireguard_peer(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/peers/{item_id}")
         res = await execute_safe_mutation(
@@ -1361,7 +1529,7 @@ async def update_wireguard_peer(
     return res
 
 
-@router.delete("/wireguard/peers/{item_id}")
+@router.delete("/wireguard/peers/{item_id}", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def delete_wireguard_peer(
     router_id: uuid.UUID,
     item_id: str,
@@ -1378,6 +1546,14 @@ async def delete_wireguard_peer(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un Peer WireGuard bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -1393,7 +1569,7 @@ async def delete_wireguard_peer(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/interface/wireguard/peers/{item_id}")
         res = await execute_safe_mutation(

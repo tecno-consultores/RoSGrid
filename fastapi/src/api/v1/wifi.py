@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -119,7 +119,10 @@ async def _record_wifi_audit(
     "/capsman/{router_id}/overview",
     response_model=CapsmanOverviewResponse,
     summary="Consultar estado operativo del controlador WiFi CAPsMAN / WiFiWave2",
-    dependencies=[Depends(require_roles(*_WIFI_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_READ_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING", allow_read_only=True)),
+    ],
 )
 async def get_capsman_overview(
     router_id: uuid.UUID,
@@ -188,6 +191,8 @@ async def get_capsman_overview(
                         connected_clients = len(clients)
                 except Exception:
                     pass
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Error conectando con router %s para telemetría WiFi: %s", router_id, exc)
 
@@ -204,7 +209,10 @@ async def get_capsman_overview(
     "/capsman/{router_id}/manager/toggle",
     response_model=CapsmanToggleResponse,
     summary="Conmutar activación del servicio Manager CAPsMAN bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def toggle_capsman_manager(
     router_id: uuid.UUID,
@@ -221,8 +229,8 @@ async def toggle_capsman_manager(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     driver = "wifi"
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             # Detectar driver moderno v7.13+ vs legado caps-man
             is_modern = True
@@ -294,7 +302,10 @@ async def toggle_capsman_manager(
     "/capsman/{router_id}/ssids",
     response_model=list[WifiSsidProfile],
     summary="Listar configuraciones de SSID corporativas en tiempo real",
-    dependencies=[Depends(require_roles(*_WIFI_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_READ_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING", allow_read_only=True)),
+    ],
 )
 async def list_capsman_ssids(
     router_id: uuid.UUID,
@@ -361,6 +372,8 @@ async def list_capsman_ssids(
                             comment=str(comment) if comment else None,
                         )
                     )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Error consultando configuraciones WiFi en router %s: %s", router_id, exc)
 
@@ -372,7 +385,10 @@ async def list_capsman_ssids(
     response_model=WifiSsidProfile,
     status_code=status.HTTP_201_CREATED,
     summary="Crear o desplegar nuevo perfil de SSID corporativo (retrocompatible)",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def create_capsman_ssid(
     router_id: uuid.UUID,
@@ -387,8 +403,8 @@ async def create_capsman_ssid(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             cfg_body: dict[str, Any] = {
                 "name": payload.name,
@@ -416,7 +432,10 @@ async def create_capsman_ssid(
     response_model=WifiSsidProfile,
     status_code=status.HTTP_201_CREATED,
     summary="Crear nueva configuración inalámbrica / SSID con aislamiento VLAN Datapath",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def create_capsman_configuration(
     router_id: uuid.UUID,
@@ -433,8 +452,8 @@ async def create_capsman_configuration(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     created_id = str(uuid.uuid4())
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             cfg_body: dict[str, Any] = {
                 "name": payload.name,
@@ -536,7 +555,10 @@ async def create_capsman_configuration(
     "/capsman/{router_id}/configurations/{cfg_id}",
     response_model=dict[str, Any],
     summary="Modificar parámetros de un SSID inalámbrico bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def update_capsman_configuration(
     router_id: uuid.UUID,
@@ -553,8 +575,8 @@ async def update_capsman_configuration(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             patch_data: dict[str, Any] = {}
             if payload.ssid is not None:
@@ -614,7 +636,10 @@ async def update_capsman_configuration(
     "/capsman/{router_id}/configurations/{cfg_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Eliminar configuración de SSID inalámbrico bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def delete_capsman_configuration(
     router_id: uuid.UUID,
@@ -630,8 +655,8 @@ async def delete_capsman_configuration(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             existing_cfgs: Any = None
@@ -713,7 +738,10 @@ async def delete_capsman_configuration(
     "/capsman/{router_id}/security-profiles",
     response_model=list[WifiSecurityProfileItem],
     summary="Listar perfiles de seguridad Wi-Fi (WPA2/WPA3)",
-    dependencies=[Depends(require_roles(*_WIFI_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_READ_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING", allow_read_only=True)),
+    ],
 )
 async def list_security_profiles(
     router_id: uuid.UUID,
@@ -763,6 +791,8 @@ async def list_security_profiles(
                             comment=str(comment) if comment else None,
                         )
                     )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Error listando perfiles de seguridad Wi-Fi: %s", exc)
 
@@ -774,7 +804,10 @@ async def list_security_profiles(
     response_model=WifiSecurityProfileItem,
     status_code=status.HTTP_201_CREATED,
     summary="Crear perfil criptográfico de seguridad WPA2-PSK / WPA3-SAE con 802.11r",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def create_security_profile(
     router_id: uuid.UUID,
@@ -797,8 +830,8 @@ async def create_security_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     created_id = str(uuid.uuid4())
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             try:
@@ -884,7 +917,10 @@ async def create_security_profile(
     "/capsman/{router_id}/security-profiles/{sec_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Eliminar perfil de seguridad Wi-Fi bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def delete_security_profile(
     router_id: uuid.UUID,
@@ -899,8 +935,8 @@ async def delete_security_profile(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             try:
@@ -930,7 +966,10 @@ async def delete_security_profile(
     "/capsman/{router_id}/provisioning",
     response_model=list[WifiProvisioningRuleItem],
     summary="Listar reglas dinámicas de aprovisionamiento de radiofrecuencia",
-    dependencies=[Depends(require_roles(*_WIFI_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_READ_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING", allow_read_only=True)),
+    ],
 )
 async def list_provisioning_rules(
     router_id: uuid.UUID,
@@ -986,6 +1025,8 @@ async def list_provisioning_rules(
                             comment=str(comment) if comment else None,
                         )
                     )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Error listando reglas de provisioning: %s", exc)
 
@@ -997,7 +1038,10 @@ async def list_provisioning_rules(
     response_model=WifiProvisioningRuleItem,
     status_code=status.HTTP_201_CREATED,
     summary="Crear regla de aprovisionamiento de flota inalámbrica bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def create_provisioning_rule(
     router_id: uuid.UUID,
@@ -1014,8 +1058,8 @@ async def create_provisioning_rule(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     created_id = str(uuid.uuid4())
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             try:
@@ -1105,7 +1149,10 @@ async def create_provisioning_rule(
     "/capsman/{router_id}/provisioning/{prov_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Eliminar regla de aprovisionamiento de flota bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def delete_provisioning_rule(
     router_id: uuid.UUID,
@@ -1120,8 +1167,8 @@ async def delete_provisioning_rule(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             try:
@@ -1151,7 +1198,10 @@ async def delete_provisioning_rule(
     "/capsman/{router_id}/reprovision",
     response_model=CapsmanReprovisionResponse,
     summary="Forzar reprovisionamiento en caliente de la flota de APs remotos",
-    dependencies=[Depends(require_roles(*_WIFI_OPERATOR_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_OPERATOR_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def reprovision_capsman_fleet(
     router_id: uuid.UUID,
@@ -1167,8 +1217,8 @@ async def reprovision_capsman_fleet(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     count = 0
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             try:
                 # Driver moderno RouterOS v7.13+
@@ -1199,6 +1249,8 @@ async def reprovision_capsman_fleet(
                                     pass
                 except Exception:
                     pass
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error forzando reprovisionamiento en router %s: %s", router_id, exc)
         raise HTTPException(
@@ -1227,7 +1279,10 @@ async def reprovision_capsman_fleet(
     "/clients/{router_id}/{client_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Expulsión táctica forzosa de un cliente conectado (Kick Client / Desautenticación)",
-    dependencies=[Depends(require_roles(*_WIFI_OPERATOR_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_OPERATOR_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def delete_wifi_client(
     router_id: uuid.UUID,
@@ -1242,8 +1297,8 @@ async def delete_wifi_client(
     if not r_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             deleted = False
             # 1. Intentar en /interface/wifi/registration-table
@@ -1268,6 +1323,8 @@ async def delete_wifi_client(
                     deleted = True
                 except Exception:
                     pass
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error expulsando cliente %s: %s", client_id, exc)
         raise HTTPException(
@@ -1280,7 +1337,10 @@ async def delete_wifi_client(
     "/clients/{router_id}",
     response_model=list[WifiClientItem],
     summary="Listar clientes WiFi en tiempo real con RSSI, SNR y trazabilidad Fast Roaming (802.11r/k/v)",
-    dependencies=[Depends(require_roles(*_WIFI_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_READ_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING", allow_read_only=True)),
+    ],
 )
 async def list_wifi_clients(
     router_id: uuid.UUID,
@@ -1374,6 +1434,8 @@ async def list_wifi_clients(
                             connected_duration_seconds=uptime_secs or 0,
                         )
                     )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Error consultando clientes WiFi en router %s: %s", router_id, exc)
 
@@ -1385,7 +1447,10 @@ async def list_wifi_clients(
     response_model=WifiQuickSetupResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Asistente Quick-Setup Wi-Fi en 1 Clic (Manager + Seguridad + SSIDs + Reglas) bajo Safe Mode",
-    dependencies=[Depends(require_roles(*_WIFI_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_WIFI_WRITE_ROLES)),
+        Depends(require_action("WIFI_CAPSMAN_PROVISIONING")),
+    ],
 )
 async def quick_setup_wifi(
     router_id: uuid.UUID,
@@ -1413,8 +1478,8 @@ async def quick_setup_wifi(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     prov_count = 0
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         async with client:
             is_modern = True
             try:

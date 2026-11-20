@@ -516,19 +516,34 @@ async def test_refresh_token_success_and_reuse(
         sample_user.role.value,
         True,
     )
+    from src.core.csrf import generate_csrf_token
+
     cookies = {"rg_rt": initial_rt, "rg_at": at}
-    res = await async_client.post("/api/v1/auth/refresh", cookies=cookies)
+    # Sin X-CSRF-Token o desde cross-site debe ser rechazado con 403 (Hardening Spec 117)
+    res_no_csrf = await async_client.post("/api/v1/auth/refresh", cookies=cookies)
+    assert res_no_csrf.status_code == 403
+
+    csrf_token = generate_csrf_token(session_id, str(sample_tenant.id))
+    csrf_headers = {"X-CSRF-Token": csrf_token}
+    res_cross_site = await async_client.post(
+        "/api/v1/auth/refresh",
+        cookies=cookies,
+        headers={**csrf_headers, "Sec-Fetch-Site": "cross-site"},
+    )
+    assert res_cross_site.status_code == 403
+
+    res = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
     assert res.status_code == 200
     assert res.json()["status"] == "refreshed"
 
     # Concurrent retry within grace period succeeds without killing session
-    res_grace = await async_client.post("/api/v1/auth/refresh", cookies=cookies)
+    res_grace = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
     assert res_grace.status_code == 200
     assert res_grace.json()["status"] == "refreshed"
 
     # Reuse attack: reutilizar el token anterior fuera del período de gracia (grace_period = 0)
     monkeypatch.setattr(settings, "ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS", 0)
-    res_reuse = await async_client.post("/api/v1/auth/refresh", cookies=cookies)
+    res_reuse = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
     assert res_reuse.status_code == 401
     assert "Fallo de rotación" in res_reuse.json()["detail"]
 

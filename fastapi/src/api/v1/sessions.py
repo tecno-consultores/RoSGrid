@@ -6,12 +6,13 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles
 from src.core.audit import write_audit_log
-from src.db.session import get_db_session
-from src.models.core import SystemRoleEnum
+from src.db.session import get_db_session, set_tenant_context
+from src.models.core import SystemRoleEnum, User
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import (
     kill_all_user_sessions,
@@ -26,7 +27,11 @@ from src.schemas.sessions import (
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
 
-@router.get("/active", response_model=ActiveSessionsListResponse)
+@router.get(
+    "/active",
+    response_model=ActiveSessionsListResponse,
+    dependencies=[Depends(require_action("VIEW_ACTIVE_SESSIONS_KILLSWITCH", allow_read_only=True))],
+)
 async def list_active_sessions(
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -87,7 +92,10 @@ async def list_active_sessions(
     return ActiveSessionsListResponse(total_active_sessions=len(items), items=items)
 
 
-@router.delete("/{session_id}")
+@router.delete(
+    "/{session_id}",
+    dependencies=[Depends(require_action("VIEW_ACTIVE_SESSIONS_KILLSWITCH"))],
+)
 async def terminate_session(
     session_id: str,
     body: TerminateSessionRequest | None = None,
@@ -102,11 +110,26 @@ async def terminate_session(
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, str]:
     tenant_id = claims["tid"]
+    is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    redis = get_redis_client()
+    if redis is not None and hasattr(redis, "hgetall"):
+        sess_meta = await redis.hgetall(f"rg:{tenant_id}:sess:{session_id}")
+        if isinstance(sess_meta, dict):
+            raw_role = sess_meta.get("role") or sess_meta.get(b"role")
+            sess_role = raw_role.decode("utf-8") if isinstance(raw_role, bytes) else str(raw_role or "")
+            if sess_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value and not is_sa:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Solo un SUPERADMIN_GLOBAL puede revocar sesiones de un Superadministrador.",
+                )
+
     reason = body.reason if body else "Revocación manual por el Administrador"
     success = await kill_session(tenant_id, session_id, killed_by=claims["sub"], reason=reason)
     if not success:
         raise HTTPException(status_code=404, detail="Sesión no encontrada o ya finalizada")
     if db is not None and hasattr(db, "add"):
+        if hasattr(db, "execute"):
+            await set_tenant_context(db, uuid.UUID(str(tenant_id)), is_superadmin=is_sa)
         actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         await write_audit_log(
             session=db,
@@ -124,7 +147,10 @@ async def terminate_session(
     return {"status": "terminated", "session_id": session_id}
 
 
-@router.delete("/user/{user_id}/all")
+@router.delete(
+    "/user/{user_id}/all",
+    dependencies=[Depends(require_action("VIEW_ACTIVE_SESSIONS_KILLSWITCH"))],
+)
 async def terminate_all_user_sessions(
     user_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
@@ -138,6 +164,16 @@ async def terminate_all_user_sessions(
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     tenant_id = claims["tid"]
+    is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    if db is not None and hasattr(db, "execute"):
+        await set_tenant_context(db, uuid.UUID(str(tenant_id)), is_superadmin=is_sa)
+        target_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if isinstance(target_user, User) and target_user.role == SystemRoleEnum.SUPERADMIN_GLOBAL and not is_sa:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo un SUPERADMIN_GLOBAL puede revocar las sesiones de un Superadministrador.",
+            )
+
     count = await kill_all_user_sessions(
         tenant_id, str(user_id), killed_by=claims["sub"], reason="Revocación global de sesiones"
     )

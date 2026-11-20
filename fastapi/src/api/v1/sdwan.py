@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_feature, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -66,7 +66,10 @@ def _generate_mock_wireguard_key() -> str:
     response_model=SdwanSpokeTunnelResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Alias de aprovisionamiento Zero-Touch de sucursal Spoke sobre malla WireGuard",
-    dependencies=[Depends(require_roles(*_SDWAN_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SDWAN_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
     include_in_schema=False,
 )
 @router.post(
@@ -74,7 +77,10 @@ def _generate_mock_wireguard_key() -> str:
     response_model=SdwanSpokeTunnelResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Aprovisionamiento Zero-Touch de sucursal Spoke sobre malla WireGuard",
-    dependencies=[Depends(require_roles(*_SDWAN_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SDWAN_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
 )
 async def provision_spoke_tunnel(
     payload: SdwanProvisionSpokeRequest,
@@ -177,6 +183,7 @@ async def provision_spoke_tunnel(
         },
         status_code=201,
     )
+    await db.commit()
 
     return SdwanSpokeTunnelResponse(
         id=tunnel.id,
@@ -201,7 +208,10 @@ async def provision_spoke_tunnel(
     "/topology/{tenant_id}",
     response_model=SdwanTopologyResponse,
     summary="Consultar topología en tiempo real de la malla SD-WAN",
-    dependencies=[Depends(require_roles(*_SDWAN_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SDWAN_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP", allow_read_only=True)),
+    ],
 )
 async def get_sdwan_topology(
     tenant_id: uuid.UUID,
@@ -256,14 +266,20 @@ async def get_sdwan_topology(
     "/multi-wan/failover",
     response_model=SdwanMultiWanFailoverResponse,
     summary="Alias de despliegue de PBR y Netwatch recursivo para conmutación Multi-WAN",
-    dependencies=[Depends(require_roles(*_SDWAN_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SDWAN_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
     include_in_schema=False,
 )
 @router.post(
     "/multi-wan-failover",
     response_model=SdwanMultiWanFailoverResponse,
     summary="Desplegar PBR y Netwatch recursivo para conmutación Multi-WAN en < 1s",
-    dependencies=[Depends(require_roles(*_SDWAN_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SDWAN_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_SDWAN_SLA_ROGUEDHCP")),
+    ],
 )
 async def configure_multi_wan_failover(
     payload: SdwanMultiWanFailoverRequest,
@@ -281,9 +297,9 @@ async def configure_multi_wan_failover(
 
     script_id = f"netwatch-failover-{secrets.token_hex(4)}"
 
-    # Ejecutar con Safe Mode si es posible
+    # Ejecutar con Safe Mode validando permisos fuera de try/except
+    _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
 
         async def _apply_netwatch() -> dict[str, Any]:
             await client.put(
@@ -304,8 +320,16 @@ async def configure_multi_wan_failover(
             action="failover",
             coro_fn=_apply_netwatch,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning("Simulación de Safe Mode en failover Multi-WAN: %s", exc)
+        logger.warning("Fallo al ejecutar Safe Mode en failover Multi-WAN: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo desplegar failover Multi-WAN bajo Safe Mode: {exc}",
+        ) from exc
+    finally:
+        await client.close()
 
     # WORM log
     actor = build_audit_actor(claims, request)
@@ -325,6 +349,7 @@ async def configure_multi_wan_failover(
         after_state={"backup": payload.backup_wan_interface, "check_host": payload.check_host},
         status_code=200,
     )
+    await db.commit()
 
     return SdwanMultiWanFailoverResponse(
         router_id=router_obj.id,

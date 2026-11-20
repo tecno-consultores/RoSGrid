@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_roles
 from src.api.v1.audit import serialize_audit_log_record
 from src.core.audit import write_audit_log
 from src.core.crypto import hash_password_async
@@ -270,7 +270,12 @@ async def complete_tenant_onboarding(
     return TenantFeaturesResponse.model_validate(features)
 
 
-@router.post("", response_model=TenantResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=TenantResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
+)
 async def create_tenant(
     body: CreateTenantRequest,
     request: Request = None,  # type: ignore[assignment]
@@ -366,7 +371,11 @@ async def _apply_tenant_updates(db: AsyncSession, tenant: Tenant, update_data: d
     return before_state
 
 
-@router.patch("/{tenant_id}", response_model=TenantResponse)
+@router.patch(
+    "/{tenant_id}",
+    response_model=TenantResponse,
+    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
+)
 async def update_tenant(
     tenant_id: uuid.UUID,
     body: UpdateTenantRequest,

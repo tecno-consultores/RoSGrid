@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import asyncio
+import ipaddress
 import json
 import logging
 import re
@@ -190,8 +191,17 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.DatagramTransport, transport)
 
+    _DOCKER_BRIDGE_NETWORK = ipaddress.ip_network("172.16.0.0/12")
+
+    @classmethod
+    def _is_docker_bridge_ip(cls, src_ip: str) -> bool:
+        try:
+            return ipaddress.ip_address(src_ip) in cls._DOCKER_BRIDGE_NETWORK
+        except ValueError:
+            return False
+
     def _resolve_target(self, src_ip: str, clean: str) -> tuple[uuid.UUID, uuid.UUID] | None:
-        """Resuelve (tenant_id, router_id) evitando colisiones cross-tenant sobre IPs compartidas."""
+        """Resuelve (tenant_id, router_id) mediante coincidencia estricta por src_ip o (src_ip, tenant_id)."""
         mapping = self.ip_router_map.get(src_ip)
         if mapping:
             return mapping
@@ -202,15 +212,11 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
                     continue
                 t_id, r_id = candidate
                 if (
-                    not self.ip_tenant_map
-                    or (src_ip, t_id) in self.ip_tenant_map
+                    (src_ip, t_id) in self.ip_tenant_map
                     or src_ip in ("127.0.0.1", "::1")
-                    or src_ip.startswith("172.")
+                    or self._is_docker_bridge_ip(src_ip)
                 ):
                     return (t_id, r_id)
-        for registered_ip, target in self.ip_router_map.items():
-            if registered_ip in clean:
-                return target
         return None
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -361,6 +367,8 @@ async def syslog_collector_worker_loop() -> None:
                 if hasattr(protocol, "name_router_map"):
                     protocol.name_router_map.clear()
                     protocol.name_router_map.update(new_name_map)
+                if hasattr(protocol, "ip_tenant_map"):
+                    protocol.ip_tenant_map = SyslogUdpProtocol._build_ip_tenant_index(new_ip_map)
                 logger.debug(
                     "Mapas Syslog refrescados: %d IPs, %d nombres.",
                     len(new_ip_map),

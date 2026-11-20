@@ -331,17 +331,20 @@ describe('httpClient — Zero Trust & Interceptores', () => {
   });
 
   describe('401 Refresh Idempotency & CSRF Sync + extractApiErrorMessage', () => {
-    it('preserva la misma Idempotency-Key y sincroniza el CSRF rotado tras refresh 401', async () => {
-      document.cookie = 'rg_csrf=stale-cookie-csrf; Path=/';
-      window.localStorage.setItem('rosgrid_csrf', 'old-stored-csrf');
+    it('prioriza cookie rg_csrf sobre localStorage, preserva Idempotency-Key y sincroniza CSRF rotado tras refresh 401', async () => {
+      document.cookie = 'rg_csrf=authoritative-cookie-csrf; Path=/';
+      window.localStorage.setItem('rosgrid_csrf', 'stale-stored-csrf');
       const capturedKeys: Array<string | null> = [];
       const capturedCsrfs: Array<string | null> = [];
+      const capturedRefreshCsrfs: Array<string | undefined> = [];
       let callCount = 0;
 
       global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url === '/api/v1/auth/refresh') {
+          const reqHeaders = init?.headers as Record<string, string> | undefined;
+          capturedRefreshCsrfs.push(reqHeaders?.['X-CSRF-Token']);
           return Promise.resolve(
-            createMockResponse({ csrf_token: 'rotated-csrf-token-999' }, 200),
+            createMockResponse({ csrf_token: 'rotated-csrf-token-999' }, 200), // qa-secret-fixture-ok
           );
         }
         const headers = init?.headers as Headers;
@@ -362,10 +365,25 @@ describe('httpClient — Zero Trust & Interceptores', () => {
       expect(capturedKeys).toHaveLength(2);
       expect(capturedKeys[0]).toBeTruthy();
       expect(capturedKeys[1]).toBe(capturedKeys[0]);
-      expect(capturedCsrfs[0]).toBe('old-stored-csrf');
+      expect(capturedCsrfs[0]).toBe('authoritative-cookie-csrf');
       expect(capturedCsrfs[1]).toBe('rotated-csrf-token-999');
+      expect(capturedRefreshCsrfs).toEqual(['authoritative-cookie-csrf']);
       expect(window.localStorage.getItem('rosgrid_csrf')).toBe('rotated-csrf-token-999');
       expect(csrfEventSpy).toHaveBeenCalledOnce();
+
+      // Cuando la cookie rg_csrf no está presente, hace fallback a localStorage en POST y en /refresh
+      document.cookie = 'rg_csrf=; Max-Age=0; Path=/';
+      window.localStorage.setItem('rosgrid_csrf', 'fallback-stored-csrf');
+      callCount = 0;
+      capturedCsrfs.length = 0;
+      const resFallback = await http.post('/api/v1/inventory/routers', { display_name: 'R2' });
+      expect(resFallback.status).toBe(200);
+      expect(capturedCsrfs[0]).toBe('fallback-stored-csrf');
+      expect(capturedCsrfs[1]).toBe('rotated-csrf-token-999');
+      expect(capturedRefreshCsrfs).toEqual([
+        'authoritative-cookie-csrf',
+        'fallback-stored-csrf',
+      ]);
 
       window.removeEventListener('rosgrid:csrf-refreshed', csrfEventSpy);
     });

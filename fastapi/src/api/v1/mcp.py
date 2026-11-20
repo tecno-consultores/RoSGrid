@@ -356,6 +356,7 @@ async def _handle_config_diff(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     router_id = uuid.UUID(str(args["router_id"]))
+    await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
     base_id = uuid.UUID(str(args["base_backup_id"]))
     base_backup = await db.get(RouterBackup, base_id)
     if not base_backup or base_backup.tenant_id != tenant_id or base_backup.router_id != router_id:
@@ -520,7 +521,7 @@ async def _verify_tenant_resource_ownership(
     resource_id: uuid.UUID,
     tenant_id: uuid.UUID,
     resource_label: str,
-) -> None:
+) -> Any:
     stmt = select(model).where(model.id == resource_id, model.tenant_id == tenant_id)
     res = await db.execute(stmt)
     if inspect.isawaitable(res):
@@ -533,6 +534,7 @@ async def _verify_tenant_resource_ownership(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"{resource_label} no encontrado en el tenant actual",
         )
+    return found
 
 
 async def _verify_mcp_tenant_feature(
@@ -577,19 +579,44 @@ async def _handle_propose_network_change(
     raw_payload = dict(args.get("payload") or {})
     sanitized_payload = {k: v for k, v in raw_payload.items() if k not in _RESERVED_MCP_PAYLOAD_KEYS}
     ros_path = str(args.get("ros_path", "")).strip()
+    clean_ros_path = ros_path.strip("/")
+    if (
+        not clean_ros_path
+        or ".." in clean_ros_path
+        or "?" in clean_ros_path
+        or "#" in clean_ros_path
+        or "//" in clean_ros_path
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Ruta REST inválida o sospechosa en propuesta MCP: '{ros_path}'",
+        )
+    lowered_ros_path = clean_ros_path.lower()
+    for forbidden_prefix in ("user", "system/reset-configuration", "system/license"):
+        if lowered_ros_path == forbidden_prefix or lowered_ros_path.startswith(f"{forbidden_prefix}/"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Ruta prohibida en propuesta MCP: '/{clean_ros_path}'",
+            )
+    normalized_ros_path = f"/{clean_ros_path}"
     dot_id = str(raw_payload.get(".id", "")).strip()
-    if http_method in ("PATCH", "DELETE") and dot_id and not ros_path.rstrip("/").endswith(f"/{dot_id}"):
-        ros_path = f"{ros_path.rstrip('/')}/{dot_id}"
+    if http_method in ("PATCH", "DELETE") and dot_id and not normalized_ros_path.endswith(f"/{dot_id}"):
+        if ".." in dot_id or "/" in dot_id or "?" in dot_id or "#" in dot_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Identificador .id inválido en propuesta MCP",
+            )
+        normalized_ros_path = f"{normalized_ros_path}/{dot_id}"
     return await _create_mcp_approval_request(
         db=db,
         tenant_id=tenant_id,
         user_id=user_id,
         router_id=router_id,
         action_type=act_type,
-        summary=f"MCP AI Propose: {ros_path}",
+        summary=f"MCP AI Propose: {normalized_ros_path}",
         justification=str(args.get("justification", "MCP AI Agent proposal")),
         ros_rest_method=http_method,
-        ros_rest_path=ros_path,
+        ros_rest_path=normalized_ros_path,
         request_payload=sanitized_payload,
     )
 
@@ -620,7 +647,11 @@ async def _handle_isolate_subscriber(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     service_id = uuid.UUID(str(args["subscriber_device_id"]))
-    await _verify_tenant_resource_ownership(db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado")
+    device = await _verify_tenant_resource_ownership(
+        db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado"
+    )
+    if isinstance(device, SubscriberDevice) and getattr(device, "router_id", None):
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, device.router_id)
     ik = str(args.get("idempotency_key") or uuid.uuid4())
     reason = str(args.get("reason") or "MCP AI Subscriber Isolation Proposal")
     return await _create_mcp_approval_request(
@@ -651,7 +682,11 @@ async def _handle_restore_subscriber(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     service_id = uuid.UUID(str(args["subscriber_device_id"]))
-    await _verify_tenant_resource_ownership(db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado")
+    device = await _verify_tenant_resource_ownership(
+        db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado"
+    )
+    if isinstance(device, SubscriberDevice) and getattr(device, "router_id", None):
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, device.router_id)
     ik = str(args.get("idempotency_key") or uuid.uuid4())
     return await _create_mcp_approval_request(
         db=db,
@@ -681,7 +716,11 @@ async def _handle_change_rate_limit(
 ) -> dict[str, Any]:
     service_id = uuid.UUID(str(args["subscriber_device_id"]))
     profile_id = uuid.UUID(str(args["bandwidth_profile_id"]))
-    await _verify_tenant_resource_ownership(db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado")
+    device = await _verify_tenant_resource_ownership(
+        db, SubscriberDevice, service_id, tenant_id, "Dispositivo de abonado"
+    )
+    if isinstance(device, SubscriberDevice) and getattr(device, "router_id", None):
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, device.router_id)
     await _verify_tenant_resource_ownership(db, BandwidthProfile, profile_id, tenant_id, "Perfil de ancho de banda")
     ik = str(args.get("idempotency_key") or uuid.uuid4())
     return await _create_mcp_approval_request(

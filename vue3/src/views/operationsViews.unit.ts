@@ -903,43 +903,55 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
   });
 
   it('ImmutableAuditLogsView — busca registros forenses, verifica cadena WORM y exporta', async () => {
-    vi.spyOn(http, 'get').mockResolvedValue({
-      status: 200,
-      data: {
-        items: [
-          {
-            id: 'aud-test-1',
-            actor_id: 'usr-1',
-            actor_username: 'auditor.test',
-            actor_role: 'AUDITOR',
-            action_category: 'AUTH',
-            action_name: 'LOGIN',
-            source_ip: '127.0.0.1',
-            router_name: 'CCR2004-Border-02',
-            http_status: 200,
-            id_key: 'idem-1',
-            created_at: new Date().toISOString(),
-            prev_record_hash: '00000000',
-            record_sha256_hash: '11111111',
-            before_state: {},
-            after_state: { ok: true },
-          },
-        ],
-      },
-      headers: new Headers(),
+    const getSpy = vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/v1/audit/logs/export?format=csv')) {
+        return {
+          status: 200,
+          data: 'id,action\r\naud-test-1,LOGIN\r\n',
+          headers: new Headers(),
+        };
+      }
+      if (url.startsWith('/api/v1/audit/logs/export?format=json')) {
+        return {
+          status: 200,
+          data: [{ id: 'aud-test-1', event_action: 'LOGIN' }],
+          headers: new Headers(),
+        };
+      }
+      return {
+        status: 200,
+        data: {
+          items: [
+            {
+              id: 'aud-test-1',
+              actor_id: 'usr-1',
+              actor_username: 'auditor.test',
+              actor_role: 'AUDITOR',
+              action_category: 'AUTH',
+              action_name: 'LOGIN',
+              source_ip: '127.0.0.1',
+              router_name: 'CCR2004-Border-02',
+              http_status: 200,
+              id_key: 'idem-1',
+              created_at: new Date().toISOString(),
+              prev_record_hash: '00000000',
+              record_sha256_hash: '11111111',
+              before_state: {},
+              after_state: { ok: true },
+            },
+          ],
+        },
+        headers: new Headers(),
+      };
     });
 
     vi.spyOn(http, 'post').mockResolvedValue({
       status: 200,
       data: {
-        verified: true,
-        report: {
-          total_records: 1,
-          first_record_at: new Date().toISOString(),
-          last_record_at: new Date().toISOString(),
-          root_hash: 'root-hash-test',
-          tampered_records_count: 0,
-        },
+        integrity_status: 'VERIFIED_INTACT',
+        verified_records_count: 1,
+        corrupted_record_id: null,
+        message: 'Cadena WORM 100% íntegra y verificada (1 registros evaluados)',
       },
       headers: new Headers(),
     });
@@ -978,13 +990,48 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     await verifyBtn.trigger('click');
     await flushPromises();
     expect(wrapper.find('.integrity-seal').exists()).toBe(true);
+    expect(wrapper.text()).toContain('1');
 
-    // Verificar WORM con fallo simulado
+    // Verificar WORM (COMPROMISED — nunca falsificar)
+    vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        integrity_status: 'COMPROMISED',
+        verified_records_count: 0,
+        corrupted_record_id: 'aud-bad-1',
+        message: 'Violación criptográfica detectada en aud-bad-1',
+      },
+      headers: new Headers(),
+    });
+    await verifyBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.integrity-seal--compromised').exists()).toBe(true);
+    expect(wrapper.text()).toContain('aud-bad-1');
+
+    // Verificar WORM (EMPTY — no muestra falsa alerta roja de cadena comprometida)
+    vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        integrity_status: 'EMPTY',
+        verified_records_count: 0,
+        corrupted_record_id: null,
+        message: 'Bitácora WORM vacía.',
+      },
+      headers: new Headers(),
+    });
+    await verifyBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.integrity-seal--compromised').exists()).toBe(false);
+    expect(wrapper.find('.audit-error-banner').text()).toContain('Bitácora WORM vacía');
+
+    // Verificar WORM con fallo de red/HTTP — nunca falsifica sello válido
     vi.spyOn(http, 'post').mockRejectedValueOnce(new Error('Verify fail'));
     await verifyBtn.trigger('click');
     await flushPromises();
+    expect(wrapper.find('.integrity-seal--compromised').exists()).toBe(false);
+    expect(wrapper.find('.audit-error-banner').exists()).toBe(true);
 
-    // Exportar
+    // Exportar directo desde backend /api/v1/audit/logs/export
     const createObjUrl = vi.fn().mockReturnValue('blob:dummy');
     const revokeObjUrl = vi.fn();
     globalThis.URL.createObjectURL = createObjUrl;
@@ -993,6 +1040,8 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     const exportBtns = wrapper.findAll('.audit-header-actions .btn--secondary');
     if (exportBtns.length > 0) {
       await exportBtns[0].trigger('click'); // CSV
+      await flushPromises();
+      expect(getSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/audit/logs/export?format=csv'));
       expect(createObjUrl).toHaveBeenCalled();
       const csvBlob = createObjUrl.mock.calls[0][0] as Blob;
       expect(csvBlob.type).toContain('text/csv');
@@ -1000,6 +1049,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     if (exportBtns.length > 1) {
       await exportBtns[1].trigger('click'); // JSON
       await flushPromises();
+      expect(getSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/audit/logs/export?format=json'));
       expect(createObjUrl).toHaveBeenCalledTimes(2);
       const jsonBlob = createObjUrl.mock.calls[1][0] as Blob;
       expect(jsonBlob.type).toContain('application/json');

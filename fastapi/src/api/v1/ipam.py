@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -64,7 +64,11 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
 # ============================================================================
 # 1. VRFs
 # ============================================================================
-@router.get("/vrfs", response_model=list[IPAMVrfResponse])
+@router.get(
+    "/vrfs",
+    response_model=list[IPAMVrfResponse],
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=True))],
+)
 async def list_vrfs(
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -76,7 +80,12 @@ async def list_vrfs(
     return res.scalars().all()
 
 
-@router.post("/vrfs", response_model=IPAMVrfResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/vrfs",
+    response_model=IPAMVrfResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def create_vrf(
     payload: IPAMVrfCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -122,7 +131,11 @@ async def create_vrf(
 # ============================================================================
 # 2. PREFIJOS Y SUPERNETS (Árbol CIDR)
 # ============================================================================
-@router.get("/prefixes", response_model=list[IPAMPrefixResponse])
+@router.get(
+    "/prefixes",
+    response_model=list[IPAMPrefixResponse],
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=True))],
+)
 async def list_prefixes(
     vrf_id: Optional[uuid.UUID] = Query(None),
     ip_family: Optional[IPFamilyEnum] = Query(None),
@@ -159,7 +172,12 @@ async def list_prefixes(
     return res.scalars().all()
 
 
-@router.post("/prefixes", response_model=IPAMPrefixResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/prefixes",
+    response_model=IPAMPrefixResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def create_prefix(
     payload: IPAMPrefixCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -232,7 +250,11 @@ async def create_prefix(
     return prefix
 
 
-@router.get("/prefixes/{prefix_id}/next-available", response_model=IPAMPrefixNextAvailableResponse)
+@router.get(
+    "/prefixes/{prefix_id}/next-available",
+    response_model=IPAMPrefixNextAvailableResponse,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=True))],
+)
 async def get_next_available_resource(
     prefix_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -310,7 +332,11 @@ async def get_next_available_resource(
 # ============================================================================
 # 3. DIRECCIONES IP INDIVIDUALES
 # ============================================================================
-@router.get("/addresses", response_model=list[IPAMAddressResponse])
+@router.get(
+    "/addresses",
+    response_model=list[IPAMAddressResponse],
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=True))],
+)
 async def list_addresses(
     prefix_id: Optional[uuid.UUID] = Query(None),
     status_filter: Optional[IPAddressStatusEnum] = Query(None),
@@ -330,7 +356,12 @@ async def list_addresses(
     return res.scalars().all()
 
 
-@router.post("/addresses", response_model=IPAMAddressResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/addresses",
+    response_model=IPAMAddressResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def create_address(
     payload: IPAMAddressCreate,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -390,7 +421,11 @@ async def create_address(
 # ============================================================================
 # 4. SERVICIOS DE ABONADOS / CLIENTES
 # ============================================================================
-@router.get("/customer-services", response_model=list[CustomerServiceResponse])
+@router.get(
+    "/customer-services",
+    response_model=list[CustomerServiceResponse],
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=True))],
+)
 async def list_customer_services(
     router_id: Optional[uuid.UUID] = Query(None),
     status_filter: Optional[CustomerServiceStatusEnum] = Query(None),
@@ -414,7 +449,12 @@ async def list_customer_services(
     return res.scalars().all()
 
 
-@router.post("/customer-services", response_model=CustomerServiceResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/customer-services",
+    response_model=CustomerServiceResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def create_customer_service(
     payload: CustomerServiceCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -839,7 +879,11 @@ async def _sync_all_tenant_routers_ipam(tenant_id: uuid.UUID, db: AsyncSession) 
     return total_pfx, total_ips
 
 
-@router.post("/sync-all", status_code=status.HTTP_200_OK)
+@router.post(
+    "/sync-all",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def sync_all_mikrotik_ipam(
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
@@ -859,7 +903,11 @@ async def sync_all_mikrotik_ipam(
     }
 
 
-@router.post("/sync-mikrotik/{router_id}", status_code=status.HTTP_200_OK)
+@router.post(
+    "/sync-mikrotik/{router_id}",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 async def sync_mikrotik_ipam(
     router_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),

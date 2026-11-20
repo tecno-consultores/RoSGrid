@@ -554,13 +554,15 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
         created_by=ctx["user_id"],
         created_at=datetime.now(UTC),
     )
-    db.get.return_value = mock_job
+    db.get.side_effect = lambda model, _id: tmpl if model is ConfigTemplate else mock_job
     mock_items = MagicMock()
     mock_items.scalars.return_value.all.return_value = []
     db.execute.return_value = mock_items
 
-    job_detail = await api_bulk.create_bulk_job(job_create, claims=claims, db=db)
-    assert job_detail.status == BulkJobStatusEnum.QUEUED.value
+    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_bulk_audit:
+        job_detail = await api_bulk.create_bulk_job(job_create, claims=claims, db=db)
+        assert job_detail.status == BulkJobStatusEnum.QUEUED.value
+        mock_bulk_audit.assert_awaited_once()
 
     # Test _resolve_target_router_ids by target_role
     req_role = BulkJobCreateRequest(
@@ -597,7 +599,13 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
     with pytest.raises(HTTPException):
         await api_bulk._resolve_target_router_ids(db, ctx["tenant_id"], req_none)
 
-    # L2 role creates job with AWAITING_APPROVAL status
+    # L2 role creates job with AWAITING_APPROVAL status (requires explicit UserRouterPermission)
+    import time
+
+    import pyotp
+
+    from src.models.core import User, UserRouterPermission
+
     l2_claims = dict(claims)
     l2_claims["rol"] = SystemRoleEnum.SUPPORT_L2.value
     mock_l2_job = BulkJob(
@@ -615,12 +623,27 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
         created_by=ctx["user_id"],
         created_at=datetime.now(UTC),
     )
-    db.get.return_value = mock_l2_job
+    db.get.side_effect = lambda model, _id: tmpl if model is ConfigTemplate else mock_l2_job
+    perm_l2 = UserRouterPermission(
+        tenant_id=ctx["tenant_id"],
+        user_id=ctx["user_id"],
+        router_id=ctx["router_id"],
+        can_read=True,
+        can_write_layer1=True,
+        can_write_layer2=True,
+    )
+    mock_tpl_res = MagicMock()
+    mock_tpl_res.scalar_one_or_none.return_value = tmpl
+    mock_perm_res = MagicMock()
+    mock_perm_res.scalar_one_or_none.return_value = perm_l2
     mock_items_l2 = MagicMock()
     mock_items_l2.scalars.return_value.all.return_value = []
-    db.execute.return_value = mock_items_l2
-    job_l2 = await api_bulk.create_bulk_job(job_create, claims=l2_claims, db=db)
+    db.execute.side_effect = [mock_tpl_res, mock_perm_res, mock_items_l2]
+    with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()):
+        job_l2 = await api_bulk.create_bulk_job(job_create, claims=l2_claims, db=db)
     assert job_l2.status == BulkJobStatusEnum.AWAITING_APPROVAL.value
+    db.execute.side_effect = None
+    db.get.side_effect = None
 
     # preview_template 404
     db.get.return_value = None
@@ -629,10 +652,12 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
     assert exc_p404.value.status_code == 404
 
     # create_bulk_job 400 when no target routers resolved
+    db.get.side_effect = lambda model, _id: tmpl if model is ConfigTemplate else mock_job
     with patch("src.api.v1.bulk_and_updates._resolve_target_router_ids", return_value=[]):
         with pytest.raises(HTTPException) as exc_no_r:
             await api_bulk.create_bulk_job(job_create, claims=claims, db=db)
         assert exc_no_r.value.status_code == 400
+    db.get.side_effect = None
 
     # get_bulk_job 404
     db.get.return_value = None
@@ -640,32 +665,88 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
         await api_bulk.get_bulk_job(uuid.uuid4(), claims=claims, db=db)
     assert exc_j404.value.status_code == 404
 
-    # Fleet update status and execution
+    # Fleet update status and execution (with Step-Up 2FA mandatory check)
     mock_routers = MagicMock()
     mock_routers.scalars.return_value.all.return_value = [ctx["router"]]
     db.execute.return_value = mock_routers
     fleet_status = await api_bulk.get_fleet_updates_status(claims=claims, db=db)
     assert fleet_status.total_routers == 1
 
+    totp_secret = pyotp.random_base32()
+    t_aad = f"{ctx['tenant_id']}:{ctx['user_id']}".encode()
+    t_ct, t_iv, t_tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), t_aad)
+    admin_user = User(
+        id=ctx["user_id"],
+        tenant_id=ctx["tenant_id"],
+        username="admin_test",
+        email="admin@test.local",
+        password_hash="h",
+        role=SystemRoleEnum.TENANT_ADMIN,
+        is_active=True,
+        is_locked=False,
+        totp_enabled=True,
+        totp_secret_ciphertext=t_ct,
+        totp_secret_iv=t_iv,
+        totp_secret_tag=t_tag,
+    )
+    db.get.return_value = admin_user
+    totp_gen = pyotp.TOTP(totp_secret)
+    now_ts = int(time.time())
+
+    # Without totp_code -> 400
+    with pytest.raises(HTTPException) as exc_no_totp:
+        await api_bulk.execute_fleet_updates(
+            RosUpdateExecuteRequest(router_ids=[ctx["router_id"]], auto_upgrade_firmware=True),
+            claims=claims,
+            db=db,
+        )
+    assert exc_no_totp.value.status_code == 400
+
     with (
         patch("src.api.v1.bulk_and_updates.get_router_and_client", return_value=(ctx["router"], ctx["client"])),
         patch("src.api.v1.bulk_and_updates._perform_pre_upgrade_backup", return_value=True),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_up_audit,
     ):
-        exec_payload = RosUpdateExecuteRequest(router_ids=[ctx["router_id"]], auto_upgrade_firmware=True)
+        exec_payload = RosUpdateExecuteRequest(
+            router_ids=[ctx["router_id"]],
+            auto_upgrade_firmware=True,
+            totp_code=totp_gen.at(now_ts - 30),
+        )
         up_res = await api_bulk.execute_fleet_updates(exec_payload, claims=claims, db=db)
         assert up_res.status == "COMPLETED"
+        mock_up_audit.assert_awaited_once()
 
     # Fleet updates: pre-backup fails -> ABORTED_PRE_BACKUP_FAILED
     with (
         patch("src.api.v1.bulk_and_updates.get_router_and_client", return_value=(ctx["router"], ctx["client"])),
         patch("src.api.v1.bulk_and_updates._perform_pre_upgrade_backup", return_value=False),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
     ):
-        exec_fail = await api_bulk.execute_fleet_updates(exec_payload, claims=claims, db=db)
+        exec_fail = await api_bulk.execute_fleet_updates(
+            RosUpdateExecuteRequest(
+                router_ids=[ctx["router_id"]],
+                auto_upgrade_firmware=True,
+                totp_code=totp_gen.now(),
+            ),
+            claims=claims,
+            db=db,
+        )
         assert exec_fail.results[0]["status"] == "ABORTED_PRE_BACKUP_FAILED"
 
     # Fleet updates: exception -> FAILED
-    with patch("src.api.v1.bulk_and_updates.get_router_and_client", side_effect=RuntimeError("MikroTik timeout")):
-        exec_err = await api_bulk.execute_fleet_updates(exec_payload, claims=claims, db=db)
+    with (
+        patch("src.api.v1.bulk_and_updates.get_router_and_client", side_effect=RuntimeError("MikroTik timeout")),
+        patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()),
+    ):
+        exec_err = await api_bulk.execute_fleet_updates(
+            RosUpdateExecuteRequest(
+                router_ids=[ctx["router_id"]],
+                auto_upgrade_firmware=True,
+                totp_code=totp_gen.at(now_ts + 30),
+            ),
+            claims=claims,
+            db=db,
+        )
         assert exec_err.results[0]["status"] == "FAILED"
 
     # Test _execute_single_step: auto-redirección de snmp a snmp/set

@@ -18,6 +18,9 @@ _GLOBAL_ACCESS_ROLES = {
 
 
 _ROUTER_PERMISSION_FLAGS: dict[str, tuple[str, bool]] = {
+    "L1_OPERATIONS": ("can_write_layer1", False),
+    "CONFIG_STANDARD_L1": ("can_write_layer1", False),
+    "WEBFIG_L2_UNIVERSAL": ("can_write_layer2", False),
     "REBOOT_SHUTDOWN": ("can_reboot", False),
     "MANUAL_BACKUP_DIFF_GIT": ("can_trigger_backup", False),
     "RESTORE_BACKUP_CUSTOM_SCRIPT": ("can_trigger_backup", False),
@@ -51,8 +54,9 @@ def verify_router_access(
     has_all_routers: bool,
     permission: Any | None,
     action: str,
+    overrides: dict[str, str] | None = None,
 ) -> str:
-    base_policy = evaluate_role_permission(user_role, action)
+    base_policy = evaluate_role_permission(user_role, action, overrides=overrides)
     if base_policy == DENY:
         return DENY
 
@@ -94,10 +98,10 @@ def _check_firewall_or_service(method: str, path: str, payload: dict[str, Any]) 
 
 
 def _check_interface_or_ip(method: str, path: str, payload: dict[str, Any]) -> bool:
-    if path.startswith("/rest/ip/address"):
+    if path.startswith(("/rest/ip/address", "/rest/ipv6/address")):
         return True
     if path.startswith("/rest/interface"):
-        return method == "DELETE" or payload.get("disabled") in ("true", True)
+        return method.upper() == "DELETE" or payload.get("disabled") in ("true", "yes", True)
     return False
 
 
@@ -105,7 +109,7 @@ def classify_critical_mikrotik_operation(
     method: str, ros_path: str, payload: dict[str, Any] | None = None
 ) -> CriticalActionTypeEnum | None:
     data = payload or {}
-    clean_path = ros_path.strip().lower()
+    clean_path = ros_path.split("?", 1)[0].strip().lower().rstrip("/")
 
     if clean_path in ("/rest/system/reboot", "/rest/system/shutdown", "/rest/system/reset-configuration"):
         return CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN

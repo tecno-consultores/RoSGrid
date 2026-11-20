@@ -141,6 +141,7 @@ class Settings(BaseSettings):
     ROSGRID_BACKUP_RETENTION_DAYS: int = 30
     ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS: int = 180
     ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED: bool = True
+    ROSGRID_MIKROTIK_FETCH_VERIFY_TLS: bool = True
 
     # Model Context Protocol (MCP)
     ROSGRID_MCP_ENABLED: bool = False

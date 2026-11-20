@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_roles
+from src.api.deps import require_action, require_roles
 from src.core.audit import GENESIS_AUDIT_HASH, compute_audit_record_hash
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -180,7 +180,11 @@ def serialize_audit_log_record(r: AuditLog) -> AuditLogResponse:
     )
 
 
-@router.get("", response_model=AuditLogListResponse)
+@router.get(
+    "",
+    response_model=AuditLogListResponse,
+    dependencies=[Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True))],
+)
 async def list_audit_logs(
     actor_user_id: uuid.UUID | None = Query(default=None),
     router_id: uuid.UUID | None = Query(default=None),
@@ -212,7 +216,11 @@ async def list_audit_logs(
     return AuditLogListResponse(total=total, limit=limit, offset=offset, items=items)
 
 
-@router.post("/verify-integrity", response_model=AuditVerifyIntegrityResponse)
+@router.post(
+    "/verify-integrity",
+    response_model=AuditVerifyIntegrityResponse,
+    dependencies=[Depends(require_action("AUDIT_LOGS_QUERY"))],
+)
 async def verify_audit_integrity(
     claims: dict[str, Any] = Depends(require_roles(*_AUDITOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -249,7 +257,7 @@ async def verify_audit_integrity(
     )
 
 
-@router.get("/export")
+@router.get("/export", dependencies=[Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True))])
 async def export_audit_logs(
     export_format: str = Query(default="json", alias="format"),
     actor_user_id: uuid.UUID | None = Query(default=None),

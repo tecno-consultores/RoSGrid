@@ -159,5 +159,38 @@ describe('Security Utilities (XSS and Prototype Pollution Defense)', () => {
         expect(cleaned).not.toMatch(/vbscript\s*:/i);
       }
     });
+
+    it('permite HTML seguro de popups de mapa y bloquea atributos/tags XSS anidados (Spec 117)', () => {
+      const popupHtml =
+        '<div class="popup-box"><strong>CCR1036</strong><code>10.0.0.1</code>' +
+        '<span class="status-indicator" style="background-color: #10B981">ONLINE</span>' +
+        '<button type="button" data-router-id="r-1">Abrir</button>' +
+        '<a href="https://router.local/docs">Docs</a></div>';
+      const cleanedPopup = sanitizeHtml(popupHtml);
+      expect(cleanedPopup).toContain('<strong');
+      expect(cleanedPopup).toContain('<code>10.0.0.1</code>');
+      expect(cleanedPopup).toContain('data-router-id="r-1"');
+      expect(cleanedPopup).toContain('background-color');
+      expect(cleanedPopup).toContain('href="https://router.local/docs"');
+
+      const sneaky =
+        '<details open ontoggle="alert(1)"><span style="background: url(javascript:alert(1))">x</span>' +
+        '<a href="data:text/html,<script>alert(1)</script>">Bad</a>' +
+        '<style>body{display:none}</style>' +
+        '<form action="https://evil.test"><button type="submit">Steal</button></form>' +
+        '<meta http-equiv="refresh" content="0;url=https://evil.test">' +
+        '<base href="https://evil.test/">' +
+        '<scr<script>ipt>alert(1)</script></details>';
+      const cleanedSneaky = sanitizeHtml(sneaky);
+      expect(cleanedSneaky).not.toContain('ontoggle');
+      expect(cleanedSneaky).not.toContain('javascript:');
+      expect(cleanedSneaky).not.toContain('data:text/html');
+      expect(cleanedSneaky).not.toContain('<script');
+      expect(cleanedSneaky).not.toContain('<style');
+      expect(cleanedSneaky).not.toContain('<form');
+      expect(cleanedSneaky).not.toContain('Steal');
+      expect(cleanedSneaky).not.toContain('<meta');
+      expect(cleanedSneaky).not.toContain('<base');
+    });
   });
 });

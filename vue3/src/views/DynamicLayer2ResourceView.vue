@@ -505,9 +505,11 @@
         isModalOpen.value = false;
       }
       loadResource(true);
-    } catch {
-      showSuccessBanner('Operación procesada en modo simulado.');
-      isModalOpen.value = false;
+    } catch (err: unknown) {
+      errorMessage.value = extractErrorDetail(
+        err,
+        'No fue posible guardar la configuración en RouterOS.',
+      );
     }
   }
 

@@ -204,10 +204,16 @@ async def test_isolate_network_service_flow() -> None:
         assert mock_pub.await_args.kwargs["event_name"] == "DEVICE_ISOLATED"
         mock_ns_audit1.assert_awaited_once()
 
-    # 4. Router failure fallback (does not crash DB update)
+    # 4. Router failure fallback (does not crash DB update; error ocurre en operación de cliente, post-permiso)
     dev_active.status = CustomerServiceStatusEnum.ACTIVE
+    failing_client = AsyncMock()
+    failing_client.__aenter__ = AsyncMock(side_effect=Exception("Router offline"))
+    failing_client.__aexit__ = AsyncMock(return_value=None)
     with (
-        patch("src.api.v1.network_services.get_router_and_client", side_effect=Exception("Router offline")),
+        patch(
+            "src.api.v1.network_services.get_router_and_client",
+            AsyncMock(return_value=(MagicMock(), failing_client)),
+        ),
         patch("src.api.v1.network_services.write_audit_log", make_asserting_audit_mock()) as mock_ns_audit2,
         patch("src.api.v1.network_services.publish_network_service_event", AsyncMock()),
     ):
@@ -307,11 +313,15 @@ async def test_restore_network_service_flow() -> None:
         assert mock_pub.await_args.kwargs["event_name"] == "DEVICE_RESTORED"
         mock_ns_audit3.assert_awaited_once()
 
-    # 4. Router failure fallback
+    # 4. Router failure fallback (post-permiso, fallo de comunicación con MikroTik)
     dev_isolated.status = "ISOLATED_ADMINISTRATIVE"
+    failing_restore_client = AsyncMock()
+    failing_restore_client.__aenter__ = AsyncMock(side_effect=Exception("Router communication failed"))
+    failing_restore_client.__aexit__ = AsyncMock(return_value=None)
     with (
         patch(
-            "src.api.v1.network_services.get_router_and_client", side_effect=Exception("Router communication failed")
+            "src.api.v1.network_services.get_router_and_client",
+            AsyncMock(return_value=(MagicMock(), failing_restore_client)),
         ),
         patch("src.api.v1.network_services.write_audit_log", make_asserting_audit_mock()) as mock_ns_audit4,
         patch("src.api.v1.network_services.publish_network_service_event", AsyncMock()),

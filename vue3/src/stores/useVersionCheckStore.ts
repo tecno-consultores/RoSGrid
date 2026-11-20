@@ -18,13 +18,32 @@ export interface VersionCheckStatus {
   last_status: string;
 }
 
+const DEFAULT_RELEASE_URL = 'https://github.com/tecno-consultores/RoSGrid/releases';
+
+function sanitizeReleaseUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return DEFAULT_RELEASE_URL;
+  try {
+    const parsed = new URL(raw.trim());
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'github.com' &&
+      parsed.pathname.startsWith('/tecno-consultores/RoSGrid/')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // URL inválida
+  }
+  return DEFAULT_RELEASE_URL;
+}
+
 export const useVersionCheckStore = defineStore('versionCheck', () => {
   const authStore = useAuthStore();
 
   const currentVersion = ref('1.3.0');
   const latestVersion = ref<string | null>(null);
   const updateAvailable = ref(false);
-  const releaseUrl = ref('https://github.com/tecno-consultores/RoSGrid/releases');
+  const releaseUrl = ref(DEFAULT_RELEASE_URL);
   const releaseName = ref<string | null>(null);
   const publishedAt = ref<string | null>(null);
   const lastCheckedAt = ref<string | null>(null);
@@ -45,7 +64,7 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
     if (data.current_version) currentVersion.value = data.current_version;
     latestVersion.value = data.latest_version ?? null;
     updateAvailable.value = Boolean(data.update_available);
-    if (data.release_url) releaseUrl.value = data.release_url;
+    releaseUrl.value = sanitizeReleaseUrl(data.release_url);
     releaseName.value = data.release_name ?? null;
     publishedAt.value = data.published_at ?? null;
     lastCheckedAt.value = data.last_checked_at ?? null;
@@ -82,6 +101,7 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
   function resetState(): void {
     latestVersion.value = null;
     updateAvailable.value = false;
+    releaseUrl.value = DEFAULT_RELEASE_URL;
     releaseName.value = null;
     publishedAt.value = null;
     lastCheckedAt.value = null;

@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 import src.redis_layer.client as redis_client_mod
-from src.api.deps import get_client_ip, get_current_user_claims, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_roles
 from src.api.v1.inventory_helpers import (
     apply_router_scalar_updates,
     build_router_from_csv,
@@ -38,6 +38,7 @@ from src.api.v1.inventory_helpers import (
     row_to_commit_item,
     validate_single_csv_row,
 )
+from src.api.v1.webfig_common import _check_router_permission
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -182,7 +183,12 @@ async def list_network_roles(
     return NetworkRolesListResponse(roles=all_roles, custom_roles=custom_items)
 
 
-@router.post("/network-roles", response_model=CustomNetworkRoleItem, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/network-roles",
+    response_model=CustomNetworkRoleItem,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def create_custom_network_role(
     payload: CustomNetworkRoleCreate,
     request: Request,
@@ -235,7 +241,11 @@ async def create_custom_network_role(
     )
 
 
-@router.delete("/network-roles/{role_name}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/network-roles/{role_name}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def delete_custom_network_role(
     role_name: str,
     request: Request,
@@ -342,7 +352,11 @@ def _apply_query_search_filters(
 # ============================================================================
 
 
-@router.get("/routers", response_model=list[RouterResponse])
+@router.get(
+    "/routers",
+    response_model=list[RouterResponse],
+    dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))],
+)
 async def list_routers(
     network_role: str | None = None,
     admin_state: RouterAdminStateEnum | None = None,
@@ -400,7 +414,11 @@ async def list_routers(
     return response_items
 
 
-@router.post("/routers/{router_id}/sync-syslog", response_model=RouterResponse)
+@router.post(
+    "/routers/{router_id}/sync-syslog",
+    response_model=RouterResponse,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def sync_router_syslog(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(
@@ -418,6 +436,8 @@ async def sync_router_syslog(
 ) -> RouterResponse:
     """Verifica y sincroniza activamente la presencia y configuración de Syslog en el router."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     redis = get_redis_client()
     query = (
         select(Router)
@@ -455,7 +475,12 @@ async def sync_router_syslog(
     return build_router_response(r, telemetry)
 
 
-@router.post("/routers", response_model=RouterResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/routers",
+    response_model=RouterResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def create_router(
     payload: CreateRouterRequest,
     request: Request,
@@ -559,7 +584,11 @@ async def create_router(
     return build_router_response(new_router, telemetry)
 
 
-@router.get("/routers/{router_id}", response_model=RouterResponse)
+@router.get(
+    "/routers/{router_id}",
+    response_model=RouterResponse,
+    dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))],
+)
 async def get_router(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -567,6 +596,8 @@ async def get_router(
 ) -> RouterResponse:
     """Consulta la ficha completa de un equipo MikroTik."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     query = (
         select(Router).options(selectinload(Router.tags)).where(Router.id == router_id, Router.tenant_id == tenant_id)
     )
@@ -584,7 +615,11 @@ async def get_router(
     )
 
 
-@router.put("/routers/{router_id}", response_model=RouterResponse)
+@router.put(
+    "/routers/{router_id}",
+    response_model=RouterResponse,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def update_router(
     router_id: uuid.UUID,
     payload: UpdateRouterRequest,
@@ -601,6 +636,8 @@ async def update_router(
 ) -> RouterResponse:
     """Actualiza metadatos, ubicación o etiquetas de un router."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
     query = (
         select(Router).options(selectinload(Router.tags)).where(Router.id == router_id, Router.tenant_id == tenant_id)
     )
@@ -654,7 +691,11 @@ async def update_router(
     )
 
 
-@router.delete("/routers/{router_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/routers/{router_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def delete_router(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(
@@ -669,6 +710,8 @@ async def delete_router(
 ) -> None:
     """Elimina permanentemente un router MikroTik del inventario."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
     r = await db.get(Router, router_id)
     if not r or r.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Router no encontrado")
@@ -677,8 +720,16 @@ async def delete_router(
     await db.commit()
 
 
-@router.post("/routers/{router_id}/sync-discovery", response_model=RouterResponse)
-@router.post("/routers/{router_id}/discover", response_model=RouterResponse)
+@router.post(
+    "/routers/{router_id}/sync-discovery",
+    response_model=RouterResponse,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
+@router.post(
+    "/routers/{router_id}/discover",
+    response_model=RouterResponse,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def sync_discovery(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(
@@ -694,6 +745,8 @@ async def sync_discovery(
 ) -> RouterResponse:
     """Fuerza autodescubrimiento y sincronización de versión/hardware con el MikroTik."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
     query = (
         select(Router)
         .options(selectinload(Router.tags), selectinload(Router.vault))
@@ -729,8 +782,16 @@ async def sync_discovery(
     return build_router_response(r, telemetry)
 
 
-@inventory_legacy_router.post("/{router_id}/repin-ssl", status_code=status.HTTP_200_OK)
-@router.post("/routers/{router_id}/repin-ssl", status_code=status.HTTP_200_OK)
+@inventory_legacy_router.post(
+    "/{router_id}/repin-ssl",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
+@router.post(
+    "/routers/{router_id}/repin-ssl",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def repin_ssl(
     router_id: uuid.UUID,
     payload: RePinSSLRequest,
@@ -756,7 +817,8 @@ async def repin_ssl(
     ):
         raise HTTPException(status_code=400, detail="El administrador no tiene 2FA TOTP configurado")
 
-    aad_user = f"{tenant_id}:{user.id}".encode()
+    user_tenant_id = getattr(user, "tenant_id", None) or tenant_id
+    aad_user = f"{user_tenant_id}:{user.id}".encode()
     secret = decrypt_aes_gcm(
         user.totp_secret_ciphertext,
         user.totp_secret_iv,
@@ -847,7 +909,11 @@ async def download_inventory_csv_template() -> Response:
     )
 
 
-@router.post("/import-csv/dry-run", response_model=CsvDryRunResponse)
+@router.post(
+    "/import-csv/dry-run",
+    response_model=CsvDryRunResponse,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def import_csv_dry_run(
     file: UploadFile = File(...),
     claims: dict[str, Any] = Depends(
@@ -927,7 +993,11 @@ async def import_csv_dry_run(
     )
 
 
-@router.post("/import-csv/commit", response_model=CsvCommitResponse)
+@router.post(
+    "/import-csv/commit",
+    response_model=CsvCommitResponse,
+    dependencies=[Depends(require_action("ROUTER_INVENTORY_CSV"))],
+)
 async def import_csv_commit(
     request: Request,
     claims: dict[str, Any] = Depends(

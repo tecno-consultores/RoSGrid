@@ -88,7 +88,12 @@ export const useAuthStore = defineStore('auth', () => {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', (event: StorageEvent) => {
       if (event.key === 'rosgrid_user') {
+        const prevTenantId = user.value?.tenant_id ?? null;
         const nextUser = getStoredUser();
+        const nextTenantId = nextUser?.tenant_id ?? null;
+        if (!nextUser || (prevTenantId && nextTenantId !== prevTenantId)) {
+          runTenantResetHandlers();
+        }
         user.value = nextUser;
         currentRole.value = nextUser?.role ?? null;
         tenantSlug.value = nextUser?.tenant_slug ?? null;
@@ -97,6 +102,10 @@ export const useAuthStore = defineStore('auth', () => {
             nextUser?.features ||
             {}),
         };
+        if (!nextUser) {
+          csrfToken.value = null;
+          sessionId.value = null;
+        }
       } else if (event.key === 'rosgrid_csrf') {
         csrfToken.value = event.newValue;
       } else if (event.key === 'rosgrid_session_id') {

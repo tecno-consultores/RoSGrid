@@ -419,13 +419,27 @@ async def test_reveal_and_rotate_credentials(test_router_full: Router, fake_requ
         assert rev.display_ttl_seconds == 30
         mock_vault_audit.assert_awaited()
 
-        # Fase 3 (Rotación y Propagación Criptográfica): Rotar clave desplaza current -> previous_password
+        # Fase 3 (Rotación y Propagación Criptográfica): Sin Step-Up 2FA rechaza 400; con TOTP rotado desplaza current -> previous_password
+        import time
+
+        from src.schemas.inventory import VaultRotateRequest
+
+        with pytest.raises(HTTPException) as exc_rot_missing:
+            await rotate_now(test_router_full.id, fake_request, claims, db)
+        assert exc_rot_missing.value.status_code == 400
+
+        rotate_code = pyotp.TOTP(totp_secret).at(int(time.time()) - 30)
         with patch("src.api.v1.vault._rotate_on_device", new_callable=AsyncMock):
-            rot = await rotate_now(test_router_full.id, fake_request, claims, db)
+            rot = await rotate_now(
+                test_router_full.id,
+                fake_request,
+                claims,
+                db,
+                payload=VaultRotateRequest(totp_code=rotate_code),
+            )
             assert rot.status == "SUCCESS"
             assert rot.router_id == test_router_full.id
             assert rot.last_rotated_at is not None
-            import time
 
             fresh_code = pyotp.TOTP(totp_secret).at(int(time.time()) + 30)
             rev_after_payload = VaultRevealRequest(totp_code=fresh_code, reason="Post-rotation audit inspection")

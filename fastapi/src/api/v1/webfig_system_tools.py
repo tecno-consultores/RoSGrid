@@ -12,8 +12,9 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _check_router_permission,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -133,7 +134,7 @@ async def get_live_status(
         }
 
 
-@system_router.patch("/identity")
+@system_router.patch("/identity", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_identity(
     router_id: uuid.UUID,
     payload: SystemIdentityUpdateRequest,
@@ -142,7 +143,7 @@ async def update_identity(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Cambia el identity interno del MikroTik y sincroniza ros_identity y display_name en la DB de RoSGrid."""
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     new_name = payload.name.strip()
     previous_identity = getattr(router_obj, "ros_identity", None)
     previous_display_name = getattr(router_obj, "display_name", None)
@@ -209,7 +210,11 @@ async def list_system_users(
         }
 
 
-@system_router.post("/users", status_code=status.HTTP_201_CREATED)
+@system_router.post(
+    "/users",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_system_user(
     router_id: uuid.UUID,
     payload: SystemUserCreateRequest,
@@ -217,7 +222,7 @@ async def create_system_user(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un usuario interno en el MikroTik bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "password": payload.password,
@@ -258,7 +263,7 @@ def _check_disabling_api_user(router_obj: Any, before: Any, disabled: bool | Non
             )
 
 
-@system_router.patch("/users/{item_id}")
+@system_router.patch("/users/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def update_system_user(
     router_id: uuid.UUID,
     item_id: str,
@@ -267,7 +272,7 @@ async def update_system_user(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica permisos o clave de un usuario interno bajo Safe Mode."""
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_user_patch_data(payload)
 
     async with client:
@@ -295,7 +300,11 @@ async def list_scripts(
         return await client.get("/system/script")
 
 
-@system_router.post("/scripts", status_code=status.HTTP_201_CREATED)
+@system_router.post(
+    "/scripts",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_script(
     router_id: uuid.UUID,
     payload: SystemScriptCreateRequest,
@@ -303,13 +312,13 @@ async def create_script(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un script en el MikroTik."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body = {"name": payload.name, "source": payload.source, "policy": payload.policy}
     async with client:
         return await client.put("/system/script", json_data=body)
 
 
-@system_router.post("/scripts/{item_id}/run")
+@system_router.post("/scripts/{item_id}/run", dependencies=[Depends(require_action("RESTORE_BACKUP_CUSTOM_SCRIPT"))])
 async def run_script(
     router_id: uuid.UUID,
     item_id: str,
@@ -317,7 +326,7 @@ async def run_script(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Ejecuta un script interno bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await execute_safe_mutation(
             client=client,
@@ -361,7 +370,7 @@ async def list_packages(
         }
 
 
-@system_router.post("/reboot")
+@system_router.post("/reboot", dependencies=[Depends(require_action("REBOOT_SHUTDOWN"))])
 async def reboot_router(
     router_id: uuid.UUID,
     request: Request,
@@ -389,6 +398,15 @@ async def reboot_router(
         if payload is not None and getattr(payload, "reason", None) and payload.reason.strip()
         else "Reinicio manual desde consola WebFig Live"
     )
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+        required_perm_flag="can_reboot",
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -408,7 +426,9 @@ async def reboot_router(
     if intercepted is not None:
         return intercepted
 
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_reboot"
+    )
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     ip_addr = request.client.host if hasattr(request, "client") and request.client else "127.0.0.1"
@@ -446,10 +466,16 @@ async def reboot_router(
 # ============================================================================
 
 
-async def _load_active_safemode_job(redis: Any, router_id: uuid.UUID, host: str) -> dict[str, Any] | None:
+async def _load_active_safemode_job(
+    redis: Any,
+    router_id: uuid.UUID,
+    host: str,
+    tenant_id: uuid.UUID | str | None = None,
+) -> dict[str, Any] | None:
     if not redis:
         return None
-    for key in (f"rg:safemode:router:{router_id}", f"rg:safemode:host:{host}"):
+    tid_prefix = str(tenant_id) if tenant_id is not None else "default"
+    for key in (f"rg:{tid_prefix}:safemode:router:{router_id}", f"rg:{tid_prefix}:safemode:host:{host}"):
         raw = await redis.get(key)
         if raw:
             try:
@@ -461,10 +487,16 @@ async def _load_active_safemode_job(redis: Any, router_id: uuid.UUID, host: str)
     return None
 
 
-async def _clear_active_safemode_job(redis: Any, router_id: uuid.UUID, host: str) -> None:
+async def _clear_active_safemode_job(
+    redis: Any,
+    router_id: uuid.UUID,
+    host: str,
+    tenant_id: uuid.UUID | str | None = None,
+) -> None:
     if not redis:
         return
-    for key in (f"rg:safemode:router:{router_id}", f"rg:safemode:host:{host}"):
+    tid_prefix = str(tenant_id) if tenant_id is not None else "default"
+    for key in (f"rg:{tid_prefix}:safemode:router:{router_id}", f"rg:{tid_prefix}:safemode:host:{host}"):
         try:
             await redis.delete(key)
         except Exception:
@@ -508,10 +540,11 @@ async def get_safemode_status(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> dict[str, Any]:
     """Consulta el estado real del Safe Mode activo en KeyDB y en el router MikroTik."""
+    tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     _, client = await get_router_and_client(router_id, claims, db)
     try:
-        job = await _load_active_safemode_job(redis, router_id, client.host)
+        job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     finally:
         await client.close()
     if not job:
@@ -538,7 +571,7 @@ async def verify_safemode_live_on_router(
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     _, client = await get_router_and_client(router_id, claims, db)
-    job = await _load_active_safemode_job(redis, router_id, client.host)
+    job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     t0 = time.perf_counter()
     async with client:
         identity = await client.get("/system/identity")
@@ -583,15 +616,15 @@ async def confirm_safemode_changes(
     """Confirma los cambios en curso eliminando el script y scheduler de rollback en el router MikroTik."""
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
-    job = await _load_active_safemode_job(redis, router_id, client.host)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     job_name = job.get("job_name") if job else None
     menu = job.get("menu") if job else None
 
     async with client:
         await _cleanup_active_schedulers(client, job_name)
 
-    await _clear_active_safemode_job(redis, router_id, client.host)
+    await _clear_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     if menu:
         await invalidate_webfig_cache(redis, tenant_id, router_id, f"/{menu}")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
@@ -609,8 +642,8 @@ async def rollback_safemode_changes(
 
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
-    _, client = await get_router_and_client(router_id, claims, db)
-    job = await _load_active_safemode_job(redis, router_id, client.host)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
+    job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     job_name = job.get("job_name") if job else None
     menu = job.get("menu") if job else None
 
@@ -629,7 +662,7 @@ async def rollback_safemode_changes(
         elif job_name:
             await remove_deadmans_switch(client, str(job_name))
 
-    await _clear_active_safemode_job(redis, router_id, client.host)
+    await _clear_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
     if menu:
         await invalidate_webfig_cache(redis, tenant_id, router_id, f"/{menu}")
     await invalidate_webfig_cache(redis, tenant_id, router_id, "/interface")
@@ -647,7 +680,11 @@ async def rollback_safemode_changes(
 # ============================================================================
 
 
-@tools_router.post("/ping", response_model=RouterPingResponse)
+@tools_router.post(
+    "/ping",
+    response_model=RouterPingResponse,
+    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+)
 async def run_ping(
     router_id: uuid.UUID,
     payload: RouterPingRequest,
@@ -655,7 +692,7 @@ async def run_ping(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> RouterPingResponse:
     """Ejecuta comando Ping desde el MikroTik."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     body: dict[str, Any] = {
         "address": payload.address,
         "count": payload.count,
@@ -675,7 +712,7 @@ async def run_ping(
         return _parse_ping_results(payload.address, raw_res, payload.count)
 
 
-@tools_router.post("/traceroute")
+@tools_router.post("/traceroute", dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))])
 async def run_traceroute(
     router_id: uuid.UUID,
     payload: RouterTracerouteRequest,
@@ -683,7 +720,7 @@ async def run_traceroute(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Ejecuta Traceroute desde el MikroTik hacia un destino."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     body = {
         "address": payload.address,
         "count": payload.count,
@@ -694,7 +731,7 @@ async def run_traceroute(
         return await client.post("/tool/traceroute", json_data=body)
 
 
-@tools_router.post("/torch")
+@tools_router.post("/torch", dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))])
 async def run_torch(
     router_id: uuid.UUID,
     payload: RouterTorchRequest,
@@ -702,7 +739,7 @@ async def run_torch(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Captura y analiza flujos de consumo en vivo en una interfaz."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     body: dict[str, Any] = {"interface": payload.interface, "duration": payload.duration_seconds}
     if payload.src_address:
         body["src-address"] = payload.src_address
@@ -716,7 +753,7 @@ async def run_torch(
         return await client.post("/tool/torch", json_data=body)
 
 
-@tools_router.get("/logs")
+@tools_router.get("/logs", dependencies=[Depends(require_action("LIVE_DIAGNOSTICS", allow_read_only=True))])
 async def get_router_logs(
     router_id: uuid.UUID,
     topics: str | None = Query(default=None),

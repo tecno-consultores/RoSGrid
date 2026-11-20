@@ -112,7 +112,6 @@ ARCHITECTURAL_WHITELIST: Set[Tuple[str, str]] = {
     ("POST", "/api/v1/inventory/routers/{router_id}/vault/rotate"),
     ("GET", "/api/v1/ipam/addresses"),
     ("POST", "/api/v1/ipam/addresses"),
-    ("GET", "/api/v1/audit/logs/export"),
     ("GET", "/api/v1/tenants/{tenant_id}"),
     ("POST", "/api/v1/tenants/{tenant_id}/onboarding-complete"),
     ("POST", "/api/v1/routers/{router_id}/webfig/system/users"),

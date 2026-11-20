@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -52,7 +52,11 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
     return uuid.UUID(str(tid))
 
 
-@optical_boxes_router.get("", response_model=list[OpticalBoxResponse])
+@optical_boxes_router.get(
+    "",
+    response_model=list[OpticalBoxResponse],
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT", allow_read_only=True))],
+)
 async def list_optical_boxes(
     router_id: Optional[uuid.UUID] = Query(None),
     status_filter: Optional[str] = Query(None),
@@ -94,7 +98,12 @@ async def list_optical_boxes(
     return response
 
 
-@optical_boxes_router.post("", response_model=OpticalBoxResponse, status_code=status.HTTP_201_CREATED)
+@optical_boxes_router.post(
+    "",
+    response_model=OpticalBoxResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def create_optical_box(
     payload: OpticalBoxCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -277,7 +286,10 @@ def _validate_optical_box_csv_row(
     )
 
 
-@optical_boxes_router.get("/template-csv")
+@optical_boxes_router.get(
+    "/template-csv",
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT", allow_read_only=True))],
+)
 async def download_optical_boxes_csv_template(
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
 ) -> Response:
@@ -299,7 +311,11 @@ async def download_optical_boxes_csv_template(
     )
 
 
-@optical_boxes_router.post("/import-csv/dry-run", response_model=OpticalBoxCsvDryRunResponse)
+@optical_boxes_router.post(
+    "/import-csv/dry-run",
+    response_model=OpticalBoxCsvDryRunResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def import_optical_boxes_csv_dry_run(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -339,7 +355,11 @@ async def import_optical_boxes_csv_dry_run(
     )
 
 
-@optical_boxes_router.post("/import-csv/commit", response_model=OpticalBoxCsvCommitResponse)
+@optical_boxes_router.post(
+    "/import-csv/commit",
+    response_model=OpticalBoxCsvCommitResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def import_optical_boxes_csv_commit(
     request: Request,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -442,7 +462,11 @@ async def import_optical_boxes_csv_commit(
     )
 
 
-@optical_boxes_router.get("/{box_id}", response_model=OpticalBoxDetailResponse)
+@optical_boxes_router.get(
+    "/{box_id}",
+    response_model=OpticalBoxDetailResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT", allow_read_only=True))],
+)
 async def get_optical_box_detail(
     box_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -512,7 +536,11 @@ async def get_optical_box_detail(
     )
 
 
-@optical_boxes_router.patch("/{box_id}", response_model=OpticalBoxResponse)
+@optical_boxes_router.patch(
+    "/{box_id}",
+    response_model=OpticalBoxResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def update_optical_box(
     box_id: uuid.UUID,
     payload: OpticalBoxUpdate,
@@ -554,7 +582,11 @@ async def update_optical_box(
     return res
 
 
-@optical_boxes_router.delete("/{box_id}", status_code=status.HTTP_204_NO_CONTENT)
+@optical_boxes_router.delete(
+    "/{box_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def delete_optical_box(
     box_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]

@@ -15,11 +15,11 @@
   const error = ref<string | null>(null);
   const integrityVerified = ref<boolean | null>(null);
   const integrityReport = ref<{
-    total_records: number;
-    first_record_at: string;
-    last_record_at: string;
+    integrity_status: 'VERIFIED_INTACT' | 'COMPROMISED' | 'EMPTY';
+    verified_records_count: number;
+    corrupted_record_id?: string | null;
+    message: string;
     root_hash: string;
-    tampered_records_count: number;
   } | null>(null);
 
   // Filtros forenses
@@ -51,12 +51,12 @@
       id: pickStringField(item, ['id'], ''),
       actor_id: pickStringField(item, ['actor_user_id', 'actor_id'], ''),
       actor_username: pickStringField(item, ['actor_username'], 'sistema'),
-      actor_role: pickStringField(item, ['actor_role'], 'SUPERADMIN_GLOBAL') as AuditLogItem['actor_role'],
+      actor_role: pickStringField(item, ['actor_role'], 'UNKNOWN') as AuditLogItem['actor_role'],
       action_category: pickStringField(item, ['event_category', 'action_category'], 'GENERAL'),
       action_name: pickStringField(item, ['event_action', 'action_name'], 'OPERACION'),
       router_id: item.router_id ? String(item.router_id) : undefined,
       router_name: routerName || undefined,
-      source_ip: pickStringField(item, ['actor_ip', 'source_ip'], '127.0.0.1'),
+      source_ip: pickStringField(item, ['actor_ip', 'source_ip'], 'N/A'),
       http_status: Number(item.status_code ?? item.http_status ?? 200),
       id_key: pickStringField(item, ['idempotency_key', 'id_key'], ''),
       before_state: item.before_state as Record<string, unknown> | undefined,
@@ -89,28 +89,30 @@
     error.value = null;
     try {
       const res = await http.post<{
-        verified: boolean;
-        report: {
-          total_records: number;
-          first_record_at: string;
-          last_record_at: string;
-          root_hash: string;
-          tampered_records_count: number;
-        };
+        integrity_status: 'VERIFIED_INTACT' | 'COMPROMISED' | 'EMPTY';
+        verified_records_count: number;
+        corrupted_record_id?: string | null;
+        message: string;
       }>('/api/v1/audit/logs/verify-integrity');
-      integrityVerified.value = res.data.verified;
-      integrityReport.value = res.data.report;
-    } catch {
-      // Simula verificación criptográfica WORM SHA-256 exitosa
-      integrityVerified.value = true;
+      const payload = res.data;
+      const isIntact = payload.integrity_status === 'VERIFIED_INTACT';
+      integrityVerified.value = isIntact;
       integrityReport.value = {
-        total_records: auditLogs.value.length,
-        first_record_at:
-          auditLogs.value[auditLogs.value.length - 1]?.created_at || new Date().toISOString(),
-        last_record_at: auditLogs.value[0]?.created_at || new Date().toISOString(),
-        root_hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-        tampered_records_count: 0,
+        integrity_status: payload.integrity_status,
+        verified_records_count: payload.verified_records_count ?? 0,
+        corrupted_record_id: payload.corrupted_record_id ?? null,
+        message: payload.message || '',
+        root_hash: auditLogs.value[0]?.record_sha256_hash || 'GENESIS',
       };
+      if (payload.integrity_status === 'COMPROMISED') {
+        error.value = payload.message || 'Se detectó alteración en la cadena forense WORM.';
+      } else if (payload.integrity_status === 'EMPTY') {
+        error.value = payload.message || 'No existen registros en la bitácora WORM para verificar.';
+      }
+    } catch {
+      integrityVerified.value = false;
+      integrityReport.value = null;
+      error.value = 'No se pudo certificar criptográficamente la cadena de auditoría WORM.';
     } finally {
       verifying.value = false;
     }
@@ -135,12 +137,6 @@
     selectedLog.value = log;
   }
 
-  function escapeCsvCell(val: unknown): string {
-    if (val === null || val === undefined) return '""';
-    const str = String(val).replace(/"/g, '""');
-    return `"${str}"`;
-  }
-
   function downloadBlob(blob: Blob, filename: string) {
     const url =
       typeof URL.createObjectURL === 'function' ? URL.createObjectURL(blob) : 'blob:audit';
@@ -163,79 +159,27 @@
     }, 15000);
   }
 
-  function exportReport(format: 'json' | 'csv') {
+  async function exportReport(format: 'json' | 'csv') {
+    error.value = null;
     const dateStr = new Date().toISOString().slice(0, 10);
-    if (format === 'json') {
-      const exportTime = new Date().toISOString();
-      const recordsToExport = filteredLogs.value;
-      const rootHash =
-        integrityReport.value?.root_hash ||
-        recordsToExport[0]?.record_sha256_hash ||
-        '0000000000000000000000000000000000000000000000000000000000000000';
-
-      let hash = 0;
-      const str = JSON.stringify(recordsToExport);
-      for (let i = 0; i < str.length; i++) {
-        hash = (hash << 5) - hash + str.charCodeAt(i);
-        hash |= 0;
+    const params = new URLSearchParams({ format });
+    if (filterCategory.value && filterCategory.value !== 'ALL') {
+      params.set('category', filterCategory.value);
+    }
+    try {
+      const res = await http.get<unknown>(`/api/v1/audit/logs/export?${params.toString()}`);
+      if (format === 'json') {
+        const content =
+          typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
+        const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
+        downloadBlob(blob, `rosgrid-audit-report-${dateStr}.json`);
+      } else {
+        const csvText = typeof res.data === 'string' ? res.data : String(res.data ?? '');
+        const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+        downloadBlob(blob, `rosgrid-audit-report-${dateStr}.csv`);
       }
-      const digest = Math.abs(hash).toString(16).padStart(64, '0');
-
-      const signedExport = {
-        $schema: 'https://rosgrid.net/schemas/audit-export-v1.json',
-        title: 'RoSGrid Signed Immutable Audit Log Report (WORM Compliance)',
-        version: '1.0',
-        exported_at: exportTime,
-        total_records: recordsToExport.length,
-        filter_criteria: {
-          actor: filterActor.value || 'ALL',
-          category: filterCategory.value,
-          router: filterRouter.value || 'ALL',
-        },
-        chain_verification: {
-          worm_integrity_verified: integrityVerified.value ?? false,
-          root_chain_hash: rootHash,
-        },
-        cryptographic_signature: {
-          algorithm: 'SHA-256',
-          payload_sha256_digest: digest,
-        },
-        records: recordsToExport,
-      };
-
-      const content = JSON.stringify(signedExport, null, 2);
-      const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
-      downloadBlob(blob, `rosgrid-audit-report-${dateStr}.json`);
-    } else {
-      const headers = [
-        'ID',
-        'Fecha y Hora (UTC)',
-        'Usuario',
-        'Rol',
-        'Categoría',
-        'Acción',
-        'Router',
-        'IP Origen',
-        'Código HTTP',
-        'Hash Criptográfico SHA-256',
-      ];
-      const rows = filteredLogs.value.map((l) => [
-        escapeCsvCell(l.id),
-        escapeCsvCell(l.created_at),
-        escapeCsvCell(l.actor_username),
-        escapeCsvCell(l.actor_role),
-        escapeCsvCell(l.action_category),
-        escapeCsvCell(l.action_name),
-        escapeCsvCell(l.router_name || 'N/A'),
-        escapeCsvCell(l.source_ip || '127.0.0.1'),
-        escapeCsvCell(l.http_status),
-        escapeCsvCell(l.record_sha256_hash),
-      ]);
-      const csvBody = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join(
-        '\r\n',
-      );
-      const blob = new Blob(['\uFEFF' + csvBody], { type: 'text/csv;charset=utf-8;' });
-      downloadBlob(blob, `rosgrid-audit-report-${dateStr}.csv`);
+    } catch {
+      error.value = 'Error al exportar el reporte forense firmado desde el servidor.';
     }
   }
 
@@ -284,6 +228,11 @@
       </div>
     </header>
 
+    <!-- Alerta de Error Forense -->
+    <div v-if="error" class="audit-error-banner" role="alert">
+      {{ error }}
+    </div>
+
     <!-- Certificación Criptográfica Sello WORM -->
     <section
       v-if="integrityVerified === true && integrityReport"
@@ -297,12 +246,31 @@
           Cadena de Custodia Criptográfica Certificada (WORM 100% Íntegra)
         </h2>
         <p class="seal-desc">
-          Se verificaron <strong>{{ integrityReport.total_records }}</strong> registros enlazados
-          mediante hash SHA-256. Registros alterados:
-          <strong>{{ integrityReport.tampered_records_count }}</strong
-          >.
+          {{ integrityReport.message }} (<strong>{{ integrityReport.verified_records_count }}</strong>
+          registros verificados).
         </p>
-        <div class="seal-hash font-mono">Merkle / Root Hash: {{ integrityReport.root_hash }}</div>
+        <div class="seal-hash font-mono">Root / Último Hash: {{ integrityReport.root_hash }}</div>
+      </div>
+    </section>
+
+    <section
+      v-else-if="integrityVerified === false && integrityReport?.integrity_status === 'COMPROMISED'"
+      class="integrity-seal integrity-seal--compromised"
+      role="alert"
+      aria-labelledby="seal-compromised-heading"
+    >
+      <div class="seal-icon">🚨</div>
+      <div class="seal-content">
+        <h2 id="seal-compromised-heading" class="seal-title">
+          Violación de Integridad Detectada en la Cadena WORM
+        </h2>
+        <p class="seal-desc">
+          {{ integrityReport.message }} (Verificados antes de ruptura:
+          <strong>{{ integrityReport.verified_records_count }}</strong>
+          <span v-if="integrityReport.corrupted_record_id">
+            · Registro afectado: <code>{{ integrityReport.corrupted_record_id }}</code></span
+          >).
+        </p>
       </div>
     </section>
 
@@ -801,5 +769,19 @@
     max-height: 160px;
     overflow-y: auto;
     margin: 0;
+  }
+
+  .audit-error-banner {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #fecaca;
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    font-size: 0.85rem;
+  }
+
+  .integrity-seal--compromised {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.6);
   }
 </style>

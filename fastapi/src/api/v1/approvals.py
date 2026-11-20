@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.bulk_and_updates import execute_bulk_job_on_fleet
 from src.api.v1.webfig_common import (
     execute_safe_mutation,
@@ -244,7 +244,7 @@ async def _execute_deferred_pppoe_reconnect(
     owns_client = client is None
     active_client = client
     if active_client is None:
-        _, active_client = await get_router_and_client(approval.router_id, claims, db)
+        _, active_client = await get_router_and_client(approval.router_id, claims, db, require_write=True)
     try:
         active_rows = await active_client.get("ppp/active") or []
         live_id = _find_pppoe_item_id(active_rows, username)
@@ -421,7 +421,11 @@ async def _log_approval_audit(
     )
 
 
-@router.post("/{approval_id}/approve", response_model=ApprovalRequestResponse)
+@router.post(
+    "/{approval_id}/approve",
+    response_model=ApprovalRequestResponse,
+    dependencies=[Depends(require_action("APPROVE_MAKER_CHECKER"))],
+)
 async def approve_request(
     approval_id: uuid.UUID,
     payload: ApproveRequestPayload,
@@ -475,7 +479,7 @@ async def approve_request(
     client: MikrotikRestClient | None = None
     router_name: str | None = None
     if approval.router_id:
-        r_obj, client = await get_router_and_client(approval.router_id, claims, db)
+        r_obj, client = await get_router_and_client(approval.router_id, claims, db, require_write=True)
         router_name = r_obj.display_name
 
     now_utc = datetime.now(UTC)
@@ -569,7 +573,11 @@ async def approve_request(
     )
 
 
-@router.post("/{approval_id}/reject", response_model=ApprovalRequestResponse)
+@router.post(
+    "/{approval_id}/reject",
+    response_model=ApprovalRequestResponse,
+    dependencies=[Depends(require_action("APPROVE_MAKER_CHECKER"))],
+)
 async def reject_request(
     approval_id: uuid.UUID,
     payload: RejectRequestPayload,

@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_feature, require_roles
+from src.api.deps import require_action, require_feature, require_roles
 from src.api.v1.webfig_common import get_router_and_client
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -244,14 +244,18 @@ def _evaluate_overall_status(
     return "OPTIMAL"
 
 
-@router.post("/endpoint-360", response_model=Endpoint360Response)
+@router.post(
+    "/endpoint-360",
+    response_model=Endpoint360Response,
+    dependencies=[Depends(require_action("LIVE_DIAGNOSTICS"))],
+)
 async def run_endpoint_360_diagnostics(
     payload: Endpoint360Request,
     claims: dict[str, Any] = Depends(require_roles(*_DIAGNOSTICS_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Endpoint360Response:
     """Ejecuta el protocolo de diagnóstico 360° en MikroTik v7: Ping Multi-MTU, Parseo de /log y Torch."""
-    _, client = await get_router_and_client(payload.router_id, claims, db)
+    _, client = await get_router_and_client(payload.router_id, claims, db, required_perm_flag="can_execute_diagnostics")
 
     async with client:
         # 1. Ping Multi-MTU Secuencial

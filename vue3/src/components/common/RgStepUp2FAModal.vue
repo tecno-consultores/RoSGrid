@@ -12,12 +12,14 @@
       description?: string;
       revealedSecret?: string | null;
       autoPurgeSeconds?: number;
+      errorMessage?: string;
     }>(),
     {
       title: '',
       description: '',
       revealedSecret: null,
       autoPurgeSeconds: 30,
+      errorMessage: '',
     },
   );
 
@@ -171,6 +173,9 @@
               class="totp-input"
               required
             />
+          </div>
+          <div v-if="errorMessage" class="stepup-error" role="alert">
+            {{ errorMessage }}
           </div>
           <div class="form-actions">
             <button type="submit" class="btn-submit" :disabled="totpCode.trim().length !== 6">
@@ -383,5 +388,15 @@
     height: 100%;
     background: var(--rg-status-warning);
     transition: width 1s linear;
+  }
+
+  .stepup-error {
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+    font-size: 13px;
   }
 </style>

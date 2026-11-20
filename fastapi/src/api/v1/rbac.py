@@ -413,6 +413,9 @@ async def update_role_permissions(
         await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
 
     if db is not None and hasattr(db, "add"):
+        if hasattr(db, "execute"):
+            is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+            await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
         actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None
@@ -463,12 +466,21 @@ async def reset_role_permissions(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Rol '{role_name}' inválido") from e
 
+    if target_role == SystemRoleEnum.SUPERADMIN_GLOBAL:
+        raise HTTPException(
+            status_code=403,
+            detail="El rol SUPERADMIN_GLOBAL es inmutable y está reservado por el núcleo de seguridad",
+        )
+
     tenant_id = str(claims["tid"])
     redis = get_redis_client()
     await redis.delete(f"rg:{tenant_id}:rbac:{target_role.value}")
     await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
 
     if db is not None and hasattr(db, "add"):
+        if hasattr(db, "execute"):
+            is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+            await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
         actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None

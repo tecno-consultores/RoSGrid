@@ -853,6 +853,63 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     expect(themesCss).toContain('[data-theme="noc-high-contrast"] .rg-btn');
     expect(themesCss).toContain('border-width: 2px;');
   });
+
+  it('envía totp_code en handleStepUpReset2FA y muestra error en modal sin cerrarlo ante fallo (Spec 117)', async () => {
+    const { default: RgStepUp2FAModal } = await import('./RgStepUp2FAModal.vue');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-2fa',
+      username: 'admin_2fa',
+      email: 'admin2fa@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: true,
+    });
+    const postSpy = vi
+      .spyOn(http, 'post')
+      .mockRejectedValueOnce({ data: { detail: 'TOTP inválido para reseteo' } })
+      .mockResolvedValueOnce({ status: 200, data: { ok: true }, headers: new Headers() });
+
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgMcpTokenModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+
+    // Abrir modal 2FA desde menú de usuario
+    await wrapper.find('.user-profile-btn').trigger('click');
+    const resetBtn = wrapper.findAll('.dropdown-item').find((b) => b.text().includes('2FA'));
+    expect(resetBtn).toBeDefined();
+    await resetBtn!.trigger('click');
+
+    const stepUpModal = wrapper.findComponent(RgStepUp2FAModal);
+    expect(stepUpModal.props('isOpen')).toBe(true);
+
+    // 1. Fallo -> mantiene modal abierto con errorMessage visible
+    stepUpModal.vm.$emit('submit-totp', '111222');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', { totp_code: '111222' });
+    expect(stepUpModal.props('isOpen')).toBe(true);
+    expect(stepUpModal.props('errorMessage')).toContain('TOTP inválido');
+
+    // 2. Éxito -> cierra modal, limpia error, cierra sesión local y redirige a /login para re-enrolamiento 2FA
+    stepUpModal.vm.$emit('submit-totp', '654321');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', { totp_code: '654321' });
+    expect(stepUpModal.props('isOpen')).toBe(false);
+    expect(stepUpModal.props('errorMessage')).toBe('');
+    expect(authStore.user).toBeNull();
+    expect(pushMock).toHaveBeenCalledWith('/login');
+  });
 });
 
 

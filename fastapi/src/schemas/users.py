@@ -167,6 +167,7 @@ class GenerateMcpTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expiry_days: int = Field(default=90, ge=1, le=365, description="Días de validez del token MCP")
+    totp_code: str | None = Field(default=None, min_length=6, max_length=10, description="Código 2FA Step-Up del admin")
 
 
 class McpTokenResponse(BaseModel):

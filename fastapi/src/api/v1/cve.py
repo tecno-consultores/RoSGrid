@@ -11,9 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
+from src.api.v1.webfig_common import _GLOBAL_ACCESS_ROLES, _check_router_permission
 from src.db.session import get_tenant_db_session
-from src.models.core import SystemRoleEnum, Tenant
+from src.models.core import SystemRoleEnum, Tenant, UserRouterPermission
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
 from src.schemas.cve import CveSyncResponse, FleetCveSummary, RouterCveEvaluation
@@ -42,7 +43,11 @@ def _check_cve_feature(tenant: Tenant) -> None:
         )
 
 
-@router.post("/sync", response_model=CveSyncResponse)
+@router.post(
+    "/sync",
+    response_model=CveSyncResponse,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP"))],
+)
 async def sync_cve_database(
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -79,7 +84,11 @@ async def sync_cve_database(
     return sync_res
 
 
-@router.get("", response_model=FleetCveSummary)
+@router.get(
+    "",
+    response_model=FleetCveSummary,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def get_fleet_cves_summary(
     auto_sync: bool = Query(True, description="Sincronizar automáticamente si el caché de 24 horas ha expirado"),
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -140,7 +149,23 @@ async def get_fleet_cves_summary(
             last_synced_at = now_utc
             cache_expires_at = now_utc + timedelta(seconds=CVE_CACHE_TTL_SECONDS)
 
-    query = select(Router.id, Router.display_name, Router.ros_version).where(Router.tenant_id == tenant_id)
+    role = claims.get("rol")
+    has_all = claims.get("all_r", False)
+    if role in _GLOBAL_ACCESS_ROLES or has_all:
+        query = select(Router.id, Router.display_name, Router.ros_version).where(Router.tenant_id == tenant_id)
+    else:
+        user_id = uuid.UUID(claims["sub"])
+        query = (
+            select(Router.id, Router.display_name, Router.ros_version)
+            .join(
+                UserRouterPermission,
+                (UserRouterPermission.router_id == Router.id)
+                & (UserRouterPermission.tenant_id == tenant_id)
+                & (UserRouterPermission.user_id == user_id)
+                & (UserRouterPermission.can_read.is_(True)),
+            )
+            .where(Router.tenant_id == tenant_id)
+        )
     result = await db.execute(query)
     rows = result.all()
 
@@ -156,7 +181,11 @@ async def get_fleet_cves_summary(
     )
 
 
-@router.get("/routers/{router_id}", response_model=RouterCveEvaluation)
+@router.get(
+    "/routers/{router_id}",
+    response_model=RouterCveEvaluation,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def get_router_cves(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -164,6 +193,8 @@ async def get_router_cves(
 ) -> RouterCveEvaluation:
     """Evalúa las vulnerabilidades CVE que afectan a un router específico según su versión de RouterOS."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     tenant = await db.get(Tenant, tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant no encontrado")

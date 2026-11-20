@@ -6,6 +6,7 @@
 import difflib
 import json
 import logging
+import secrets
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -14,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_feature, require_roles
+from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -144,7 +145,10 @@ def _normalize_rsc_content(content: str) -> list[str]:
     "/golden-templates",
     response_model=list[GoldenTemplateResponse],
     summary="Listar plantillas de configuración homologadas del tenant",
-    dependencies=[Depends(require_roles(*_COMPLIANCE_READ_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
+    ],
 )
 async def list_golden_templates(
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -199,7 +203,10 @@ async def list_golden_templates(
     response_model=GoldenTemplateResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Crear nueva plantilla de configuración homologada",
-    dependencies=[Depends(require_roles(*_COMPLIANCE_WRITE_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_COMPLIANCE_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE")),
+    ],
 )
 async def create_golden_template(
     payload: GoldenTemplateCreateRequest,
@@ -247,6 +254,7 @@ async def create_golden_template(
     summary="Analizar desviación de configuración de un router respecto a la plantilla homologada",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
         Depends(require_feature("config_drift_monitoring_enabled")),
     ],
 )
@@ -283,26 +291,23 @@ async def check_config_drift(
         else DEFAULT_BASELINE_TEMPLATES.get(role_str, DEFAULT_BASELINE_TEMPLATES["BRANCH"])
     )
 
-    # 3. Obtener configuración activa exportada del router
+    # 3. Obtener configuración activa exportada del router (sin simulación ficticia)
     active_rsc = ""
-    client: Any = None
+    _, client = await get_router_and_client(router_id, claims, db)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
-        # Intenta exportar o listar servicios
         export_res = await client.request("GET", "/export")
         if isinstance(export_res, dict) and "script" in export_res:
             active_rsc = str(export_res["script"])
         elif isinstance(export_res, str):
             active_rsc = export_res
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning(
-            "Fallo al obtener export directo del router %s: %s. Utilizando simulación activa.", router_id, exc
-        )
-        # Simulación de drift realista para modo offline/pruebas
-        active_rsc = (
-            baseline_content
-            + '\n/ip service set telnet disabled=no\n/ip service set api disabled=no\n/ip firewall filter add chain=input port=8080 action=accept comment="Unapproved port open by tech"'
-        )
+        logger.warning("Fallo al obtener export directo del router %s: %s", router_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo obtener /export real del router '{router_obj.display_name}': {exc}",
+        ) from exc
     finally:
         if client is not None and hasattr(client, "close"):
             await client.close()
@@ -349,6 +354,7 @@ async def check_config_drift(
     summary="Remediación en 1 clic: Revertir configuración a la plantilla homologada",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE")),
         Depends(require_feature("config_drift_monitoring_enabled")),
     ],
 )
@@ -380,9 +386,8 @@ async def revert_config_drift(
             baseline_content = tpl.baseline_rsc_content
 
     # Aplicar bajo Safe Mode (60s)
-    client: Any = None
+    _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_obj.id, claims, db)
 
         async def _apply_revert() -> dict[str, Any]:
             commands = _normalize_rsc_content(baseline_content)
@@ -399,8 +404,14 @@ async def revert_config_drift(
             action="revert",
             coro_fn=_apply_revert,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning("Simulación de Safe Mode en auto-revert: %s", exc)
+        logger.warning("Fallo al ejecutar Safe Mode en auto-revert: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo revertir la configuración del router bajo Safe Mode: {exc}",
+        ) from exc
     finally:
         if client is not None and hasattr(client, "close"):
             await client.close()
@@ -423,6 +434,7 @@ async def revert_config_drift(
         after_state={"status": "HOMOLOGATED_REMEDIATED", "role": role_str},
         status_code=200,
     )
+    await db.commit()
 
     return ConfigDriftRevertResponse(
         router_id=router_obj.id,
@@ -799,7 +811,7 @@ CIS_CATALOG_BASE: list[dict[str, Any]] = [
         "category": "MAINTENANCE",
         "weight": 8,
         "severity": "HIGH",
-        "remediation_cmd": '/system scheduler add name=nightly-encrypted-backup start-time=03:00:00 interval=1d on-event="/system backup save encryption=aes-sha256 name=nightly-rosgrid-backup password=ClaveRobustaCifradoRespaldo2026"',
+        "remediation_cmd": '/system scheduler add name=nightly-encrypted-backup start-time=03:00:00 interval=1d on-event="/system backup save encryption=aes-sha256 name=nightly-rosgrid-backup password=<GENERADA_POR_ROUTER>"',
         "profile_target": "CORPORATE",
         "standard_ref": "NIST SP 800-53 CP-9 / GDPR Art. 32 / ISO 27001",
         "standard_url": "https://csrc.nist.gov/publications/detail/sp/800-53/rev-5/final",
@@ -880,6 +892,7 @@ async def get_tenant_cis_policies_helper(tenant_id: uuid.UUID) -> CisPoliciesCon
     summary="Obtener catálogo maestro completo de las 28 directivas CIS con referencias normativas",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -894,6 +907,7 @@ async def get_cis_catalog() -> list[CisPolicyRule]:
     summary="Obtener configuración y directivas de endurecimiento CIS de la empresa/tenant",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -910,6 +924,7 @@ async def get_cis_policies(
     summary="Actualizar y personalizar directivas de endurecimiento CIS para la empresa (ISP o Corporativo)",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE")),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -946,6 +961,7 @@ async def update_cis_policies(
         after_state={"profile": payload.profile, "rules_count": len(payload.rules)},
         status_code=200,
     )
+    await db.commit()
 
     return CisPoliciesConfigResponse(
         tenant_id=tenant_id,
@@ -961,6 +977,7 @@ async def update_cis_policies(
     summary="Consultar o ejecutar escaneo de seguridad CIS Hardening para RouterOS (Security Score 0-100)",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -970,6 +987,7 @@ async def update_cis_policies(
     summary="Ejecutar escaneo de seguridad CIS Hardening para RouterOS (Security Score 0-100)",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -1549,6 +1567,7 @@ async def run_cis_audit(
     summary="Endurecer Router Automáticamente (Auto-Hardening) bajo Safe Mode (60s)",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_WRITE_ROLES)),
+        Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE")),
         Depends(require_feature("cis_audit_enabled")),
     ],
 )
@@ -1582,10 +1601,17 @@ async def auto_harden_router(
     applied_weight = sum(enabled_rules_map[c].weight for c in target_codes if c in enabled_rules_map)
     new_score = 100 if payload.directive_codes_to_apply is None else min(100, 65 + applied_weight)
 
+    generated_backup_password: str | None = None
+    if "CIS-CORP-8" in target_codes:
+        generated_backup_password = (
+            payload.backup_encryption_password.strip()
+            if payload.backup_encryption_password
+            else secrets.token_urlsafe(24)
+        )
+
     # Ejecutar con Safe Mode
-    client: Any = None
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
 
         async def _apply_cis() -> dict[str, Any]:
             # 1. CIS-1.1: Deshabilitar telnet, ftp, www, api
@@ -1972,13 +1998,14 @@ async def auto_harden_router(
 
             if "CIS-CORP-8" in target_codes:
                 try:
+                    backup_pwd = generated_backup_password or secrets.token_urlsafe(24)
                     await client.put(
                         "/system/scheduler",
                         json_data={
                             "name": "nightly-encrypted-backup",
                             "start-time": "03:00:00",
                             "interval": "1d",
-                            "on-event": "/system backup save encryption=aes-sha256 name=nightly-rosgrid-backup password=ClaveRobustaCifradoRespaldo2026",
+                            "on-event": f'/system backup save encryption=aes-sha256 name=nightly-rosgrid-backup password="{backup_pwd}"',
                             "comment": "Nightly Encrypted Backup",
                         },
                     )
@@ -1993,8 +2020,14 @@ async def auto_harden_router(
             action="auto_harden",
             coro_fn=_apply_cis,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.warning("Simulación de Safe Mode en CIS auto-harden: %s", exc)
+        logger.warning("Fallo al ejecutar Safe Mode en CIS auto-harden: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo ejecutar auto-endurecimiento CIS bajo Safe Mode: {exc}",
+        ) from exc
     finally:
         if client is not None and hasattr(client, "close"):
             await client.close()
@@ -2006,7 +2039,7 @@ async def auto_harden_router(
     except Exception as exc:
         logger.warning("No se pudo persistir en KeyDB cis_applied: %s", exc)
 
-    # Registrar en WORM audit
+    # Registrar en WORM audit (sin exponer contraseñas generadas)
     actor = build_audit_actor(claims, request)
     log_entry = await write_audit_log(
         session=db,
@@ -2024,6 +2057,7 @@ async def auto_harden_router(
         after_state={"security_score": new_score, "directives_applied": len(remediation_cmds)},
         status_code=200,
     )
+    await db.commit()
 
     return CisAutoHardenResponse(
         router_id=router_obj.id,
@@ -2032,4 +2066,5 @@ async def auto_harden_router(
         executed_under_safemode=True,
         remediation_script=remediation_script,
         audit_log_id=str(log_entry.id),
+        generated_backup_password=generated_backup_password,
     )

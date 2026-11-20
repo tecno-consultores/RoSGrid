@@ -107,6 +107,8 @@ class MikrotikRestClient:
         self._ssl_verified = False
         self._observed_fingerprint: str | None = None
         self._client: httpx.AsyncClient | None = None
+        self.tenant_id: Any = None
+        self.router_id: Any = None
 
     def _get_base_url(self) -> str:
         scheme = "https" if self.use_ssl else "http"

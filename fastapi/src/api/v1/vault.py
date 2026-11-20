@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 import src.redis_layer.client as redis_client_mod
-from src.api.deps import get_client_ip, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles
+from src.api.v1.webfig_common import _check_router_permission
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -35,6 +36,7 @@ from src.redis_layer.client import get_redis_client
 from src.schemas.inventory import (
     VaultRevealRequest,
     VaultRevealResponse,
+    VaultRotateRequest,
     VaultRotateResponse,
 )
 
@@ -55,7 +57,7 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         if isinstance(cand, User):
             user = cand
     if user is None and type(db) is AsyncSession:
-        stmt = select(User).where(User.id == user_id, User.tenant_id == tenant_id)
+        stmt = select(User).where(User.id == user_id)
         res = await db.execute(stmt)
         cand = res.scalar_one_or_none()
         if isinstance(cand, User):
@@ -69,7 +71,8 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El usuario no tiene configurado 2FA TOTP para Step-Up Auth",
         )
-    aad = f"{tenant_id}:{user.id}".encode()
+    user_tenant_id = getattr(user, "tenant_id", None) or tenant_id
+    aad = f"{user_tenant_id}:{user.id}".encode()
     secret = decrypt_aes_gcm(
         totp_ct,
         totp_iv,
@@ -135,7 +138,11 @@ def _decrypt_vault_passwords(
     return cur_pass, prev_pass
 
 
-@router.post("/{router_id}/vault/reveal", response_model=VaultRevealResponse)
+@router.post(
+    "/{router_id}/vault/reveal",
+    response_model=VaultRevealResponse,
+    dependencies=[Depends(require_action("REVEAL_VAULT_KEYS"))],
+)
 async def reveal_credentials(
     router_id: uuid.UUID,
     payload: VaultRevealRequest,
@@ -225,9 +232,22 @@ async def _rotate_on_device(
             raise HTTPException(status_code=502, detail="Fallo de verificación de nueva contraseña en MikroTik")
 
 
-@router.post("/{router_id}/vault/rotate", response_model=VaultRotateResponse, include_in_schema=False)
-@router.post("/{router_id}/vault/rotate-now", response_model=VaultRotateResponse)
-@vault_legacy_router.post("/{router_id}/rotate", response_model=VaultRotateResponse)
+@router.post(
+    "/{router_id}/vault/rotate",
+    response_model=VaultRotateResponse,
+    include_in_schema=False,
+    dependencies=[Depends(require_action("TRIGGER_PASSWORD_ROTATION"))],
+)
+@router.post(
+    "/{router_id}/vault/rotate-now",
+    response_model=VaultRotateResponse,
+    dependencies=[Depends(require_action("TRIGGER_PASSWORD_ROTATION"))],
+)
+@vault_legacy_router.post(
+    "/{router_id}/rotate",
+    response_model=VaultRotateResponse,
+    dependencies=[Depends(require_action("TRIGGER_PASSWORD_ROTATION"))],
+)
 async def rotate_now(
     router_id: uuid.UUID,
     request: Request,
@@ -241,10 +261,19 @@ async def rotate_now(
         )
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
+    payload: VaultRotateRequest | None = None,
 ) -> VaultRotateResponse:
     """Rotación transaccional inmediata de la contraseña de la API REST en el router MikroTik."""
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
+
+    if not payload or not payload.totp_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Se requiere código 2FA TOTP vigente (totp_code) para rotar credenciales de bóveda",
+        )
+    await _verify_admin_totp(db, tenant_id, user_id, payload.totp_code)
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
 
     query = (
         select(Router).options(selectinload(Router.vault)).where(Router.id == router_id, Router.tenant_id == tenant_id)

@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_feature, require_roles
+from src.api.deps import require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -175,7 +175,11 @@ def _analyze_connections(
     return anomalies
 
 
-@router.get("/anomalies", response_model=TrafficAnomaliesResponse)
+@router.get(
+    "/anomalies",
+    response_model=TrafficAnomaliesResponse,
+    dependencies=[Depends(require_action("BGP_LOOKING_GLASS_IPFIX", allow_read_only=True))],
+)
 async def detect_traffic_anomalies(
     router_id: uuid.UUID = Query(..., description="ID del router a escanear"),
     threshold_pps: int = Query(default=1000, ge=100, le=1000000, description="Umbral de paquetes por segundo"),
@@ -210,7 +214,12 @@ async def detect_traffic_anomalies(
     )
 
 
-@router.post("/mitigate", response_model=TrafficMitigationResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/mitigate",
+    response_model=TrafficMitigationResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("BGP_LOOKING_GLASS_IPFIX"))],
+)
 async def mitigate_traffic_anomaly(
     payload: TrafficMitigationRequest,
     request: Request,
@@ -225,7 +234,7 @@ async def mitigate_traffic_anomaly(
             detail="Dirección IP reservada o inválida para mitigación FastDrop/Blackhole.",
         )
 
-    router_obj, client = await get_router_and_client(payload.router_id, claims, db)
+    router_obj, client = await get_router_and_client(payload.router_id, claims, db, require_write=True)
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     actor_username = claims.get("username", claims.get("sub", ""))

@@ -188,6 +188,7 @@ class RosUpdateExecuteRequest(StrictBaseModel):
         validation_alias=AliasChoices("safety_stop_threshold_percent", "safety_stop_threshold_pct"),
     )
     target_version: str | None = None
+    totp_code: str | None = Field(default=None, min_length=6, max_length=10)
 
 
 class RosUpdateExecuteResponse(StrictBaseModel):

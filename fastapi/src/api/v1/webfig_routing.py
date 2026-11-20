@@ -10,8 +10,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
+    _check_router_permission,
     cached_mikrotik_get,
     execute_safe_mutation,
     get_router_and_client,
@@ -99,7 +100,11 @@ async def list_tables(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/table", client, refresh)
 
 
-@router.post("/tables", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/tables",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_table(
     router_id: uuid.UUID,
     payload: RoutingTableCreateRequest,
@@ -111,6 +116,14 @@ async def create_table(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -125,7 +138,7 @@ async def create_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await execute_safe_mutation(
             client=client,
@@ -138,7 +151,7 @@ async def create_table(
     return res
 
 
-@router.patch("/tables/{item_id}")
+@router.patch("/tables/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def update_table(
     router_id: uuid.UUID,
     item_id: str,
@@ -157,6 +170,14 @@ async def update_table(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -171,7 +192,7 @@ async def update_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/table/{item_id}")
         return await execute_safe_mutation(
@@ -184,7 +205,7 @@ async def update_table(
         )
 
 
-@router.delete("/tables/{item_id}")
+@router.delete("/tables/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def delete_table(
     router_id: uuid.UUID,
     item_id: str,
@@ -192,6 +213,14 @@ async def delete_table(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una tabla de enrutamiento FIB personalizada."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -205,7 +234,7 @@ async def delete_table(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/table/{item_id}")
         return await execute_safe_mutation(
@@ -233,7 +262,11 @@ async def list_rules(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/rule", client, refresh)
 
 
-@router.post("/rules", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/rules",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_rule(
     router_id: uuid.UUID,
     payload: RoutingRuleCreateRequest,
@@ -249,6 +282,14 @@ async def create_rule(
     if payload.routing_mark:
         body["routing-mark"] = payload.routing_mark
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -262,7 +303,7 @@ async def create_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await execute_safe_mutation(
             client=client,
@@ -273,7 +314,7 @@ async def create_rule(
         )
 
 
-@router.patch("/rules/{item_id}")
+@router.patch("/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def update_rule(
     router_id: uuid.UUID,
     item_id: str,
@@ -298,6 +339,14 @@ async def update_rule(
     if payload.comment is not None:
         patch_data["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -312,7 +361,7 @@ async def update_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/rule/{item_id}")
         return await execute_safe_mutation(
@@ -325,7 +374,7 @@ async def update_rule(
         )
 
 
-@router.delete("/rules/{item_id}")
+@router.delete("/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def delete_rule(
     router_id: uuid.UUID,
     item_id: str,
@@ -333,6 +382,14 @@ async def delete_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de Policy Routing."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -346,7 +403,7 @@ async def delete_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/rule/{item_id}")
         return await execute_safe_mutation(
@@ -394,7 +451,11 @@ async def list_bgp_connections(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/bgp/connection", client, refresh)
 
 
-@router.post("/bgp/connections", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/bgp/connections",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_bgp_connection(
     router_id: uuid.UUID,
     payload: BgpConnectionCreateRequest,
@@ -419,6 +480,14 @@ async def create_bgp_connection(
     if payload.disabled is not None:
         body["disabled"] = payload.disabled
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -432,7 +501,7 @@ async def create_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await execute_safe_mutation(
             client=client,
@@ -443,7 +512,7 @@ async def create_bgp_connection(
         )
 
 
-@router.patch("/bgp/connections/{item_id}")
+@router.patch("/bgp/connections/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def update_bgp_connection(
     router_id: uuid.UUID,
     item_id: str,
@@ -460,6 +529,14 @@ async def update_bgp_connection(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -473,7 +550,7 @@ async def update_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/bgp/connection/{item_id}")
         return await execute_safe_mutation(
@@ -486,7 +563,7 @@ async def update_bgp_connection(
         )
 
 
-@router.delete("/bgp/connections/{item_id}")
+@router.delete("/bgp/connections/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def delete_bgp_connection(
     router_id: uuid.UUID,
     item_id: str,
@@ -494,6 +571,14 @@ async def delete_bgp_connection(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una conexión BGP bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -507,7 +592,7 @@ async def delete_bgp_connection(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/bgp/connection/{item_id}")
         return await execute_safe_mutation(
@@ -654,7 +739,11 @@ async def list_filter_rules(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/filter/rule", client, refresh)
 
 
-@router.post("/filters/rules", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/filters/rules",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
+)
 async def create_filter_rule(
     router_id: uuid.UUID,
     payload: RoutingFilterRuleCreateRequest,
@@ -666,6 +755,14 @@ async def create_filter_rule(
     if payload.comment:
         body["comment"] = payload.comment
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -680,7 +777,7 @@ async def create_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await execute_safe_mutation(
             client=client,
@@ -691,7 +788,7 @@ async def create_filter_rule(
         )
 
 
-@router.patch("/filters/rules/{item_id}")
+@router.patch("/filters/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def update_filter_rule(
     router_id: uuid.UUID,
     item_id: str,
@@ -710,6 +807,14 @@ async def update_filter_rule(
     if payload.disabled is not None:
         patch_data["disabled"] = payload.disabled
 
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -724,7 +829,7 @@ async def update_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/filter/rule/{item_id}")
         return await execute_safe_mutation(
@@ -737,7 +842,7 @@ async def update_filter_rule(
         )
 
 
-@router.delete("/filters/rules/{item_id}")
+@router.delete("/filters/rules/{item_id}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))])
 async def delete_filter_rule(
     router_id: uuid.UUID,
     item_id: str,
@@ -745,6 +850,14 @@ async def delete_filter_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de filtro de enrutamiento bajo Safe Mode o Maker-Checker."""
+    await _check_router_permission(
+        db,
+        uuid.UUID(str(claims["tid"])),
+        uuid.UUID(str(claims["sub"])),
+        router_id,
+        claims,
+        require_write=True,
+    )
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
         claims=claims,
@@ -758,7 +871,7 @@ async def delete_filter_rule(
     if intercepted is not None:
         return intercepted
 
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/routing/filter/rule/{item_id}")
         return await execute_safe_mutation(

@@ -256,6 +256,11 @@ class VaultRevealResponse(BaseModel):
     display_ttl_seconds: int = 30
 
 
+class VaultRotateRequest(StrictBaseModel):
+    model_config = ConfigDict(extra="forbid")
+    totp_code: str | None = Field(default=None, min_length=6, max_length=10)
+
+
 class VaultRotateResponse(BaseModel):
     router_id: uuid.UUID
     status: str

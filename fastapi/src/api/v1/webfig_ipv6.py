@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -56,7 +56,11 @@ async def list_ipv6_addresses(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ipv6/address", client, refresh)
 
 
-@router.post("/addresses", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/addresses",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_ipv6_address(
     router_id: uuid.UUID,
     payload: Ipv6AddressCreateRequest,
@@ -72,7 +76,7 @@ async def create_ipv6_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Asigna una dirección IPv6 estática o activa EUI-64 en una interfaz."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "address": payload.address,
         "interface": payload.interface,
@@ -95,7 +99,7 @@ async def create_ipv6_address(
     return res
 
 
-@router.patch("/addresses/{item_id}")
+@router.patch("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_ipv6_address(
     router_id: uuid.UUID,
     item_id: str,
@@ -112,7 +116,7 @@ async def update_ipv6_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una dirección IPv6 existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
         patch_data["address"] = payload.address
@@ -139,7 +143,7 @@ async def update_ipv6_address(
         )
 
 
-@router.delete("/addresses/{item_id}")
+@router.delete("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_ipv6_address(
     router_id: uuid.UUID,
     item_id: str,
@@ -155,7 +159,7 @@ async def delete_ipv6_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una dirección IPv6."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ipv6/address/{item_id}")
         return await execute_safe_mutation(
@@ -188,7 +192,11 @@ async def list_ipv6_dhcp_clients(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ipv6/dhcp-client", client, refresh)
 
 
-@router.post("/dhcp-clients", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-clients",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_ipv6_dhcp_client(
     router_id: uuid.UUID,
     payload: Ipv6DhcpClientCreateRequest,
@@ -204,7 +212,7 @@ async def create_ipv6_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un cliente DHCPv6 solicitando prefijo (PD) al proveedor."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "interface": payload.interface,
         "request": payload.request,
@@ -227,7 +235,7 @@ async def create_ipv6_dhcp_client(
         )
 
 
-@router.patch("/dhcp-clients/{item_id}")
+@router.patch("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_ipv6_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -244,7 +252,7 @@ async def update_ipv6_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un cliente DHCPv6 WAN bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.interface is not None:
         patch_data["interface"] = payload.interface
@@ -275,7 +283,7 @@ async def update_ipv6_dhcp_client(
         )
 
 
-@router.delete("/dhcp-clients/{item_id}")
+@router.delete("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_ipv6_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -291,7 +299,7 @@ async def delete_ipv6_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de cliente DHCPv6."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ipv6/dhcp-client/{item_id}")
         return await execute_safe_mutation(
@@ -324,7 +332,11 @@ async def list_ipv6_dhcp_servers(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ipv6/dhcp-server", client, refresh)
 
 
-@router.post("/dhcp-servers", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-servers",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_ipv6_dhcp_server(
     router_id: uuid.UUID,
     payload: Ipv6DhcpServerCreateRequest,
@@ -340,7 +352,7 @@ async def create_ipv6_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un servidor DHCPv6 para delegación de prefijos LAN."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "interface": payload.interface,
@@ -358,7 +370,7 @@ async def create_ipv6_dhcp_server(
         )
 
 
-@router.patch("/dhcp-servers/{item_id}")
+@router.patch("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_ipv6_dhcp_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -375,7 +387,7 @@ async def update_ipv6_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un servidor DHCPv6 existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -402,7 +414,7 @@ async def update_ipv6_dhcp_server(
         )
 
 
-@router.delete("/dhcp-servers/{item_id}")
+@router.delete("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_ipv6_dhcp_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -418,7 +430,7 @@ async def delete_ipv6_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor DHCPv6."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ipv6/dhcp-server/{item_id}")
         return await execute_safe_mutation(
@@ -451,7 +463,11 @@ async def list_ipv6_pools(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ipv6/pool", client, refresh)
 
 
-@router.post("/pools", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/pools",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_ipv6_pool(
     router_id: uuid.UUID,
     payload: Ipv6PoolCreateRequest,
@@ -467,7 +483,7 @@ async def create_ipv6_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un nuevo pool de prefijos IPv6."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "prefix": payload.prefix,
@@ -483,7 +499,7 @@ async def create_ipv6_pool(
         )
 
 
-@router.patch("/pools/{item_id}")
+@router.patch("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_ipv6_pool(
     router_id: uuid.UUID,
     item_id: str,
@@ -500,7 +516,7 @@ async def update_ipv6_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un pool de prefijos IPv6 bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -523,7 +539,7 @@ async def update_ipv6_pool(
         )
 
 
-@router.delete("/pools/{item_id}")
+@router.delete("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_ipv6_pool(
     router_id: uuid.UUID,
     item_id: str,
@@ -539,7 +555,7 @@ async def delete_ipv6_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un pool IPv6."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ipv6/pool/{item_id}")
         return await execute_safe_mutation(

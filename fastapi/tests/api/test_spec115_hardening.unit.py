@@ -525,29 +525,31 @@ async def test_deps_require_action_overrides_and_build_audit_actor() -> None:
     fake_redis = FakeAsyncRedis()
     await fake_redis.set(f"rg:{tid}:rbac:SUPPORT_L1", '{"backups.trigger": "ALLOW"}')
 
-    fake_conn = AsyncMock()
+    fake_session = AsyncMock()
     fake_row = MagicMock()
     fake_row.__getitem__ = lambda _self, _idx: {"backups.trigger": "DENY"}
     fake_res = MagicMock()
     fake_res.fetchone.return_value = fake_row
-    fake_conn.execute.return_value = fake_res
+    fake_session.execute.return_value = fake_res
 
     class _FakeCtx:
         async def __aenter__(self) -> Any:
-            return fake_conn
+            return fake_session
 
         async def __aexit__(self, *args: Any) -> None:
             return None
 
-    fake_engine = MagicMock()
-    fake_engine.connect.return_value = _FakeCtx()
+    fake_session_maker = MagicMock(return_value=_FakeCtx())
+    mock_set_ctx = AsyncMock()
 
     with (
         patch("src.api.deps.get_redis_client", return_value=fake_redis),
-        patch("src.db.session.engine", fake_engine),
+        patch("src.db.session.async_session_maker", fake_session_maker),
+        patch("src.db.session.set_tenant_context", mock_set_ctx),
     ):
         merged = await _load_role_and_user_overrides(str(tid), str(uid), "SUPPORT_L1")
         assert merged["backups.trigger"] == "DENY"
+        mock_set_ctx.assert_awaited_once()
 
         checker = require_action("backups.trigger")
         with pytest.raises(HTTPException) as exc_deny:
@@ -560,6 +562,27 @@ async def test_deps_require_action_overrides_and_build_audit_actor() -> None:
 
         ok_claims = await checker(claims={"sub": str(uid), "tid": str(tid), "rol": "SUPERADMIN_GLOBAL"})
         assert ok_claims["rol"] == "SUPERADMIN_GLOBAL"
+
+    # Fail-closed 503 en mutaciones cuando Redis/DB falla al cargar overrides RBAC vs fallback GET
+    broken_redis = MagicMock()
+    broken_redis.get = AsyncMock(side_effect=RuntimeError("KeyDB down"))
+    with patch("src.api.deps.get_redis_client", return_value=broken_redis):
+        post_req = MagicMock()
+        post_req.method = "POST"
+        with pytest.raises(HTTPException) as exc_503:
+            await require_action("REBOOT_SHUTDOWN")(
+                request=post_req,
+                claims={"sub": str(uid), "tid": str(tid), "rol": "SUPPORT_L1"},
+            )
+        assert exc_503.value.status_code == 503
+
+        get_req = MagicMock()
+        get_req.method = "GET"
+        ok_get = await require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True)(
+            request=get_req,
+            claims={"sub": str(uid), "tid": str(tid), "rol": "NOC_MONITOR"},
+        )
+        assert ok_get["rol"] == "NOC_MONITOR"
 
     actor = build_audit_actor({"sub": str(uid), "tid": str(tid), "rol": "TENANT_ADMIN"})
     assert actor["actor_username"] == "operator"

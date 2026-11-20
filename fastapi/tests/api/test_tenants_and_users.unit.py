@@ -830,12 +830,46 @@ async def test_generate_user_mcp_token_success(
         updated_at=datetime.now(UTC),
     )
 
-    db = MockDbSession(tenants=[tenant], users=[sa_user])
+    import pyotp
+
+    from src.core.crypto import encrypt_aes_gcm
+
+    totp_secret = pyotp.random_base32()
+    sa_caller_id = uuid.UUID(superadmin_auth["sub"])
+    sa_caller_tid = uuid.UUID(superadmin_auth["tid"])
+    t_ct, t_iv, t_tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), f"{sa_caller_tid}:{sa_caller_id}".encode())
+    caller_admin = User(
+        id=sa_caller_id,
+        tenant_id=sa_caller_tid,
+        username="superadmin",
+        email="superadmin@isp.test",
+        full_name="Superadmin Caller",
+        password_hash="argon2_hash",
+        role=SystemRoleEnum.SUPERADMIN_GLOBAL,
+        is_active=True,
+        is_locked=False,
+        totp_enabled=True,
+        totp_secret_ciphertext=t_ct,
+        totp_secret_iv=t_iv,
+        totp_secret_tag=t_tag,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    db = MockDbSession(tenants=[tenant], users=[sa_user, caller_admin])
     app.dependency_overrides[get_db_session] = lambda: db
     try:
-        res = await async_client.post(
+        # Sin totp_code -> 400 (Step-Up 2FA obligatorio)
+        res_no_totp = await async_client.post(
             f"/api/v1/users/{user_id}/mcp-token",
             json={"expiry_days": 180},
+            headers={**superadmin_auth, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_no_totp.status_code == 400
+
+        res = await async_client.post(
+            f"/api/v1/users/{user_id}/mcp-token",
+            json={"expiry_days": 180, "totp_code": pyotp.TOTP(totp_secret).now()},
             headers={**superadmin_auth, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res.status_code == 200, res.text
@@ -887,12 +921,40 @@ async def test_generate_user_mcp_token_rejects_unauthorized_role(
         updated_at=datetime.now(UTC),
     )
 
-    db = MockDbSession(tenants=[tenant], users=[support_user])
+    import pyotp
+
+    from src.core.crypto import encrypt_aes_gcm
+
+    totp_secret = pyotp.random_base32()
+    sa_caller_id = uuid.UUID(superadmin_auth["sub"])
+    sa_caller_tid = uuid.UUID(superadmin_auth["tid"])
+    t_ct, t_iv, t_tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), f"{sa_caller_tid}:{sa_caller_id}".encode())
+    caller_admin = User(
+        id=sa_caller_id,
+        tenant_id=sa_caller_tid,
+        username="superadmin",
+        email="superadmin@isp.test",
+        full_name="Superadmin Caller",
+        password_hash="argon2_hash",
+        role=SystemRoleEnum.SUPERADMIN_GLOBAL,
+        is_active=True,
+        is_locked=False,
+        totp_enabled=True,
+        totp_secret_ciphertext=t_ct,
+        totp_secret_iv=t_iv,
+        totp_secret_tag=t_tag,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    totp_gen = pyotp.TOTP(totp_secret)
+    now_ts = int(time.time())
+
+    db = MockDbSession(tenants=[tenant], users=[support_user, caller_admin])
     app.dependency_overrides[get_db_session] = lambda: db
     try:
         res = await async_client.post(
             f"/api/v1/users/{user_id}/mcp-token",
-            json={"expiry_days": 30},
+            json={"expiry_days": 30, "totp_code": totp_gen.at(now_ts - 30)},
             headers={**superadmin_auth, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res.status_code == 400
@@ -903,7 +965,7 @@ async def test_generate_user_mcp_token_rejects_unauthorized_role(
         support_user.is_active = False
         res_inactive = await async_client.post(
             f"/api/v1/users/{user_id}/mcp-token",
-            json={"expiry_days": 30},
+            json={"expiry_days": 30, "totp_code": totp_gen.now()},
             headers={**superadmin_auth, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res_inactive.status_code == 400
@@ -914,7 +976,7 @@ async def test_generate_user_mcp_token_rejects_unauthorized_role(
         support_user.is_locked = True
         res_locked = await async_client.post(
             f"/api/v1/users/{user_id}/mcp-token",
-            json={"expiry_days": 30},
+            json={"expiry_days": 30, "totp_code": totp_gen.at(now_ts + 30)},
             headers={**superadmin_auth, "Idempotency-Key": str(uuid.uuid4())},
         )
         assert res_locked.status_code == 400

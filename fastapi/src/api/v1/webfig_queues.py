@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     get_router_and_client,
@@ -60,7 +60,11 @@ async def list_simple_queues(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/queue/simple", client, refresh)
 
 
-@router.post("/simple", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/simple",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_simple_queue(
     router_id: uuid.UUID,
     payload: QueueSimpleCreateRequest,
@@ -68,7 +72,7 @@ async def create_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una nueva Simple Queue."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "target": payload.target,
@@ -87,7 +91,7 @@ async def create_simple_queue(
     return res
 
 
-@router.patch("/simple/{item_id}")
+@router.patch("/simple/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_simple_queue(
     router_id: uuid.UUID,
     item_id: str,
@@ -96,7 +100,7 @@ async def update_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica límites de velocidad o estado de una Simple Queue."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name:
         patch_data["name"] = payload.name
@@ -118,7 +122,7 @@ async def update_simple_queue(
     return res
 
 
-@router.delete("/simple/{item_id}")
+@router.delete("/simple/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_simple_queue(
     router_id: uuid.UUID,
     item_id: str,
@@ -126,14 +130,14 @@ async def delete_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una Simple Queue."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/queue/simple/{item_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/queue/simple")
     return res
 
 
-@router.post("/simple/move")
+@router.post("/simple/move", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def move_simple_queue(
     router_id: uuid.UUID,
     payload: QueueMoveRequest,
@@ -141,7 +145,7 @@ async def move_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Reordena la prioridad de evaluación de Simple Queues (Drag & Drop)."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body = {"numbers": payload.numbers, "destination": payload.destination}
     async with client:
         res = await client.post("/queue/simple/move", json_data=body)
@@ -169,7 +173,11 @@ async def list_queue_trees(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/queue/tree", client, refresh)
 
 
-@router.post("/tree", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/tree",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_queue_tree(
     router_id: uuid.UUID,
     payload: QueueTreeCreateRequest,
@@ -177,7 +185,7 @@ async def create_queue_tree(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un nodo en el árbol Queue Tree."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "parent": payload.parent,
@@ -194,7 +202,7 @@ async def create_queue_tree(
     return res
 
 
-@router.patch("/tree/{item_id}")
+@router.patch("/tree/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_queue_tree(
     router_id: uuid.UUID,
     item_id: str,
@@ -203,7 +211,7 @@ async def update_queue_tree(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un nodo en Queue Tree."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.parent:
         patch_data["parent"] = payload.parent
@@ -223,7 +231,7 @@ async def update_queue_tree(
     return res
 
 
-@router.delete("/tree/{item_id}")
+@router.delete("/tree/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_queue_tree(
     router_id: uuid.UUID,
     item_id: str,
@@ -231,7 +239,7 @@ async def delete_queue_tree(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un nodo de Queue Tree."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/queue/tree/{item_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/queue/tree")

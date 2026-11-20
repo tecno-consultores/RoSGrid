@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -149,8 +149,18 @@ async def list_maintenance_windows(
     return [MaintenanceWindowResponse.model_validate(w) for w in active_windows]
 
 
-@router.post("", response_model=MaintenanceWindowResponse, status_code=status.HTTP_201_CREATED)
-@router.post("/windows", response_model=MaintenanceWindowResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=MaintenanceWindowResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
+@router.post(
+    "/windows",
+    response_model=MaintenanceWindowResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def create_maintenance_window(
     payload: CreateMaintenanceWindowRequest,
     request: Request,
@@ -266,9 +276,21 @@ async def create_maintenance_window(
     return MaintenanceWindowResponse.model_validate(window)
 
 
-@router.post("/windows/{window_id}/cancel", response_model=MaintenanceWindowResponse)
-@router.delete("/windows/{window_id}", response_model=MaintenanceWindowResponse)
-@router.delete("/{window_id}", response_model=MaintenanceWindowResponse)
+@router.post(
+    "/windows/{window_id}/cancel",
+    response_model=MaintenanceWindowResponse,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
+@router.delete(
+    "/windows/{window_id}",
+    response_model=MaintenanceWindowResponse,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
+@router.delete(
+    "/{window_id}",
+    response_model=MaintenanceWindowResponse,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def cancel_maintenance_window(
     window_id: uuid.UUID,
     request: Request,

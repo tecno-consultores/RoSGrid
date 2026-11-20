@@ -56,6 +56,13 @@ def assert_router_write_role(claims: dict[str, Any]) -> None:
         )
 
 
+_PERM_FLAG_DEFAULTS: dict[str, bool] = {
+    "can_read": True,
+    "can_execute_diagnostics": True,
+    "can_export_l2_rsc": True,
+}
+
+
 async def _check_router_permission(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -63,6 +70,7 @@ async def _check_router_permission(
     router_id: uuid.UUID,
     claims: dict[str, Any],
     require_write: bool = False,
+    required_perm_flag: str | None = None,
 ) -> None:
     if require_write:
         assert_router_write_role(claims)
@@ -77,19 +85,42 @@ async def _check_router_permission(
         UserRouterPermission.router_id == router_id,
         UserRouterPermission.can_read.is_(True),
     )
-    if require_write:
-        stmt = stmt.where(UserRouterPermission.can_write_layer1.is_(True))
+    effective_flag = required_perm_flag or ("can_write_layer1" if require_write else None)
+    if effective_flag:
+        if not hasattr(UserRouterPermission, effective_flag):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permiso granular de router no válido",
+            )
+        stmt = stmt.where(getattr(UserRouterPermission, effective_flag).is_(True))
     perm = (await db.execute(stmt)).scalar_one_or_none()
     if not perm:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No tienes permiso asignado para acceder a este router",
         )
+    raw_read = getattr(perm, "can_read", None)
+    if not (True if raw_read is None else bool(raw_read)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso asignado para acceder a este router",
+        )
+    if effective_flag:
+        raw_flag = getattr(perm, effective_flag, None)
+        flag_allowed = _PERM_FLAG_DEFAULTS.get(effective_flag, False) if raw_flag is None else bool(raw_flag)
+        if not flag_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"No tienes el permiso granular '{effective_flag}' asignado para este router",
+            )
 
 
 def _create_client_from_vault(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
     try:
-        return create_client_from_vault(r, tenant_id)
+        client = create_client_from_vault(r, tenant_id)
+        client.tenant_id = tenant_id
+        client.router_id = r.id
+        return client
     except MissingRouterVaultError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -99,15 +130,21 @@ async def get_router_and_client(
     claims: dict[str, Any],
     db: AsyncSession,
     require_write: bool = False,
+    required_perm_flag: str | None = None,
 ) -> tuple[Router, MikrotikRestClient]:
     """Valida permisos del usuario y devuelve el router junto con su cliente REST configurado."""
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
 
-    if require_write:
-        await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
-    else:
-        await _check_router_permission(db, tenant_id, user_id, router_id, claims)
+    await _check_router_permission(
+        db,
+        tenant_id,
+        user_id,
+        router_id,
+        claims,
+        require_write=require_write,
+        required_perm_flag=required_perm_flag,
+    )
 
     query = (
         select(Router).options(selectinload(Router.vault)).where(Router.id == router_id, Router.tenant_id == tenant_id)
@@ -117,6 +154,8 @@ async def get_router_and_client(
         raise HTTPException(status_code=404, detail="Router no encontrado")
 
     client = _create_client_from_vault(r, tenant_id)
+    client.tenant_id = tenant_id
+    client.router_id = r.id
 
     if r.ssl_trust_status == SSLTrustStatusEnum.PENDING_TOFU or not r.ssl_sha256_fingerprint:
         try:
@@ -352,6 +391,7 @@ async def _store_active_safemode_job(
     host: str,
     router_id: uuid.UUID | None,
     job_data: dict[str, Any],
+    tenant_id: uuid.UUID | str | None = None,
 ) -> None:
     try:
         from src.redis_layer.client import get_redis_client
@@ -359,10 +399,11 @@ async def _store_active_safemode_job(
         redis = get_redis_client()
         if not redis:
             return
+        tid_prefix = str(tenant_id) if tenant_id is not None else "default"
         raw_json = json.dumps(job_data)
-        await redis.setex(f"rg:safemode:host:{host}", 90, raw_json)
+        await redis.setex(f"rg:{tid_prefix}:safemode:host:{host}", 90, raw_json)
         if router_id is not None:
-            await redis.setex(f"rg:safemode:router:{router_id}", 90, raw_json)
+            await redis.setex(f"rg:{tid_prefix}:safemode:router:{router_id}", 90, raw_json)
     except Exception as exc:
         logger.debug("No se pudo persistir metadatos de Safe Mode en KeyDB: %s", exc)
 
@@ -377,16 +418,22 @@ async def execute_safe_mutation(
     mutated_keys: list[str] | set[str] | None = None,
     router_id: uuid.UUID | None = None,
     summary: str | None = None,
+    tenant_id: uuid.UUID | str | None = None,
 ) -> Any:
     """Envuelve una mutación sensible en el motor Dead Man's Switch de 2 fases (Safe Mode a 60s)."""
     from src.mikrotik.safemode import generate_safemode_job_name, remove_deadmans_switch
 
-    # Si ya existía un job previo pendiente en el mismo router, eliminar su scheduler antes de encadenar
+    raw_tid = tenant_id if tenant_id is not None else getattr(client, "tenant_id", None)
+    effective_tid = str(raw_tid) if isinstance(raw_tid, (uuid.UUID, str)) and str(raw_tid) else "default"
+    raw_rid = router_id if router_id is not None else getattr(client, "router_id", None)
+    effective_rid = raw_rid if isinstance(raw_rid, uuid.UUID) else None
+
+    # Si ya existía un job previo pendiente en el mismo router/tenant, eliminar su scheduler antes de encadenar
     try:
         from src.redis_layer.client import get_redis_client
 
         redis = get_redis_client()
-        prev_raw = await redis.get(f"rg:safemode:host:{client.host}") if redis else None
+        prev_raw = await redis.get(f"rg:{effective_tid}:safemode:host:{client.host}") if redis else None
         if prev_raw:
             prev_job = json.loads(prev_raw)
             prev_name = prev_job.get("job_name")
@@ -445,7 +492,7 @@ async def execute_safe_mutation(
         "created_at": now_utc.isoformat(),
         "expires_at": (now_utc + timedelta(seconds=60)).isoformat(),
     }
-    await _store_active_safemode_job(client.host, router_id, job_metadata)
+    await _store_active_safemode_job(client.host, effective_rid, job_metadata, tenant_id=effective_tid)
 
     if isinstance(result, dict):
         return {

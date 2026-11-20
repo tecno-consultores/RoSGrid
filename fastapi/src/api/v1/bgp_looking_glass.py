@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_feature, require_roles
+from src.api.deps import require_action, require_feature, require_roles
 from src.api.v1.webfig_common import cached_mikrotik_get, get_router_and_client
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -108,7 +108,11 @@ def _parse_advertised_item(peer_filter: str, item: dict[str, Any]) -> BgpLooking
     )
 
 
-@router.get("/route", response_model=BgpLookingGlassRouteResponse)
+@router.get(
+    "/route",
+    response_model=BgpLookingGlassRouteResponse,
+    dependencies=[Depends(require_action("BGP_LOOKING_GLASS_IPFIX", allow_read_only=True))],
+)
 async def get_looking_glass_route(
     router_id: uuid.UUID = Query(..., description="ID del router BGP de consulta"),
     prefix: str = Query(..., min_length=1, max_length=64, description="Prefijo o CIDR a consultar"),
@@ -152,7 +156,11 @@ async def get_looking_glass_route(
     )
 
 
-@router.get("/advertised", response_model=BgpLookingGlassAdvertisedResponse)
+@router.get(
+    "/advertised",
+    response_model=BgpLookingGlassAdvertisedResponse,
+    dependencies=[Depends(require_action("BGP_LOOKING_GLASS_IPFIX", allow_read_only=True))],
+)
 async def get_looking_glass_advertised(
     router_id: uuid.UUID = Query(..., description="ID del router BGP de consulta"),
     peer: str = Query(..., min_length=1, max_length=128, description="Nombre o IP del peer BGP"),

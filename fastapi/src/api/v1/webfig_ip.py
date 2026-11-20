@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -86,7 +86,11 @@ async def list_ip_addresses(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/address", client, refresh)
 
 
-@router.post("/addresses", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/addresses",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_ip_address(
     router_id: uuid.UUID,
     payload: IpAddressCreateRequest,
@@ -102,7 +106,7 @@ async def create_ip_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Asigna una nueva dirección IP a una interfaz bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "address": payload.address,
         "interface": payload.interface,
@@ -122,7 +126,7 @@ async def create_ip_address(
         )
 
 
-@router.patch("/addresses/{item_id}")
+@router.patch("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_ip_address(
     router_id: uuid.UUID,
     item_id: str,
@@ -139,7 +143,7 @@ async def update_ip_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una dirección IP existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address:
         patch_data["address"] = payload.address
@@ -164,7 +168,7 @@ async def update_ip_address(
         )
 
 
-@router.delete("/addresses/{item_id}")
+@router.delete("/addresses/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_ip_address(
     router_id: uuid.UUID,
     item_id: str,
@@ -180,7 +184,7 @@ async def delete_ip_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una dirección IP existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/address/{item_id}")
         return await execute_safe_mutation(
@@ -213,7 +217,11 @@ async def list_routes(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/route", client, refresh)
 
 
-@router.post("/routes", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/routes",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_route(
     router_id: uuid.UUID,
     payload: IpRouteCreateRequest,
@@ -229,7 +237,7 @@ async def create_route(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una ruta estática o balanceada ECMP bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "dst-address": payload.dst_address,
         "gateway": payload.gateway,
@@ -251,7 +259,7 @@ async def create_route(
         )
 
 
-@router.patch("/routes/{item_id}")
+@router.patch("/routes/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_route(
     router_id: uuid.UUID,
     item_id: str,
@@ -268,7 +276,7 @@ async def update_route(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una ruta existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.dst_address:
         patch_data["dst-address"] = payload.dst_address
@@ -297,7 +305,7 @@ async def update_route(
         )
 
 
-@router.delete("/routes/{item_id}")
+@router.delete("/routes/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_route(
     router_id: uuid.UUID,
     item_id: str,
@@ -313,7 +321,7 @@ async def delete_route(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una ruta bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/route/{item_id}")
         return await execute_safe_mutation(
@@ -346,7 +354,11 @@ async def list_arp(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/arp", client, refresh)
 
 
-@router.post("/arp", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/arp",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_arp(
     router_id: uuid.UUID,
     payload: IpArpCreateRequest,
@@ -362,7 +374,7 @@ async def create_arp(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un amarre ARP estático."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "address": payload.address,
         "mac-address": payload.mac_address,
@@ -376,7 +388,7 @@ async def create_arp(
     return res
 
 
-@router.patch("/arp/{item_id}")
+@router.patch("/arp/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_arp(
     router_id: uuid.UUID,
     item_id: str,
@@ -393,7 +405,7 @@ async def update_arp(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una entrada ARP estática existente."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
         patch_data["address"] = payload.address
@@ -411,7 +423,7 @@ async def update_arp(
     return res
 
 
-@router.delete("/arp/{item_id}")
+@router.delete("/arp/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_arp(
     router_id: uuid.UUID,
     item_id: str,
@@ -427,7 +439,7 @@ async def delete_arp(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Limpia o elimina una entrada ARP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/ip/arp/{item_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/arp")
@@ -454,7 +466,11 @@ async def list_pools(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/pool", client, refresh)
 
 
-@router.post("/pools", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/pools",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_pool(
     router_id: uuid.UUID,
     payload: IpPoolCreateRequest,
@@ -470,7 +486,7 @@ async def create_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea o actualiza de forma idempotente un pool de direcciones IP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {"name": payload.name, "ranges": payload.ranges}
     if payload.next_pool:
         body["next-pool"] = payload.next_pool
@@ -498,7 +514,7 @@ async def create_pool(
     return res
 
 
-@router.patch("/pools/{item_id}")
+@router.patch("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_pool(
     router_id: uuid.UUID,
     item_id: str,
@@ -515,7 +531,7 @@ async def update_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica los rangos, nombre o next-pool de un pool IP existente."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -540,7 +556,7 @@ async def update_pool(
     return res
 
 
-@router.delete("/pools/{item_id}")
+@router.delete("/pools/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_pool(
     router_id: uuid.UUID,
     item_id: str,
@@ -556,7 +572,7 @@ async def delete_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un pool de conexiones IP bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/pool/{item_id}")
         res = await execute_safe_mutation(
@@ -591,7 +607,11 @@ async def list_dhcp_leases(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/dhcp-server/lease", client, refresh)
 
 
-@router.post("/dhcp-server/leases", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-server/leases",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_dhcp_lease(
     router_id: uuid.UUID,
     payload: DhcpLeaseCreateRequest,
@@ -607,7 +627,7 @@ async def create_dhcp_lease(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una reservación DHCP estática en el router bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "address": payload.address,
         "mac-address": payload.mac_address,
@@ -631,7 +651,10 @@ async def create_dhcp_lease(
     return res
 
 
-@router.post("/dhcp-server/leases/{item_id}/make-static")
+@router.post(
+    "/dhcp-server/leases/{item_id}/make-static",
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def make_dhcp_lease_static(
     router_id: uuid.UUID,
     item_id: str,
@@ -647,14 +670,14 @@ async def make_dhcp_lease_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Convierte un lease DHCP dinámico en reservación estática."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.post("/ip/dhcp-server/lease/make-static", json_data={"numbers": item_id})
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
     return res
 
 
-@router.patch("/dhcp-server/leases/{item_id}")
+@router.patch("/dhcp-server/leases/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dhcp_lease(
     router_id: uuid.UUID,
     item_id: str,
@@ -671,7 +694,7 @@ async def update_dhcp_lease(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una reservación estática DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address:
         patch_data["address"] = payload.address
@@ -691,7 +714,7 @@ async def update_dhcp_lease(
     return res
 
 
-@router.delete("/dhcp-server/leases/{item_id}")
+@router.delete("/dhcp-server/leases/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_dhcp_lease(
     router_id: uuid.UUID,
     item_id: str,
@@ -707,7 +730,7 @@ async def delete_dhcp_lease(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Libera o elimina una concesión DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/ip/dhcp-server/lease/{item_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ip/dhcp-server/lease")
@@ -734,7 +757,11 @@ async def list_dhcp_servers(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/dhcp-server", client, refresh)
 
 
-@router.post("/dhcp-servers", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-servers",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_dhcp_server(
     router_id: uuid.UUID,
     payload: DhcpServerCreateRequest,
@@ -750,7 +777,7 @@ async def create_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea o actualiza de forma idempotente una instancia de servidor DHCP en una interfaz."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "interface": payload.interface,
@@ -796,7 +823,7 @@ async def create_dhcp_server(
     return res
 
 
-@router.patch("/dhcp-servers/{item_id}")
+@router.patch("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dhcp_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -813,7 +840,7 @@ async def update_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Actualiza configuración de un servidor DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -842,7 +869,7 @@ async def update_dhcp_server(
     return res
 
 
-@router.delete("/dhcp-servers/{item_id}")
+@router.delete("/dhcp-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_dhcp_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -858,7 +885,7 @@ async def delete_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/dhcp-server/{item_id}")
         res = await execute_safe_mutation(
@@ -888,7 +915,11 @@ async def list_dhcp_networks(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/dhcp-server/network", client, refresh)
 
 
-@router.post("/dhcp-server/networks", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-server/networks",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_dhcp_network(
     router_id: uuid.UUID,
     payload: DhcpNetworkCreateRequest,
@@ -904,7 +935,7 @@ async def create_dhcp_network(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea o actualiza de forma idempotente una red para el servidor DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {"address": payload.address}
     if payload.gateway:
         body["gateway"] = payload.gateway
@@ -951,7 +982,7 @@ async def create_dhcp_network(
     return res
 
 
-@router.patch("/dhcp-server/networks/{item_id}")
+@router.patch("/dhcp-server/networks/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dhcp_network(
     router_id: uuid.UUID,
     item_id: str,
@@ -968,7 +999,7 @@ async def update_dhcp_network(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una red existente del servidor DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
         patch_data["address"] = payload.address
@@ -997,7 +1028,7 @@ async def update_dhcp_network(
     return res
 
 
-@router.delete("/dhcp-server/networks/{item_id}")
+@router.delete("/dhcp-server/networks/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_dhcp_network(
     router_id: uuid.UUID,
     item_id: str,
@@ -1013,7 +1044,7 @@ async def delete_dhcp_network(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una subred del servidor DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/dhcp-server/network/{item_id}")
         res = await execute_safe_mutation(
@@ -1048,7 +1079,11 @@ async def list_dhcp_clients(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/dhcp-client", client, refresh)
 
 
-@router.post("/dhcp-clients", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dhcp-clients",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_dhcp_client(
     router_id: uuid.UUID,
     payload: DhcpClientCreateRequest,
@@ -1064,7 +1099,7 @@ async def create_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un nuevo cliente DHCP en una interfaz WAN."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "interface": payload.interface,
         "add-default-route": "yes" if payload.add_default_route else "no",
@@ -1085,7 +1120,7 @@ async def create_dhcp_client(
         )
 
 
-@router.patch("/dhcp-clients/{item_id}")
+@router.patch("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -1102,7 +1137,7 @@ async def update_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un cliente DHCP WAN."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.interface is not None:
         patch_data["interface"] = payload.interface
@@ -1133,7 +1168,7 @@ async def update_dhcp_client(
     return res
 
 
-@router.delete("/dhcp-clients/{item_id}")
+@router.delete("/dhcp-clients/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -1149,7 +1184,7 @@ async def delete_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un cliente DHCP WAN."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/dhcp-client/{item_id}")
         return await execute_safe_mutation(
@@ -1162,7 +1197,7 @@ async def delete_dhcp_client(
         )
 
 
-@router.post("/dhcp-clients/{item_id}/renew")
+@router.post("/dhcp-clients/{item_id}/renew", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def renew_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -1178,12 +1213,12 @@ async def renew_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Renueva concesión WAN del cliente DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await client.post("/ip/dhcp-client/renew", json_data={"numbers": item_id})
 
 
-@router.post("/dhcp-clients/{item_id}/release")
+@router.post("/dhcp-clients/{item_id}/release", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def release_dhcp_client(
     router_id: uuid.UUID,
     item_id: str,
@@ -1199,7 +1234,7 @@ async def release_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Libera concesión WAN del cliente DHCP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await client.post("/ip/dhcp-client/release", json_data={"numbers": item_id})
 
@@ -1226,8 +1261,8 @@ async def get_dns_info(
         }
 
 
-@router.patch("/dns")
-@router.post("/dns/set")
+@router.patch("/dns", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
+@router.post("/dns/set", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dns_settings(
     router_id: uuid.UUID,
     payload: DnsSettingsUpdateRequest,
@@ -1243,7 +1278,7 @@ async def update_dns_settings(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Actualiza los parámetros globales del resolver DNS del router (menú singleton /ip/dns/set)."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.servers is not None:
         patch_data["servers"] = payload.servers
@@ -1271,7 +1306,11 @@ async def update_dns_settings(
         )
 
 
-@router.post("/dns/static", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dns/static",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_dns_static(
     router_id: uuid.UUID,
     payload: DnsStaticCreateRequest,
@@ -1287,7 +1326,7 @@ async def create_dns_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un registro DNS estático local en el router."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "name": payload.name,
         "type": payload.type,
@@ -1311,7 +1350,7 @@ async def create_dns_static(
         )
 
 
-@router.patch("/dns/static/{item_id}")
+@router.patch("/dns/static/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_dns_static(
     router_id: uuid.UUID,
     item_id: str,
@@ -1328,7 +1367,7 @@ async def update_dns_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un registro DNS estático existente."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -1357,7 +1396,7 @@ async def update_dns_static(
         )
 
 
-@router.delete("/dns/static/{item_id}")
+@router.delete("/dns/static/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_dns_static(
     router_id: uuid.UUID,
     item_id: str,
@@ -1373,7 +1412,7 @@ async def delete_dns_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un registro DNS estático."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         before = await client.get(f"/ip/dns/static/{item_id}")
         return await execute_safe_mutation(
@@ -1386,7 +1425,7 @@ async def delete_dns_static(
         )
 
 
-@router.post("/dns/flush-cache")
+@router.post("/dns/flush-cache", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def flush_dns_cache(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(
@@ -1401,7 +1440,7 @@ async def flush_dns_cache(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Vacía la caché DNS del router."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await client.post("/ip/dns/cache/flush")
 
@@ -1441,7 +1480,7 @@ async def list_services(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ip/service", client, refresh)
 
 
-@router.patch("/services/{item_id}")
+@router.patch("/services/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_service(
     router_id: uuid.UUID,
     item_id: str,
@@ -1457,7 +1496,7 @@ async def update_service(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica puerto o IPs permitidas de un servicio con regla anti-suicidio en www-ssl."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.port is not None:
         patch_data["port"] = payload.port

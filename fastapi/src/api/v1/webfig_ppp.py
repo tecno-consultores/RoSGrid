@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -80,7 +80,7 @@ async def list_active_sessions(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ppp/active", client, refresh)
 
 
-@router.delete("/active/{session_id}")
+@router.delete("/active/{session_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def disconnect_active_session(
     router_id: uuid.UUID,
     session_id: str,
@@ -88,7 +88,7 @@ async def disconnect_active_session(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Reconexión Rápida L1: Desconecta una sesión PPP activa para forzar reconexión del CPE."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/ppp/active/{session_id}")
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, "/ppp/active")
@@ -178,7 +178,11 @@ def _build_pppoe_server_patch_data(payload: PppoeServerUpdateRequest) -> dict[st
     return patch_data
 
 
-@router.post("/secrets", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/secrets",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_secret(
     router_id: uuid.UUID,
     payload: PppSecretCreateRequest,
@@ -186,13 +190,13 @@ async def create_secret(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una nueva cuenta de usuario PPP/VPN."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body = _build_secret_create_body(payload)
     async with client:
         return await client.put("/ppp/secret", json_data=body)
 
 
-@router.patch("/secrets/{item_id}")
+@router.patch("/secrets/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_secret(
     router_id: uuid.UUID,
     item_id: str,
@@ -201,13 +205,13 @@ async def update_secret(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica perfil de velocidad, IP, caller-id o estado de un secret PPP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_secret_patch_data(payload)
     async with client:
         return await client.patch(f"/ppp/secret/{item_id}", json_data=patch_data)
 
 
-@router.delete("/secrets/{item_id}")
+@router.delete("/secrets/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_secret(
     router_id: uuid.UUID,
     item_id: str,
@@ -215,7 +219,7 @@ async def delete_secret(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una cuenta PPP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await client.delete(f"/ppp/secret/{item_id}")
 
@@ -235,7 +239,11 @@ async def list_profiles(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ppp/profile", client, refresh)
 
 
-@router.post("/profiles", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/profiles",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_profile(
     router_id: uuid.UUID,
     payload: PppProfileCreateRequest,
@@ -243,7 +251,7 @@ async def create_profile(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un nuevo perfil PPP."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {"name": payload.name}
     if payload.local_address:
         body["local-address"] = payload.local_address
@@ -261,7 +269,7 @@ async def create_profile(
         return await client.put("/ppp/profile", json_data=body)
 
 
-@router.patch("/profiles/{item_id}")
+@router.patch("/profiles/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_profile(
     router_id: uuid.UUID,
     item_id: str,
@@ -270,7 +278,7 @@ async def update_profile(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un perfil PPP existente."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name:
         patch_data["name"] = payload.name
@@ -292,7 +300,7 @@ async def update_profile(
         return await client.patch(f"/ppp/profile/{item_id}", json_data=patch_data)
 
 
-@router.delete("/profiles/{item_id}")
+@router.delete("/profiles/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_profile(
     router_id: uuid.UUID,
     item_id: str,
@@ -300,7 +308,7 @@ async def delete_profile(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un perfil PPP personalizado."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         return await client.delete(f"/ppp/profile/{item_id}")
 
@@ -325,7 +333,11 @@ async def list_pppoe_servers(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/pppoe-server/server", client, refresh)
 
 
-@router.post("/pppoe-servers", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/pppoe-servers",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))],
+)
 async def create_pppoe_server(
     router_id: uuid.UUID,
     payload: PppoeServerCreateRequest,
@@ -333,7 +345,7 @@ async def create_pppoe_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un servidor concentrador PPPoE bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     body: dict[str, Any] = {
         "service-name": payload.service_name,
         "interface": payload.interface,
@@ -358,7 +370,7 @@ async def create_pppoe_server(
         )
 
 
-@router.patch("/pppoe-servers/{item_id}")
+@router.patch("/pppoe-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def update_pppoe_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -367,7 +379,7 @@ async def update_pppoe_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un servidor concentrador PPPoE existente bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_pppoe_server_patch_data(payload)
 
     menu = "interface/pppoe-server/server"
@@ -383,7 +395,7 @@ async def update_pppoe_server(
         )
 
 
-@router.delete("/pppoe-servers/{item_id}")
+@router.delete("/pppoe-servers/{item_id}", dependencies=[Depends(require_action("CONFIG_STANDARD_L1"))])
 async def delete_pppoe_server(
     router_id: uuid.UUID,
     item_id: str,
@@ -391,7 +403,7 @@ async def delete_pppoe_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor concentrador PPPoE bajo Safe Mode."""
-    _, client = await get_router_and_client(router_id, claims, db)
+    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     menu = "interface/pppoe-server/server"
     async with client:
         before = await client.get(f"/{menu}/{item_id}")

@@ -741,7 +741,7 @@ async def test_subscribers_provisioning_csv_live_candidates_and_ping() -> None:
     assert sub_dev.onu_mac_address == "AA:BB:CC:DD:EE:88"
 
     # 8. ping_subscriber_device_live: sub inválido, 404s, IP desde paréntesis, time inválido, extended=True (líneas 1843-2015)
-    bad_claims = {"tid": str(tid), "sub": "not-a-uuid", "username": "tech1"}
+    bad_claims = {"tid": str(tid), "sub": "not-a-uuid", "username": "tech1", "rol": "TENANT_ADMIN"}
     db.execute.return_value = _MockResult(single=None)
     with (
         patch("src.api.v1.subscribers.DiagnosticGovernor.check_user_rate_limit", AsyncMock()),
@@ -925,12 +925,19 @@ async def test_wifi_capsman_fallbacks_errors_and_quick_setup() -> None:
     with patch("src.api.v1.wifi.get_router_and_client", AsyncMock(side_effect=RuntimeError("conn error"))):
         await get_capsman_overview(r_obj.id, db=db, claims=claims)
         await list_capsman_ssids(r_obj.id, db=db, claims=claims)
-        await create_capsman_ssid(
-            r_obj.id, WifiSsidProfile(id="1", name="n", ssid="s", security_type="wpa2-psk"), db=db, claims=claims
-        )
         await list_security_profiles(r_obj.id, db=db, claims=claims)
         await list_provisioning_rules(r_obj.id, db=db, claims=claims)
         await list_wifi_clients(r_obj.id, db=db, claims=claims)
+
+    # En mutaciones de Wi-Fi, el fallo ocurre al ejecutar la operación en cliente tras verificar permisos (no silencia 403/404)
+    err_ssid_cli = AsyncMock()
+    err_ssid_cli.__aenter__ = AsyncMock(side_effect=RuntimeError("conn error"))
+    err_ssid_cli.__aexit__ = AsyncMock(return_value=None)
+    with patch("src.api.v1.wifi.get_router_and_client", AsyncMock(return_value=(r_obj, err_ssid_cli))):
+        ssid_err_res = await create_capsman_ssid(
+            r_obj.id, WifiSsidProfile(id="1", name="n", ssid="s", security_type="wpa2-psk"), db=db, claims=claims
+        )
+        assert ssid_err_res is not None
 
     # 4. Re-raise HTTPException en mutaciones y ramas de delete_capsman_configuration / reprovision / delete_wifi_client
     with patch(
@@ -1612,6 +1619,7 @@ async def test_webfig_layer2_missing_branches() -> None:
         requires_maker_checker=True,
     )
     with (
+        patch("src.api.v1.webfig_layer2.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
         patch("src.api.v1.webfig_layer2._resolve_rpc_target_and_args", return_value=("certificate/sign", {}, mc_desc)),
         patch(
             "src.api.v1.webfig_layer2.intercept_maker_checker_if_needed",

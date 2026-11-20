@@ -465,6 +465,35 @@ def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeAsyncRedis:
     return fake
 
 
+@pytest.fixture(autouse=True)
+def fake_unit_rbac_db_session(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("integration") is not None:
+        return
+
+    class _DummyExecResult:
+        def fetchone(self) -> None:
+            return None
+
+        def scalar_one_or_none(self) -> None:
+            return None
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.info: dict[str, Any] = {}
+
+        async def execute(self, *_args: Any, **_kwargs: Any) -> _DummyExecResult:
+            return _DummyExecResult()
+
+    class _DummySessionCtx:
+        async def __aenter__(self) -> _DummySession:
+            return _DummySession()
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr("src.db.session.async_session_maker", lambda: _DummySessionCtx())
+
+
 @pytest.fixture
 async def async_client() -> AsyncGenerator[AsyncClient]:
     transport = ASGITransport(app=app)

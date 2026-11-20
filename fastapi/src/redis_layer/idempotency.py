@@ -44,6 +44,7 @@ def is_valid_uuid(val: str) -> bool:
 
 _MAX_PREAUTH_CACHE_BYTES = 65536
 _MAX_IDEMPOTENCY_RESPONSE_BYTES = 262144
+_MAX_IDEMPOTENCY_REQUEST_BYTES = 4 * 1024 * 1024
 
 
 def compute_request_hash(method: str, path: str, body: bytes, query: str = "") -> str:
@@ -167,7 +168,7 @@ def _extract_raw_token_idemp(request: Request) -> str | None:
     return None
 
 
-def _decode_actors_from_token(token: str) -> tuple[str | None, str | None]:
+def _decode_actors_from_token(token: str) -> tuple[str | None, str | None, bool]:
     try:
         payload = jwt.decode(
             token,
@@ -177,17 +178,20 @@ def _decode_actors_from_token(token: str) -> tuple[str | None, str | None]:
         )
         tid = payload.get("tid")
         sub = payload.get("sub")
-        return str(tid) if tid else None, str(sub) if sub else None
+        is_sa = payload.get("rol") == "SUPERADMIN_GLOBAL"
+        return str(tid) if tid else None, str(sub) if sub else None, is_sa
     except Exception:
-        return None, None
+        return None, None, False
 
 
 def _populate_actors_from_token(request: Request, raw_token: str) -> None:
-    tid, sub = _decode_actors_from_token(raw_token)
+    tid, sub, is_sa = _decode_actors_from_token(raw_token)
     if tid and not getattr(request.state, "tenant_id", None):
         request.state.tenant_id = tid
     if sub and not getattr(request.state, "user_id", None):
         request.state.user_id = sub
+    if not getattr(request.state, "is_superadmin_global", False):
+        request.state.is_superadmin_global = is_sa
 
 
 def _extract_and_populate_token_actors(request: Request) -> None:
@@ -207,6 +211,26 @@ def _resolve_idempotency_actors(request: Request) -> tuple[str, str]:
     )
 
 
+async def _read_bounded_request_body(request: Request, max_bytes: int = _MAX_IDEMPOTENCY_REQUEST_BYTES) -> bytes | None:
+    content_length = request.headers.get("Content-Length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                return None
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    request._body = body
+    return body
+
+
 class IdempotencyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         if _should_bypass_idempotency(request.method, request.url.path):
@@ -219,12 +243,19 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 content={"detail": "Cabecera Idempotency-Key (UUID) obligatoria para operaciones mutables"},
             )
 
+        body = await _read_bounded_request_body(request)
+        if body is None:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "El tamaño de la petición supera el límite máximo permitido (4 MiB)"},
+            )
+
         tenant_id_str, user_id_str = _resolve_idempotency_actors(request)
         is_preauth = tenant_id_str == "global" or user_id_str == "anonymous"
-        max_cache_bytes = _MAX_PREAUTH_CACHE_BYTES if is_preauth else _MAX_IDEMPOTENCY_RESPONSE_BYTES
-        redis_key = f"rg:{tenant_id_str}:idemp:{user_id_str}:{idemp_key}"
+        if is_preauth:
+            return await call_next(request)
 
-        body = await request.body()
+        redis_key = f"rg:{tenant_id_str}:idemp:{user_id_str}:{idemp_key}"
         req_hash = compute_request_hash(request.method, request.url.path, body, str(request.url.query))
 
         redis = get_redis_client()
@@ -234,7 +265,9 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         try:
             response = await call_next(request)
-            await _cache_completed_idempotency(redis, redis_key, response, max_body_bytes=max_cache_bytes)
+            await _cache_completed_idempotency(
+                redis, redis_key, response, max_body_bytes=_MAX_IDEMPOTENCY_RESPONSE_BYTES
+            )
             return response
         except Exception:
             await redis.delete(redis_key)

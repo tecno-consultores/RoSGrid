@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_roles
-from src.api.v1.webfig_common import get_router_and_client
+from src.api.deps import require_action, require_roles
+from src.api.v1.webfig_common import _check_router_permission, get_router_and_client
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -441,7 +441,11 @@ def _decrypt_backup_rsc(backup: RouterBackup, tenant_id: uuid.UUID) -> str:
 # ============================================================================
 
 
-@router.get("", response_model=BackupListResponse)
+@router.get(
+    "",
+    response_model=BackupListResponse,
+    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
+)
 async def list_backups(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_ALLOWED_BACKUP_ROLES)),
@@ -449,6 +453,8 @@ async def list_backups(
 ) -> BackupListResponse:
     """Historial de respaldos del router con ventana de retención de 30 días."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     stmt = (
         select(RouterBackup)
         .where(RouterBackup.tenant_id == tenant_id, RouterBackup.router_id == router_id)
@@ -498,7 +504,9 @@ async def _execute_router_backup_core(
     db: AsyncSession,
 ) -> tuple[Any, BackupTriggerResponse]:
     """Ejecuta la exportación .rsc, deduplicación SHA-256, cifrado AES-GCM y registro WORM para un router."""
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_trigger_backup"
+    )
     cleaned_rsc = await export_router_rsc(client)
     rsc_hash = hashlib.sha256(cleaned_rsc.encode("utf-8")).hexdigest()
     now_utc = datetime.now(UTC)
@@ -574,7 +582,11 @@ async def _execute_router_backup_core(
     )
 
 
-@router.post("/trigger", response_model=BackupTriggerResponse)
+@router.post(
+    "/trigger",
+    response_model=BackupTriggerResponse,
+    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT"))],
+)
 async def trigger_backup(
     router_id: uuid.UUID,
     request: Request,
@@ -601,7 +613,11 @@ async def trigger_backup(
     return trigger_resp
 
 
-@batch_backups_router.post("/batch-trigger", response_model=BatchBackupTriggerResponse)
+@batch_backups_router.post(
+    "/batch-trigger",
+    response_model=BatchBackupTriggerResponse,
+    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT"))],
+)
 async def trigger_batch_backups(
     body: BatchBackupTriggerRequest,
     request: Request,
@@ -678,7 +694,11 @@ async def trigger_batch_backups(
     )
 
 
-@router.get("/diff", response_model=BackupGitDiffResponse)
+@router.get(
+    "/diff",
+    response_model=BackupGitDiffResponse,
+    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
+)
 async def get_backup_diff(
     router_id: uuid.UUID,
     base_backup_id: uuid.UUID = Query(...),
@@ -688,6 +708,8 @@ async def get_backup_diff(
 ) -> BackupGitDiffResponse:
     """Comparador visual de configuraciones estilo Git (unified_diff) entre dos respaldos o contra LIVE."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     base_backup = await db.get(RouterBackup, base_backup_id)
     if not base_backup or base_backup.tenant_id != tenant_id or base_backup.router_id != router_id:
         raise HTTPException(status_code=404, detail="Respaldo base no encontrado")
@@ -730,7 +752,10 @@ async def get_backup_diff(
     )
 
 
-@router.get("/{backup_id}/download")
+@router.get(
+    "/{backup_id}/download",
+    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
+)
 async def download_backup_file(
     router_id: uuid.UUID,
     backup_id: uuid.UUID,
@@ -740,6 +765,8 @@ async def download_backup_file(
 ) -> Response:
     """Descarga el respaldo (.rsc descifrado en texto plano o .backup binario)."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     backup = await db.get(RouterBackup, backup_id)
     if not backup or backup.tenant_id != tenant_id or backup.router_id != router_id:
         raise HTTPException(status_code=404, detail="Respaldo no encontrado")

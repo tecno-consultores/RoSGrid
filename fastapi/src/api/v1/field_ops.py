@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_feature, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -68,7 +68,11 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
 # ============================================================================
 # 1. ÓRDENES DE INSTALACIÓN DE CAMPO
 # ============================================================================
-@router.get("/orders", response_model=list[FieldOrderResponse])
+@router.get(
+    "/orders",
+    response_model=list[FieldOrderResponse],
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT", allow_read_only=True))],
+)
 async def list_field_orders(
     status_filter: Optional[FieldOrderStatusEnum] = Query(None),
     my_orders_only: bool = Query(False),
@@ -92,7 +96,12 @@ async def list_field_orders(
     return res.scalars().all()
 
 
-@router.post("/orders", response_model=FieldOrderResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/orders",
+    response_model=FieldOrderResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def create_field_order(
     payload: FieldOrderCreate,
     request: Request = None,  # type: ignore[assignment]
@@ -151,7 +160,11 @@ async def create_field_order(
 # ============================================================================
 # 2. VERIFICACIÓN DE ABONADO EN VIVO (1-CLICK FIELD TEST)
 # ============================================================================
-@router.post("/verify/{customer_service_id}", response_model=FieldVerifySubscriberResponse)
+@router.post(
+    "/verify/{customer_service_id}",
+    response_model=FieldVerifySubscriberResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def verify_subscriber_live(
     customer_service_id: uuid.UUID,
     payload: Optional[FieldVerifySubscriberRequest] = None,
@@ -252,7 +265,11 @@ async def verify_subscriber_live(
 # ============================================================================
 # 3. CERTIFICACIÓN DE ENTREGA
 # ============================================================================
-@router.post("/certify", response_model=FieldOrderResponse)
+@router.post(
+    "/certify",
+    response_model=FieldOrderResponse,
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def certify_installation(
     payload: FieldCertifyOrderRequest,
     request: Request = None,  # type: ignore[assignment]
@@ -376,7 +393,11 @@ async def certify_installation(
 # ============================================================================
 # 4. MOTOR DE DETECCIÓN DE CORTES DE FIBRA Y CAÍDAS MASIVAS
 # ============================================================================
-@router.post("/detect-fiber-cuts", response_model=list[FiberCutIncidentResponse])
+@router.post(
+    "/detect-fiber-cuts",
+    response_model=list[FiberCutIncidentResponse],
+    dependencies=[Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT"))],
+)
 async def detect_fiber_cuts_engine(
     threshold_onus: int = Query(
         3, description="Mínimo de ONUs caídas en el mismo puerto PON o caja para considerar corte"

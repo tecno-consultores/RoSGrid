@@ -651,7 +651,8 @@
               <input
                 id="webhook-auth"
                 v-model="webhookAuthHeader"
-                type="text"
+                type="password"
+                autocomplete="new-password"
                 class="tactical-input"
                 placeholder="Bearer eyJhbGci..."
               />

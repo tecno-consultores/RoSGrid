@@ -33,6 +33,9 @@ Object.defineProperty(window, 'localStorage', {
   configurable: true,
 });
 
+const GLOBAL_TENANT_ID = 'tenant-global';
+const USER_STORAGE_KEY = 'rosgrid_user';
+
 describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -43,7 +46,7 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     id: 'usr-001',
     username: 'admin',
     email: 'admin@rosgrid.local',
-    tenant_id: 'tenant-global',
+    tenant_id: GLOBAL_TENANT_ID,
     tenant_slug: 'corp',
     role: 'SUPERADMIN_GLOBAL',
     totp_enabled: true,
@@ -219,7 +222,7 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     inventory.setRouters([
       {
         id: 'r-tenant-a',
-        tenant_id: 'tenant-global',
+        tenant_id: GLOBAL_TENANT_ID,
         display_name: 'Router Tenant A',
         ip_address: '10.0.0.1',
         api_port: 443,
@@ -279,6 +282,63 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
       },
     ]);
     auth.clearAuth();
+    expect(inventory.routers).toEqual([]);
+  });
+
+  it('sincroniza logout y cambio de tenant entre pestañas vía StorageEvent (Spec 117)', () => {
+    const auth = useAuthStore();
+    const inventory = useInventoryStore();
+
+    auth.setAuth(sampleUser, 'csrf-a', 'sid-a');
+    inventory.setRouters([
+      {
+        id: 'r-tab-1',
+        tenant_id: GLOBAL_TENANT_ID,
+        display_name: 'Router Tab 1',
+        ip_address: '10.0.0.10',
+        api_port: 443,
+        ros_version: '7.16',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+
+    // Cambio de tenant en otra pestaña -> limpia stores dependientes del tenant
+    const otherTenantId = 'tenant-other';
+    const otherTenantUser = { ...sampleUser, tenant_id: otherTenantId, tenant_slug: 'other' };
+    window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(otherTenantUser));
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: USER_STORAGE_KEY,
+        newValue: JSON.stringify(otherTenantUser),
+      }),
+    );
+    expect(auth.user?.tenant_id).toBe(otherTenantId);
+    expect(inventory.routers).toEqual([]);
+
+    // Logout en otra pestaña -> limpia usuario, tokens CSRF/sesión y stores
+    inventory.setRouters([
+      {
+        id: 'r-tab-2',
+        tenant_id: otherTenantId,
+        display_name: 'Router Tab 2',
+        ip_address: '10.0.0.11',
+        api_port: 443,
+        ros_version: '7.16',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+    window.localStorage.removeItem(USER_STORAGE_KEY);
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: USER_STORAGE_KEY,
+        newValue: null,
+      }),
+    );
+    expect(auth.user).toBeNull();
+    expect(auth.csrfToken).toBeNull();
+    expect(auth.sessionId).toBeNull();
     expect(inventory.routers).toEqual([]);
   });
 });

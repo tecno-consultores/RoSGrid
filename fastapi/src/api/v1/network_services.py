@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, require_feature, require_roles
+from src.api.deps import get_client_ip, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -94,7 +94,11 @@ async def _resolve_subscriber_target_ip(device: SubscriberDevice) -> Optional[st
 # ============================================================================
 
 
-@router.get("/{service_id}", response_model=NetworkServiceDetailResponse)
+@router.get(
+    "/{service_id}",
+    response_model=NetworkServiceDetailResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
+)
 async def get_network_service_detail(
     service_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -113,7 +117,11 @@ async def get_network_service_detail(
     return device
 
 
-@router.post("/{service_id}/isolate", response_model=NetworkServiceActionResponse)
+@router.post(
+    "/{service_id}/isolate",
+    response_model=NetworkServiceActionResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def isolate_network_service(
     service_id: uuid.UUID,
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
@@ -150,9 +158,9 @@ async def isolate_network_service(
 
     target_ip = await _resolve_subscriber_target_ip(device)
 
-    # Ejecución en MikroTik RouterOS v7
+    # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
+    _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(device.router_id, claims, db)
         async with client:
             # 1. Agregar a lista de firewall AISLADOS_TECNICO si tiene IP
             if target_ip:
@@ -186,7 +194,6 @@ async def isolate_network_service(
     # Actualizar estado en Base de Datos
     device.status = CustomerServiceStatusEnum.SUSPENDED
     device.updated_at = datetime.now(UTC)
-    await db.commit()
 
     # Registro en Auditoría Inmutable WORM
     await write_audit_log(
@@ -206,6 +213,7 @@ async def isolate_network_service(
             "target_ip": target_ip,
         },
     )
+    await db.commit()
 
     # Despachar evento para Webhooks salientes
     await publish_network_service_event(
@@ -230,7 +238,11 @@ async def isolate_network_service(
     )
 
 
-@router.post("/{service_id}/restore", response_model=NetworkServiceActionResponse)
+@router.post(
+    "/{service_id}/restore",
+    response_model=NetworkServiceActionResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def restore_network_service(
     service_id: uuid.UUID,
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
@@ -267,9 +279,9 @@ async def restore_network_service(
 
     target_ip = await _resolve_subscriber_target_ip(device)
 
-    # Ejecución en MikroTik RouterOS v7
+    # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
+    _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(device.router_id, claims, db)
         async with client:
             # 1. Retirar de lista AISLADOS_TECNICO
             if target_ip:
@@ -306,7 +318,6 @@ async def restore_network_service(
     # Actualizar estado en Base de Datos
     device.status = CustomerServiceStatusEnum.ACTIVE
     device.updated_at = datetime.now(UTC)
-    await db.commit()
 
     # Registro en Auditoría Inmutable WORM
     await write_audit_log(
@@ -326,6 +337,7 @@ async def restore_network_service(
             "target_ip": target_ip,
         },
     )
+    await db.commit()
 
     # Despachar evento para Webhooks salientes
     await publish_network_service_event(
@@ -350,7 +362,11 @@ async def restore_network_service(
     )
 
 
-@router.post("/{service_id}/change-rate-limit", response_model=NetworkServiceActionResponse)
+@router.post(
+    "/{service_id}/change-rate-limit",
+    response_model=NetworkServiceActionResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
 async def change_network_service_rate_limit(
     service_id: uuid.UUID,
     payload: ChangeRateLimitRequest,
@@ -378,9 +394,9 @@ async def change_network_service_rate_limit(
             status_code=status.HTTP_404_NOT_FOUND, detail="Perfil de ancho de banda destino no encontrado"
         )
 
-    # Modificar límites en caliente en RouterOS v7
+    # Modificar límites en caliente en RouterOS v7 (autorización fuera de try/except)
+    _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
     try:
-        _, client = await get_router_and_client(device.router_id, claims, db)
         async with client:
             q_name = f"SUB_{device.endpoint_identifier}"
             queues = await client.get(f"/queue/simple?name={q_name}")
@@ -406,7 +422,6 @@ async def change_network_service_rate_limit(
     # Actualizar perfil en Base de Datos
     device.bandwidth_profile_id = profile.id
     device.updated_at = datetime.now(UTC)
-    await db.commit()
 
     # Registro en Auditoría Inmutable WORM
     await write_audit_log(
@@ -427,6 +442,7 @@ async def change_network_service_rate_limit(
             "bandwidth_profile_name": profile.name,
         },
     )
+    await db.commit()
 
     return NetworkServiceActionResponse(
         status="RATE_LIMIT_UPDATED",

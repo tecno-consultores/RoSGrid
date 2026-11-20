@@ -7,10 +7,11 @@ Cubre: Config Drift, SD-WAN WireGuard Hub & Spoke, CIS Benchmark Hardening,
 Switching & Rogue DHCP, SLA Tracker y WiFi CAPsMAN / WiFiWave2.
 """
 
+import re
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class StrictBaseModel(BaseModel):
@@ -195,6 +196,9 @@ class CisAuditResponse(BaseModel):
     audited_at: str
 
 
+_BACKUP_PASSWORD_RE = re.compile(r"^[A-Za-z0-9._!@#%^&*+=:-]{16,64}$")
+
+
 class CisAutoHardenRequest(StrictBaseModel):
     """Solicitud de endurecimiento automático (Auto-Hardening)."""
 
@@ -202,6 +206,18 @@ class CisAutoHardenRequest(StrictBaseModel):
 
     router_id: uuid.UUID
     directive_codes_to_apply: list[str] | None = None
+    backup_encryption_password: str | None = Field(default=None, min_length=16, max_length=64)
+
+    @field_validator("backup_encryption_password")
+    @classmethod
+    def _validate_backup_password(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _BACKUP_PASSWORD_RE.match(value):
+            raise ValueError(
+                "La contraseña de respaldo debe tener entre 16 y 64 caracteres seguros sin espacios ni comillas/metacaracteres CLI."
+            )
+        return value
 
 
 class CisAutoHardenResponse(BaseModel):
@@ -213,6 +229,7 @@ class CisAutoHardenResponse(BaseModel):
     executed_under_safemode: bool
     remediation_script: str
     audit_log_id: str
+    generated_backup_password: str | None = None
 
 
 class CisPolicyRule(BaseModel):

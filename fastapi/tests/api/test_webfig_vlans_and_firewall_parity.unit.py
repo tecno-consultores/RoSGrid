@@ -7,6 +7,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from src.api.v1.webfig_firewall import list_rules
 from src.api.v1.webfig_interfaces import (
@@ -200,60 +201,83 @@ async def test_firewall_support_l2_maker_checker_interception():
     }
     mock_db = AsyncMock()
     mock_db.add = MagicMock()
+    fake_router = MagicMock(id=router_id)
+    fake_client = AsyncMock()
+    fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+    fake_client.__aexit__ = AsyncMock(return_value=None)
 
-    res_create = await create_rule(
-        router_id=router_id,
-        proto="ip",
-        table_type="filter",
-        payload=FirewallRuleCreateRequest(chain="input", action="accept", comment="L2 rule"),
-        claims=l2_claims,
-        db=mock_db,
-    )
-    assert isinstance(res_create, JSONResponse)
-    assert res_create.status_code == 202
+    # Sin permiso de escritura sobre el router debe fallar 403 ANTES de interceptar en Maker-Checker
+    with (
+        patch(
+            "src.api.v1.webfig_firewall.get_router_and_client",
+            AsyncMock(side_effect=HTTPException(status_code=403, detail="Permiso insuficiente")),
+        ),
+        pytest.raises(HTTPException) as exc_fw_403,
+    ):
+        await create_rule(
+            router_id=router_id,
+            proto="ip",
+            table_type="filter",
+            payload=FirewallRuleCreateRequest(chain="input", action="accept", comment="L2 rule"),
+            claims=l2_claims,
+            db=mock_db,
+        )
+    assert exc_fw_403.value.status_code == 403
 
-    res_update = await update_rule(
-        router_id=router_id,
-        proto="ip",
-        table_type="filter",
-        rule_id="*1",
-        payload=FirewallRuleUpdateRequest(disabled=True),
-        claims=l2_claims,
-        db=mock_db,
-    )
-    assert isinstance(res_update, JSONResponse)
-    assert res_update.status_code == 202
+    with patch("src.api.v1.webfig_firewall.get_router_and_client", AsyncMock(return_value=(fake_router, fake_client))):
+        res_create = await create_rule(
+            router_id=router_id,
+            proto="ip",
+            table_type="filter",
+            payload=FirewallRuleCreateRequest(chain="input", action="accept", comment="L2 rule"),
+            claims=l2_claims,
+            db=mock_db,
+        )
+        assert isinstance(res_create, JSONResponse)
+        assert res_create.status_code == 202
 
-    res_del = await delete_rule(
-        router_id=router_id,
-        proto="ip",
-        table_type="filter",
-        rule_id="*1",
-        claims=l2_claims,
-        db=mock_db,
-    )
-    assert isinstance(res_del, JSONResponse)
-    assert res_del.status_code == 202
+        res_update = await update_rule(
+            router_id=router_id,
+            proto="ip",
+            table_type="filter",
+            rule_id="*1",
+            payload=FirewallRuleUpdateRequest(disabled=True),
+            claims=l2_claims,
+            db=mock_db,
+        )
+        assert isinstance(res_update, JSONResponse)
+        assert res_update.status_code == 202
 
-    res_al_create = await create_address_list(
-        router_id=router_id,
-        proto="ip",
-        payload=AddressListCreateRequest(list="bogons", address="10.99.0.0/16"),
-        claims=l2_claims,
-        db=mock_db,
-    )
-    assert isinstance(res_al_create, JSONResponse)
-    assert res_al_create.status_code == 202
+        res_del = await delete_rule(
+            router_id=router_id,
+            proto="ip",
+            table_type="filter",
+            rule_id="*1",
+            claims=l2_claims,
+            db=mock_db,
+        )
+        assert isinstance(res_del, JSONResponse)
+        assert res_del.status_code == 202
 
-    res_al_del = await delete_address_list(
-        router_id=router_id,
-        proto="ip",
-        item_id="*AL1",
-        claims=l2_claims,
-        db=mock_db,
-    )
-    assert isinstance(res_al_del, JSONResponse)
-    assert res_al_del.status_code == 202
+        res_al_create = await create_address_list(
+            router_id=router_id,
+            proto="ip",
+            payload=AddressListCreateRequest(list="bogons", address="10.99.0.0/16"),
+            claims=l2_claims,
+            db=mock_db,
+        )
+        assert isinstance(res_al_create, JSONResponse)
+        assert res_al_create.status_code == 202
+
+        res_al_del = await delete_address_list(
+            router_id=router_id,
+            proto="ip",
+            item_id="*AL1",
+            claims=l2_claims,
+            db=mock_db,
+        )
+        assert isinstance(res_al_del, JSONResponse)
+        assert res_al_del.status_code == 202
 
 
 @pytest.mark.asyncio
@@ -276,8 +300,37 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
         "rol": "SUPPORT_L1",
     }
 
+    from src.models.core import UserRouterPermission
+
     mock_db = AsyncMock()
     mock_db.add = MagicMock()
+
+    # Caso negativo: usuario L1 sin permiso asignado sobre router recibe 403 antes de Maker-Checker
+    mock_no_perm = MagicMock()
+    mock_no_perm.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_no_perm
+    with pytest.raises(HTTPException) as exc_vlan_403:
+        await create_vlan(
+            router_id=router_id,
+            payload=VlanCreateRequest(name="vlan20", vlan_id=20, interface="ether1", comment="VLAN L1"),
+            claims=l1_claims,
+            db=mock_db,
+        )
+    assert exc_vlan_403.value.status_code == 403
+
+    l1_perm = UserRouterPermission(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        router_id=router_id,
+        can_read=True,
+        can_write_layer1=True,
+        bypass_maker_checker=False,
+    )
+    mock_perm_res = MagicMock()
+    mock_perm_res.scalar_one_or_none.return_value = l1_perm
+    mock_empty_dup = MagicMock()
+    mock_empty_dup.scalars.return_value.all.return_value = []
+    mock_db.execute.side_effect = [mock_perm_res, mock_perm_res, mock_empty_dup]
 
     res_vlan = await create_vlan(
         router_id=router_id,
@@ -306,13 +359,11 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
         created_at=datetime.now(UTC),
     )
 
-    mock_perm_res = MagicMock()
-    mock_perm_res.scalar_one_or_none.return_value = None
     mock_dup_res = MagicMock()
     mock_dup_scalars = MagicMock()
     mock_dup_scalars.all.return_value = [existing_req]
     mock_dup_res.scalars.return_value = mock_dup_scalars
-    mock_db.execute.side_effect = [mock_perm_res, mock_dup_res]
+    mock_db.execute.side_effect = [mock_perm_res, mock_perm_res, mock_dup_res]
 
     res_dup = await create_vlan(
         router_id=router_id,

@@ -5,6 +5,7 @@
 export interface RequestOptions extends RequestInit {
   idempotencyKey?: string;
   skipAuthRefresh?: boolean;
+  csrfToken?: string | null;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -180,6 +181,7 @@ function isMutableMethod(method?: string): boolean {
 }
 
 const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+const CSRF_HEADER = 'X-CSRF-Token';
 
 function buildHeaders(method: string, options: RequestOptions, csrfToken?: string | null): Headers {
   const headers = new Headers(options.headers || {});
@@ -190,8 +192,8 @@ function buildHeaders(method: string, options: RequestOptions, csrfToken?: strin
     headers.set('Accept', 'application/json');
   }
   if (isMutableMethod(method)) {
-    const token = csrfToken || readStoredCsrfToken() || readCsrfCookie();
-    if (token) headers.set('X-CSRF-Token', token);
+    const token = csrfToken || readCsrfCookie() || readStoredCsrfToken();
+    if (token) headers.set(CSRF_HEADER, token);
     if (!headers.has(IDEMPOTENCY_HEADER)) {
       headers.set(IDEMPOTENCY_HEADER, options.idempotencyKey || generateUuidV7());
     }
@@ -242,15 +244,26 @@ export function resolveUrl(path: string): string {
   return `${baseUrl}${normalizedPath}`;
 }
 
-let refreshPromiseSingleton: Promise<boolean> | null = null;
+interface RefreshRotationResult {
+  ok: boolean;
+  csrfToken: string | null;
+}
 
-async function executeRefreshTokenRotation(): Promise<boolean> {
+let refreshPromiseSingleton: Promise<RefreshRotationResult> | null = null;
+
+async function executeRefreshTokenRotation(): Promise<RefreshRotationResult> {
   try {
+    const csrfToken = readCsrfCookie() || readStoredCsrfToken();
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers[CSRF_HEADER] = csrfToken;
+    }
     const res = await fetch(resolveUrl('/api/v1/auth/refresh'), {
       method: 'POST',
       credentials: 'include',
-      headers: { Accept: 'application/json' },
+      headers,
     });
+    let nextToken: string | null = null;
     if (res.ok) {
       let rotatedToken: string | null = null;
       if (typeof res.json === 'function') {
@@ -263,18 +276,18 @@ async function executeRefreshTokenRotation(): Promise<boolean> {
           // Ignora si la respuesta no contiene JSON
         }
       }
-      const nextToken = rotatedToken || readCsrfCookie();
+      nextToken = rotatedToken || readCsrfCookie();
       if (nextToken) {
         syncRefreshedCsrfToken(nextToken);
       }
     }
-    return res.ok;
+    return { ok: res.ok, csrfToken: nextToken };
   } catch {
-    return false;
+    return { ok: false, csrfToken: null };
   }
 }
 
-async function requestTokenRefresh(): Promise<boolean> {
+async function requestTokenRefresh(): Promise<RefreshRotationResult> {
   if (!refreshPromiseSingleton) {
     refreshPromiseSingleton = executeRefreshTokenRotation().finally(() => {
       refreshPromiseSingleton = null;
@@ -336,7 +349,7 @@ export async function request<T = unknown>(
   options: RequestOptions = {},
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
-  const headers = buildHeaders(method, options);
+  const headers = buildHeaders(method, options, options.csrfToken);
   const effectiveIdempotencyKey = headers.get(IDEMPOTENCY_HEADER) || options.idempotencyKey;
 
   const init: RequestInit = {
@@ -369,16 +382,17 @@ export async function request<T = unknown>(
     url.includes('/api/v1/system/diagnostics/ui-error');
 
   if (response.status === 401 && !isAuthEndpoint && !options.skipAuthRefresh) {
-    const refreshed = await requestTokenRefresh();
-    if (refreshed) {
+    const refreshResult = await requestTokenRefresh();
+    if (refreshResult.ok) {
       const retryHeaders = options.headers ? new Headers(options.headers) : undefined;
       if (retryHeaders) {
-        retryHeaders.delete('X-CSRF-Token');
+        retryHeaders.delete(CSRF_HEADER);
       }
       return request<T>(url, {
         ...options,
         ...(retryHeaders ? { headers: retryHeaders } : {}),
         ...(effectiveIdempotencyKey ? { idempotencyKey: effectiveIdempotencyKey } : {}),
+        ...(refreshResult.csrfToken ? { csrfToken: refreshResult.csrfToken } : {}),
         skipAuthRefresh: true,
       });
     }

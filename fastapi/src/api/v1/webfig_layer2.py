@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims
+from src.api.deps import get_current_user_claims, require_action
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/routers/{router_id}/webfig/layer2", tags=["WebFig Layer 2"])
 
 _PATH_REGEX = re.compile(r"^[a-z0-9-]+(?:/[a-z0-9\-*._]+)*$")
+_ITEM_ID_REGEX = re.compile(r"^[A-Za-z0-9*._:-]{1,128}$")
+_RPC_ACTION_REGEX = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _PROPLIST_TOKEN_REGEX = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
 _FORBIDDEN_L2_PREFIXES = (
@@ -343,15 +345,44 @@ def _validate_l2_path(ros_path: str) -> str:
     return cleaned
 
 
-def _check_l2_write_permission(claims: dict[str, Any], perm: UserRouterPermission | None) -> None:
+def _validate_l2_item_id(item_id: str) -> str:
+    cleaned = item_id.strip()
+    if not _ITEM_ID_REGEX.match(cleaned) or ".." in cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Identificador de registro inválido o sospechoso: '{item_id}'",
+        )
+    return cleaned
+
+
+def _compose_l2_item_path(clean_path: str, item_id: str) -> tuple[str, str]:
+    clean_item_id = _validate_l2_item_id(item_id)
+    full_path = f"{clean_path}/{clean_item_id}"
+    lowered = full_path.lower()
+    for forbidden in _FORBIDDEN_L2_PREFIXES:
+        if lowered == forbidden or lowered.startswith(f"{forbidden}/"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Acceso prohibido: La ruta '{full_path}' está reservada para módulos especializados del sistema.",
+            )
+    return clean_item_id, full_path
+
+
+def _check_l2_write_permission(
+    claims: dict[str, Any],
+    perm: UserRouterPermission | None,
+    required_flag: str = "can_write_layer2",
+) -> None:
     role = claims.get("rol")
     if role in _GLOBAL_L2_WRITE_ROLES:
         return
-    if role == SystemRoleEnum.SUPPORT_L3.value and (claims.get("all_r", False) or (perm and perm.can_write_layer2)):
+    if role == SystemRoleEnum.SUPPORT_L3.value and (
+        claims.get("all_r", False) or (perm is not None and bool(getattr(perm, required_flag, False)))
+    ):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Privilegios insuficientes para mutaciones en WebFig Capa 2 (se requiere can_write_layer2)",
+        detail=f"Privilegios insuficientes para mutaciones en WebFig Capa 2 (se requiere {required_flag})",
     )
 
 
@@ -642,7 +673,11 @@ def _build_catalog_groups(packages: list[str]) -> list[CatalogMenuGroup]:
 # ============================================================================
 
 
-@router.get("/catalog", response_model=WebfigLayer2CatalogResponse)
+@router.get(
+    "/catalog",
+    response_model=WebfigLayer2CatalogResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL", allow_read_only=True))],
+)
 async def get_catalog(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -681,7 +716,11 @@ async def get_catalog(
     )
 
 
-@router.get("/rpc-catalog/{ros_path:path}", response_model=list[Layer2RpcActionDescriptor])
+@router.get(
+    "/rpc-catalog/{ros_path:path}",
+    response_model=list[Layer2RpcActionDescriptor],
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL", allow_read_only=True))],
+)
 async def get_rpc_catalog(
     router_id: uuid.UUID,
     ros_path: str,
@@ -695,7 +734,11 @@ async def get_rpc_catalog(
     return get_rpc_actions_for_path(clean_path)
 
 
-@router.get("/inspect/{ros_path:path}", response_model=Layer2InspectResponse)
+@router.get(
+    "/inspect/{ros_path:path}",
+    response_model=Layer2InspectResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL", allow_read_only=True))],
+)
 async def inspect_layer2_schema(
     router_id: uuid.UUID,
     ros_path: str,
@@ -723,7 +766,11 @@ async def inspect_layer2_schema(
     )
 
 
-@router.get("/resource/{ros_path:path}", response_model=DynamicLayer2CollectionResponse)
+@router.get(
+    "/resource/{ros_path:path}",
+    response_model=DynamicLayer2CollectionResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL", allow_read_only=True))],
+)
 async def get_resource(
     router_id: uuid.UUID,
     ros_path: str,
@@ -793,7 +840,11 @@ async def get_resource(
     )
 
 
-@router.post("/query/{ros_path:path}", response_model=DynamicLayer2CollectionResponse)
+@router.post(
+    "/query/{ros_path:path}",
+    response_model=DynamicLayer2CollectionResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL", allow_read_only=True))],
+)
 async def query_resource_server_side(
     router_id: uuid.UUID,
     ros_path: str,
@@ -856,7 +907,10 @@ async def query_resource_server_side(
     )
 
 
-@router.post("/resource/{ros_path:path}")
+@router.post(
+    "/resource/{ros_path:path}",
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL"))],
+)
 async def create_resource(
     router_id: uuid.UUID,
     ros_path: str,
@@ -871,7 +925,9 @@ async def create_resource(
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
+    )
 
     async def _action() -> Any:
         return await client.put(clean_path, payload.attributes)
@@ -907,7 +963,10 @@ async def create_resource(
     return res
 
 
-@router.patch("/resource/{ros_path:path}/{item_id}")
+@router.patch(
+    "/resource/{ros_path:path}/{item_id}",
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL"))],
+)
 async def update_resource(
     router_id: uuid.UUID,
     ros_path: str,
@@ -920,11 +979,13 @@ async def update_resource(
 ) -> Any:
     """Edición universal de registro en Capa 2 con antes/después y Safe Mode."""
     clean_path = _validate_l2_path(ros_path)
+    clean_item_id, full_path = _compose_l2_item_path(clean_path, item_id)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
-    full_path = f"{clean_path}/{item_id}"
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
+    )
     attributes, enable_safemode = _extract_attributes_and_safemode(payload)
 
     if full_path in _KNOWN_SINGLETON_PATHS:
@@ -982,10 +1043,10 @@ async def update_resource(
         await db.commit()
         return res
 
-    before_state = await client.get(f"{clean_path}/{item_id}")
+    before_state = await client.get(full_path)
 
     async def _action() -> Any:
-        return await client.patch(f"{clean_path}/{item_id}", attributes)
+        return await client.patch(full_path, attributes)
 
     if enable_safemode:
         try:
@@ -994,7 +1055,7 @@ async def update_resource(
                 clean_path,
                 "update",
                 _action,
-                item_id=item_id,
+                item_id=clean_item_id,
                 before_state=before_state if isinstance(before_state, dict) else None,
             )
         finally:
@@ -1018,7 +1079,7 @@ async def update_resource(
         router_id=router_id,
         router_display_name=router_obj.display_name,
         ros_rest_method="PATCH",
-        ros_rest_endpoint=f"/rest/{clean_path}/{item_id}",
+        ros_rest_endpoint=f"/rest/{full_path}",
         idempotency_key=idempotency_key,
         before_state=before_state if isinstance(before_state, dict) else None,
         after_state=attributes,
@@ -1028,8 +1089,14 @@ async def update_resource(
     return res
 
 
-@router.patch("/resource/{ros_path:path}")
-@router.patch("/singleton/{ros_path:path}")
+@router.patch(
+    "/resource/{ros_path:path}",
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL"))],
+)
+@router.patch(
+    "/singleton/{ros_path:path}",
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL"))],
+)
 async def update_singleton_resource(
     router_id: uuid.UUID,
     ros_path: str,
@@ -1045,7 +1112,9 @@ async def update_singleton_resource(
     _check_l2_write_permission(claims, perm)
 
     attributes, enable_safemode = _extract_attributes_and_safemode(payload)
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
+    )
     before_state = await client.get(clean_path)
 
     async def _action_singleton() -> Any:
@@ -1105,7 +1174,10 @@ async def update_singleton_resource(
 update_resource_singleton = update_singleton_resource
 
 
-@router.delete("/resource/{ros_path:path}/{item_id}")
+@router.delete(
+    "/resource/{ros_path:path}/{item_id}",
+    dependencies=[Depends(require_action("WEBFIG_L2_UNIVERSAL"))],
+)
 async def delete_resource(
     router_id: uuid.UUID,
     ros_path: str,
@@ -1117,14 +1189,17 @@ async def delete_resource(
 ) -> Any:
     """Eliminación universal protegida de registros en Capa 2."""
     clean_path = _validate_l2_path(ros_path)
+    clean_item_id, full_path = _compose_l2_item_path(clean_path, item_id)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
-    router_obj, client = await get_router_and_client(router_id, claims, db)
-    before_state = await client.get(f"{clean_path}/{item_id}")
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
+    )
+    before_state = await client.get(full_path)
 
     async def _action() -> Any:
-        return await client.delete(f"{clean_path}/{item_id}")
+        return await client.delete(full_path)
 
     try:
         res = await execute_safe_mutation(
@@ -1132,7 +1207,7 @@ async def delete_resource(
             clean_path,
             "delete",
             _action,
-            item_id=item_id,
+            item_id=clean_item_id,
             before_state=before_state if isinstance(before_state, dict) else None,
         )
     finally:
@@ -1151,7 +1226,7 @@ async def delete_resource(
         router_id=router_id,
         router_display_name=router_obj.display_name,
         ros_rest_method="DELETE",
-        ros_rest_endpoint=f"/rest/{clean_path}/{item_id}",
+        ros_rest_endpoint=f"/rest/{full_path}",
         idempotency_key=idempotency_key,
         before_state=before_state if isinstance(before_state, dict) else None,
         status_code=200,
@@ -1168,9 +1243,10 @@ async def _apply_single_bulk_op(
     comment: str | None,
 ) -> dict[str, Any]:
     """Ejecuta una operación individual dentro de un lote de Capa 2."""
+    clean_item_id, full_path = _compose_l2_item_path(clean_path, item_id)
     if action == "remove":
-        await client.delete(f"{clean_path}/{item_id}")
-        return {"item_id": item_id, "status": "DELETED"}
+        await client.delete(full_path)
+        return {"item_id": clean_item_id, "status": "DELETED"}
     patch_body: dict[str, Any] = {}
     if action == "enable":
         patch_body["disabled"] = "false"
@@ -1178,11 +1254,15 @@ async def _apply_single_bulk_op(
         patch_body["disabled"] = "true"
     elif action == "comment":
         patch_body["comment"] = comment or ""
-    await client.patch(f"{clean_path}/{item_id}", patch_body)
-    return {"item_id": item_id, "status": "UPDATED", "applied": patch_body}
+    await client.patch(full_path, patch_body)
+    return {"item_id": clean_item_id, "status": "UPDATED", "applied": patch_body}
 
 
-@router.post("/bulk/{ros_path:path}", response_model=DynamicLayer2BulkResponse)
+@router.post(
+    "/bulk/{ros_path:path}",
+    response_model=DynamicLayer2BulkResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_BULK_OPS"))],
+)
 async def execute_bulk_operation(
     router_id: uuid.UUID,
     ros_path: str,
@@ -1194,9 +1274,13 @@ async def execute_bulk_operation(
 ) -> DynamicLayer2BulkResponse:
     """Operaciones por lote (enable, disable, comment, remove) bajo ventana única de Safe Mode (60s)."""
     clean_path = _validate_l2_path(ros_path)
+    for item_id in payload.item_ids:
+        _compose_l2_item_path(clean_path, item_id)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
-    _check_l2_write_permission(claims, perm)
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    _check_l2_write_permission(claims, perm, required_flag="can_bulk_edit_l2")
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_bulk_edit_l2"
+    )
 
     results: list[dict[str, Any]] = []
 
@@ -1290,7 +1374,11 @@ async def _fetch_latest_backup_section(
         return f"/{clean_path.replace('/', ' ')}\n", None
 
 
-@router.post("/export/{ros_path:path}", response_model=DynamicLayer2ExportResponse)
+@router.post(
+    "/export/{ros_path:path}",
+    response_model=DynamicLayer2ExportResponse,
+    dependencies=[Depends(require_action("WEBFIG_L2_EXPORT_RSC", allow_read_only=True))],
+)
 async def export_layer2_submenu(
     router_id: uuid.UUID,
     ros_path: str,
@@ -1302,7 +1390,9 @@ async def export_layer2_submenu(
     """Exportación contextual .rsc de un submenú de Capa 2 y comparación Diff contra el último respaldo Git."""
     clean_path = _validate_l2_path(ros_path)
     tenant_id = uuid.UUID(claims["tid"])
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=False, required_perm_flag="can_export_l2_rsc"
+    )
     try:
         live_rsc = await _fetch_live_submenu_rsc(client, clean_path, payload.mode)
     finally:
@@ -1358,19 +1448,41 @@ def _resolve_rpc_target_and_args(
 ) -> tuple[str, dict[str, Any], Layer2RpcActionDescriptor | None]:
     """Resuelve el endpoint REST final, inyecta el ID de fila si aplica y retorna el descriptor RPC."""
     args = dict(payload.arguments)
-    if not payload.action:
-        return clean_path, args, None
+    raw_action = (payload.action or "").strip().strip("/")
+    if not raw_action:
+        descriptor: Layer2RpcActionDescriptor | None = None
+        if "/" in clean_path:
+            parent_path, last_seg = clean_path.rsplit("/", 1)
+            parent_catalog = get_rpc_actions_for_path(parent_path)
+            descriptor = next(
+                (d for d in parent_catalog if d.action == last_seg or d.ros_endpoint == clean_path),
+                None,
+            )
+        if payload.item_id:
+            clean_item_id = _validate_l2_item_id(payload.item_id)
+            id_key = descriptor.id_param_key if descriptor else "numbers"
+            args.setdefault(id_key, clean_item_id)
+        return clean_path, args, descriptor
 
-    target_ep = f"{clean_path}/{payload.action.strip('/')}"
+    if not _RPC_ACTION_REGEX.match(raw_action) or ".." in raw_action:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Acción RPC inválida o sospechosa: '{payload.action}'",
+        )
+    target_ep = _validate_l2_path(f"{clean_path}/{raw_action}")
     catalog = get_rpc_actions_for_path(clean_path)
-    descriptor = next((d for d in catalog if d.action == payload.action), None)
+    descriptor = next((d for d in catalog if d.action == raw_action or d.ros_endpoint == target_ep), None)
     if payload.item_id:
+        clean_item_id = _validate_l2_item_id(payload.item_id)
         id_key = descriptor.id_param_key if descriptor else "numbers"
-        args.setdefault(id_key, payload.item_id)
+        args.setdefault(id_key, clean_item_id)
     return target_ep, args, descriptor
 
 
-@router.post("/command/{ros_path:path}")
+@router.post(
+    "/command/{ros_path:path}",
+    dependencies=[Depends(require_action("WEBFIG_L2_RPC_COMMANDS"))],
+)
 async def execute_command(
     router_id: uuid.UUID,
     ros_path: str,
@@ -1383,31 +1495,32 @@ async def execute_command(
     clean_path = _validate_l2_path(ros_path)
     target_ep, rpc_args, descriptor = _resolve_rpc_target_and_args(clean_path, payload)
 
-    if descriptor and descriptor.requires_maker_checker:
-        intercepted = await intercept_maker_checker_if_needed(
-            db=db,
-            claims=claims,
-            router_id=router_id,
-            summary=f"Acción RPC Capa 2: /{target_ep}",
-            ros_rest_method="POST",
-            ros_rest_path=target_ep,
-            request_payload=rpc_args,
-            action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
-        )
-        if intercepted is not None:
-            return intercepted
-
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
-    _check_l2_write_permission(claims, perm)
-
-    router_obj, client = await get_router_and_client(router_id, claims, db)
+    _check_l2_write_permission(claims, perm, required_flag="can_execute_l2_rpc")
+    router_obj, client = await get_router_and_client(
+        router_id, claims, db, require_write=True, required_perm_flag="can_execute_l2_rpc"
+    )
     use_sm = payload.enable_safemode or (descriptor.requires_safemode if descriptor else False)
 
     async def _rpc_call() -> Any:
         return await client.post(target_ep, rpc_args)
 
     try:
-        res = await execute_safe_mutation(client, clean_path, "rpc", _rpc_call) if use_sm else await _rpc_call()
+        if descriptor and descriptor.requires_maker_checker:
+            intercepted = await intercept_maker_checker_if_needed(
+                db=db,
+                claims=claims,
+                router_id=router_id,
+                summary=f"Acción RPC Capa 2: /{target_ep}",
+                ros_rest_method="POST",
+                ros_rest_path=target_ep,
+                request_payload=rpc_args,
+                action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
+            )
+            if intercepted is not None:
+                return intercepted
+
+        res = await execute_safe_mutation(client, target_ep, "rpc", _rpc_call) if use_sm else await _rpc_call()
     finally:
         await client.close()
     await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, clean_path)

@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims
+from src.api.deps import get_current_user_claims, require_action
+from src.api.v1.webfig_common import _check_router_permission
 from src.core.config import settings
 from src.db.session import get_tenant_db_session
 from src.models.core import Tenant
@@ -66,7 +67,11 @@ def _check_syslog_feature(tenant: Tenant) -> None:
         )
 
 
-@router.get("/syslog/template", response_model=SyslogTemplateResponse)
+@router.get(
+    "/syslog/template",
+    response_model=SyslogTemplateResponse,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def get_syslog_provisioning_template(
     claims: dict[str, Any] = Depends(get_current_user_claims),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -92,7 +97,11 @@ async def get_syslog_provisioning_template(
     )
 
 
-@router.get("/{router_id}/syslog", response_model=RouterSyslogResponse)
+@router.get(
+    "/{router_id}/syslog",
+    response_model=RouterSyslogResponse,
+    dependencies=[Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True))],
+)
 async def get_router_syslog(
     router_id: uuid.UUID,
     limit: int = Query(50, ge=1, le=500, description="Cantidad máxima de eventos recientes"),
@@ -101,6 +110,8 @@ async def get_router_syslog(
 ) -> RouterSyslogResponse:
     """Recupera los últimos N eventos Syslog registrados en la memoria volátil de KeyDB para el router."""
     tenant_id = uuid.UUID(claims["tid"])
+    user_id = uuid.UUID(claims["sub"])
+    await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
     tenant = await db.get(Tenant, tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant no encontrado")

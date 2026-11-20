@@ -109,6 +109,26 @@ def _parse_valid_ip_header(raw_header: str | None) -> str | None:
         return None
 
 
+def _parse_forwarded_for(raw_header: str | None) -> str | None:
+    """Extrae la IP de cliente más a la derecha en X-Forwarded-For descartando proxies de confianza."""
+    if not raw_header or not isinstance(raw_header, str):
+        return None
+    fallback_ip: str | None = None
+    for raw_hop in reversed(raw_header.split(",")):
+        hop = raw_hop.strip()
+        if not hop:
+            continue
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            continue
+        if fallback_ip is None:
+            fallback_ip = hop
+        if not _is_trusted_proxy_ip(hop):
+            return hop
+    return fallback_ip
+
+
 def extract_client_ip(request: Any) -> str:
     """Extrae la IP real del cliente respetando ROSGRID_TRUSTED_PROXIES (X-Real-IP / X-Forwarded-For)."""
     if request is None:
@@ -120,9 +140,7 @@ def extract_client_ip(request: Any) -> str:
     if not _is_trusted_proxy_ip(peer_host):
         return peer_host
     headers = getattr(request, "headers", {})
-    forwarded = _parse_valid_ip_header(headers.get("X-Real-IP")) or _parse_valid_ip_header(
-        headers.get("X-Forwarded-For")
-    )
+    forwarded = _parse_valid_ip_header(headers.get("X-Real-IP")) or _parse_forwarded_for(headers.get("X-Forwarded-For"))
     return forwarded or peer_host
 
 
@@ -180,13 +198,10 @@ def _save_in_tx_hash(session: Any, tid_key: str, db_prev_hash: str | None, rec_h
 async def _allocate_audit_seq_num(session: Any, is_async_session: bool) -> int | None:
     if not is_async_session:
         return 0
-    try:
-        from sqlalchemy import text
+    from sqlalchemy import text
 
-        seq_res = await session.execute(text("SELECT nextval('audit_logs_seq_num_seq')"))
-        return int(seq_res.scalar_one())
-    except Exception:
-        return 0
+    seq_res = await session.execute(text("SELECT nextval('audit_logs_seq_num_seq')"))
+    return int(seq_res.scalar_one())
 
 
 async def _resolve_actor_username(session: Any, actor_username: str, actor_user_id: Any) -> str:
@@ -245,7 +260,7 @@ async def write_audit_log(
 
     from src.models.operations import AuditLog
 
-    is_async_session = type(session) is AsyncSession
+    is_async_session = isinstance(session, AsyncSession)
     if is_async_session:
         await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:tid))"), {"tid": str(tenant_id)})
 

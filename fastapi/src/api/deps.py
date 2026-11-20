@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import logging
 import uuid
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -12,6 +13,8 @@ from src.core.config import settings
 from src.models.core import SystemRoleEnum
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import cancel_session_closing
+
+logger = logging.getLogger(__name__)
 
 
 def extract_token_from_request(request: Request) -> str | None:
@@ -215,31 +218,61 @@ def _parse_json_str_map(raw: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
 
 
-async def _load_role_overrides_from_redis(tenant_id: str, role_value: str) -> dict[str, str]:
+async def _load_role_overrides_from_redis(
+    tenant_id: str,
+    role_value: str,
+    *,
+    fail_closed: bool = False,
+) -> dict[str, str]:
     try:
         redis = get_redis_client()
         raw = await redis.get(f"rg:{tenant_id}:rbac:{role_value}") or await redis.get(
             f"rosgrid:{tenant_id}:rbac:{role_value}"
         )
         return _parse_json_str_map(raw)
-    except Exception:
+    except Exception as exc:
+        if fail_closed:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="No se pudieron cargar las políticas RBAC del tenant (fail-closed).",
+            ) from exc
+        logger.warning(
+            "Fallo al cargar overrides RBAC en Redis para %s/%s (fallback GET): %s", tenant_id, role_value, exc
+        )
         return {}
 
 
-async def _load_user_overrides_from_db(user_id: str) -> dict[str, str]:
+async def _load_user_overrides_from_db(
+    user_id: str,
+    tenant_id: str | None = None,
+    *,
+    is_superadmin: bool = False,
+    fail_closed: bool = False,
+) -> dict[str, str]:
     try:
         from sqlalchemy import select
 
-        from src.db.session import engine
+        from src.db.session import async_session_maker, set_tenant_context
         from src.models.core import User
 
-        async with engine.connect() as conn:
+        parsed_tid = uuid.UUID(tenant_id) if tenant_id else None
+        async with async_session_maker() as session:
+            if parsed_tid is not None or is_superadmin:
+                await set_tenant_context(session, parsed_tid, is_superadmin=is_superadmin)
             row = (
-                await conn.execute(select(User.feature_flags_override).where(User.id == uuid.UUID(user_id)))
+                await session.execute(select(User.feature_flags_override).where(User.id == uuid.UUID(user_id)))
             ).fetchone()
         val = row[0] if row else None
         return {str(k): str(v) for k, v in val.items() if v is not None} if isinstance(val, dict) else {}
-    except Exception:
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if fail_closed:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="No se pudieron cargar los overrides RBAC de usuario (fail-closed).",
+            ) from exc
+        logger.warning("Fallo al cargar feature_flags_override en DB para %s (fallback GET): %s", user_id, exc)
         return {}
 
 
@@ -247,10 +280,20 @@ async def _load_role_and_user_overrides(
     tenant_id: str,
     user_id: str,
     role_value: str,
+    *,
+    is_superadmin: bool = False,
+    fail_closed: bool = False,
 ) -> dict[str, str]:
-    """Combina overrides de rol en KeyDB y feature_flags_override de usuario cuando están disponibles."""
-    overrides = await _load_role_overrides_from_redis(tenant_id, role_value)
-    overrides.update(await _load_user_overrides_from_db(user_id))
+    """Combina overrides de rol en KeyDB y feature_flags_override de usuario bajo RLS."""
+    overrides = await _load_role_overrides_from_redis(tenant_id, role_value, fail_closed=fail_closed)
+    overrides.update(
+        await _load_user_overrides_from_db(
+            user_id,
+            tenant_id=tenant_id,
+            is_superadmin=is_superadmin,
+            fail_closed=fail_closed,
+        )
+    )
     return overrides
 
 
@@ -258,10 +301,13 @@ def require_action(
     action_key: str,
     *,
     allow_read_only: bool = False,
-) -> Callable[[dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]:
-    """Evalúa matriz RBAC + overrides de tenant/usuario vía checker central."""
+) -> Callable[..., Coroutine[Any, Any, dict[str, Any]]]:
+    """Evalúa matriz RBAC + overrides de tenant/usuario vía checker central (fail-closed en mutaciones)."""
 
-    async def _action_checker(claims: dict[str, Any] = Depends(get_current_user_claims)) -> dict[str, Any]:
+    async def _action_checker(
+        request: Request = None,  # type: ignore[assignment]
+        claims: dict[str, Any] = Depends(get_current_user_claims),
+    ) -> dict[str, Any]:
         from src.rbac.checker import evaluate_role_permission
         from src.rbac.policy_matrix import ALLOW, DENY, MAKER_CHECKER, READ_ONLY
 
@@ -275,8 +321,15 @@ def require_action(
         if role_enum == SystemRoleEnum.SUPERADMIN_GLOBAL:
             return claims
 
+        req_method = str(getattr(request, "method", "POST")).upper() if request is not None else "POST"
+        is_mutating = req_method not in {"GET", "HEAD", "OPTIONS"}
+
         overrides = await _load_role_and_user_overrides(
-            str(claims.get("tid", "")), str(claims.get("sub", "")), role_enum.value
+            str(claims.get("tid", "")),
+            str(claims.get("sub", "")),
+            role_enum.value,
+            is_superadmin=False,
+            fail_closed=is_mutating,
         )
         decision = evaluate_role_permission(role_enum, action_key, overrides=overrides or None)
         allowed = {ALLOW, MAKER_CHECKER} | ({READ_ONLY} if allow_read_only else set())
