@@ -4,6 +4,9 @@
   </a>
 </div>
 
+Frontend: [![Descargas de Docker](https://img.shields.io/docker/pulls/sinfallas/rosgrid-frontend?style=flat&logo=docker&color=blue)](https://hub.docker.com/r/sinfallas/rosgrid-frontend)
+Backend: [![Descargas de Docker](https://img.shields.io/docker/pulls/sinfallas/rosgrid-backend?style=flat&logo=docker&color=blue)](https://hub.docker.com/r/sinfallas/rosgrid-backend)
+
 # 🌐 RoSGrid — Consola Centralizada Multi-Tenant para Flotas MikroTik RouterOS v7+
 
 **Sitio Oficial:** [https://rosgrid.net](https://rosgrid.net)  
