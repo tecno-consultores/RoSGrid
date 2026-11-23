@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars, sonarjs/cognitive-complexity */
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 // Helper JS para sincronizar cookies HttpOnly/CSRF y localStorage en Chromium CDP sin romper rotacion JWT.

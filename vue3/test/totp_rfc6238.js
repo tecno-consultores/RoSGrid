@@ -1,3 +1,5 @@
+/* global Java, java, javax */
+/* eslint-disable @typescript-eslint/no-unused-vars, security/detect-object-injection */
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 // Generador TOTP RFC 6238 (HMAC-SHA1 Base32) puro sobre Java/GraalJS para flujos 2FA E2E.

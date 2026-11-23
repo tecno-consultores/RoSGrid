@@ -3,6 +3,7 @@
 
 """Endpoints de la Consola BGP Looking Glass Interno (Hito 18.2)."""
 
+import ipaddress
 import logging
 import uuid
 from typing import Any
@@ -138,15 +139,33 @@ async def get_looking_glass_route(
 
     matched: list[BgpLookingGlassRouteItem] = []
     prefix_clean = prefix.strip()
-    prefix_base = prefix_clean.split("/")[0]
+    try:
+        target_net: ipaddress.IPv4Network | ipaddress.IPv6Network | None = ipaddress.ip_network(
+            prefix_clean, strict=False
+        )
+    except ValueError:
+        target_net = None
 
     if isinstance(raw_routes, list):
         for item in raw_routes:
             if not isinstance(item, dict):
                 continue
             dst = str(item.get("dst-address", item.get("dst", ""))).strip()
-            if dst == prefix_clean or (prefix_base in dst):
+            if not dst:
+                continue
+            if dst == prefix_clean:
                 matched.append(_parse_route_item(item))
+                continue
+            if target_net is not None:
+                try:
+                    dst_net = ipaddress.ip_network(dst, strict=False)
+                    if (
+                        isinstance(dst_net, type(target_net))
+                        and (dst_net.subnet_of(target_net) or target_net.subnet_of(dst_net))  # type: ignore[arg-type]
+                    ):
+                        matched.append(_parse_route_item(item))
+                except ValueError:
+                    continue
 
     return BgpLookingGlassRouteResponse(
         router_id=router_id,

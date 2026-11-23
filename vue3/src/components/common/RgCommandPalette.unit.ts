@@ -176,11 +176,25 @@ describe('RgCommandPalette.vue — Accesibilidad (Ctrl+K)', () => {
       tenant_id: 't-1',
       tenant_slug: 'corp',
       totp_enabled: false,
-      tenant_feature_flags: { isp_module_enabled: true },
+      tenant_feature_flags: { isp_module_enabled: true, l2_topology_enabled: true },
     });
 
     wrapper = mount(RgCommandPalette);
     expect(wrapper.text()).toContain('Técnico de Campo & Toolkit');
+    expect(wrapper.text()).toContain('Topología Física Layer 2');
+
+    authStore.setAuth({
+      id: 'u-1',
+      username: 'tech',
+      email: 'tech@corp.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+      tenant_feature_flags: { l2_topology_enabled: false },
+    });
+    wrapper = mount(RgCommandPalette);
+    expect(wrapper.text()).not.toContain('Topología Física Layer 2');
   });
 
   it('expone aria-labelledby y traduce comandos al conmutar a inglés', async () => {

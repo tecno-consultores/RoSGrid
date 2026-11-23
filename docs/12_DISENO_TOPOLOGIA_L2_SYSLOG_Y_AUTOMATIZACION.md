@@ -4,7 +4,7 @@ Este documento técnico de diseño define la arquitectura conceptual, estructura
 
 1. **Actualizaciones Masivas PoE-Aware & Parada de Emergencia de Flota (*Safety Stop*).**
 2. **Cruce Proactivo de Vulnerabilidades CVE en Inventario (Cero Fuga a la Nube).**
-3. **Receptor Syslog Centralizado Efímero (UDP/TCP 5514) con Alertas en Vuelo y Cero Disco.**
+3. **Receptor Syslog Centralizado Efímero (UDP 5514) con Alertas en Vuelo y Cero Disco.**
 4. **Plantilla de Aprovisionamiento Masivo Syslog para Routers MikroTik RouterOS v7.**
 5. **Descubrimiento y Visualización de Topología Física Capa 2 (MNDP/LLDP).**
 6. **Puente de Telemetría hacia Prometheus (`/api/v1/metrics/fleet`) sin Persistencia en PostgreSQL.**
@@ -130,13 +130,13 @@ El cálculo del cruce se realiza en memoria sin sobrecargar la base de datos ni 
 
 ---
 
-## 4. Receptor Syslog Centralizado Efímero (UDP/TCP 5514)
+## 4. Receptor Syslog Centralizado Efímero (UDP 5514)
 
 ### 4.1. Arquitectura de Flujo en Memoria (KeyDB RingBuffer)
 
 ```mermaid
 flowchart TD
-    Router["Router MikroTik\n(Logging remoto)"] -->|"UDP/TCP 5514"| Listener["Receptor Asíncrono Syslog\n(FastAPI / Worker en puerto 5514)"]
+    Router["Router MikroTik\n(Logging remoto)"] -->|"UDP 5514"| Listener["Receptor Asíncrono Syslog\n(FastAPI / Worker en puerto 5514)"]
     
     Listener --> AuthCheck{"¿IP de origen coincide\ncon router del tenant?"}
     AuthCheck -->|No| Drop["Descartar paquete inmediatamente\n(Anti-Spoofing / DoS)"]
@@ -245,7 +245,7 @@ flowchart LR
 1. El backend consulta periódicamente `/rest/ip/neighbor` en todos los routers del inquilino.
 2. Cada entrada de vecino entrega: `interface`, `mac-address`, `identity`, `board-name`, `version`.
 3. El motor correlaciona bidireccionalmente: si Router A ve a Router B en `sfp1`, y Router B ve a Router A en `sfp2`, se consolida un único enlace bidireccional verificado.
-4. **Visualización Frontend (`L2TopologyView.vue`):** Lienzo interactivo basado en Canvas/SVG con físicas de resortes, coloreado dinámico según estado operativo y agrupadores por sitio físico.
+4. **Visualización Frontend (`L2TopologyView.vue`):** Lienzo interactivo basado en Canvas/SVG con físicas de resortes, coloreado dinámico según estado operativo y agrupadores por sitio físico (activo tanto en ruta independiente `/topology/l2` bajo `l2_topology_enabled` como embebido en `NocWallboardView.vue`).
 
 ---
 
@@ -356,6 +356,7 @@ El Hito 23.5 traslada toda la arquitectura de datos efímera a componentes táct
    * Conexión directa al sincronizador NVD (`POST /api/v1/inventory/cves/sync`) y botón de remediación que enlaza con las operaciones masivas.
 
 2. **`L2TopologyView.vue` (`/topology/l2`):**
+   * Disponible tanto como vista independiente en `/topology/l2` (menú lateral, paleta `Ctrl+K` y Centro de Mando bajo `l2_topology_enabled` + `TOPOLOGY_L2_CVE_SYSLOG_MCP`) como embebido dentro del Wallboard NOC (`NocWallboardView.vue`: `🗺️ Mapa Geográfico` ↔ `🕸️ Grafo L2 / PoE`).
    * Lienzo Canvas 2D acelerado a 60 FPS con Pan/Zoom, cuadrícula táctica y físicas de nodos.
    * Enlaces físicos con indicación visual de consumo PoE en vatios (`⚡ W`) y diferenciación de nodos PSE (inyectores de energía) vs clientes PD.
    * Drawer lateral accesible con detalles de interconexión y acceso a WebFig.
@@ -377,7 +378,7 @@ La totalidad de los contratos REST y flujos de usuario del Hito 23 cuentan con p
 ### 11.1 Pruebas de Contratos REST API (`fastapi/test/api_test.feature`)
 
 * **Escenarios 55-61:** Cobertura de las rutas `/api/v1/inventory/cves`, `/api/v1/inventory/cves/sync`, `/api/v1/topology/l2`, `/api/v1/routers/syslog/template`, `/api/v1/routers/{id}/syslog`, `/api/v1/metrics/fleet` y `/api/v1/operations/ros-updates/execute`.
-* **Resultado (al cierre del Hito 23):** 61 de 61 escenarios aprobados (100%; la suite actual cuenta con **193 escenarios activos** en `v1.3.0`).
+* **Resultado (al cierre del Hito 23):** 61 de 61 escenarios aprobados (100%; la suite actual cuenta con **195 escenarios activos** en `v1.3.0`).
 
 ### 11.2 Pruebas de Interfaz de Usuario UI (`vue3/test/ui_business_flow.feature`)
 

@@ -1,0 +1,48 @@
+{
+  "hub_interfaces": [
+    {
+      ".id": "*W1",
+      "name": "wg-sdwan0",
+      "listen-port": "51820",
+      "mtu": "1420",
+      "public-key": "HubWgRealPubKey111111111111111111111111111="
+    }
+  ],
+  "spoke_interfaces": [
+    {
+      ".id": "*W2",
+      "name": "wg-sdwan0",
+      "listen-port": "51820",
+      "mtu": "1420",
+      "public-key": "SpokeWgRealPubKey2222222222222222222222222="
+    }
+  ],
+  "hub_peers": [
+    {
+      ".id": "*P1",
+      "interface": "wg-sdwan0",
+      "public-key": "SpokeWgRealPubKey2222222222222222222222222=",
+      "allowed-address": "10.250.0.0/31",
+      "rx": "987654",
+      "tx": "1234567",
+      "last-handshake": "15s",
+      "comment": "SDWAN-Spoke:Maracaibo-Branch"
+    }
+  ],
+  "hub_ping_ok": [
+    {
+      "host": "10.250.0.1",
+      "time": "6ms400us",
+      "sent": "2",
+      "received": "2",
+      "packet-loss": "0"
+    }
+  ],
+  "hub_ping_timeout": [
+    {
+      "host": "10.250.0.1",
+      "status": "timeout",
+      "packet-loss": "100"
+    }
+  ]
+}

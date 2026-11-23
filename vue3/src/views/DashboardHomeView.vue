@@ -54,6 +54,11 @@
     return Math.round((onlineRouters.value / activePool) * 100);
   });
 
+  interface ToolActionRule {
+    action: string;
+    requireWrite?: boolean;
+  }
+
   interface ToolCard {
     id: string;
     title: string;
@@ -65,9 +70,16 @@
     badgeType?: 'warning' | 'info' | 'success' | 'critical';
     requiredRoles?: SystemRole[];
     requiredFeature?: keyof TenantFeatureFlags;
+    requiredAction?: string;
+    requiredAnyActions?: string[];
+    requiredAnyActionRules?: ToolActionRule[];
+    actionBypassRoles?: SystemRole[];
   }
 
-  const userRole = computed<SystemRole>(() => authStore.currentRole || 'AUDITOR');
+  const TOPOLOGY_CVE_SYSLOG_ACTION = 'TOPOLOGY_L2_CVE_SYSLOG_MCP';
+  const AUDIT_ROLES: SystemRole[] = ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'];
+
+  const userRole = computed<SystemRole>(() => authStore.currentRole || 'NOC_MONITOR');
 
   const tools = computed<ToolCard[]>(() => [
     {
@@ -99,6 +111,7 @@
       icon: '🛡️',
       route: '/enterprise/compliance?tab=cves',
       requiredFeature: 'cve_scanner_enabled',
+      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'subscribers-map',
@@ -108,6 +121,7 @@
       icon: '📦',
       route: '/subscribers/map',
       requiredFeature: 'isp_module_enabled',
+      requiredAction: 'SUBSCRIBERS_QOS_PROVISIONING',
     },
     {
       id: 'field-ops',
@@ -117,6 +131,7 @@
       icon: '📱',
       route: '/field-ops',
       requiredFeature: 'isp_module_enabled',
+      requiredAction: 'FIELD_OPS_OPTICAL_NAP_MGMT',
     },
     {
       id: 'topology-l2',
@@ -126,6 +141,7 @@
       icon: '🕸️',
       route: '/topology/l2',
       requiredFeature: 'l2_topology_enabled',
+      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'syslog',
@@ -135,6 +151,7 @@
       icon: '📡',
       route: '/routers/syslog',
       requiredFeature: 'syslog_collector_enabled',
+      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'maker-checker',
@@ -145,10 +162,28 @@
       route: '/approvals',
       badge:
         nocStore.pendingApprovalsCount > 0
-          ? t('dashboard.tools.maker_checker_pending_badge', { count: nocStore.pendingApprovalsCount })
+          ? t('dashboard.tools.maker_checker_pending_badge', {
+              count: nocStore.pendingApprovalsCount,
+            })
           : undefined,
       badgeType: 'warning',
       requiredFeature: 'enforce_maker_checker',
+      requiredAnyActionRules: [
+        { action: 'APPROVE_MAKER_CHECKER', requireWrite: false },
+        { action: 'CONFIG_STANDARD_L1', requireWrite: true },
+        { action: 'REBOOT_SHUTDOWN', requireWrite: true },
+      ],
+      actionBypassRoles: ['AUDITOR'],
+      requiredRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'AUDITOR',
+      ],
     },
     {
       id: 'backups',
@@ -158,7 +193,16 @@
       icon: '📦',
       route: '/backups',
       requiredFeature: 'nightly_backups_enabled',
-      requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'INVENTORY_MANAGER', 'AUDITOR'],
+      requiredAction: 'MANUAL_BACKUP_DIFF_GIT',
+      requiredRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'INVENTORY_MANAGER',
+        'AUDITOR',
+      ],
     },
     {
       id: 'bulk-ops',
@@ -167,15 +211,32 @@
       description: t('dashboard.tools.bulk_ops_desc'),
       icon: '⚡',
       route: '/bulk-ops',
-      requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2'],
+      requiredAction: 'BULK_ACTIONS_UPGRADE_ROS',
+      requiredRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+      ],
     },
     {
       id: 'compliance',
       title: t('dashboard.tools.compliance_title', 'Flota & Seguridad'),
       category: t('dashboard.tools.compliance_cat', 'Gobernanza'),
-      description: t('dashboard.tools.compliance_desc', 'Auditoría WORM, Matriz CVE, Drift y CIS Hardening'),
+      description: t(
+        'dashboard.tools.compliance_desc',
+        'Auditoría WORM, Matriz CVE, Drift y CIS Hardening',
+      ),
       icon: '🛡️',
       route: '/enterprise/compliance',
+      requiredAnyActions: [
+        'ENTERPRISE_CIS_DRIFT_COMPLIANCE',
+        'ENTERPRISE_SDWAN_SLA_ROGUEDHCP',
+        TOPOLOGY_CVE_SYSLOG_ACTION,
+        'AUDIT_LOGS_QUERY',
+        'WIFI_CAPSMAN_PROVISIONING',
+      ],
     },
     {
       id: 'sessions',
@@ -184,7 +245,8 @@
       description: t('dashboard.tools.sessions_desc'),
       icon: '🛑',
       route: '/users?tab=sessions',
-      requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
+      requiredAction: 'VIEW_ACTIVE_SESSIONS_KILLSWITCH',
+      requiredRoles: AUDIT_ROLES,
     },
     {
       id: 'users',
@@ -193,6 +255,7 @@
       description: t('dashboard.tools.users_desc'),
       icon: '👥',
       route: '/users',
+      requiredAction: 'USER_MANAGEMENT',
       requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN'],
     },
     {
@@ -202,22 +265,43 @@
       description: t('dashboard.tools.audit_desc'),
       icon: '📜',
       route: '/enterprise/compliance?tab=audit',
-      requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
+      requiredAction: 'AUDIT_LOGS_QUERY',
+      requiredRoles: AUDIT_ROLES,
     },
   ]);
 
   const authorizedTools = computed(() => {
+    if (authStore.currentRole === 'SERVICE_ACCOUNT') {
+      return [];
+    }
     return tools.value.filter((tool) => {
       // 1. Filtrar por rol RBAC
       if (tool.requiredRoles && !tool.requiredRoles.includes(userRole.value)) {
         return false;
       }
       // 2. Filtrar por Feature Flags del Tenant (dinámico según empresa/ISP)
-      if (tool.requiredFeature) {
-        const flagVal = authStore.tenantFeatures?.[tool.requiredFeature];
-        if (!flagVal) return false;
+      if (tool.requiredFeature && !authStore.isFeatureEnabled(tool.requiredFeature)) {
+        return false;
       }
-      return true;
+      if (tool.actionBypassRoles?.includes(userRole.value)) {
+        return true;
+      }
+      // 3. Filtrar por Política de Acción RBAC del operador (POLICY_MATRIX + overrides)
+      if (tool.requiredAction && !authStore.canUseUserFeature(tool.requiredAction, false)) {
+        return false;
+      }
+      if (
+        tool.requiredAnyActionRules &&
+        !tool.requiredAnyActionRules.some((rule) =>
+          authStore.canUseUserFeature(rule.action, Boolean(rule.requireWrite)),
+        )
+      ) {
+        return false;
+      }
+      return (
+        !tool.requiredAnyActions ||
+        tool.requiredAnyActions.some((action) => authStore.canUseUserFeature(action, false))
+      );
     });
   });
 
@@ -288,7 +372,12 @@
           <span>{{ isRefreshing ? t('dashboard.refreshing') : t('dashboard.refresh_data') }}</span>
         </button>
 
-        <div v-if="isFleetUpdated" class="status-indicator success" role="status" aria-live="polite">
+        <div
+          v-if="isFleetUpdated"
+          class="status-indicator success"
+          role="status"
+          aria-live="polite"
+        >
           <span class="status-dot"></span>
           <span class="status-icon" aria-hidden="true">✓</span>
           <span class="status-text">{{ t('dashboard.updated') }}</span>
@@ -297,8 +386,18 @@
     </header>
 
     <!-- Franja de KPIs Tácticos -->
-    <section class="kpi-strip" :aria-label="t('dashboard.kpi_fleet', 'Indicadores Clave de Rendimiento')">
-      <div class="kpi-card" role="button" tabindex="0" @click="navigateTo('/inventory')" @keydown.enter.prevent="navigateTo('/inventory')" @keydown.space.prevent="navigateTo('/inventory')">
+    <section
+      class="kpi-strip"
+      :aria-label="t('dashboard.kpi_fleet', 'Indicadores Clave de Rendimiento')"
+    >
+      <div
+        class="kpi-card"
+        role="button"
+        tabindex="0"
+        @click="navigateTo('/inventory')"
+        @keydown.enter.prevent="navigateTo('/inventory')"
+        @keydown.space.prevent="navigateTo('/inventory')"
+      >
         <div class="kpi-icon-wrap kpi-icon--cyan">🖥️</div>
         <div class="kpi-content">
           <span class="kpi-label">{{ t('dashboard.kpi_fleet') }}</span>
@@ -307,18 +406,29 @@
             <span class="kpi-subtext">{{ t('dashboard.devices') }}</span>
           </div>
           <div class="kpi-micro-status">
-            <span class="micro-online">● {{ onlineRouters }} {{ t('common.online').toLowerCase() }}</span>
+            <span class="micro-online"
+              >● {{ onlineRouters }} {{ t('common.online').toLowerCase() }}</span
+            >
             <template v-if="maintenanceRouters > 0">
               <span class="micro-sep">|</span>
               <span class="micro-maintenance">🛠️ {{ maintenanceRouters }} mant.</span>
             </template>
             <span class="micro-sep">|</span>
-            <span class="micro-offline">● {{ offlineRouters }} {{ t('common.offline').toLowerCase() }}</span>
+            <span class="micro-offline"
+              >● {{ offlineRouters }} {{ t('common.offline').toLowerCase() }}</span
+            >
           </div>
         </div>
       </div>
 
-      <div class="kpi-card" role="button" tabindex="0" @click="navigateTo('/inventory')" @keydown.enter.prevent="navigateTo('/inventory')" @keydown.space.prevent="navigateTo('/inventory')">
+      <div
+        class="kpi-card"
+        role="button"
+        tabindex="0"
+        @click="navigateTo('/inventory')"
+        @keydown.enter.prevent="navigateTo('/inventory')"
+        @keydown.space.prevent="navigateTo('/inventory')"
+      >
         <div
           class="kpi-icon-wrap"
           :class="availabilityPct >= 90 ? 'kpi-icon--green' : 'kpi-icon--amber'"
@@ -342,7 +452,14 @@
         </div>
       </div>
 
-      <div class="kpi-card" role="button" tabindex="0" @click="navigateTo('/noc-wallboard')" @keydown.enter.prevent="navigateTo('/noc-wallboard')" @keydown.space.prevent="navigateTo('/noc-wallboard')">
+      <div
+        class="kpi-card"
+        role="button"
+        tabindex="0"
+        @click="navigateTo('/noc-wallboard')"
+        @keydown.enter.prevent="navigateTo('/noc-wallboard')"
+        @keydown.space.prevent="navigateTo('/noc-wallboard')"
+      >
         <div
           class="kpi-icon-wrap"
           :class="nocStore.activeAlertsCount > 0 ? 'kpi-icon--red' : 'kpi-icon--green'"
@@ -357,14 +474,23 @@
               class="kpi-badge"
               :class="nocStore.activeAlertsCount > 0 ? 'badge--critical' : 'badge--online'"
             >
-              {{ nocStore.activeAlertsCount > 0 ? t('dashboard.in_progress') : t('dashboard.clear') }}
+              {{
+                nocStore.activeAlertsCount > 0 ? t('dashboard.in_progress') : t('dashboard.clear')
+              }}
             </span>
           </div>
           <span class="kpi-subtext">{{ t('dashboard.wallboard_realtime') }}</span>
         </div>
       </div>
 
-      <div class="kpi-card" role="button" tabindex="0" @click="navigateTo('/approvals')" @keydown.enter.prevent="navigateTo('/approvals')" @keydown.space.prevent="navigateTo('/approvals')">
+      <div
+        class="kpi-card"
+        role="button"
+        tabindex="0"
+        @click="navigateTo('/approvals')"
+        @keydown.enter.prevent="navigateTo('/approvals')"
+        @keydown.space.prevent="navigateTo('/approvals')"
+      >
         <div
           class="kpi-icon-wrap"
           :class="nocStore.pendingApprovalsCount > 0 ? 'kpi-icon--amber' : 'kpi-icon--cyan'"
@@ -379,7 +505,11 @@
               class="kpi-badge"
               :class="nocStore.pendingApprovalsCount > 0 ? 'badge--warning' : 'badge--online'"
             >
-              {{ nocStore.pendingApprovalsCount > 0 ? t('dashboard.pending') : t('dashboard.up_to_date') }}
+              {{
+                nocStore.pendingApprovalsCount > 0
+                  ? t('dashboard.pending')
+                  : t('dashboard.up_to_date')
+              }}
             </span>
           </div>
           <span class="kpi-subtext">{{ t('dashboard.approvals_4eyes') }}</span>
@@ -485,7 +615,9 @@
                 <span v-if="r.admin_state === 'MAINTENANCE'" class="badge-maintenance-sm">
                   🛠️ MANTENIMIENTO
                 </span>
-                <span v-if="r.network_role" class="badge-role-sm">{{ t(`enums.network_role.${r.network_role}`, r.network_role) }}</span>
+                <span v-if="r.network_role" class="badge-role-sm">{{
+                  t(`enums.network_role.${r.network_role}`, r.network_role)
+                }}</span>
               </div>
               <div class="router-sub-line">
                 <span class="router-ip">{{ r.ip_address }}</span>
@@ -1311,7 +1443,8 @@
   }
 
   @keyframes pulseGlow {
-    0%, 100% {
+    0%,
+    100% {
       opacity: 1;
       transform: scale(1);
     }

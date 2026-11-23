@@ -132,9 +132,7 @@
 
   function handleDateKeyDown(event: KeyboardEvent, target: 'starts' | 'ends'): void {
     // Permitir accesibilidad por teclado y navegación dentro de selectores de fecha/hora
-    if (
-      ['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)
-    ) {
+    if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       return;
     }
     // Enter o Espacio abren el menú del calendario
@@ -293,10 +291,7 @@
         payload.target_tag = 'global';
       }
 
-      const res = await http.post<MaintenanceWindowItem>(
-        '/api/v1/maintenance/windows',
-        payload,
-      );
+      const res = await http.post<MaintenanceWindowItem>('/api/v1/maintenance/windows', payload);
 
       nowMsRef.value = Date.now();
       // Si el backend devolvió el objeto creado, lo colocamos arriba
@@ -400,9 +395,16 @@
   <div class="maintenance-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">{{ t('maintenance.view_title', 'Ventanas de Mantenimiento Programadas') }}</h1>
+        <h1 class="view-title">
+          {{ t('maintenance.view_title', 'Ventanas de Mantenimiento Programadas') }}
+        </h1>
         <p class="view-subtitle">
-          {{ t('maintenance.view_subtitle', 'Programación de trabajos en caliente, supresión temporal de alertas y auto-eliminación automática al finalizar con registro en AuditLog WORM.') }}
+          {{
+            t(
+              'maintenance.view_subtitle',
+              'Programación de trabajos en caliente, supresión temporal de alertas y auto-eliminación automática al finalizar con registro en AuditLog WORM.',
+            )
+          }}
         </p>
       </div>
       <div class="header-actions">
@@ -435,7 +437,10 @@
     </div>
 
     <div class="table-container">
-      <table class="rg-table" :aria-label="t('maintenance.table_aria', 'Listado de ventanas de mantenimiento')">
+      <table
+        class="rg-table"
+        :aria-label="t('maintenance.table_aria', 'Listado de ventanas de mantenimiento')"
+      >
         <thead>
           <tr>
             <th scope="col">{{ t('maintenance.col_title_reason', 'Título y Motivo') }}</th>
@@ -477,7 +482,11 @@
             </td>
             <td>
               <span class="badge-suppress">
-                {{ w.suppress_alerts ? t('maintenance.alerts_silenced', '🔇 Silenciadas') : t('maintenance.alerts_active', '🔔 Activas') }}
+                {{
+                  w.suppress_alerts
+                    ? t('maintenance.alerts_silenced', '🔇 Silenciadas')
+                    : t('maintenance.alerts_active', '🔔 Activas')
+                }}
               </span>
             </td>
             <td>
@@ -505,26 +514,21 @@
             </td>
           </tr>
           <tr v-if="windowsList.length === 0 && !isLoading">
-            <td colspan="6" class="cell-empty">{{ t('maintenance.empty_list', 'No hay ventanas de mantenimiento programadas.') }}</td>
+            <td colspan="6" class="cell-empty">
+              {{ t('maintenance.empty_list', 'No hay ventanas de mantenimiento programadas.') }}
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <!-- Modal Crear Ventana -->
-    <div
-      v-if="isCreateModalOpen"
-      class="rg-modal-backdrop"
-      @click.self="isCreateModalOpen = false"
-    >
-      <div
-        class="rg-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-mw-title"
-      >
+    <div v-if="isCreateModalOpen" class="rg-modal-backdrop" @click.self="isCreateModalOpen = false">
+      <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-mw-title">
         <header class="modal-header">
-          <h2 id="modal-mw-title" class="modal-title">{{ t('maintenance.modal_title', 'Programar Ventana de Mantenimiento') }}</h2>
+          <h2 id="modal-mw-title" class="modal-title">
+            {{ t('maintenance.modal_title', 'Programar Ventana de Mantenimiento') }}
+          </h2>
           <button
             type="button"
             class="btn-close"
@@ -537,33 +541,50 @@
 
         <form class="modal-form" @submit.prevent="handleCreateWindow">
           <div class="form-group">
-            <label for="mw-title" class="form-label">{{ t('maintenance.field_title', 'Título del Mantenimiento *') }}</label>
+            <label for="mw-title" class="form-label">{{
+              t('maintenance.field_title', 'Título del Mantenimiento *')
+            }}</label>
             <input
               id="mw-title"
               v-model="newWindow.title"
               type="text"
               required
-              :placeholder="t('maintenance.ph_title', 'ej. Actualización RouterOS v7.18 y parche BGP')"
+              :placeholder="
+                t('maintenance.ph_title', 'ej. Actualización RouterOS v7.18 y parche BGP')
+              "
               class="form-input"
             />
           </div>
 
           <div class="form-group">
-            <label for="mw-reason" class="form-label">{{ t('maintenance.field_reason', 'Motivo Técnico *') }}</label>
+            <label for="mw-reason" class="form-label">{{
+              t('maintenance.field_reason', 'Motivo Técnico *')
+            }}</label>
             <textarea
               id="mw-reason"
               v-model="newWindow.reason"
               required
               rows="2"
-              :placeholder="t('maintenance.ph_reason', 'Describa la causa operativa, cambio de fibra o ventana programada')"
+              :placeholder="
+                t(
+                  'maintenance.ph_reason',
+                  'Describa la causa operativa, cambio de fibra o ventana programada',
+                )
+              "
               class="form-input"
             ></textarea>
           </div>
 
           <!-- Selector de Alcance de Mantenimiento -->
           <div class="form-group">
-            <span class="form-label">{{ t('maintenance.field_scope', 'Alcance del Mantenimiento *') }}</span>
-            <div class="scope-selector" role="radiogroup" :aria-label="t('maintenance.scope_group_aria', 'Alcance del mantenimiento')">
+            <span class="form-label">{{
+              t('maintenance.field_scope', 'Alcance del Mantenimiento *')
+            }}</span>
+            <div
+              class="scope-selector"
+              role="radiogroup"
+              :aria-label="t('maintenance.scope_group_aria', 'Alcance del mantenimiento')"
+            >
               <button
                 type="button"
                 class="scope-btn"
@@ -605,24 +626,20 @@
                   id="mw-router-search"
                   v-model="routerSearch"
                   type="text"
-                  :placeholder="t('maintenance.ph_router_search', '🔍 Buscar por nombre, IP, modelo o rol...')"
+                  :placeholder="
+                    t('maintenance.ph_router_search', '🔍 Buscar por nombre, IP, modelo o rol...')
+                  "
                   class="form-input form-input--search"
-                  :aria-label="t('maintenance.aria_router_search', 'Buscar routers para seleccionar')"
+                  :aria-label="
+                    t('maintenance.aria_router_search', 'Buscar routers para seleccionar')
+                  "
                 />
               </div>
               <div class="selector-actions">
-                <button
-                  type="button"
-                  class="btn-select-action"
-                  @click="selectAllFilteredRouters"
-                >
+                <button type="button" class="btn-select-action" @click="selectAllFilteredRouters">
                   {{ t('maintenance.select_visible', 'Seleccionar visibles') }}
                 </button>
-                <button
-                  type="button"
-                  class="btn-select-action"
-                  @click="deselectAllRouters"
-                >
+                <button type="button" class="btn-select-action" @click="deselectAllRouters">
                   {{ t('maintenance.clear_selection', 'Limpiar') }}
                 </button>
                 <span class="selection-counter badge-target badge-target--router">
@@ -631,7 +648,11 @@
               </div>
             </div>
 
-            <div class="router-checklist" role="group" :aria-label="t('maintenance.router_list_aria', 'Lista de routers para mantenimiento')">
+            <div
+              class="router-checklist"
+              role="group"
+              :aria-label="t('maintenance.router_list_aria', 'Lista de routers para mantenimiento')"
+            >
               <label
                 v-for="r in filteredInventoryRouters"
                 :key="r.id"
@@ -656,14 +677,18 @@
               </label>
 
               <div v-if="filteredInventoryRouters.length === 0" class="empty-routers-notice">
-                {{ t('maintenance.empty_routers', 'No se encontraron routers en la organización.') }}
+                {{
+                  t('maintenance.empty_routers', 'No se encontraron routers en la organización.')
+                }}
               </div>
             </div>
           </div>
 
           <!-- Panel Por Etiqueta / Tag -->
           <div v-else-if="scopeType === 'tag'" class="form-group">
-            <label for="mw-tag" class="form-label">{{ t('maintenance.field_tag', 'Etiqueta de Red (Tag) *') }}</label>
+            <label for="mw-tag" class="form-label">{{
+              t('maintenance.field_tag', 'Etiqueta de Red (Tag) *')
+            }}</label>
             <input
               id="mw-tag"
               v-model="newWindow.target_tag"
@@ -672,7 +697,12 @@
               class="form-input"
             />
             <span class="helper-text">
-              {{ t('maintenance.tag_helper', 'Silenciará las alertas de todos los equipos que tengan asignada esta etiqueta.') }}
+              {{
+                t(
+                  'maintenance.tag_helper',
+                  'Silenciará las alertas de todos los equipos que tengan asignada esta etiqueta.',
+                )
+              }}
             </span>
           </div>
 
@@ -680,7 +710,12 @@
           <div v-else class="global-scope-notice">
             <span class="notice-icon" aria-hidden="true">🌐</span>
             <p>
-              {{ t('maintenance.global_notice_prefix', 'Esta ventana de mantenimiento aplicará de forma global para') }}
+              {{
+                t(
+                  'maintenance.global_notice_prefix',
+                  'Esta ventana de mantenimiento aplicará de forma global para',
+                )
+              }}
               <strong>{{ t('maintenance.global_notice_bold', 'toda la infraestructura') }}</strong>
               {{ t('maintenance.global_notice_suffix', 'de la organización.') }}
             </p>
@@ -688,7 +723,9 @@
 
           <div class="form-row">
             <div class="form-group">
-              <label for="mw-starts" class="form-label">{{ t('maintenance.field_starts', 'Fecha y Hora de Inicio *') }}</label>
+              <label for="mw-starts" class="form-label">{{
+                t('maintenance.field_starts', 'Fecha y Hora de Inicio *')
+              }}</label>
               <div class="date-picker-input-group">
                 <input
                   id="mw-starts"
@@ -706,7 +743,9 @@
                 <button
                   type="button"
                   class="btn-calendar-trigger"
-                  :aria-label="t('maintenance.aria_starts_cal', 'Abrir calendario de fecha de inicio')"
+                  :aria-label="
+                    t('maintenance.aria_starts_cal', 'Abrir calendario de fecha de inicio')
+                  "
                   :title="pickerTitleText"
                   @click="openStartsPicker"
                 >
@@ -718,7 +757,9 @@
               </span>
             </div>
             <div class="form-group">
-              <label for="mw-ends" class="form-label">{{ t('maintenance.field_ends', 'Fecha y Hora de Fin *') }}</label>
+              <label for="mw-ends" class="form-label">{{
+                t('maintenance.field_ends', 'Fecha y Hora de Fin *')
+              }}</label>
               <div class="date-picker-input-group">
                 <input
                   id="mw-ends"
@@ -751,7 +792,9 @@
 
           <!-- Presets de Duración Rápida -->
           <div class="duration-presets-group">
-            <span class="presets-label">{{ t('maintenance.presets_label', 'Atajos de Duración:') }}</span>
+            <span class="presets-label">{{
+              t('maintenance.presets_label', 'Atajos de Duración:')
+            }}</span>
             <div class="presets-buttons">
               <button
                 type="button"
@@ -780,7 +823,12 @@
               <button
                 type="button"
                 class="btn-preset"
-                :title="t('maintenance.preset_night_title', 'Programar para la próxima madrugada de 01:00 a 05:00')"
+                :title="
+                  t(
+                    'maintenance.preset_night_title',
+                    'Programar para la próxima madrugada de 01:00 a 05:00',
+                  )
+                "
                 @click="setNightWindowPreset"
               >
                 {{ t('maintenance.preset_night', '🌙 Madrugada (01:00 - 05:00)') }}
@@ -791,25 +839,25 @@
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="newWindow.suppress_alerts" type="checkbox" />
-              <span>{{ t('maintenance.suppress_checkbox', 'Suprimir alertas hacia Telegram, Correo SMTP y Webhook durante la ventana') }}</span>
+              <span>{{
+                t(
+                  'maintenance.suppress_checkbox',
+                  'Suprimir alertas hacia Telegram, Correo SMTP y Webhook durante la ventana',
+                )
+              }}</span>
             </label>
           </div>
 
           <footer class="modal-footer">
-            <button
-              type="button"
-              class="btn-cancel"
-              @click="isCreateModalOpen = false"
-            >
+            <button type="button" class="btn-cancel" @click="isCreateModalOpen = false">
               {{ t('common.cancel', 'Cancelar') }}
             </button>
-            <button
-              id="btn-submit-mw"
-              type="submit"
-              class="btn-submit"
-              :disabled="isCreating"
-            >
-              {{ isCreating ? t('maintenance.saving_btn', 'Guardando...') : t('maintenance.submit_btn', 'Programar Ventana') }}
+            <button id="btn-submit-mw" type="submit" class="btn-submit" :disabled="isCreating">
+              {{
+                isCreating
+                  ? t('maintenance.saving_btn', 'Guardando...')
+                  : t('maintenance.submit_btn', 'Programar Ventana')
+              }}
             </button>
           </footer>
         </form>
@@ -1337,7 +1385,9 @@
     filter: invert(0.8) sepia(100%) saturate(300%) hue-rotate(140deg);
     padding: 4px;
     border-radius: 4px;
-    transition: opacity 0.15s ease, filter 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      filter 0.15s ease;
   }
 
   .form-input--picker-only::-webkit-calendar-picker-indicator:hover {
@@ -1359,7 +1409,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 0.15s ease, transform 0.15s ease;
+    transition:
+      background-color 0.15s ease,
+      transform 0.15s ease;
     user-select: none;
   }
 

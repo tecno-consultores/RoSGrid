@@ -3,8 +3,12 @@
 
 <script setup lang="ts">
   import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
+  import { validateStigPassword } from '@/utils/passwordPolicy';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -33,9 +37,11 @@
 
   const modalTitle = computed(() => {
     if (!isSelfChange.value && props.targetUser) {
-      return `Cambiar Contraseña: @${props.targetUser.username}`;
+      return t('users_mgmt.change_password_modal.title_user', {
+        username: props.targetUser.username,
+      });
     }
-    return 'Cambiar Mi Contraseña';
+    return t('users_mgmt.change_password_modal.title_self');
   });
 
   function resetState() {
@@ -62,17 +68,18 @@
     successMessage.value = '';
 
     if (isSelfChange.value && !currentPassword.value) {
-      errorMessage.value = 'Debes ingresar tu contraseña actual.';
+      errorMessage.value = t('users_mgmt.change_password_modal.err_current_required');
       return;
     }
 
-    if (!newPassword.value || newPassword.value.length < 8) {
-      errorMessage.value = 'La nueva contraseña debe tener al menos 8 caracteres.';
+    const pwCheck = validateStigPassword(newPassword.value);
+    if (!pwCheck.valid) {
+      errorMessage.value = t(pwCheck.reasonKey, pwCheck.fallbackMessage);
       return;
     }
 
     if (newPassword.value !== confirmPassword.value) {
-      errorMessage.value = 'La nueva contraseña y su confirmación no coinciden.';
+      errorMessage.value = t('users_mgmt.change_password_modal.err_mismatch');
       return;
     }
 
@@ -96,19 +103,16 @@
 
       await http.post('/api/v1/users/change-password', payload);
 
-      successMessage.value = 'Contraseña actualizada exitosamente.';
+      successMessage.value = t('users_mgmt.change_password_modal.msg_updated');
       setTimeout(() => {
         emit('password-changed');
         emit('close');
       }, 1200);
     } catch (err: unknown) {
-      const error = err as {
-        detail?: string;
-        message?: string;
-        data?: { detail?: string };
-      };
-      errorMessage.value =
-        error.data?.detail || error.detail || error.message || 'Error al actualizar la contraseña.';
+      errorMessage.value = extractApiErrorMessage(
+        err,
+        t('users_mgmt.change_password_modal.err_update'),
+      );
     } finally {
       isSubmitting.value = false;
     }
@@ -141,12 +145,7 @@
     @click.self="emit('close')"
     @keydown="handleKeydown"
   >
-    <div
-      class="rg-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="change-pass-title"
-    >
+    <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="change-pass-title">
       <header class="modal-header">
         <h2 id="change-pass-title" class="modal-title">
           <span class="modal-icon" aria-hidden="true">🔑</span>
@@ -155,7 +154,7 @@
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal"
+          :aria-label="t('common.close')"
           @click="emit('close')"
         >
           ✕
@@ -172,7 +171,9 @@
 
         <!-- Campo Contraseña Actual (solo para auto-cambio) -->
         <div v-if="isSelfChange" class="form-group">
-          <label for="cp-current" class="form-label">Contraseña Actual *</label>
+          <label for="cp-current" class="form-label">{{
+            t('users_mgmt.change_password_modal.lbl_current')
+          }}</label>
           <input
             id="cp-current"
             v-model="currentPassword"
@@ -180,20 +181,22 @@
             class="form-input"
             required
             autocomplete="current-password"
-            placeholder="Ingresa tu contraseña actual"
+            :placeholder="t('users_mgmt.change_password_modal.ph_current')"
           />
         </div>
 
         <!-- Campo Nueva Contraseña -->
         <div class="form-group">
-          <label for="cp-new" class="form-label">Nueva Contraseña (mínimo 8 caracteres) *</label>
+          <label for="cp-new" class="form-label">{{
+            t('users_mgmt.change_password_modal.lbl_new')
+          }}</label>
           <input
             id="cp-new"
             v-model="newPassword"
             :type="showPasswords ? 'text' : 'password'"
             class="form-input"
             required
-            minlength="8"
+            minlength="15"
             autocomplete="new-password"
             placeholder="••••••••••••"
           />
@@ -201,14 +204,16 @@
 
         <!-- Confirmación de Nueva Contraseña -->
         <div class="form-group">
-          <label for="cp-confirm" class="form-label">Confirmar Nueva Contraseña *</label>
+          <label for="cp-confirm" class="form-label">{{
+            t('users_mgmt.change_password_modal.lbl_confirm')
+          }}</label>
           <input
             id="cp-confirm"
             v-model="confirmPassword"
             :type="showPasswords ? 'text' : 'password'"
             class="form-input"
             required
-            minlength="8"
+            minlength="15"
             autocomplete="new-password"
             placeholder="••••••••••••"
           />
@@ -217,30 +222,21 @@
         <!-- Toggle Mostrar Contraseñas -->
         <div class="form-check">
           <label class="check-label">
-            <input
-              v-model="showPasswords"
-              type="checkbox"
-              class="form-checkbox"
-            />
-            <span>Mostrar contraseñas en texto claro</span>
+            <input v-model="showPasswords" type="checkbox" class="form-checkbox" />
+            <span>{{ t('users_mgmt.change_password_modal.show_passwords') }}</span>
           </label>
         </div>
 
         <footer class="modal-footer">
-          <button
-            type="button"
-            class="btn-cancel"
-            :disabled="isSubmitting"
-            @click="emit('close')"
-          >
-            Cancelar
+          <button type="button" class="btn-cancel" :disabled="isSubmitting" @click="emit('close')">
+            {{ t('common.cancel') }}
           </button>
-          <button
-            type="submit"
-            class="btn-submit"
-            :disabled="isSubmitting"
-          >
-            {{ isSubmitting ? 'Actualizando...' : 'Guardar Nueva Contraseña' }}
+          <button type="submit" class="btn-submit" :disabled="isSubmitting">
+            {{
+              isSubmitting
+                ? t('users_mgmt.change_password_modal.btn_updating')
+                : t('users_mgmt.change_password_modal.btn_submit')
+            }}
           </button>
         </footer>
       </form>
@@ -302,7 +298,9 @@
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 6px;
-    transition: color 0.15s, background-color 0.15s;
+    transition:
+      color 0.15s,
+      background-color 0.15s;
   }
 
   .btn-close:hover {
@@ -356,7 +354,9 @@
     color: #fff;
     font-size: 0.95rem;
     outline: none;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
   }
 
   .form-input:focus {
@@ -418,7 +418,9 @@
     border-radius: 6px;
     font-size: 0.9rem;
     cursor: pointer;
-    transition: opacity 0.15s, transform 0.1s;
+    transition:
+      opacity 0.15s,
+      transform 0.1s;
   }
 
   .btn-submit:hover:not(:disabled) {

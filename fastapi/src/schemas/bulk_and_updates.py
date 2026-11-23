@@ -7,7 +7,9 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+from src.core.dispatch_security import validate_no_reserved_internal_keys
 
 
 class StrictBaseModel(BaseModel):
@@ -30,6 +32,12 @@ class ConfigTemplateCreateRequest(StrictBaseModel):
     rest_steps_template: list[dict[str, Any]] = Field(..., min_length=1)
     requires_safemode: bool = True
 
+    @field_validator("variables_schema", "rest_steps_template", mode="after")
+    @classmethod
+    def _reject_reserved_template_fields(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = validate_no_reserved_internal_keys(v, field_name="template")
+        return result
+
 
 class ConfigTemplateUpdateRequest(StrictBaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -39,6 +47,13 @@ class ConfigTemplateUpdateRequest(StrictBaseModel):
     variables_schema: list[dict[str, Any]] | None = None
     rest_steps_template: list[dict[str, Any]] | None = None
     requires_safemode: bool | None = None
+
+    @field_validator("variables_schema", "rest_steps_template", mode="after")
+    @classmethod
+    def _reject_reserved_template_fields(cls, v: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        if v is not None:
+            validate_no_reserved_internal_keys(v, field_name="template")
+        return v
 
 
 class ConfigTemplateResponse(StrictBaseModel):
@@ -58,6 +73,12 @@ class ConfigTemplateResponse(StrictBaseModel):
 class TemplateRenderPreviewRequest(StrictBaseModel):
     model_config = ConfigDict(extra="forbid")
     variables: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("variables", mode="after")
+    @classmethod
+    def _reject_reserved_variables(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="variables")
+        return result
 
 
 class TemplateRenderPreviewResponse(StrictBaseModel):
@@ -88,6 +109,12 @@ class BulkJobCreateRequest(StrictBaseModel):
     target_router_ids: list[str] | None = None
     target_role: str | None = None
     target_tag: str | None = None
+
+    @field_validator("execution_parameters", mode="after")
+    @classmethod
+    def _reject_reserved_execution_parameters(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="execution_parameters")
+        return result
 
 
 class BulkJobItemResponse(StrictBaseModel):

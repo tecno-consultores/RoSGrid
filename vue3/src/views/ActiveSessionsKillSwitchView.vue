@@ -75,7 +75,7 @@
       user_id: asString(item.user_id),
       username: asString(item.username, 'unknown'),
       full_name: typeof item.full_name === 'string' ? item.full_name : undefined,
-      role: (item.role || 'GUEST') as SystemRole,
+      role: (item.role || 'NOC_MONITOR') as SystemRole,
       ip_address: asString(item.ip_address, 'N/A'),
       user_agent: asString(item.user_agent),
       current_router_id:
@@ -103,7 +103,7 @@
       const res = await http.get<{ items?: ActiveSessionItem[] } | ActiveSessionItem[]>(
         '/api/v1/sessions/active',
       );
-      const raw = ((Array.isArray(res.data) ? res.data : res.data?.items || []) as unknown) as Array<
+      const raw = (Array.isArray(res.data) ? res.data : res.data?.items || []) as unknown as Array<
         Record<string, unknown>
       >;
       sessions.value = raw.map(parseSessionItem);
@@ -233,7 +233,12 @@
           {{ t('active_sessions.view_title', 'Sesiones Activas y Kill-Switch en Tiempo Real') }}
         </h1>
         <p class="view-subtitle">
-          {{ t('active_sessions.view_subtitle', 'Supervisión de sesiones abiertas en KeyDB y contención instantánea de acceso operativo.') }}
+          {{
+            t(
+              'active_sessions.view_subtitle',
+              'Supervisión de sesiones abiertas en KeyDB y contención instantánea de acceso operativo.',
+            )
+          }}
         </p>
       </div>
 
@@ -286,15 +291,22 @@
     </div>
 
     <div class="table-container">
-      <table class="rg-table" :aria-label="t('active_sessions.table_aria', 'Tabla de sesiones activas en KeyDB')">
+      <table
+        class="rg-table"
+        :aria-label="t('active_sessions.table_aria', 'Tabla de sesiones activas en KeyDB')"
+      >
         <thead>
           <tr>
             <th scope="col">{{ t('active_sessions.col_user', 'Operador / Agente IA') }}</th>
             <th scope="col">{{ t('active_sessions.col_origin', 'Origen IP y Dispositivo') }}</th>
-            <th scope="col">{{ t('active_sessions.col_activity', 'Actividad en Vivo (MikroTik / MCP)') }}</th>
+            <th scope="col">
+              {{ t('active_sessions.col_activity', 'Actividad en Vivo (MikroTik / MCP)') }}
+            </th>
             <th scope="col">{{ t('active_sessions.col_last_action', 'Última Acción') }}</th>
             <th scope="col">{{ t('active_sessions.col_login_time', 'Inicio de Sesión') }}</th>
-            <th scope="col" class="col-actions">{{ t('active_sessions.col_actions', 'Acciones Kill-Switch') }}</th>
+            <th scope="col" class="col-actions">
+              {{ t('active_sessions.col_actions', 'Acciones Kill-Switch') }}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -344,10 +356,13 @@
                 </router-link>
                 <span class="view-path">{{ s.current_view_path }}</span>
               </template>
-              <span v-else class="text-idle">{{ t('active_sessions.idle_text', 'En espera / Navegando inventario') }}</span>
+              <span v-else class="text-idle">{{
+                t('active_sessions.idle_text', 'En espera / Navegando inventario')
+              }}</span>
             </td>
             <td class="cell-time">
-              {{ t('active_sessions.ago_prefix', 'hace') }} <strong>{{ s.seconds_since_active }}s</strong>
+              {{ t('active_sessions.ago_prefix', 'hace') }}
+              <strong>{{ s.seconds_since_active }}s</strong>
             </td>
             <td class="cell-time">
               {{ new Date(s.created_at).toLocaleTimeString() }}
@@ -365,29 +380,49 @@
                   "
                   @click="openRevokeModal(s, false)"
                 >
-                  {{ s.is_service_account ? t('active_sessions.btn_revoke_mcp', '🛑 Revocar Token') : t('active_sessions.btn_revoke', 'Revocar') }}
+                  {{
+                    s.is_service_account
+                      ? t('active_sessions.btn_revoke_mcp', '🛑 Revocar Token')
+                      : t('active_sessions.btn_revoke', 'Revocar')
+                  }}
                 </button>
                 <button
                   v-if="!s.is_service_account"
                   type="button"
                   class="btn-kill-user"
-                  :aria-label="t('active_sessions.aria_kick_all', 'Expulsar de todos los dispositivos y bloquear')"
+                  :aria-label="
+                    t(
+                      'active_sessions.aria_kick_all',
+                      'Expulsar de todos los dispositivos y bloquear',
+                    )
+                  "
                   @click="openRevokeModal(s, true)"
                 >
                   {{ t('active_sessions.btn_kick_all', 'Expulsar Todo') }}
                 </button>
               </div>
-              <span v-else class="text-readonly">{{ t('active_sessions.read_only', 'Solo Lectura') }}</span>
+              <span v-else class="text-readonly">{{
+                t('active_sessions.read_only', 'Solo Lectura')
+              }}</span>
             </td>
           </tr>
           <tr v-if="filteredSessions.length === 0 && !isLoading">
             <td colspan="6" class="cell-empty">
               {{
                 currentFilter === 'MCP'
-                  ? t('active_sessions.empty_mcp', 'No hay agentes MCP activos registrados en KeyDB.')
+                  ? t(
+                      'active_sessions.empty_mcp',
+                      'No hay agentes MCP activos registrados en KeyDB.',
+                    )
                   : currentFilter === 'HUMAN'
-                    ? t('active_sessions.empty_human', 'No hay operadores humanos conectados en este momento.')
-                    : t('active_sessions.empty_all', 'No hay sesiones activas registradas en KeyDB.')
+                    ? t(
+                        'active_sessions.empty_human',
+                        'No hay operadores humanos conectados en este momento.',
+                      )
+                    : t(
+                        'active_sessions.empty_all',
+                        'No hay sesiones activas registradas en KeyDB.',
+                      )
               }}
             </td>
           </tr>
@@ -418,31 +453,46 @@
 
         <div class="modal-body">
           <p class="warning-text">
-            {{ t('active_sessions.modal_warning', 'Esta acción invalidará de inmediato las llaves de sesión en KeyDB y cerrará la interfaz en vivo del técnico.') }}
+            {{
+              t(
+                'active_sessions.modal_warning',
+                'Esta acción invalidará de inmediato las llaves de sesión en KeyDB y cerrará la interfaz en vivo del técnico.',
+              )
+            }}
           </p>
 
           <div v-if="sessionToRevoke" class="target-info">
             <div>
-              {{ t('active_sessions.operator_label', 'Operador:') }} <strong>@{{ sessionToRevoke.username }}</strong>
+              {{ t('active_sessions.operator_label', 'Operador:') }}
+              <strong>@{{ sessionToRevoke.username }}</strong>
             </div>
             <div>
-              {{ t('active_sessions.origin_ip_label', 'IP de Origen:') }} <code>{{ sessionToRevoke.ip_address }}</code>
+              {{ t('active_sessions.origin_ip_label', 'IP de Origen:') }}
+              <code>{{ sessionToRevoke.ip_address }}</code>
             </div>
             <div v-if="sessionToRevoke.current_router_name">
-              {{ t('active_sessions.current_router_label', 'Router Actual:') }} <strong>{{ sessionToRevoke.current_router_name }}</strong>
+              {{ t('active_sessions.current_router_label', 'Router Actual:') }}
+              <strong>{{ sessionToRevoke.current_router_name }}</strong>
             </div>
           </div>
 
           <div class="form-group">
             <label for="revoke-reason" class="form-label">
-              {{ t('active_sessions.reason_label', 'Motivo de Revocación (Quedará registrado en Auditoría WORM):') }}
+              {{
+                t(
+                  'active_sessions.reason_label',
+                  'Motivo de Revocación (Quedará registrado en Auditoría WORM):',
+                )
+              }}
             </label>
             <input
               id="revoke-reason"
               v-model="revokeReason"
               type="text"
               class="form-input"
-              :placeholder="t('active_sessions.reason_placeholder', 'ej. Sesión sospechosa fuera de horario')"
+              :placeholder="
+                t('active_sessions.reason_placeholder', 'ej. Sesión sospechosa fuera de horario')
+              "
             />
           </div>
         </div>

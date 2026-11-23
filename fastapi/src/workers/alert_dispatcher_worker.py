@@ -157,32 +157,6 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
             server.send_message(msg)
 
 
-_BLOCKED_WEBHOOK_HOSTS = {
-    "localhost",
-    "localhost.localdomain",
-    "127.0.0.1",
-    "::1",
-    "0.0.0.0",  # nosec B104
-    "169.254.169.254",
-    "metadata.google.internal",
-    "localtest.me",
-    "rosgrid-db",
-    "rosgrid_db",
-    "rosgrid-redis",
-    "rosgrid_redis",
-    "rosgrid-api",
-    "rosgrid_api",
-    "rosgrid-worker",
-    "rosgrid_worker",
-    "rosgrid-frontend",
-    "rosgrid_frontend",
-    "db",
-    "redis",
-    "keydb",
-    "postgres",
-}
-
-
 def is_safe_webhook_url(url: str) -> bool:
     """Verifica que la URL no apunte a esquemas no válidos o direcciones IP privadas / locales (Anti-SSRF)."""
     return is_safe_outbound_url(url, allow_private_cidrs=[], resolve_dns=True)
@@ -246,13 +220,13 @@ async def _process_alert_payload(tenant_id_str: str, raw_alert: str) -> None:
 
     channels: list[NotificationChannel] = []
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, tenant_id, is_superadmin=False)
         stmt = select(NotificationChannel).where(
             NotificationChannel.tenant_id == tenant_id, NotificationChannel.is_enabled.is_(True)
         )
         channels = list((await session.execute(stmt)).scalars().all())
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             session.expunge_all()
 
     for ch in channels:
@@ -263,9 +237,10 @@ async def _close_pubsub_safely(pubsub: Any) -> None:
     """Desuscribe y cierra un objeto Pub/Sub tolerando desconexiones de KeyDB."""
     if pubsub is None:
         return
+    close_fn = getattr(pubsub, "aclose", None) or pubsub.close
     actions: tuple[Callable[[], Coroutine[Any, Any, Any]], ...] = (
         lambda: pubsub.punsubscribe("rg:pubsub:alerts:*"),
-        pubsub.close,
+        close_fn,
     )
     for action in actions:
         try:

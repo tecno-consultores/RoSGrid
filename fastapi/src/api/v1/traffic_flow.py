@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_action, require_feature, require_roles
+from src.api.deps import require_action, require_feature, require_roles, resolve_claim_actor
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
@@ -52,10 +52,24 @@ _TRAFFIC_WRITE_ROLES = (
 
 
 def _extract_ip_from_address(addr_str: str) -> str:
-    """Extrae la dirección IP pura eliminando puertos y máscaras."""
+    """Extrae la dirección IP pura eliminando corchetes IPv6, puertos y máscaras CIDR."""
     clean = addr_str.strip()
-    if ":" in clean and "." in clean:
-        clean = clean.split(":")[0]
+    if not clean:
+        return ""
+    if "/" in clean:
+        base_part = clean.split("/", 1)[0].strip()
+        if base_part.startswith("[") and "]" in base_part:
+            return base_part[1 : base_part.index("]")].strip()
+        return base_part
+    if clean.startswith("[") and "]" in clean:
+        return clean[1 : clean.index("]")].strip()
+    try:
+        ipaddress.ip_address(clean.split("%", 1)[0])
+        return clean
+    except ValueError:
+        pass
+    if clean.count(":") == 1:
+        return clean.split(":", 1)[0].strip()
     return clean
 
 
@@ -214,6 +228,38 @@ async def detect_traffic_anomalies(
     )
 
 
+def _normalize_mitigation_target(raw_target: str) -> tuple[str, str, int]:
+    """Normaliza IP/CIDR/host:port y devuelve (address_str, prefix_cidr_str, ip_version)."""
+    cleaned = raw_target.strip()
+    if "/" in cleaned:
+        try:
+            net = ipaddress.ip_network(cleaned, strict=False)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Dirección IP reservada o inválida para mitigación FastDrop/Blackhole.",
+            ) from exc
+        net_ip = str(net.network_address)
+        if not _is_valid_anomaly_source_ip(net_ip):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Dirección IP reservada o inválida para mitigación FastDrop/Blackhole.",
+            )
+        norm_cidr = str(net)
+        return norm_cidr, norm_cidr, net.version
+
+    target_ip_clean = _extract_ip_from_address(cleaned)
+    if not _is_valid_anomaly_source_ip(target_ip_clean):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Dirección IP reservada o inválida para mitigación FastDrop/Blackhole.",
+        )
+    ip_obj = ipaddress.ip_address(target_ip_clean.split("%", 1)[0].strip())
+    clean_ip = str(ip_obj)
+    prefix_len = 128 if ip_obj.version == 6 else 32
+    return clean_ip, f"{clean_ip}/{prefix_len}", ip_obj.version
+
+
 @router.post(
     "/mitigate",
     response_model=TrafficMitigationResponse,
@@ -227,17 +273,12 @@ async def mitigate_traffic_anomaly(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> TrafficMitigationResponse:
     """Aplica mitigación FastDrop o Blackhole en el MikroTik bajo Safe Mode con auditoría inmutable."""
-    target_ip_clean = payload.target_ip.split("/")[0].split(":")[0].strip()
-    if not _is_valid_anomaly_source_ip(target_ip_clean):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Dirección IP reservada o inválida para mitigación FastDrop/Blackhole.",
-        )
+    clean_address, clean_prefix, ip_version = _normalize_mitigation_target(payload.target_ip)
 
     router_obj, client = await get_router_and_client(payload.router_id, claims, db, require_write=True)
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
-    actor_username = claims.get("username", claims.get("sub", ""))
+    actor_username = resolve_claim_actor(claims, "operator")
     actor_role = claims.get("rol", SystemRoleEnum.SUPPORT_L2)
     actor_ip = request.client.host if request.client else "127.0.0.1"
 
@@ -245,32 +286,33 @@ async def mitigate_traffic_anomaly(
 
     async with client:
         if payload.action == "fast_drop":
+            menu_path = "ipv6/firewall/address-list" if ip_version == 6 else "ip/firewall/address-list"
             body = {
                 "list": "BLACKHOLE_MITIGATION",
-                "address": payload.target_ip,
+                "address": clean_address,
                 "timeout": f"{payload.duration_seconds}s",
                 "comment": payload.comment,
             }
             await execute_safe_mutation(
                 client=client,
-                menu="ip/firewall/address-list",
+                menu=menu_path,
                 action="create",
                 before_state=body,
-                coro_fn=lambda: client.put("/ip/firewall/address-list", json_data=body),
+                coro_fn=lambda: client.put(f"/{menu_path}", json_data=body),
             )
         else:
-            # Blackhole route en /ip/route
+            route_menu = "ipv6/route" if ip_version == 6 else "ip/route"
             route_body = {
-                "dst-address": f"{payload.target_ip}/32",
+                "dst-address": clean_prefix,
                 "type": "blackhole",
                 "comment": payload.comment,
             }
             await execute_safe_mutation(
                 client=client,
-                menu="ip/route",
+                menu=route_menu,
                 action="create",
                 before_state=route_body,
-                coro_fn=lambda: client.put("/ip/route", json_data=route_body),
+                coro_fn=lambda: client.put(f"/{route_menu}", json_data=route_body),
             )
 
     # Registro forense inmutable en PostgreSQL WORM

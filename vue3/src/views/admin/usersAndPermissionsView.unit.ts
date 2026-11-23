@@ -169,7 +169,7 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
     await wrapper.find('#u-username').setValue('tech_dup');
     await wrapper.find('#u-email').setValue('dup@isp.net');
     await wrapper.find('#u-fullname').setValue('Tech Duplicado');
-    await wrapper.find('#u-password').setValue('SecretPass123!');
+    await wrapper.find('#u-password').setValue('SecretPass2026!@#');
     await wrapper.find('#u-role').setValue('FIELD_TECH');
     await wrapper.find('.modal-form').trigger('submit');
     await flushPromises();
@@ -200,6 +200,38 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
     await flushPromises();
 
     expect(wrapper.find('.banner--success').text()).toContain('creado exitosamente');
+  });
+
+  it('valida minlength=15 y complejidad STIG antes de enviar POST en creación de operador (M1-E5)', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    });
+    const postSpy = vi.spyOn(http, 'post');
+    const wrapper = mount(UsersAndPermissionsView, {
+      global: {
+        stubs: {
+          RbacRoleMatrixPanel: true,
+          UserRouterMatrixModal: true,
+          ActiveSessionsKillSwitchView: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    await wrapper.find('.btn-create').trigger('click');
+    expect(wrapper.find('#u-password').attributes('minlength')).toBe('15');
+
+    await wrapper.find('#u-username').setValue('op_weak');
+    await wrapper.find('#u-email').setValue('op@isp.net');
+    await wrapper.find('#u-fullname').setValue('Operador Debil');
+    await wrapper.find('#u-password').setValue('WeakPass123!');
+    await wrapper.find('.modal-form').trigger('submit');
+    await flushPromises();
+
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(wrapper.find('.banner--error').text()).toContain('15 caracteres');
   });
 
   it('abre modales auxiliares y procesa reset 2FA con Step-Up', async () => {
@@ -429,5 +461,74 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
       role: 'TENANT_ADMIN',
     });
     expect(wrapper.find('.banner--success').text()).toContain('Empresa actualizada exitosamente');
+  });
+
+  it('muestra .btn-mcp exclusivamente en filas SERVICE_ACCOUNT y nunca en roles humanos (TENANT_ADMIN, SUPERADMIN_GLOBAL, SUPPORT_L2)', async () => {
+    vi.spyOn(http, 'get').mockResolvedValueOnce({
+      status: 200,
+      data: [
+        {
+          id: 'u-super',
+          username: 'root.super',
+          email: 'root@isp.net',
+          full_name: 'Root Admin',
+          role: 'SUPERADMIN_GLOBAL',
+          totp_enabled: true,
+          is_active: true,
+          has_all_routers_access: true,
+        },
+        {
+          id: 'u-tadmin',
+          username: 'tenant.adm',
+          email: 'tadmin@isp.net',
+          full_name: 'Tenant Admin',
+          role: 'TENANT_ADMIN',
+          totp_enabled: true,
+          is_active: true,
+          has_all_routers_access: true,
+        },
+        {
+          id: 'u-l2',
+          username: 'soporte.l2',
+          email: 'l2@isp.net',
+          full_name: 'Soporte L2',
+          role: 'SUPPORT_L2',
+          totp_enabled: false,
+          is_active: true,
+          has_all_routers_access: false,
+        },
+        {
+          id: 'u-mcp',
+          username: 'hermes.mcp',
+          email: 'hermes@isp.net',
+          full_name: 'Hermes MCP Agent',
+          role: 'SERVICE_ACCOUNT',
+          totp_enabled: false,
+          is_active: true,
+          has_all_routers_access: false,
+        },
+      ],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(UsersAndPermissionsView, {
+      global: {
+        stubs: {
+          RgStepUp2FAModal: true,
+          UserRouterMatrixModal: true,
+          RbacRoleMatrixPanel: true,
+          RgUserProfileFlagsModal: true,
+          RgMcpTokenModal: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    const rows = wrapper.findAll('tbody tr');
+    expect(rows).toHaveLength(4);
+    expect(rows[0].find('.btn-mcp').exists()).toBe(false);
+    expect(rows[1].find('.btn-mcp').exists()).toBe(false);
+    expect(rows[2].find('.btn-mcp').exists()).toBe(false);
+    expect(rows[3].find('.btn-mcp').exists()).toBe(true);
   });
 });

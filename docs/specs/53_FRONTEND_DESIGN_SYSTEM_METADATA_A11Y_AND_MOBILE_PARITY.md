@@ -117,7 +117,7 @@ Siguiendo el estándar **LLM-Ready Docs** ([`gitbook.com/docs/getting-started/ll
      - **Cursor IDE (`.cursor/mcp.json`):** `{"mcpServers": {"rosgrid-noc": {"url": "<origin>/api/v1/mcp"}}}`
      - **VS Code / GitHub Copilot (`mcp.json`):** `{"servers": {"rosgrid-noc": {"type": "http", "url": "<origin>/api/v1/mcp"}}}`
      - **Claude Desktop / Web Connectors** y **Hermes Agent**.
-   - Añadir el botón táctico `[ 📋 Copiar Contexto llms.txt para Agente IA ]` que incluye la ficha de contexto MCP con las 22 herramientas `rosgrid_*` (incluyendo `#21 rosgrid_search_mikrotik_docs` y `#22 rosgrid_get_mikrotik_doc_topic`), los 8 SOP Playbooks y un bloque final `# Agent Instructions` explicando cómo consultar el servidor MCP definiendo la pregunta específica (`ask`) y el objetivo operativo (`goal`).
+   - Añadir el botón táctico `[ 📋 Copiar Contexto llms.txt para Agente IA ]` que incluye la ficha de contexto MCP con las 23 herramientas `rosgrid_*` (incluyendo `#21 rosgrid_search_mikrotik_docs`, `#22 rosgrid_get_mikrotik_doc_topic` y `#23 rosgrid_get_platform_diagnostics`), los 8 SOP Playbooks y un bloque final `# Agent Instructions` explicando cómo consultar el servidor MCP definiendo la pregunta específica (`ask`) y el objetivo operativo (`goal`).
 2. **En `RgContextualHelpDrawer.vue` (`docs/specs/52`):**
    - Incorporar la acción de página **`[ 📋 Copiar Guía como Markdown ]`** (*Page Action: Copy as Markdown*) en la cabecera del cajón de ayuda contextual para que el operador pueda copiar en 1 clic la guía técnica de la pantalla actual en formato Markdown puro y pegarla en su asistente IA (manteniendo estrictamente **cero botón de conversión PDF** dentro de la interfaz operativa de `RoSGrid`).
 

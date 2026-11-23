@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_roles
 from src.api.v1.audit import serialize_audit_log_record
 from src.core.audit import write_audit_log
-from src.core.crypto import hash_password_async
+from src.core.crypto import hash_password_async, validate_stig_password_complexity
 from src.db.session import get_db_session, set_tenant_context
 from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
 from src.models.inventory import Router
@@ -60,7 +60,11 @@ async def _populate_tenant_counts(db: AsyncSession, tenants: list[Tenant]) -> No
         logger.debug("Conteo de cuotas de tenant omitido: %s", exc)
 
 
-@router.get("", response_model=list[TenantResponse])
+@router.get(
+    "",
+    response_model=list[TenantResponse],
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def list_tenants(
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
@@ -81,7 +85,11 @@ async def list_tenants(
     return [TenantResponse.model_validate(t) for t in items]
 
 
-@router.get("/{tenant_id}", response_model=TenantResponse)
+@router.get(
+    "/{tenant_id}",
+    response_model=TenantResponse,
+    dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))],
+)
 async def get_tenant(
     tenant_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -97,6 +105,18 @@ async def get_tenant(
     return TenantResponse.model_validate(tenant)
 
 
+def _enforce_feature_flags_dag(tenant: Tenant, update_data: dict[str, Any]) -> None:
+    """Enforza el grafo DAG de módulos (Spec 45 §2.1): si ISP está apagado, apaga BGP Looking Glass y SLA Tracker."""
+    effective_isp = (
+        bool(update_data["isp_module_enabled"])
+        if "isp_module_enabled" in update_data
+        else bool(getattr(tenant, "isp_module_enabled", True))
+    )
+    if not effective_isp:
+        update_data["bgp_looking_glass_enabled"] = False
+        update_data["sla_tracker_enabled"] = False
+
+
 async def invalidate_tenant_features_cache(tenant_id: uuid.UUID) -> None:
     """Invalida la caché L2 de flags en KeyDB para propagación inmediata a todas las sesiones."""
     try:
@@ -105,7 +125,11 @@ async def invalidate_tenant_features_cache(tenant_id: uuid.UUID) -> None:
         logger.warning("No se pudo invalidar la caché de features del tenant %s", tenant_id)
 
 
-@router.get("/{tenant_id}/features", response_model=TenantFeaturesResponse)
+@router.get(
+    "/{tenant_id}/features",
+    response_model=TenantFeaturesResponse,
+    dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))],
+)
 async def get_tenant_features(
     tenant_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -133,8 +157,16 @@ async def get_tenant_features(
     return TenantFeaturesResponse.model_validate(features_dict)
 
 
-@router.patch("/{tenant_id}/features", response_model=TenantFeaturesResponse)
-@router.put("/{tenant_id}/features", response_model=TenantFeaturesResponse)
+@router.patch(
+    "/{tenant_id}/features",
+    response_model=TenantFeaturesResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
+@router.put(
+    "/{tenant_id}/features",
+    response_model=TenantFeaturesResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def update_tenant_features(
     tenant_id: uuid.UUID,
     body: UpdateTenantFeaturesRequest,
@@ -166,6 +198,7 @@ async def update_tenant_features(
         update_data = {"onboarding_completed": True}
     else:
         update_data = body.model_dump(exclude_unset=True, exclude_none=True)
+        _enforce_feature_flags_dag(tenant, update_data)
 
     # Persistencia duradera de onboarding_completed en PostgreSQL (Spec 69) + espejo en KeyDB
     onboarding_fallback = bool(getattr(tenant, "onboarding_completed", False))
@@ -205,7 +238,11 @@ async def update_tenant_features(
     return TenantFeaturesResponse.model_validate(response_dict)
 
 
-@router.get("/{tenant_id}/features/audit", response_model=list[AuditLogResponse])
+@router.get(
+    "/{tenant_id}/features/audit",
+    response_model=list[AuditLogResponse],
+    dependencies=[Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True))],
+)
 async def get_tenant_features_audit(
     tenant_id: uuid.UUID,
     limit: int = Query(default=20, ge=1, le=100),
@@ -221,7 +258,11 @@ async def get_tenant_features_audit(
             detail="No autorizado para consultar la auditoría de esta empresa",
         )
 
-    await set_tenant_context(db, tenant_id, is_superadmin=True)
+    await set_tenant_context(
+        db,
+        tenant_id,
+        is_superadmin=(user_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value),
+    )
     stmt = (
         select(AuditLog)
         .where(
@@ -236,7 +277,11 @@ async def get_tenant_features_audit(
     return [serialize_audit_log_record(r) for r in records]
 
 
-@router.post("/{tenant_id}/onboarding-complete", response_model=TenantFeaturesResponse)
+@router.post(
+    "/{tenant_id}/onboarding-complete",
+    response_model=TenantFeaturesResponse,
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def complete_tenant_onboarding(
     tenant_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
@@ -317,12 +362,20 @@ async def create_tenant(
     await db.flush()
 
     # 3. Crear Administrador Inicial del Tenant
+    is_valid_pwd, pwd_err = validate_stig_password_complexity(body.admin_password)
+    if not is_valid_pwd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=pwd_err or "Contraseña administrativa no cumple complejidad STIG.",
+        )
+    admin_pwd_hash = await hash_password_async(body.admin_password)
     admin_user = User(
         tenant_id=new_tenant.id,
         username=body.admin_username,
         email=body.admin_email,
         full_name=body.admin_full_name or body.admin_username,
-        password_hash=await hash_password_async(body.admin_password),
+        password_hash=admin_pwd_hash,
+        password_history_hashes=[admin_pwd_hash],
         role=SystemRoleEnum.TENANT_ADMIN,
         has_all_routers_access=True,
     )
@@ -390,6 +443,7 @@ async def update_tenant(
 ) -> TenantResponse:
     tenant = await _load_tenant_or_404(db, tenant_id)
     update_data = body.model_dump(exclude_unset=True)
+    _enforce_feature_flags_dag(tenant, update_data)
     before_state = await _apply_tenant_updates(db, tenant, update_data)
 
     actor = build_audit_actor(claims, request)

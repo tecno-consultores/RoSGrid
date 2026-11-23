@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import CorporateIpv6ManagerModal from './CorporateIpv6ManagerModal.vue';
 import { useIpamStore } from '@/stores/useIpamStore';
+import { useI18n } from '@/composables/useI18n';
 
 describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporativo', () => {
+  const { setLocale } = useI18n();
+
   beforeEach(() => {
+    setLocale('es');
     setActivePinia(createPinia());
     vi.restoreAllMocks();
     window.alert = vi.fn();
+  });
+
+  afterEach(() => {
+    setLocale('es');
   });
 
   it('renderiza título del modal y previsualización de prefijo calculado', () => {
@@ -55,5 +63,12 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
 
     expect(createSpy).toHaveBeenCalled();
     expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('renderiza en inglés bajo setLocale("en")', () => {
+    setLocale('en');
+    const wrapper = mount(CorporateIpv6ManagerModal);
+    expect(wrapper.find('#corp-modal-title').text()).toContain('Corporate IPv6 Allocation Manager');
+    expect(wrapper.text()).toContain('Delegate Corporate Block');
   });
 });

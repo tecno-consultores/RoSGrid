@@ -34,12 +34,8 @@
   const resolvedTitle = computed(
     () => props.title || t('confirm_modal.default_title', 'Confirmar acción operativa'),
   );
-  const resolvedConfirm = computed(
-    () => props.confirmLabel || t('common.confirm', 'Confirmar'),
-  );
-  const resolvedCancel = computed(
-    () => props.cancelLabel || t('common.cancel', 'Cancelar'),
-  );
+  const resolvedConfirm = computed(() => props.confirmLabel || t('common.confirm', 'Confirmar'));
+  const resolvedCancel = computed(() => props.cancelLabel || t('common.cancel', 'Cancelar'));
 
   function handleEscape(e: KeyboardEvent): void {
     if (e.key === 'Escape' && props.isOpen && !props.isBusy) {
@@ -86,12 +82,7 @@
         <p id="rg-confirm-message" class="confirm-message">{{ message }}</p>
       </div>
       <footer class="modal-footer">
-        <button
-          type="button"
-          class="btn-confirm-cancel"
-          :disabled="isBusy"
-          @click="emit('cancel')"
-        >
+        <button type="button" class="btn-confirm-cancel" :disabled="isBusy" @click="emit('cancel')">
           {{ resolvedCancel }}
         </button>
         <button

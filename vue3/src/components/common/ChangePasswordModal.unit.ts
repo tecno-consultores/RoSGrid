@@ -3,11 +3,12 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import type { Mock } from 'vitest';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import ChangePasswordModal from './ChangePasswordModal.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 
 vi.mock('@/api/httpClient', () => ({
@@ -17,9 +18,16 @@ vi.mock('@/api/httpClient', () => ({
 }));
 
 describe('ChangePasswordModal.vue — Cambio Seguro de Contraseña', () => {
+  const { setLocale } = useI18n();
+
   beforeEach(() => {
+    setLocale('es');
     setActivePinia(createPinia());
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    setLocale('es');
   });
 
   it('no renderiza nada cuando isOpen es false', () => {
@@ -95,7 +103,9 @@ describe('ChangePasswordModal.vue — Cambio Seguro de Contraseña', () => {
   });
 
   it('envía petición exitosa y emite eventos password-changed y close', async () => {
-    (http.post as unknown as Mock).mockResolvedValueOnce({ data: { status: 'password_changed' } } as never);
+    (http.post as unknown as Mock).mockResolvedValueOnce({
+      data: { status: 'password_changed' },
+    } as never);
 
     const wrapper = mount(ChangePasswordModal, {
       props: {
@@ -126,5 +136,39 @@ describe('ChangePasswordModal.vue — Cambio Seguro de Contraseña', () => {
 
     await wrapper.find('.btn-cancel').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('renderiza en inglés bajo setLocale("en")', () => {
+    setLocale('en');
+    const wrapper = mount(ChangePasswordModal, {
+      props: {
+        isOpen: true,
+      },
+    });
+
+    expect(wrapper.find('.modal-title').text()).toContain('Change My Password');
+    expect(wrapper.text()).toContain('Save New Password');
+  });
+
+  it('exige minlength=15 y complejidad STIG de 4 clases antes de invocar POST (M1-E5)', async () => {
+    const wrapper = mount(ChangePasswordModal, {
+      props: { isOpen: true },
+    });
+
+    expect(wrapper.find('#cp-new').attributes('minlength')).toBe('15');
+    expect(wrapper.find('#cp-confirm').attributes('minlength')).toBe('15');
+
+    await wrapper.find('#cp-current').setValue('ActualPass123!');
+    await wrapper.find('#cp-new').setValue('Corta123!');
+    await wrapper.find('#cp-confirm').setValue('Corta123!');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.find('.alert-banner--error').text()).toContain('15 caracteres');
+    expect(http.post).not.toHaveBeenCalled();
+
+    await wrapper.find('#cp-new').setValue('sinmayusculas123!');
+    await wrapper.find('#cp-confirm').setValue('sinmayusculas123!');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.find('.alert-banner--error').text()).toContain('DISA STIG');
+    expect(http.post).not.toHaveBeenCalled();
   });
 });

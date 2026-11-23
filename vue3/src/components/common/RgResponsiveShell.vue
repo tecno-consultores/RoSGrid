@@ -22,7 +22,6 @@
   import RgNotificationCenterBell from './RgNotificationCenterBell.vue';
   import ChangePasswordModal from '@/components/common/ChangePasswordModal.vue';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
-  import RgMcpTokenModal from '@/components/admin/RgMcpTokenModal.vue';
   import RgTenantSwitcher from '@/components/admin/RgTenantSwitcher.vue';
 
   const route = useRoute();
@@ -69,7 +68,6 @@
   const isChangePasswordModalOpen = ref(false);
   const isReset2FAModalOpen = ref(false);
   const reset2faError = ref('');
-  const isMcpTokenModalOpen = ref(false);
 
   // Estado para Ocultar / Mostrar la Barra Lateral Izquierda (Desktop/Tablet)
   const isSidebarHidden = ref<boolean>(
@@ -108,11 +106,6 @@
     isReset2FAModalOpen.value = true;
   }
 
-  function openMcpTokenModal(): void {
-    closeUserMenu();
-    isMcpTokenModalOpen.value = true;
-  }
-
   async function handleStepUpReset2FA(totpCode: string): Promise<void> {
     if (!authStore.user?.id) return;
     reset2faError.value = '';
@@ -127,7 +120,7 @@
           ? detail
           : err instanceof Error && err.message
             ? err.message
-            : 'Código 2FA inválido o error al reiniciar 2FA.';
+            : t('shell.reset_2fa_err');
     }
   }
 
@@ -181,6 +174,9 @@
   }
 
   const globalNavItems = computed<NavItem[]>(() => {
+    if (authStore.currentRole === 'SERVICE_ACCOUNT') {
+      return [];
+    }
     const items: NavItem[] = [
       {
         name: 'DashboardRoot',
@@ -204,10 +200,12 @@
     ];
 
     if (
-      !authStore.user ||
-      authStore.canUseUserFeature('APPROVE_MAKER_CHECKER', false) ||
-      authStore.canUseUserFeature('CONFIG_STANDARD_L1', true) ||
-      authStore.canUseUserFeature('REBOOT_SHUTDOWN', true)
+      authStore.isFeatureEnabled('enforce_maker_checker') &&
+      (!authStore.user ||
+        authStore.currentRole === 'AUDITOR' ||
+        authStore.canUseUserFeature('APPROVE_MAKER_CHECKER', false) ||
+        authStore.canUseUserFeature('CONFIG_STANDARD_L1', true) ||
+        authStore.canUseUserFeature('REBOOT_SHUTDOWN', true))
     ) {
       items.push({
         name: 'ApprovalsInbox',
@@ -227,7 +225,10 @@
       });
     }
 
-    if (!authStore.user || authStore.canUseUserFeature('SUBSCRIBERS_QOS_PROVISIONING', false)) {
+    if (
+      authStore.isFeatureEnabled('isp_module_enabled') &&
+      (!authStore.user || authStore.canUseUserFeature('SUBSCRIBERS_QOS_PROVISIONING', false))
+    ) {
       items.push({
         name: 'SubscribersMap',
         path: '/subscribers/map',
@@ -245,6 +246,18 @@
         path: '/field-ops',
         label: t('nav.field_ops', 'Técnico de Campo'),
         icon: '🛠️',
+      });
+    }
+
+    if (
+      authStore.isFeatureEnabled('l2_topology_enabled') &&
+      (!authStore.user || authStore.canUseUserFeature('TOPOLOGY_L2_CVE_SYSLOG_MCP', false))
+    ) {
+      items.push({
+        name: 'L2Topology',
+        path: '/topology/l2',
+        label: t('nav.l2_topology', 'Topología L2'),
+        icon: '🕸️',
       });
     }
 
@@ -314,7 +327,6 @@
     isUserMenuOpen.value = false;
     isChangePasswordModalOpen.value = false;
     isReset2FAModalOpen.value = false;
-    isMcpTokenModalOpen.value = false;
     try {
       await http.post('/api/v1/auth/logout', {});
     } catch {
@@ -329,7 +341,9 @@
 <template>
   <div class="rg-shell">
     <!-- Enlace de Accesibilidad WCAG 2.1 AA -->
-    <a href="#main-content" class="skip-link">{{ t('common.skip_link', 'Saltar al contenido principal') }}</a>
+    <a href="#main-content" class="skip-link">{{
+      t('common.skip_link', 'Saltar al contenido principal')
+    }}</a>
 
     <!-- Banner Superior de Safe Mode -->
     <RgSafeModeBanner />
@@ -358,7 +372,12 @@
           target="_blank"
           rel="noopener noreferrer"
           class="rg-version-update-pill font-mono"
-          :title="t('version_check.new_release_tooltip', 'Nueva versión disponible en GitHub Releases (solo notificación)')"
+          :title="
+            t(
+              'version_check.new_release_tooltip',
+              'Nueva versión disponible en GitHub Releases (solo notificación)',
+            )
+          "
           :aria-label="`${t('version_check.new_release_aria', 'Nueva versión disponible')}: v${versionStore.latestVersion}`"
         >
           <span aria-hidden="true">⬆</span>
@@ -370,8 +389,16 @@
           id="btn-toggle-sidebar"
           type="button"
           class="btn-sidebar-toggle"
-          :title="isSidebarHidden ? t('shell.show_sidebar', 'Mostrar barra lateral') : t('shell.hide_sidebar', 'Ocultar barra lateral')"
-          :aria-label="isSidebarHidden ? t('shell.show_sidebar', 'Mostrar barra lateral') : t('shell.hide_sidebar', 'Ocultar barra lateral')"
+          :title="
+            isSidebarHidden
+              ? t('shell.show_sidebar', 'Mostrar barra lateral')
+              : t('shell.hide_sidebar', 'Ocultar barra lateral')
+          "
+          :aria-label="
+            isSidebarHidden
+              ? t('shell.show_sidebar', 'Mostrar barra lateral')
+              : t('shell.hide_sidebar', 'Ocultar barra lateral')
+          "
           :aria-expanded="!isSidebarHidden"
           @click="toggleSidebar"
         >
@@ -387,7 +414,10 @@
         <RgApiHealthBadge />
 
         <!-- Reloj Global del Sistema (HH:MM según 24h / 12h) -->
-        <div class="header-clock font-mono" :aria-label="t('shell.clock_aria', 'Hora actual del sistema')">
+        <div
+          class="header-clock font-mono"
+          :aria-label="t('shell.clock_aria', 'Hora actual del sistema')"
+        >
           <span class="clock-icon" aria-hidden="true">🕒</span>
           <span class="clock-time">{{ currentHeaderTime }}</span>
         </div>
@@ -439,13 +469,14 @@
               class="dropdown-chevron"
               :class="{ 'dropdown-chevron--open': isUserMenuOpen }"
               aria-hidden="true"
-            >▾</span>
+              >▾</span
+            >
           </button>
 
           <div
             v-if="isUserMenuOpen"
             class="user-dropdown-menu"
-            role="menu"
+            role="region"
             aria-labelledby="user-profile-trigger"
           >
             <!-- Encabezado de Usuario -->
@@ -461,7 +492,11 @@
             <!-- Preferencia 1: Formato de Hora (24h vs 12h AM/PM) -->
             <div class="dropdown-section dropdown-section--time">
               <span class="dropdown-section-title">{{ t('user_menu.time_format') }}</span>
-              <div class="dropdown-toggle-group" role="radiogroup" aria-label="Formato de reloj">
+              <div
+                class="dropdown-toggle-group"
+                role="radiogroup"
+                :aria-label="t('shell.clock_format_aria')"
+              >
                 <button
                   type="button"
                   class="toggle-btn"
@@ -488,7 +523,11 @@
             <!-- Preferencia 2: Tema Gráfico -->
             <div class="dropdown-section dropdown-section--theme">
               <span class="dropdown-section-title">{{ t('user_menu.visual_theme') }}</span>
-              <div class="dropdown-toggle-group" role="radiogroup" aria-label="Tema visual">
+              <div
+                class="dropdown-toggle-group"
+                role="radiogroup"
+                :aria-label="t('shell.theme_aria')"
+              >
                 <button
                   type="button"
                   class="toggle-btn"
@@ -528,7 +567,11 @@
             <!-- Preferencia 3: Idioma -->
             <div class="dropdown-section dropdown-section--lang">
               <span class="dropdown-section-title">{{ t('user_menu.language') }}</span>
-              <div class="dropdown-toggle-group" role="radiogroup" aria-label="Idioma del sistema">
+              <div
+                class="dropdown-toggle-group"
+                role="radiogroup"
+                :aria-label="t('shell.language_aria')"
+              >
                 <button
                   type="button"
                   class="toggle-btn"
@@ -558,7 +601,6 @@
             <button
               type="button"
               class="dropdown-item btn-change-password-menu"
-              role="menuitem"
               @click="openChangePasswordModal"
             >
               <span class="dropdown-item-icon" aria-hidden="true">🔑</span>
@@ -568,7 +610,6 @@
             <button
               type="button"
               class="dropdown-item btn-reset-2fa-menu"
-              role="menuitem"
               @click="openReset2FAModal"
             >
               <span class="dropdown-item-icon" aria-hidden="true">↺</span>
@@ -576,20 +617,9 @@
             </button>
 
             <button
-              type="button"
-              class="dropdown-item btn-mcp-token-menu"
-              role="menuitem"
-              @click="openMcpTokenModal"
-            >
-              <span class="dropdown-item-icon" aria-hidden="true">⚡</span>
-              <span>{{ t('user_menu.mcp_token') }}</span>
-            </button>
-
-            <button
               v-if="versionStore.canTriggerManualCheck"
               type="button"
               class="dropdown-item btn-check-updates-menu"
-              role="menuitem"
               :disabled="versionStore.isRefreshing"
               @click="handleManualVersionCheck"
             >
@@ -603,7 +633,6 @@
             <button
               type="button"
               class="dropdown-item dropdown-item--logout btn-logout"
-              role="menuitem"
               @click="handleLogout"
             >
               <span class="dropdown-item-icon" aria-hidden="true">🚪</span>
@@ -623,7 +652,7 @@
           'rg-rail--open': themeStore.isMobileDrawerOpen,
           'rg-rail--collapsed': isSidebarHidden,
         }"
-        aria-label="Navegación principal"
+        :aria-label="t('shell.nav_main_aria')"
       >
         <ul class="rail-list">
           <li v-for="item in globalNavItems" :key="item.path">
@@ -658,7 +687,7 @@
     <footer class="rg-global-footer" role="contentinfo">
       <div class="footer-content">
         <span class="footer-text">
-          Elaborado por
+          {{ t('login.developed_by') }}
           <a
             href="https://www.tecnoconsultores.net/"
             target="_blank"
@@ -667,14 +696,14 @@
           >
             Tecno Consultores 2023 C.A.
           </a>
-          • Licencia GNU GPLv3
+          • {{ t('login.license_badge') }}
         </span>
         <a
           href="https://github.com/tecno-consultores/RoSGrid/"
           target="_blank"
           rel="noopener noreferrer"
           class="footer-github-link"
-          aria-label="Repositorio GitHub oficial de RoSGrid"
+          :aria-label="t('login.github_aria')"
         >
           <svg
             class="github-icon"
@@ -696,52 +725,52 @@
     <nav
       v-if="themeStore.isMobileView"
       class="rg-mobile-bottom-bar"
-      aria-label="Navegación móvil rápida de campo"
+      :aria-label="t('shell.mobile_nav_aria')"
     >
       <router-link
         :to="isRouterContext ? `/routers/${currentRouterId}/webfig/live` : '/noc-wallboard'"
         class="mobile-touch-item"
-        aria-label="Vista de monitoreo en vivo"
+        :aria-label="t('shell.mobile_live_aria')"
       >
         <span class="touch-icon" aria-hidden="true">📊</span>
-        <span class="touch-label">Vivo</span>
+        <span class="touch-label">{{ t('webfig.tab_live_short') }}</span>
       </router-link>
 
       <router-link
         :to="isRouterContext ? `/routers/${currentRouterId}/webfig/interfaces` : '/inventory'"
         class="mobile-touch-item"
-        aria-label="Interfaces y diagnóstico SFP"
+        :aria-label="t('shell.mobile_sfp_aria')"
       >
         <span class="touch-icon" aria-hidden="true">🔌</span>
-        <span class="touch-label">SFP/Red</span>
+        <span class="touch-label">{{ t('webfig.tab_sfp_short') }}</span>
       </router-link>
 
       <router-link
         :to="isRouterContext ? `/routers/${currentRouterId}/webfig/ppp` : '/approvals'"
         class="mobile-touch-item"
-        aria-label="Sesiones PPPoE y Colas"
+        :aria-label="t('shell.mobile_ppp_aria')"
       >
         <span class="touch-icon" aria-hidden="true">⚡</span>
-        <span class="touch-label">PPP/Colas</span>
+        <span class="touch-label">{{ t('shell.mobile_ppp_short') }}</span>
       </router-link>
 
       <router-link
         :to="isRouterContext ? `/routers/${currentRouterId}/webfig/tools` : '/backups'"
         class="mobile-touch-item"
-        aria-label="Herramientas Ping y Diagnóstico"
+        :aria-label="t('shell.mobile_tools_aria')"
       >
         <span class="touch-icon" aria-hidden="true">🛠️</span>
-        <span class="touch-label">Tools</span>
+        <span class="touch-label">{{ t('webfig.tab_tools_short') }}</span>
       </router-link>
 
       <button
         type="button"
         class="mobile-touch-item btn-mobile-menu"
-        aria-label="Abrir menú completo"
+        :aria-label="t('shell.mobile_menu_aria')"
         @click="themeStore.toggleMobileDrawer()"
       >
         <span class="touch-icon" aria-hidden="true">☰</span>
-        <span class="touch-label">Menú</span>
+        <span class="touch-label">{{ t('webfig.tab_menu_short') }}</span>
       </button>
     </nav>
 
@@ -757,19 +786,13 @@
 
     <RgStepUp2FAModal
       :is-open="isReset2FAModalOpen"
-      title="Step-Up 2FA: Confirmar Reseteo de 2FA"
+      :title="t('shell.reset_2fa_title')"
       :error-message="reset2faError"
       @close="
         isReset2FAModalOpen = false;
         reset2faError = '';
       "
       @submit-totp="handleStepUpReset2FA"
-    />
-
-    <RgMcpTokenModal
-      :is-open="isMcpTokenModalOpen"
-      :user="(authStore.user as unknown as never)"
-      @close="isMcpTokenModalOpen = false"
     />
 
     <!-- Cajón de Ayuda Contextual In-App (Hito 27.14) -->
@@ -890,7 +913,9 @@
     font-size: 0.72rem;
     font-variant-numeric: tabular-nums;
     text-decoration: none;
-    transition: opacity 0.2s ease, transform 0.2s ease;
+    transition:
+      opacity 0.2s ease,
+      transform 0.2s ease;
   }
 
   .rg-version-update-pill:hover,
@@ -973,7 +998,7 @@
   }
 
   .btn-contextual-help:hover,
-  .btn-contextual-help[aria-expanded="true"] {
+  .btn-contextual-help[aria-expanded='true'] {
     border-color: var(--rg-accent-cyan);
     background: var(--rg-bg-elevated);
   }
@@ -1009,7 +1034,7 @@
   }
 
   .user-profile-btn:hover,
-  .user-profile-btn[aria-expanded="true"] {
+  .user-profile-btn[aria-expanded='true'] {
     border-color: var(--rg-accent-cyan, #00f3ff);
     box-shadow: 0 0 10px rgba(0, 243, 255, 0.15);
   }
@@ -1148,7 +1173,9 @@
     font-size: 0.88rem;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
     text-align: left;
   }
 
@@ -1195,7 +1222,10 @@
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: rgba(148, 163, 184, 0.2) transparent;
-    transition: width 0.2s ease, opacity 0.15s ease, padding 0.2s ease;
+    transition:
+      width 0.2s ease,
+      opacity 0.15s ease,
+      padding 0.2s ease;
   }
 
   .rg-rail--collapsed {

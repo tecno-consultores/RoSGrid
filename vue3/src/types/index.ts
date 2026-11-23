@@ -10,10 +10,8 @@ export type SystemRole =
   | 'SUPPORT_L1'
   | 'FIELD_TECH'
   | 'INVENTORY_MANAGER'
-  | 'SECURITY_OFFICER'
-  | 'BILLING_ADMIN'
-  | 'NOC_MONITOR'
   | 'AUDITOR'
+  | 'NOC_MONITOR'
   | 'SERVICE_ACCOUNT';
 
 export interface RbacRoleItem {
@@ -1448,8 +1446,6 @@ export interface SubscriberDevicePingResponse {
   dns_check?: { status: string; domain?: string; resolved_ip?: string } | null;
   mtu_test?: { status: string; size_bytes?: number; detail?: string } | null;
 }
-
-
 
 export type WebFigDynamic = Record<string, unknown>;
 export type WebFigRecord = Record<string, WebFigDynamic>;

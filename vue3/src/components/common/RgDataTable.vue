@@ -138,9 +138,7 @@
     emit('select-row', row);
   }
 
-  const allRowKeys = computed<string[]>(() =>
-    props.rows.map((row, idx) => getKey(row, idx)),
-  );
+  const allRowKeys = computed<string[]>(() => props.rows.map((row, idx) => getKey(row, idx)));
 
   const isAllSelected = computed<boolean>(() => {
     if (!props.selectable || allRowKeys.value.length === 0) return false;
@@ -243,7 +241,9 @@
     <!-- Barra Superior: Conmutador de Densidad y Total -->
     <header class="rg-table-toolbar">
       <div class="rg-table-toolbar__title">
-        <span class="rg-table-counter">{{ totalRows }} {{ t('data_table.resources_count', 'recursos') }}</span>
+        <span class="rg-table-counter"
+          >{{ totalRows }} {{ t('data_table.resources_count', 'recursos') }}</span
+        >
       </div>
       <div class="rg-table-toolbar__actions">
         <button
@@ -255,7 +255,9 @@
           <span v-if="themeStore.effectiveTableDensity === 'compact'" aria-hidden="true"
             >≡ {{ t('data_table.density_compact', 'Compacta (32px)') }}</span
           >
-          <span v-else aria-hidden="true">☰ {{ t('data_table.density_comfortable', 'Cómoda (44px)') }}</span>
+          <span v-else aria-hidden="true"
+            >☰ {{ t('data_table.density_comfortable', 'Cómoda (44px)') }}</span
+          >
         </button>
       </div>
     </header>
@@ -286,8 +288,21 @@
                 @change="toggleSelectAll"
               />
             </th>
-            <th v-if="sortableRows" class="col-drag" scope="col" :aria-label="t('data_table.order_col', 'Orden')">#</th>
-            <th class="col-flags" scope="col" :aria-label="t('data_table.flags_col', 'Banderas MikroTik')">Flags</th>
+            <th
+              v-if="sortableRows"
+              class="col-drag"
+              scope="col"
+              :aria-label="t('data_table.order_col', 'Orden')"
+            >
+              #
+            </th>
+            <th
+              class="col-flags"
+              scope="col"
+              :aria-label="t('data_table.flags_col', 'Banderas MikroTik')"
+            >
+              Flags
+            </th>
             <th
               v-for="col in dataColumns"
               :key="col.key"
@@ -297,7 +312,9 @@
             >
               {{ col.label }}
             </th>
-            <th v-if="$slots.actions" class="col-custom-actions" scope="col">{{ t('data_table.actions_col', 'Acciones') }}</th>
+            <th v-if="$slots.actions" class="col-custom-actions" scope="col">
+              {{ t('data_table.actions_col', 'Acciones') }}
+            </th>
             <th
               v-if="themeStore.effectiveTableDensity === 'comfortable'"
               class="col-actions"
@@ -359,7 +376,9 @@
                   <button
                     type="button"
                     class="btn-arrow"
-                    :aria-label="t('data_table.move_row_down', { row: visibleRange.start + idx + 1 })"
+                    :aria-label="
+                      t('data_table.move_row_down', { row: visibleRange.start + idx + 1 })
+                    "
                     :disabled="visibleRange.start + idx === totalRows - 1"
                     @click="moveRow(visibleRange.start + idx, 'down')"
                   >
@@ -380,7 +399,10 @@
                   <span
                     v-if="getRowFlags(row).invalid"
                     class="rg-flag rg-flag--i"
-                    :title="getRowFlags(row).invalidReason || t('data_table.invalid_rule', 'Regla Inválida')"
+                    :title="
+                      getRowFlags(row).invalidReason ||
+                      t('data_table.invalid_rule', 'Regla Inválida')
+                    "
                     >[I]</span
                   >
                   <span v-if="getRowFlags(row).running" class="rg-flag rg-flag--r" title="Running"
@@ -463,12 +485,7 @@
       </table>
 
       <!-- Refactoring UI: Empty State Táctico ("Empty states come first") -->
-      <div
-        v-if="totalRows === 0"
-        class="rg-table-empty"
-        role="status"
-        aria-live="polite"
-      >
+      <div v-if="totalRows === 0" class="rg-table-empty" role="status" aria-live="polite">
         <slot name="empty">
           <span class="rg-table-empty__icon" aria-hidden="true">📭</span>
           <p class="rg-table-empty__text">{{ emptyMessage }}</p>

@@ -3,7 +3,15 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
-  import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, computed } from 'vue';
+  import {
+    ref,
+    onMounted,
+    onBeforeUnmount,
+    onActivated,
+    onDeactivated,
+    watch,
+    computed,
+  } from 'vue';
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
@@ -86,9 +94,7 @@
   };
 
   const currentWindow = computed(() => ringBuffer.selectedWindow.value);
-  const currentWindowCapacity = computed(
-    () => WINDOW_POINTS_MAP[currentWindow.value] || 450,
-  );
+  const currentWindowCapacity = computed(() => WINDOW_POINTS_MAP[currentWindow.value] || 450);
   const currentTrafficScaleLabel = ref('1.00 kbps');
 
   function handleSelectWindow(w: TelemetryWindowKey) {
@@ -180,7 +186,11 @@
     ctx.fillText(midYLabel, 6, Math.round(height / 2) - 4);
     ctx.fillText(bottomYLabel, 6, height - 18);
 
-    const [startLbl, midLbl, endLbl] = WINDOW_AXIS_LABELS[windowKey] || ['-15m', '-7m 30s', 'Ahora'];
+    const [startLbl, midLbl, endLbl] = WINDOW_AXIS_LABELS[windowKey] || [
+      '-15m',
+      '-7m 30s',
+      'Ahora',
+    ];
     ctx.fillText(startLbl, 6, height - 4);
     ctx.fillText(midLbl, Math.max(6, Math.round(width / 2) - 20), height - 4);
     ctx.fillText(endLbl, Math.max(6, width - 38), height - 4);
@@ -199,7 +209,15 @@
     windowKey: TelemetryWindowKey = '15m',
   ) {
     ctx.clearRect(0, 0, width, height);
-    drawChartGridAndAxes(ctx, width, height, windowKey, `${maxY}%`, `${Math.round(maxY / 2)}%`, '0%');
+    drawChartGridAndAxes(
+      ctx,
+      width,
+      height,
+      windowKey,
+      `${maxY}%`,
+      `${Math.round(maxY / 2)}%`,
+      '0%',
+    );
 
     if (points.length < 2) {
       ctx.fillStyle = getThemeToken('--rg-text-muted', '#64748B');
@@ -433,6 +451,15 @@
         name: trimmed,
         sync_display_name: syncDisplayName.value,
       });
+      const intercepted = webFigStore.handleMutationResponse(res, 60);
+      if (intercepted) {
+        isIdentityModalOpen.value = false;
+        actionBannerMsg.value = t(
+          'webfig.maker_checker_pending',
+          'Operación enviada a Maker-Checker (HTTP 202) para aprobación.',
+        );
+        return;
+      }
       const updatedIdentity = res.data?.ros_identity || res.data?.name || trimmed;
       const cur = getActiveRouterSnapshot();
       const updatedDisplayName =
@@ -508,7 +535,10 @@
       const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/system/reboot`, {
         reason: 'Reinicio manual desde Dashboard WebFig Live',
       });
-      if (res.status === 202 || (res.data as { status?: string })?.status === 'INTERCEPTED_FOR_APPROVAL') {
+      if (
+        res.status === 202 ||
+        (res.data as { status?: string })?.status === 'INTERCEPTED_FOR_APPROVAL'
+      ) {
         webFigStore.handleMutationResponse(res, 60);
         actionBannerMsg.value =
           (res.data as { detail?: string })?.detail ||
@@ -540,7 +570,7 @@
       </div>
 
       <!-- Selectores de Ventana Temporal (2m, 15m, 1h, 3h) & Acciones Rápidas -->
-      <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+      <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap">
         <div
           class="window-selectors"
           role="group"
@@ -559,7 +589,7 @@
           </button>
         </div>
 
-        <div class="dashboard-quick-actions" style="display: flex; gap: 6px;">
+        <div class="dashboard-quick-actions" style="display: flex; gap: 6px">
           <button
             id="btn-webfig-refresh"
             type="button"
@@ -602,10 +632,22 @@
       </div>
     </header>
 
-    <div v-if="actionBannerMsg" id="banner-identity-success" class="banner banner--success" role="status" style="margin-bottom: 12px;">
+    <div
+      v-if="actionBannerMsg"
+      id="banner-identity-success"
+      class="banner banner--success"
+      role="status"
+      style="margin-bottom: 12px"
+    >
       {{ actionBannerMsg }}
     </div>
-    <div v-if="actionBannerError" id="banner-identity-error" class="banner banner--error" role="alert" style="margin-bottom: 12px;">
+    <div
+      v-if="actionBannerError"
+      id="banner-identity-error"
+      class="banner banner--error"
+      role="alert"
+      style="margin-bottom: 12px"
+    >
       {{ actionBannerError }}
     </div>
 
@@ -657,7 +699,8 @@
         <div class="panel-header">
           <h3 class="panel-title">{{ t('webfig.chart_cpu_history') }}</h3>
           <span id="cpu-chart-scale-tag" class="panel-tag font-tabular">
-            {{ t('webfig.chart_window_tag', { w: currentWindow }) }} · {{ ringBuffer.windowPoints.value.length }}/{{ currentWindowCapacity }} pts · 0–100%
+            {{ t('webfig.chart_window_tag', { w: currentWindow }) }} ·
+            {{ ringBuffer.windowPoints.value.length }}/{{ currentWindowCapacity }} pts · 0–100%
           </span>
         </div>
         <div class="canvas-container">
@@ -717,14 +760,21 @@
       <div class="modal-card">
         <header class="modal-header">
           <h3 id="identity-modal-title" class="modal-title">🏷️ Cambiar Identidad del Router</h3>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isIdentityModalOpen = false">
+          <button
+            type="button"
+            class="btn-close"
+            aria-label="Cerrar"
+            @click="isIdentityModalOpen = false"
+          >
             ✕
           </button>
         </header>
         <form class="modal-form" @submit.prevent="handleChangeIdentity">
           <div class="modal-body">
             <div class="form-group">
-              <label for="input-router-identity">Nuevo nombre de Identity (/system/identity):</label>
+              <label for="input-router-identity"
+                >Nuevo nombre de Identity (/system/identity):</label
+              >
               <input
                 id="input-router-identity"
                 v-model="newIdentityName"
@@ -736,22 +786,14 @@
               />
             </div>
             <div class="form-group checkbox-row">
-              <input
-                id="chk-sync-display-name"
-                v-model="syncDisplayName"
-                type="checkbox"
-              />
+              <input id="chk-sync-display-name" v-model="syncDisplayName" type="checkbox" />
               <label for="chk-sync-display-name">
                 Sincronizar también el nombre visible en el Inventario RoSGrid
               </label>
             </div>
           </div>
           <footer class="modal-footer">
-            <button
-              type="button"
-              class="btn-secondary"
-              @click="isIdentityModalOpen = false"
-            >
+            <button type="button" class="btn-secondary" @click="isIdentityModalOpen = false">
               Cancelar
             </button>
             <button

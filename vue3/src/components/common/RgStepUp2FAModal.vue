@@ -194,7 +194,11 @@
               :aria-label="t('stepup_2fa.copy_aria', 'Copiar credencial al portapapeles')"
               @click="handleCopy"
             >
-              {{ isCopied ? t('stepup_2fa.copied_btn', '✓ Copiado') : t('stepup_2fa.copy_btn', 'Copiar') }}
+              {{
+                isCopied
+                  ? t('stepup_2fa.copied_btn', '✓ Copiado')
+                  : t('stepup_2fa.copy_btn', 'Copiar')
+              }}
             </button>
           </div>
 

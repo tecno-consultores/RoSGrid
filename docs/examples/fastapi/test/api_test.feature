@@ -1652,7 +1652,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
 
     Given path '/api/v1/tenants'
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
-    And request { slug: 'isp-karate', name: 'ISP Karate Test', admin_username: 'karateadmin', admin_email: 'karate@isp.test', admin_password: 'Password123!', hq_latitude: 10.2123, hq_longitude: -67.9876 }
+    And request { slug: 'isp-karate', name: 'ISP Karate Test', admin_username: 'karateadmin', admin_email: 'karate@isp.test', admin_password: 'DummyStigPass123!', hq_latitude: 10.2123, hq_longitude: -67.9876 }
     When method post
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
@@ -1813,7 +1813,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Given path '/api/v1/tenants/' + betaTenantId + '/features'
     And header X-CSRF-Token = csrfToken
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
-    And request { isp_module_enabled: true, onboarding_completed: true }
+    And request { isp_module_enabled: true, sdwan_orchestrator_enabled: true, sla_tracker_enabled: true, config_drift_monitoring_enabled: true, rogue_dhcp_enabled: true, onboarding_completed: true }
     When method patch
     Then status 200
     And match response.onboarding_completed == true
@@ -1847,10 +1847,59 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 200
     And match response == '#array'
 
+    Given path '/api/v1/auth/me'
+    When method get
+    Then status 200
+    And match response.preferred_username == 'qa_superadmin'
+
     Given path '/api/v1/audit/logs'
     When method get
     Then status 200
     And match response.items == '#array'
+    And match response.items[0].actor_username == 'qa_superadmin'
+
+    Given path '/api/v1/sla/reports/export'
+    When method get
+    Then status 200
+    And match response.total_targets_monitored == 0
+    And match response.global_uptime_percent == 0
+    And match response.total_contract_breaches == 0
+    And match response.total_downtime_minutes == 0
+    And match response.metrics == '#[0]'
+
+    Given path '/api/v1/sdwan/topology/' + betaTenantId
+    When method get
+    Then status 200
+    And match response.total_spokes == 0
+    And match response.tunnels == '#[0]'
+
+    Given path '/api/v1/switching/dhcp-snooping/enable'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '01928000-0000-7000-8000-000000000001', bridge_name: 'bridge1', enabled: true }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/switching/rogue-dhcp/isolate-port'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '01928000-0000-7000-8000-000000000001', interface_name: 'ether4', reason: 'Karate negative 404 check' }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/compliance/config-drift/revert'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '01928000-0000-7000-8000-000000000001' }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/compliance/cis-audit/01928000-0000-7000-8000-000000000001/auto-harden'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '01928000-0000-7000-8000-000000000001', ospf_auth_key: 'short' }
+    When method post
+    Then status 422
 
     Given path '/api/v1/system/telemetry-beacon/status'
     When method get
@@ -1868,6 +1917,13 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And request { current_view_path: '/noc-wallboard' }
     When method post
     Then status 403
+
+    Given path '/api/v1/sessions/heartbeat'
+    And header X-CSRF-Token = switchedCsrf
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { current_view_path: '/noc-wallboard', injected_extra: true }
+    When method post
+    Then status 422
 
     Given path '/api/v1/auth/session-closing'
     And request { session_id: 'current' }
@@ -1936,6 +1992,33 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
 
     Given path '/api/v1/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/system/safemode/verify'
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method post
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+  Scenario: 192. Endpoints SLA export y Field Ops verify exigen autenticación (401) (M1 R1)
+    Given path '/api/v1/sla/reports/export'
+    When method get
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+    Given path '/api/v1/field-ops/verify/00000000-0000-0000-0000-000000000001'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method post
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+  Scenario: 193. Endpoints Compliance revert y Switching isolate-port exigen autenticación (401) (M1 R1)
+    Given path '/api/v1/compliance/config-drift/revert'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '00000000-0000-0000-0000-000000000001' }
+    When method post
+    Then status 401
+    And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
+
+    Given path '/api/v1/switching/rogue-dhcp/isolate-port'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { router_id: '00000000-0000-0000-0000-000000000001', interface_name: 'ether4', reason: 'Unauth test' }
     When method post
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }

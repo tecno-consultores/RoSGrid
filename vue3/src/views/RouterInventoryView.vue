@@ -125,11 +125,10 @@
       label: t('inventory.col_hardware'),
       formatter: (row: Record<string, unknown>) => {
         const r = row as unknown as RouterItem;
-        const rawModel = String(r.model || (r as unknown as WebFigDynamic).model_name || r.board_name || 'CHR').trim();
-        const compactModel = rawModel.replace(
-          /QEMU Standard PC\s*\([^)]*\)/i,
-          'QEMU',
-        );
+        const rawModel = String(
+          r.model || (r as unknown as WebFigDynamic).model_name || r.board_name || 'CHR',
+        ).trim();
+        const compactModel = rawModel.replace(/QEMU Standard PC\s*\([^)]*\)/i, 'QEMU');
         const arch = r.architecture_name ? ` (${r.architecture_name})` : '';
         return `${compactModel}${arch}`;
       },
@@ -203,9 +202,7 @@
   }
 
   async function handleDeleteRouter(targetRouter: RouterItem) {
-    if (
-      !confirm(t('inventory.confirm_delete', { name: targetRouter.display_name }))
-    ) {
+    if (!confirm(t('inventory.confirm_delete', { name: targetRouter.display_name }))) {
       return;
     }
     actionMessage.value = '';
@@ -244,7 +241,8 @@
     actionError.value = '';
     try {
       await http.put(`/api/v1/inventory/routers/${item.id}`, { admin_state: nextState });
-      item.admin_state = nextState as 'PRODUCTION' | 'MAINTENANCE' | 'PROVISIONING' | 'DECOMMISSIONED';
+      item.admin_state = nextState as
+        'PRODUCTION' | 'MAINTENANCE' | 'PROVISIONING' | 'DECOMMISSIONED';
       actionMessage.value = t('inventory.router_state_updated', {
         name: item.display_name,
         state: nextState,
@@ -278,10 +276,7 @@
   async function handleManualRefresh() {
     isRefreshing.value = true;
     try {
-      await Promise.all([
-        inventoryStore.fetchRouters(true),
-        inventoryStore.fetchNetworkRoles(),
-      ]);
+      await Promise.all([inventoryStore.fetchRouters(true), inventoryStore.fetchNetworkRoles()]);
       isFleetUpdated.value = true;
       setTimeout(() => {
         isFleetUpdated.value = false;
@@ -309,7 +304,11 @@
 
       <div class="header-actions">
         <!-- Selector de Modos de Vista -->
-        <div class="view-mode-toggle" role="group" :aria-label="t('inventory.view_mode_aria', 'Modo de visualización de inventario')">
+        <div
+          class="view-mode-toggle"
+          role="group"
+          :aria-label="t('inventory.view_mode_aria', 'Modo de visualización de inventario')"
+        >
           <button
             type="button"
             class="btn-toggle"
@@ -372,7 +371,9 @@
           v-if="canScheduleMaintenance"
           type="button"
           class="btn-maintenance-windows"
-          :aria-label="t('inventory.aria_maintenance_windows', 'Abrir gestión de ventanas de mantenimiento')"
+          :aria-label="
+            t('inventory.aria_maintenance_windows', 'Abrir gestión de ventanas de mantenimiento')
+          "
           @click="router.push('/inventory/maintenance-windows')"
         >
           <span class="btn-icon" aria-hidden="true">🛠️</span>
@@ -389,10 +390,17 @@
         >
           <span v-if="isRefreshing" class="btn-spinner" aria-hidden="true">⏳</span>
           <span v-else class="btn-icon" aria-hidden="true">🔄</span>
-          <span>{{ isRefreshing ? t('inventory.btn_refreshing') : t('inventory.btn_refresh') }}</span>
+          <span>{{
+            isRefreshing ? t('inventory.btn_refreshing') : t('inventory.btn_refresh')
+          }}</span>
         </button>
 
-        <div v-if="isFleetUpdated" class="status-indicator success" role="status" aria-live="polite">
+        <div
+          v-if="isFleetUpdated"
+          class="status-indicator success"
+          role="status"
+          aria-live="polite"
+        >
           <span class="status-icon" aria-hidden="true">✓</span>
           <span class="status-text">{{ t('inventory.updated') }}</span>
         </div>
@@ -409,7 +417,9 @@
     <!-- Barra de Filtros Accesibles -->
     <div class="filters-bar">
       <div class="filter-item">
-        <label for="inv-search" class="filter-label">{{ t('inventory.filter_search_label') }}</label>
+        <label for="inv-search" class="filter-label">{{
+          t('inventory.filter_search_label')
+        }}</label>
         <input
           id="inv-search"
           v-model="searchFilter"
@@ -441,7 +451,9 @@
       </div>
 
       <div class="filter-item">
-        <label for="inv-admin-state" class="filter-label">{{ t('inventory.filter_admin_label') }}</label>
+        <label for="inv-admin-state" class="filter-label">{{
+          t('inventory.filter_admin_label')
+        }}</label>
         <select id="inv-admin-state" v-model="adminStateFilter" class="filter-select">
           <option value="ALL">{{ t('enums.admin_state.ALL') }}</option>
           <option value="PRODUCTION">{{ t('enums.admin_state.PRODUCTION') }}</option>
@@ -453,7 +465,9 @@
       </div>
 
       <div class="filter-item">
-        <label for="inv-operational" class="filter-label">{{ t('inventory.filter_operational_label') }}</label>
+        <label for="inv-operational" class="filter-label">{{
+          t('inventory.filter_operational_label')
+        }}</label>
         <select id="inv-operational" v-model="operationalFilter" class="filter-select">
           <option value="ALL">{{ t('enums.operational.ALL') }}</option>
           <option value="ONLINE">{{ t('enums.operational.ONLINE') }}</option>
@@ -498,11 +512,17 @@
                 <button
                   type="button"
                   class="btn-row-action btn-row-action--syslog"
-                  :class="{ 'btn-row-action--syslog-active': (row as unknown as RouterItem).syslog_active }"
+                  :class="{
+                    'btn-row-action--syslog-active': (row as unknown as RouterItem).syslog_active,
+                  }"
                   :aria-label="`Abrir consola Syslog de ${(row as unknown as RouterItem).display_name}`"
                   @click="router.push(`/routers/${String(row.id)}/webfig/syslog`)"
                 >
-                  {{ (row as unknown as RouterItem).syslog_active ? t('inventory.action_syslog_active') : t('inventory.action_syslog') }}
+                  {{
+                    (row as unknown as RouterItem).syslog_active
+                      ? t('inventory.action_syslog_active')
+                      : t('inventory.action_syslog')
+                  }}
                 </button>
 
                 <button
@@ -529,11 +549,24 @@
                   v-if="canScheduleMaintenance"
                   type="button"
                   class="btn-row-action"
-                  :class="(row as unknown as RouterItem).admin_state === 'MAINTENANCE' ? 'btn-row-action--prod' : 'btn-row-action--maint'"
-                  :aria-label="((row as unknown as RouterItem).admin_state === 'MAINTENANCE' ? t('inventory.action_return_production') : t('inventory.action_put_maintenance')) + ` ${(row as unknown as RouterItem).display_name}`"
+                  :class="
+                    (row as unknown as RouterItem).admin_state === 'MAINTENANCE'
+                      ? 'btn-row-action--prod'
+                      : 'btn-row-action--maint'
+                  "
+                  :aria-label="
+                    ((row as unknown as RouterItem).admin_state === 'MAINTENANCE'
+                      ? t('inventory.action_return_production')
+                      : t('inventory.action_put_maintenance')) +
+                    ` ${(row as unknown as RouterItem).display_name}`
+                  "
                   @click="toggleRouterMaintenance(row as unknown as RouterItem)"
                 >
-                  {{ (row as unknown as RouterItem).admin_state === 'MAINTENANCE' ? t('inventory.btn_in_service', '🟢 En Servicio') : t('inventory.btn_maintenance', '🛠️ Mantenimiento') }}
+                  {{
+                    (row as unknown as RouterItem).admin_state === 'MAINTENANCE'
+                      ? t('inventory.btn_in_service', '🟢 En Servicio')
+                      : t('inventory.btn_maintenance', '🛠️ Mantenimiento')
+                  }}
                 </button>
 
                 <button
@@ -999,7 +1032,8 @@
   }
 
   @keyframes pulseGlow {
-    0%, 100% {
+    0%,
+    100% {
       opacity: 1;
       transform: scale(1);
     }

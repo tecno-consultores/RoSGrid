@@ -6,11 +6,7 @@ import { ref } from 'vue';
 import { http } from '@/api/httpClient';
 
 export type DiagnosticEventCategory =
-  | 'HTTP_ERROR'
-  | 'VUE_EXCEPTION'
-  | 'UNHANDLED_REJECTION'
-  | 'API_LATENCY'
-  | 'MANUAL_NOTE';
+  'HTTP_ERROR' | 'VUE_EXCEPTION' | 'UNHANDLED_REJECTION' | 'API_LATENCY' | 'MANUAL_NOTE';
 
 export interface UiDiagnosticEventItem {
   timestamp: string;
@@ -40,7 +36,7 @@ function shouldPostTelemetry(statusCode?: number | null, urlStr?: string | null)
   const isSilentStatus = statusCode === 0 || statusCode === 401;
   const isExcludedUrl = Boolean(
     urlStr &&
-      (urlStr.includes('/api/v1/auth/') || urlStr.includes('/api/v1/system/diagnostics/ui-error')),
+    (urlStr.includes('/api/v1/auth/') || urlStr.includes('/api/v1/system/diagnostics/ui-error')),
   );
   return !isNavigatorOffline() && !isSilentStatus && !isExcludedUrl;
 }

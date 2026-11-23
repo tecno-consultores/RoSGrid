@@ -141,6 +141,7 @@ async def test_run_cis_audit_with_custom_tenant_policy(
 ) -> None:
     """Verifica que el escaneo CIS pondera únicamente las directivas activas de la política del tenant."""
     db = AsyncMock()
+    db.add = MagicMock()
     router_id = uuid.uuid4()
     mock_router = Router(
         id=router_id,
@@ -152,7 +153,20 @@ async def test_run_cis_audit_with_custom_tenant_policy(
     db.execute.return_value = MockDbResult([mock_router])
 
     mock_client = AsyncMock()
-    mock_client.get.return_value = []
+
+    async def _mock_ros_get(path: str) -> list[dict[str, Any]]:
+        if path == "/ip/service":
+            return [
+                {"name": "telnet", "disabled": "true"},
+                {"name": "ftp", "disabled": "true"},
+                {"name": "www", "disabled": "true"},
+                {"name": "api", "disabled": "true"},
+            ]
+        if path == "/routing/bgp/connection":
+            return [{"name": "peer-isp", "tcp-md5-key": "true"}]
+        return []
+
+    mock_client.get.side_effect = _mock_ros_get
 
     mock_redis = AsyncMock()
     # Mockear política en Redis con 2 directivas activas (peso total 25)
@@ -212,6 +226,7 @@ async def test_run_cis_audit_with_custom_tenant_policy(
 async def test_tenant_onboarding_lifecycle(sample_tenant_id: uuid.UUID, sample_claims: dict[str, Any]) -> None:
     """Verifica persistencia y lectura de onboarding_completed en KeyDB y actualización de flags."""
     db = AsyncMock()
+    db.add = MagicMock()
     mock_redis = AsyncMock()
     from src.models.core import Tenant, TenantStatusEnum
 

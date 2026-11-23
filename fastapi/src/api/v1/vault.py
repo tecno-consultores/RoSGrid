@@ -28,6 +28,7 @@ from src.api.deps import get_client_ip, require_action, require_roles
 from src.api.v1.webfig_common import _check_router_permission
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
+from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum, User
@@ -56,7 +57,7 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         cand = await db.get(User, user_id)
         if isinstance(cand, User):
             user = cand
-    if user is None and type(db) is AsyncSession:
+    if user is None and isinstance(db, AsyncSession):
         stmt = select(User).where(User.id == user_id)
         res = await db.execute(stmt)
         cand = res.scalar_one_or_none()
@@ -202,18 +203,24 @@ async def reveal_credentials(
     )
 
 
+def _extract_vault_host(api_base_url: str | None) -> str:
+    return extract_host_from_target(api_base_url)
+
+
 async def _rotate_on_device(
     r: Router,
     vault: RouterCredentialsVault,
     old_pass: str,
     new_pass: str,
+    previous_pass: str | None = None,
 ) -> None:
-    host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+    host = _extract_vault_host(r.api_base_url)
     async with MikrotikRestClient(
         host=host,
         port=r.api_port,
         username=vault.api_username,
         password=old_pass,
+        previous_password=previous_pass,
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
         timeout=10.0,
     ) as client:
@@ -224,12 +231,37 @@ async def _rotate_on_device(
         port=r.api_port,
         username=vault.api_username,
         password=new_pass,
+        previous_password=old_pass,
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
         timeout=10.0,
     ) as verify_client:
         res = await verify_client.get("/system/identity")
         if not res:
             raise HTTPException(status_code=502, detail="Fallo de verificación de nueva contraseña en MikroTik")
+
+
+async def _revert_manual_rotation_on_device(
+    r: Router,
+    vault: RouterCredentialsVault,
+    new_pass: str,
+    orig_pass: str,
+) -> None:
+    host = _extract_vault_host(r.api_base_url)
+    try:
+        async with MikrotikRestClient(
+            host=host,
+            port=r.api_port,
+            username=vault.api_username,
+            password=new_pass,
+            previous_password=orig_pass,
+            ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
+            timeout=10.0,
+        ) as revert_client:
+            await revert_client.patch(f"/user/{vault.api_username}", json_data={"password": orig_pass})
+    except Exception as exc:
+        logger.warning(
+            "No se pudo revertir contraseña en RouterOS tras fallo de verificación (%s): %s", r.display_name, exc
+        )
 
 
 @router.post(
@@ -282,18 +314,46 @@ async def rotate_now(
     if not r or not r.vault:
         raise HTTPException(status_code=404, detail="Router o credenciales no encontradas")
 
-    cur_pass, _ = _decrypt_vault_passwords(r.vault, tenant_id, r.id)
+    cur_pass, prev_pass = _decrypt_vault_passwords(r.vault, tenant_id, r.id)
     new_pass = _generate_safe_ros_password(32)
-
-    await _rotate_on_device(r, r.vault, cur_pass, new_pass)
-
     aad = f"{tenant_id}:{r.id}".encode()
     new_ct, new_iv, new_tag = encrypt_aes_gcm(new_pass.encode("utf-8"), aad)
 
-    r.vault.previous_password_ciphertext = r.vault.current_password_ciphertext
-    r.vault.previous_password_iv = r.vault.current_password_iv
-    r.vault.previous_password_tag = r.vault.current_password_tag
+    orig_current = (
+        r.vault.current_password_ciphertext,
+        r.vault.current_password_iv,
+        r.vault.current_password_tag,
+    )
+    orig_previous = (
+        r.vault.previous_password_ciphertext,
+        r.vault.previous_password_iv,
+        r.vault.previous_password_tag,
+    )
 
+    # Fase 1 anti-lockout: persistir credencial pendiente en previous_password antes de mutar RouterOS
+    r.vault.previous_password_ciphertext = new_ct
+    r.vault.previous_password_iv = new_iv
+    r.vault.previous_password_tag = new_tag
+    r.vault.last_rotation_status = "PENDING"
+    r.vault.updated_by = user_id
+    await db.commit()
+
+    try:
+        await _rotate_on_device(r, r.vault, cur_pass, new_pass, previous_pass=prev_pass)
+    except Exception:
+        await _revert_manual_rotation_on_device(r, r.vault, new_pass, cur_pass)
+        r.vault.previous_password_ciphertext = orig_previous[0]
+        r.vault.previous_password_iv = orig_previous[1]
+        r.vault.previous_password_tag = orig_previous[2]
+        r.vault.last_rotation_status = "FAILED"
+        r.vault.updated_by = user_id
+        await db.commit()
+        raise
+
+    # Fase 2: promover nueva credencial a current_password y conservar original en previous_password
+    r.vault.previous_password_ciphertext = orig_current[0]
+    r.vault.previous_password_iv = orig_current[1]
+    r.vault.previous_password_tag = orig_current[2]
     r.vault.current_password_ciphertext = new_ct
     r.vault.current_password_iv = new_iv
     r.vault.current_password_tag = new_tag

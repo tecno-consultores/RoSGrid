@@ -52,6 +52,7 @@
     if (vaultData.value) {
       vaultData.value.current_password = '';
       vaultData.value.previous_password = '';
+      vaultData.value = null;
     }
     isUnlocked.value = false;
     totpCode.value = '';
@@ -63,9 +64,10 @@
     stopCountdown();
     remainingSeconds.value = seconds;
     countdownTimer = setInterval(() => {
-      if (remainingSeconds.value > 0) {
+      if (remainingSeconds.value > 1) {
         remainingSeconds.value--;
       } else {
+        remainingSeconds.value = 0;
         purgeSecretMemory();
         successMessage.value = t(
           'vault_modal.msg_purged_30s',
@@ -108,7 +110,11 @@
       isUnlocked.value = true;
       startPurgeTimer(vaultData.value?.auto_purge_seconds || 30);
     } catch (err: unknown) {
-      const e = err as { detail?: string; response?: { data?: { detail?: string } }; message?: string };
+      const e = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       errorMessage.value =
         e.detail ||
         e.response?.data?.detail ||
@@ -167,7 +173,10 @@
         totp_code: code,
       });
       closeRotateStepUpModal();
-      successMessage.value = t('vault_modal.msg_rotate_success', 'Rotación de clave API ejecutada exitosamente.');
+      successMessage.value = t(
+        'vault_modal.msg_rotate_success',
+        'Rotación de clave API ejecutada exitosamente.',
+      );
       emit('rotated', props.router.id);
       purgeSecretMemory();
     } catch (err: unknown) {
@@ -186,7 +195,10 @@
     if (!props.router) return;
     if (
       !confirm(
-        t('vault_modal.confirm_repin', '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?'),
+        t(
+          'vault_modal.confirm_repin',
+          '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?',
+        ),
       )
     ) {
       return;
@@ -196,10 +208,17 @@
     errorMessage.value = '';
     try {
       await http.post(`/api/v1/inventory/routers/${props.router.id}/repin-ssl`);
-      successMessage.value = t('vault_modal.msg_repin_success', 'Certificado SSL re-anclado (Pinned) correctamente.');
+      successMessage.value = t(
+        'vault_modal.msg_repin_success',
+        'Certificado SSL re-anclado (Pinned) correctamente.',
+      );
       emit('repinned', props.router.id);
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
         error.detail ||
         error.response?.data?.detail ||
@@ -283,7 +302,12 @@
           {{ t('vault_modal.rbac_denied_prefix', '⛔ Acceso denegado: Solo los roles') }}
           <strong>SUPERADMIN_GLOBAL</strong> {{ t('common.and', 'y') }}
           <strong>TENANT_ADMIN</strong>
-          {{ t('vault_modal.rbac_denied_suffix', 'tienen autorización para consultar la Bóveda de credenciales.') }}
+          {{
+            t(
+              'vault_modal.rbac_denied_suffix',
+              'tienen autorización para consultar la Bóveda de credenciales.',
+            )
+          }}
         </div>
 
         <div v-else>
@@ -297,33 +321,51 @@
           <!-- Información estática de rotación -->
           <div class="vault-meta-grid">
             <div class="meta-item">
-              <span class="meta-label">{{ t('vault_modal.api_username_label', 'Usuario API MikroTik:') }}</span>
+              <span class="meta-label">{{
+                t('vault_modal.api_username_label', 'Usuario API MikroTik:')
+              }}</span>
               <strong class="meta-value">{{ vaultData?.api_username || 'rosgrid_svc' }}</strong>
             </div>
             <div class="meta-item">
-              <span class="meta-label">{{ t('vault_modal.password_state_label', 'Estado de Contraseña:') }}</span>
+              <span class="meta-label">{{
+                t('vault_modal.password_state_label', 'Estado de Contraseña:')
+              }}</span>
               <span class="meta-value">••••••••••••••••••••••••</span>
             </div>
           </div>
 
           <!-- ESTADO 1: Formulario Step-Up 2FA (Bloqueado) -->
           <div v-if="!isUnlocked" class="stepup-box">
-            <h3 class="stepup-title">{{ t('vault_modal.stepup_title', 'Desafío Step-Up Requerido') }}</h3>
+            <h3 class="stepup-title">
+              {{ t('vault_modal.stepup_title', 'Desafío Step-Up Requerido') }}
+            </h3>
             <p class="stepup-desc">
-              {{ t('vault_modal.stepup_desc', 'Para revelar las claves de acceso de este equipo debes justificar la acción e introducir tu código 2FA TOTP actual.') }}
+              {{
+                t(
+                  'vault_modal.stepup_desc',
+                  'Para revelar las claves de acceso de este equipo debes justificar la acción e introducir tu código 2FA TOTP actual.',
+                )
+              }}
             </p>
 
             <form class="stepup-form" @submit.prevent="handleRevealSubmit">
               <div class="form-group">
                 <label for="consult-reason" class="form-label">
-                  {{ t('vault_modal.reason_label', 'Motivo de Consulta (Auditoría Forense WORM) *') }}
+                  {{
+                    t('vault_modal.reason_label', 'Motivo de Consulta (Auditoría Forense WORM) *')
+                  }}
                 </label>
                 <input
                   id="consult-reason"
                   v-model="consultationReason"
                   type="text"
                   required
-                  :placeholder="t('vault_modal.reason_placeholder', 'ej. Mantenimiento urgente o cambio de infraestructura')"
+                  :placeholder="
+                    t(
+                      'vault_modal.reason_placeholder',
+                      'ej. Mantenimiento urgente o cambio de infraestructura',
+                    )
+                  "
                   class="form-input"
                 />
               </div>
@@ -364,12 +406,16 @@
           <!-- ESTADO 2: Revelación Temporal con Autodestrucción en 30s -->
           <div v-else class="revealed-box">
             <div class="purge-timer-banner">
-              <span>{{ t('vault_modal.purge_banner', '⚠️ Autodestrucción de memoria RAM en:') }}</span>
+              <span>{{
+                t('vault_modal.purge_banner', '⚠️ Autodestrucción de memoria RAM en:')
+              }}</span>
               <strong class="timer-seconds">{{ remainingSeconds }}s</strong>
             </div>
 
             <div class="secret-field">
-              <label class="form-label">{{ t('vault_modal.current_password_label', 'Contraseña API Actual:') }}</label>
+              <label class="form-label">{{
+                t('vault_modal.current_password_label', 'Contraseña API Actual:')
+              }}</label>
               <div class="secret-input-row">
                 <code class="secret-text">{{ vaultData?.current_password }}</code>
                 <button
@@ -378,13 +424,19 @@
                   :aria-label="t('vault_modal.copy_aria', 'Copiar contraseña al portapapeles')"
                   @click="copyToClipboard(vaultData?.current_password)"
                 >
-                  {{ isCopied ? t('vault_modal.copied_btn', '✓ Copiado') : t('vault_modal.copy_btn', 'Copiar') }}
+                  {{
+                    isCopied
+                      ? t('vault_modal.copied_btn', '✓ Copiado')
+                      : t('vault_modal.copy_btn', 'Copiar')
+                  }}
                 </button>
               </div>
             </div>
 
             <div v-if="vaultData?.previous_password" class="secret-field">
-              <label class="form-label">{{ t('vault_modal.prev_password_label', 'Contraseña API Anterior (Histórica):') }}</label>
+              <label class="form-label">{{
+                t('vault_modal.prev_password_label', 'Contraseña API Anterior (Histórica):')
+              }}</label>
               <div class="secret-input-row">
                 <code class="secret-text secret-text--prev">{{
                   vaultData?.previous_password
@@ -395,7 +447,9 @@
 
           <!-- Acciones Operativas de Bóveda -->
           <div class="vault-operations">
-            <h4 class="ops-title">{{ t('vault_modal.ops_title', 'Operaciones Criptográficas en Caliente') }}</h4>
+            <h4 class="ops-title">
+              {{ t('vault_modal.ops_title', 'Operaciones Criptográficas en Caliente') }}
+            </h4>
             <div class="ops-buttons">
               <button
                 type="button"
@@ -428,7 +482,12 @@
     <RgStepUp2FAModal
       :is-open="isRotateStepUpOpen"
       :title="t('vault_modal.stepup_rotate_title', 'Autorización 2FA — Rotar Clave API')"
-      :description="t('vault_modal.stepup_rotate_desc', 'Ingresa un código TOTP vigente de 6 dígitos para rotar inmediatamente la clave API en MikroTik y la Bóveda.')"
+      :description="
+        t(
+          'vault_modal.stepup_rotate_desc',
+          'Ingresa un código TOTP vigente de 6 dígitos para rotar inmediatamente la clave API en MikroTik y la Bóveda.',
+        )
+      "
       :error-message="rotateStepUpError"
       @submit-totp="handleRotateStepUpSubmit"
       @close="closeRotateStepUpModal"

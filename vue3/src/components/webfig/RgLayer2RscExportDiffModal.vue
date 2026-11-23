@@ -3,7 +3,10 @@
 
 <script setup lang="ts">
   import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
   import type { Layer2ExportResponse } from '@/types';
+
+  const { t } = useI18n();
 
   const props = withDefaults(
     defineProps<{
@@ -54,9 +57,9 @@
     if (!props.exportData?.exported_rsc) return;
     try {
       await navigator.clipboard?.writeText(props.exportData.exported_rsc);
-      copyFeedback.value = '✅ Copiado';
+      copyFeedback.value = t('webfig.modals.layer2_rsc.copied');
     } catch {
-      copyFeedback.value = '📋 Listo';
+      copyFeedback.value = t('webfig.modals.layer2_rsc.ready');
     }
     setTimeout(() => {
       copyFeedback.value = '';
@@ -93,12 +96,13 @@
       class="rg-modal font-tabular"
       role="dialog"
       aria-modal="true"
-      aria-label="Exportación contextual .rsc y Diff contra respaldo Git"
+      :aria-label="t('webfig.modals.layer2_rsc.dialog_aria')"
     >
       <header class="modal-header">
         <div class="header-info">
           <h3 class="modal-title">
-            📜 Exportación Contextual <code>/{{ exportData?.ros_path || '' }}</code>
+            {{ t('webfig.modals.layer2_rsc.title_prefix') }}
+            <code>/{{ exportData?.ros_path || '' }}</code>
           </h3>
           <span
             v-if="exportData"
@@ -107,15 +111,15 @@
           >
             {{
               exportData.has_drift
-                ? '⚠️ Desviación detectada vs Respaldo'
-                : '✅ Sin cambios vs Respaldo'
+                ? t('webfig.modals.layer2_rsc.drift_warn')
+                : t('webfig.modals.layer2_rsc.drift_ok')
             }}
           </span>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal de exportación .rsc"
+          :aria-label="t('webfig.modals.layer2_rsc.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -133,7 +137,7 @@
             :class="{ 'tab-btn--active': activeTab === 'rsc' }"
             @click="activeTab = 'rsc'"
           >
-            📄 Script .rsc Actual
+            {{ t('webfig.modals.layer2_rsc.tab_rsc') }}
           </button>
           <button
             id="tab-rsc-diff"
@@ -144,7 +148,7 @@
             :class="{ 'tab-btn--active': activeTab === 'diff' }"
             @click="activeTab = 'diff'"
           >
-            🔍 Diff Unificado
+            {{ t('webfig.modals.layer2_rsc.tab_diff') }}
           </button>
         </div>
 
@@ -157,29 +161,24 @@
             <input v-model="hideSensitive" type="checkbox" @change="triggerRefresh" />
             <span>hide-sensitive</span>
           </label>
-          <button
-            id="btn-copy-rsc"
-            type="button"
-            class="btn-tool"
-            @click="copyRscToClipboard"
-          >
-            {{ copyFeedback || '📋 Copiar .rsc' }}
+          <button id="btn-copy-rsc" type="button" class="btn-tool" @click="copyRscToClipboard">
+            {{ copyFeedback || t('webfig.modals.layer2_rsc.btn_copy_rsc') }}
           </button>
         </div>
       </div>
 
       <div class="modal-body">
-        <div v-if="isLoading" class="loading-box">⏳ Generando exportación contextual .rsc...</div>
+        <div v-if="isLoading" class="loading-box">{{ t('webfig.modals.layer2_rsc.loading') }}</div>
 
         <pre
           v-else-if="activeTab === 'rsc'"
           id="layer2-rsc-code"
           class="code-viewer"
-        ><code>{{ exportData?.exported_rsc || '# Sin configuración exportada' }}</code></pre>
+        ><code>{{ exportData?.exported_rsc || t('webfig.modals.layer2_rsc.empty_rsc') }}</code></pre>
 
         <div v-else id="layer2-rsc-diff-view" class="diff-viewer">
           <p v-if="diffLines.length === 0" class="no-diff-msg">
-            ✅ No existen diferencias entre el estado vivo del submenú y el último respaldo.
+            {{ t('webfig.modals.layer2_rsc.no_diff') }}
           </p>
           <div
             v-for="(line, idx) in diffLines"
@@ -193,7 +192,9 @@
       </div>
 
       <footer class="modal-footer">
-        <button type="button" class="btn-secondary" @click="emit('close')">Cerrar</button>
+        <button type="button" class="btn-secondary" @click="emit('close')">
+          {{ t('common.close') }}
+        </button>
       </footer>
     </div>
   </div>

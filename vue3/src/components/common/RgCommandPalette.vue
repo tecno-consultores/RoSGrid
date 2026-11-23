@@ -26,6 +26,7 @@
     subtitle: string;
     icon: string;
     requiredFeature?: string;
+    requiredAction?: string;
     action: () => void;
   }
 
@@ -58,7 +59,10 @@
       id: 'nav-backups',
       category: 'NAVIGATION',
       title: t('command_palette.cmd_backups_title', 'Respaldos y Diff Git'),
-      subtitle: t('command_palette.cmd_backups_sub', 'Historial y comparador de configuraciones .rsc'),
+      subtitle: t(
+        'command_palette.cmd_backups_sub',
+        'Historial y comparador de configuraciones .rsc',
+      ),
       icon: '📦',
       action: () => router.push('/backups'),
     },
@@ -74,15 +78,34 @@
       id: 'nav-subscribers-map',
       category: 'NAVIGATION',
       title: t('command_palette.cmd_sub_map_title', 'Mapa de Red & Clientes'),
-      subtitle: t('command_palette.cmd_sub_map_sub', 'Geolocalización de cajas NAP, terminales FTTH o clientes DHCP'),
+      subtitle: t(
+        'command_palette.cmd_sub_map_sub',
+        'Geolocalización de cajas NAP, terminales FTTH o clientes DHCP',
+      ),
       icon: '📍',
       action: () => router.push('/subscribers/map'),
+    },
+    {
+      id: 'nav-l2-topology',
+      category: 'NAVIGATION',
+      title: t('command_palette.cmd_l2_topology_title', 'Topología Física Layer 2'),
+      subtitle: t(
+        'command_palette.cmd_l2_topology_sub',
+        'Mapa de vecinos MNDP/LLDP, puertos y alimentación PoE',
+      ),
+      icon: '🕸️',
+      requiredFeature: 'l2_topology_enabled',
+      requiredAction: 'TOPOLOGY_L2_CVE_SYSLOG_MCP',
+      action: () => router.push('/topology/l2'),
     },
     {
       id: 'nav-field-ops',
       category: 'NAVIGATION',
       title: t('command_palette.cmd_field_ops_title', 'Técnico de Campo & Toolkit'),
-      subtitle: t('command_palette.cmd_field_ops_sub', 'Aprovisionamiento NAP, altas de clientes y diagnósticos'),
+      subtitle: t(
+        'command_palette.cmd_field_ops_sub',
+        'Aprovisionamiento NAP, altas de clientes y diagnósticos',
+      ),
       icon: '🛠️',
       requiredFeature: 'isp_module_enabled',
       action: () => router.push('/field-ops'),
@@ -91,7 +114,10 @@
       id: 'action-theme-toggle',
       category: 'ACTION',
       title: t('command_palette.cmd_theme_title', 'Alternar Tema Visual'),
-      subtitle: t('command_palette.cmd_theme_sub', 'Cambiar entre Dark, Light y NOC Alto Contraste'),
+      subtitle: t(
+        'command_palette.cmd_theme_sub',
+        'Cambiar entre Dark, Light y NOC Alto Contraste',
+      ),
       icon: '🎨',
       action: () => {
         const next =
@@ -104,6 +130,12 @@
       },
     },
   ]);
+
+  function isCommandAllowed(cmd: CommandItem): boolean {
+    const featureOk = !cmd.requiredFeature || authStore.isFeatureEnabled(cmd.requiredFeature);
+    const actionOk = !cmd.requiredAction || authStore.canUseUserFeature(cmd.requiredAction, false);
+    return featureOk && actionOk;
+  }
 
   const filteredCommands = computed<CommandItem[]>(() => {
     const q = query.value.trim().toLowerCase();
@@ -129,7 +161,7 @@
 
     // Comandos de navegación
     for (const cmd of staticCommands.value) {
-      if (cmd.requiredFeature && !authStore.isFeatureEnabled(cmd.requiredFeature)) {
+      if (!isCommandAllowed(cmd)) {
         continue;
       }
       if (!q || cmd.title.toLowerCase().includes(q) || cmd.subtitle.toLowerCase().includes(q)) {
@@ -235,11 +267,20 @@
           type="search"
           role="combobox"
           autocomplete="off"
-          :placeholder="t('command_palette.placeholder', 'Escribe un router, IP o comando (ej. RB4011, firewall, noc)...')"
+          :placeholder="
+            t(
+              'command_palette.placeholder',
+              'Escribe un router, IP o comando (ej. RB4011, firewall, noc)...',
+            )
+          "
           aria-autocomplete="list"
           :aria-expanded="themeStore.isCommandPaletteOpen"
           aria-controls="cmd-palette-results"
-          :aria-activedescendant="filteredCommands[selectedIndex]?.id ? `cmd-opt-${filteredCommands[selectedIndex].id}` : undefined"
+          :aria-activedescendant="
+            filteredCommands[selectedIndex]?.id
+              ? `cmd-opt-${filteredCommands[selectedIndex].id}`
+              : undefined
+          "
         />
         <kbd class="rg-kbd" aria-hidden="true">ESC</kbd>
       </header>

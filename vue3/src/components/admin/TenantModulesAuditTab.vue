@@ -45,7 +45,10 @@
       );
       records.value = res.data || [];
     } catch {
-      errorMessage.value = t('tenants_mgmt.audit_error', 'Error al consultar el historial de auditoría de módulos.');
+      errorMessage.value = t(
+        'tenants_mgmt.audit_error',
+        'Error al consultar el historial de auditoría de módulos.',
+      );
     } finally {
       isLoading.value = false;
     }
@@ -75,7 +78,10 @@
     return `${shortKey}: ${bText} ➔ ${aText}`;
   }
 
-  function summarizeDiff(before?: Record<string, unknown>, after?: Record<string, unknown>): string[] {
+  function summarizeDiff(
+    before?: Record<string, unknown>,
+    after?: Record<string, unknown>,
+  ): string[] {
     if (!after && !before) return ['Modificación general'];
     const b = before ?? {};
     const a = after ?? {};
@@ -105,12 +111,23 @@
 </script>
 
 <template>
-  <div class="tenant-audit-tab" role="region" :aria-label="t('tenants_mgmt.tab_audit_aria', 'Historial de Modificaciones de Módulos')">
+  <div
+    class="tenant-audit-tab"
+    role="region"
+    :aria-label="t('tenants_mgmt.tab_audit_aria', 'Historial de Modificaciones de Módulos')"
+  >
     <div class="tab-actions-bar">
       <div class="info-block">
-        <h3 class="tab-title">{{ t('tenants_mgmt.audit_title', 'Historial Forense WORM de Módulos') }}</h3>
+        <h3 class="tab-title">
+          {{ t('tenants_mgmt.audit_title', 'Historial Forense WORM de Módulos') }}
+        </h3>
         <p class="tab-subtitle">
-          {{ t('tenants_mgmt.audit_subtitle', 'Trazabilidad criptográfica inmutable de cambios de licenciamiento y arquetipos') }}
+          {{
+            t(
+              'tenants_mgmt.audit_subtitle',
+              'Trazabilidad criptográfica inmutable de cambios de licenciamiento y arquetipos',
+            )
+          }}
         </p>
       </div>
       <button
@@ -143,9 +160,16 @@
     <!-- Lista Vacía -->
     <div v-else-if="records.length === 0" class="audit-state-box">
       <span class="empty-icon" aria-hidden="true">📜</span>
-      <p class="empty-title">{{ t('tenants_mgmt.audit_empty_title', 'Sin modificaciones registradas') }}</p>
+      <p class="empty-title">
+        {{ t('tenants_mgmt.audit_empty_title', 'Sin modificaciones registradas') }}
+      </p>
       <p class="empty-desc">
-        {{ t('tenants_mgmt.audit_empty_desc', 'Aún no se han ejecutado cambios de capacidades o arquetipos sobre esta empresa.') }}
+        {{
+          t(
+            'tenants_mgmt.audit_empty_desc',
+            'Aún no se han ejecutado cambios de capacidades o arquetipos sobre esta empresa.',
+          )
+        }}
       </p>
     </div>
 
@@ -189,7 +213,12 @@
                 v-if="r.before_state && Object.keys(r.before_state).length > 0"
                 type="button"
                 class="btn-rollback"
-                :title="t('tenants_mgmt.rollback_title', 'Cargar estos valores en el formulario para revisión')"
+                :title="
+                  t(
+                    'tenants_mgmt.rollback_title',
+                    'Cargar estos valores en el formulario para revisión',
+                  )
+                "
                 @click="handleRollbackClick(r)"
               >
                 <span aria-hidden="true">⤺</span>

@@ -41,9 +41,15 @@
       case 'online':
         return t('health_badge.aria_online', { latency: heartbeatStore.latencyMs ?? 0 });
       case 'offline':
-        return t('health_badge.aria_offline', 'Backend API Fuera de Línea. No hay conexión con el servidor');
+        return t(
+          'health_badge.aria_offline',
+          'Backend API Fuera de Línea. No hay conexión con el servidor',
+        );
       case 'degraded':
-        return t('health_badge.aria_degraded', 'Backend API Degradado. Servicios dependientes no disponibles');
+        return t(
+          'health_badge.aria_degraded',
+          'Backend API Degradado. Servicios dependientes no disponibles',
+        );
       case 'checking':
         return t('health_badge.aria_checking', 'Comprobando conectividad con el backend');
       default:
@@ -178,7 +184,9 @@
             <span class="metric-label">PostgreSQL:</span>
             <span
               class="metric-value"
-              :class="heartbeatStore.services?.database === 'connected' ? 'text-success' : 'text-warning'"
+              :class="
+                heartbeatStore.services?.database === 'connected' ? 'text-success' : 'text-warning'
+              "
             >
               {{ getServiceStatusLabel(heartbeatStore.services?.database) }}
             </span>
@@ -188,14 +196,18 @@
             <span class="metric-label">{{ t('health_badge.keydb_label', 'KeyDB Caché:') }}</span>
             <span
               class="metric-value"
-              :class="heartbeatStore.services?.redis === 'connected' ? 'text-success' : 'text-warning'"
+              :class="
+                heartbeatStore.services?.redis === 'connected' ? 'text-success' : 'text-warning'
+              "
             >
               {{ getServiceStatusLabel(heartbeatStore.services?.redis) }}
             </span>
           </div>
 
           <div v-if="heartbeatStore.lastError" class="metric-error">
-            <span class="error-label">{{ t('health_badge.diagnostic_label', 'Diagnóstico:') }}</span>
+            <span class="error-label">{{
+              t('health_badge.diagnostic_label', 'Diagnóstico:')
+            }}</span>
             <span class="error-msg">{{ heartbeatStore.lastError }}</span>
           </div>
         </div>
@@ -205,7 +217,9 @@
             type="button"
             class="btn-ping-action"
             :disabled="heartbeatStore.isChecking"
-            :aria-label="t('health_badge.ping_aria', 'Ejecutar comprobación de salud del API ahora')"
+            :aria-label="
+              t('health_badge.ping_aria', 'Ejecutar comprobación de salud del API ahora')
+            "
             @click="handleManualCheck"
           >
             <span v-if="heartbeatStore.isChecking" class="btn-spinner" aria-hidden="true">⏳</span>
@@ -359,7 +373,9 @@
     background: var(--rg-bg-surface, #0f172a);
     border: 1px solid var(--rg-border-panel, rgba(56, 189, 248, 0.3));
     border-radius: 8px;
-    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 0 15px rgba(6, 182, 212, 0.15);
+    box-shadow:
+      0 10px 25px -5px rgba(0, 0, 0, 0.5),
+      0 0 15px rgba(6, 182, 212, 0.15);
     z-index: 1000;
     padding: 12px;
     backdrop-filter: blur(8px);
@@ -527,7 +543,9 @@
 
   .popover-fade-enter-active,
   .popover-fade-leave-active {
-    transition: opacity 0.15s ease, transform 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
   }
 
   .popover-fade-enter-from,

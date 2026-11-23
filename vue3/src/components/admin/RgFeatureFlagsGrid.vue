@@ -4,7 +4,10 @@
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
   import type { TenantFeatureFlags } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     modelValue: TenantFeatureFlags;
@@ -20,8 +23,6 @@
   // Modal de Radio de Impacto (Blast Radius Shield)
   const isImpactModalOpen = ref(false);
   const pendingCriticalFlag = ref<keyof TenantFeatureFlags | null>(null);
-  const pendingCriticalLabel = ref('');
-  const pendingCriticalDesc = ref('');
 
   // Banner Informativo de Modo Contingencia (Hito 26.3)
   const isContingencyBannerVisible = ref(false);
@@ -43,40 +44,40 @@
     features: FeatureDefinition[];
   }
 
-  const quadrants: FeatureQuadrant[] = [
+  const quadrants = computed<FeatureQuadrant[]>(() => [
     {
       id: 'isp',
-      title: 'Núcleo de Red & Servicios ISP',
+      title: t('tenants_mgmt.feature_flags_grid.q_isp_title'),
       icon: '🌐',
       features: [
         {
           key: 'isp_module_enabled',
-          label: 'Módulo ISP & Abonados FTTH',
-          description: 'Gestión de ONUs, cajas de empalme, perfil de ancho de banda y mapa de clientes.',
+          label: t('tenants_mgmt.feature_flags_grid.f_isp_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_isp_desc'),
           icon: '📡',
           severity: 'OPS',
           routePath: '/subscribers/map',
         },
         {
           key: 'bgp_looking_glass_enabled',
-          label: 'BGP Looking Glass v7',
-          description: 'Consulta no interactiva de tablas de enrutamiento y prefijos anunciados a peers.',
+          label: t('tenants_mgmt.feature_flags_grid.f_bgp_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_bgp_desc'),
           icon: '🔍',
           severity: 'OPS',
           requires: 'isp_module_enabled',
         },
         {
           key: 'capsman_wifi_enabled',
-          label: 'Wi-Fi CAPsMAN & WiFi 6',
-          description: 'Orquestación centralizada de perfiles SSID, radios WiFiWave2 y roaming 802.11r.',
+          label: t('tenants_mgmt.feature_flags_grid.f_wifi_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_wifi_desc'),
           icon: '📶',
           severity: 'OPS',
           routePath: '/enterprise/compliance?tab=wifi',
         },
         {
           key: 'sdwan_orchestrator_enabled',
-          label: 'Orquestador SD-WAN WireGuard',
-          description: 'Aprovisionamiento dinámico Hub & Spoke con failover Multi-WAN recursivo.',
+          label: t('tenants_mgmt.feature_flags_grid.f_sdwan_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_sdwan_desc'),
           icon: '🛡️',
           severity: 'OPS',
           routePath: '/enterprise/compliance?tab=sdwan',
@@ -85,45 +86,45 @@
     },
     {
       id: 'security',
-      title: 'Ciberseguridad & Gobernanza',
+      title: t('tenants_mgmt.feature_flags_grid.q_security_title'),
       icon: '🛡️',
       features: [
         {
           key: 'cis_audit_enabled',
-          label: 'Auditoría CIS Hardening',
-          description: 'Evaluación automatizada de las 10 directivas críticas CIS para MikroTik RouterOS v7.',
+          label: t('tenants_mgmt.feature_flags_grid.f_cis_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_cis_desc'),
           icon: '📜',
           severity: 'OPS',
           routePath: '/enterprise/compliance?tab=cis',
         },
         {
           key: 'config_drift_monitoring_enabled',
-          label: 'Monitoreo de Config Drift',
-          description: 'Comparación semántica contra Golden Baseline y reversión atómica en 1 clic.',
+          label: t('tenants_mgmt.feature_flags_grid.f_drift_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_drift_desc'),
           icon: '⚖️',
           severity: 'OPS',
           routePath: '/enterprise/compliance?tab=drift',
         },
         {
           key: 'rogue_dhcp_enabled',
-          label: 'Rogue DHCP & DHCP Snooping',
-          description: 'Inspección de DHCP Snooping en bridges L2 y aislamiento de puertos intrusos.',
+          label: t('tenants_mgmt.feature_flags_grid.f_rogue_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_rogue_desc'),
           icon: '🚨',
           severity: 'OPS',
-          routePath: '/enterprise/compliance?tab=rogue',
+          routePath: '/enterprise/compliance?tab=switching',
         },
         {
           key: 'enforce_maker_checker',
-          label: 'Maker-Checker Estricto (4 Ojos)',
-          description: 'Exige que toda operación crítica sobre routers sea aprobada por un segundo operador.',
+          label: t('tenants_mgmt.feature_flags_grid.f_mc_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_mc_desc'),
           icon: '👥',
           severity: 'CRITICAL',
           routePath: '/approvals',
         },
         {
           key: 'auto_safemode_enforced',
-          label: 'Safe Mode Forzado (60s)',
-          description: 'Rollback automático ante desconexión en llamadas REST mutativas a RouterOS.',
+          label: t('tenants_mgmt.feature_flags_grid.f_sm_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_sm_desc'),
           icon: '🔒',
           severity: 'CRITICAL',
         },
@@ -131,42 +132,42 @@
     },
     {
       id: 'telemetry',
-      title: 'Telemetría & Observabilidad',
+      title: t('tenants_mgmt.feature_flags_grid.q_telemetry_title'),
       icon: '📡',
       features: [
         {
           key: 'syslog_collector_enabled',
-          label: 'Colector Syslog UDP en Vivo',
-          description: 'Recepción y correlación en tiempo real de datagramas UDP 514/5514 con RingBuffer en KeyDB.',
+          label: t('tenants_mgmt.feature_flags_grid.f_syslog_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_syslog_desc'),
           icon: '📟',
           severity: 'CRITICAL',
           routePath: '/inventory',
         },
         {
           key: 'sfp_ddm_telemetry_enabled',
-          label: 'Telemetría Óptica SFP DDM',
-          description: 'Muestreo en tiempo real de potencia Rx/Tx, temperatura y voltaje de módulos ópticos.',
+          label: t('tenants_mgmt.feature_flags_grid.f_sfp_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_sfp_desc'),
           icon: '💡',
           severity: 'LOW',
         },
         {
           key: 'prometheus_fleet_exporter_enabled',
-          label: 'Exportador Prometheus de Flota',
-          description: 'Exposición de métricas agregadas en /api/v1/metrics/fleet para Grafana corporativo.',
+          label: t('tenants_mgmt.feature_flags_grid.f_prom_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_prom_desc'),
           icon: '📊',
           severity: 'LOW',
         },
         {
           key: 'ipfix_analytics_enabled',
-          label: 'Analítica de Flujo IPFIX / NetFlow',
-          description: 'Detección de patrones de saturación de enlaces y top talkers mediante flujos de red.',
+          label: t('tenants_mgmt.feature_flags_grid.f_ipfix_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_ipfix_desc'),
           icon: '📈',
           severity: 'OPS',
         },
         {
           key: 'cve_scanner_enabled',
-          label: 'Matriz de Vulnerabilidades CVE',
-          description: 'Cruce local semver de versiones de RouterOS contra base de vulnerabilidades.',
+          label: t('tenants_mgmt.feature_flags_grid.f_cve_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_cve_desc'),
           icon: '🛡️',
           routePath: '/enterprise/compliance?tab=cves',
           severity: 'LOW',
@@ -175,29 +176,29 @@
     },
     {
       id: 'automation',
-      title: 'Automatización & Plataforma',
+      title: t('tenants_mgmt.feature_flags_grid.q_automation_title'),
       icon: '⚙️',
       features: [
         {
           key: 'l2_topology_enabled',
-          label: 'Topología L2 (MNDP / LLDP)',
-          description: 'Descubrimiento continuo de adyacencias y renderizado dinámico en Canvas 2D.',
+          label: t('tenants_mgmt.feature_flags_grid.f_l2_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_l2_desc'),
           icon: '🗺️',
           severity: 'OPS',
           routePath: '/topology/l2',
         },
         {
           key: 'nightly_backups_enabled',
-          label: 'Respaldos Automáticos WORM',
-          description: 'Snapshots .rsc cifrados con AES-256-GCM y versionado Git de diferencias de config.',
+          label: t('tenants_mgmt.feature_flags_grid.f_backups_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_backups_desc'),
           icon: '📦',
           severity: 'OPS',
           routePath: '/backups',
         },
         {
           key: 'sla_tracker_enabled',
-          label: 'Sondas SLA para Enlaces Dedicados',
-          description: 'Sondeos de latencia, jitter RFC 3550 y reportes auditables para penalizaciones de carrier.',
+          label: t('tenants_mgmt.feature_flags_grid.f_sla_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_sla_desc'),
           icon: '⏱️',
           severity: 'OPS',
           routePath: '/enterprise/compliance?tab=sla',
@@ -205,29 +206,38 @@
         },
         {
           key: 'outbound_webhooks_enabled',
-          label: 'Webhooks Salientes Firmados',
-          description: 'Despacho de eventos de red hacia sistemas externos con firma HMAC-SHA256.',
+          label: t('tenants_mgmt.feature_flags_grid.f_webhooks_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_webhooks_desc'),
           icon: '🔗',
           severity: 'OPS',
         },
         {
           key: 'ai_mcp_integration_enabled',
-          label: 'Servidor MCP para Agentes IA',
-          description: 'Acceso a 22 herramientas semánticas de diagnóstico para agentes Hermes y Claude.',
+          label: t('tenants_mgmt.feature_flags_grid.f_mcp_label'),
+          description: t('tenants_mgmt.feature_flags_grid.f_mcp_desc'),
           icon: '🤖',
           severity: 'OPS',
         },
       ],
     },
-  ];
+  ]);
+
+  const pendingCriticalFeature = computed(() => {
+    if (!pendingCriticalFlag.value) return null;
+    for (const q of quadrants.value) {
+      const found = q.features.find((f) => f.key === pendingCriticalFlag.value);
+      if (found) return found;
+    }
+    return null;
+  });
 
   const activeCount = computed(() => {
-    const allKeys = quadrants.flatMap((q) => q.features.map((f) => f.key));
+    const allKeys = quadrants.value.flatMap((q) => q.features.map((f) => f.key));
     return allKeys.filter((k) => props.modelValue[k] === true).length;
   });
 
   const totalCount = computed(() => {
-    return quadrants.reduce((acc, q) => acc + q.features.length, 0);
+    return quadrants.value.reduce((acc, q) => acc + q.features.length, 0);
   });
 
   function isEnabled(key: keyof TenantFeatureFlags): boolean {
@@ -239,7 +249,10 @@
   watch(
     () => props.modelValue.isp_module_enabled,
     (ispEnabled) => {
-      if (!ispEnabled && (props.modelValue.bgp_looking_glass_enabled || props.modelValue.sla_tracker_enabled)) {
+      if (
+        !ispEnabled &&
+        (props.modelValue.bgp_looking_glass_enabled || props.modelValue.sla_tracker_enabled)
+      ) {
         emit('update:modelValue', {
           ...props.modelValue,
           bgp_looking_glass_enabled: false,
@@ -260,8 +273,6 @@
     // Si se va a apagar una flag crítica, requerir confirmación
     if (current && feat.severity === 'CRITICAL') {
       pendingCriticalFlag.value = feat.key;
-      pendingCriticalLabel.value = feat.label;
-      pendingCriticalDesc.value = feat.description;
       isImpactModalOpen.value = true;
       return;
     }
@@ -305,7 +316,7 @@
 
     // Si se apaga una dependencia padre, apagar en cascada las dependientes
     if (!value) {
-      for (const q of quadrants) {
+      for (const q of quadrants.value) {
         for (const f of q.features) {
           if (f.requires === key) {
             (updated as unknown as Record<keyof TenantFeatureFlags, boolean>)[f.key] = false;
@@ -356,7 +367,7 @@
       current.sla_tracker_enabled = true;
     } else if (presetType === 'NOC') {
       // Mínimo operativo
-      for (const q of quadrants) {
+      for (const q of quadrants.value) {
         for (const f of q.features) {
           (current as unknown as Record<keyof TenantFeatureFlags, boolean>)[f.key] = false;
         }
@@ -367,7 +378,7 @@
       current.cve_scanner_enabled = true;
       current.prometheus_fleet_exporter_enabled = true;
     } else if (presetType === 'ALL') {
-      for (const q of quadrants) {
+      for (const q of quadrants.value) {
         for (const f of q.features) {
           (current as unknown as Record<keyof TenantFeatureFlags, boolean>)[f.key] = true;
         }
@@ -402,12 +413,14 @@
     <div class="tactical-header-card">
       <div class="metrics-row">
         <div class="metric-pill">
-          <span class="pill-label">Módulos Activos</span>
+          <span class="pill-label">{{ t('tenants_mgmt.feature_flags_grid.active_modules') }}</span>
           <span class="pill-value font-mono">{{ activeCount }} / {{ totalCount }}</span>
         </div>
         <div class="metric-pill">
-          <span class="pill-label">Tenant</span>
-          <span class="pill-value font-mono">{{ tenantName || 'Actual' }}</span>
+          <span class="pill-label">{{ t('tenants_mgmt.feature_flags_grid.tenant_label') }}</span>
+          <span class="pill-value font-mono">{{
+            tenantName || t('tenants_mgmt.feature_flags_grid.tenant_current')
+          }}</span>
         </div>
         <div class="actions-group">
           <button
@@ -416,33 +429,33 @@
             :disabled="isSaving"
             @click="emit('save')"
           >
-            {{ isSaving ? 'Guardando...' : '💾 Guardar Capacidades' }}
+            {{ isSaving ? t('common.saving') : t('tenants_mgmt.feature_flags_grid.btn_save') }}
           </button>
         </div>
       </div>
 
       <!-- Selector de Arquetipos en 1 Clic -->
       <div class="presets-row">
-        <span class="presets-title">Arquetipos Rápidos:</span>
+        <span class="presets-title">{{ t('tenants_mgmt.feature_flags_grid.presets_title') }}</span>
         <div class="presets-buttons">
           <button type="button" class="btn-preset" @click="applyPreset('CORP')">
-            🏢 Modo Corporativo
+            {{ t('tenants_mgmt.feature_flags_grid.preset_corp') }}
           </button>
           <button type="button" class="btn-preset" @click="applyPreset('ISP')">
-            🌐 Modo ISP & WISP
+            {{ t('tenants_mgmt.feature_flags_grid.preset_isp') }}
           </button>
           <button type="button" class="btn-preset" @click="applyPreset('NOC')">
-            ⚡ Modo NOC Mínimo
+            {{ t('tenants_mgmt.feature_flags_grid.preset_noc') }}
           </button>
           <button type="button" class="btn-preset" @click="applyPreset('ALL')">
-            ✨ Todos los Módulos
+            {{ t('tenants_mgmt.feature_flags_grid.preset_all') }}
           </button>
           <button
             type="button"
             class="btn-preset btn-preset--contingency"
             @click="applyPreset('CONTINGENCY')"
           >
-            ⚡ Modo Contingencia / Bajo Consumo
+            {{ t('tenants_mgmt.feature_flags_grid.preset_contingency') }}
           </button>
         </div>
       </div>
@@ -452,12 +465,12 @@
     <div v-if="isContingencyBannerVisible" class="contingency-banner" role="alert">
       <span class="contingency-icon" aria-hidden="true">⚠️</span>
       <span class="contingency-text">
-        Modo Contingencia Aplicado: Se han suspendido los recolectores de alta frecuencia para liberar recursos de CPU y ancho de banda en los routers.
+        {{ t('tenants_mgmt.contingency_banner') }}
       </span>
       <button
         type="button"
         class="btn-close-contingency"
-        aria-label="Cerrar advertencia"
+        :aria-label="t('tenants_mgmt.feature_flags_grid.aria_close_warning')"
         @click="isContingencyBannerVisible = false"
       >
         ✕
@@ -492,7 +505,13 @@
                 class="severity-badge"
                 :class="`severity-badge--${feat.severity.toLowerCase()}`"
               >
-                {{ feat.severity === 'CRITICAL' ? 'Crítico' : feat.severity === 'OPS' ? 'Operativo' : 'Bajo' }}
+                {{
+                  feat.severity === 'CRITICAL'
+                    ? t('tenants_mgmt.feature_flags_grid.sev_critical')
+                    : feat.severity === 'OPS'
+                      ? t('tenants_mgmt.feature_flags_grid.sev_ops')
+                      : t('tenants_mgmt.feature_flags_grid.sev_low')
+                }}
               </span>
             </div>
 
@@ -502,9 +521,20 @@
             <div
               v-if="feat.requires && !isEnabled(feat.requires)"
               class="dependency-alert"
-              :title="feat.requires === 'isp_module_enabled' ? 'Requiere activar Módulo ISP previamente' : `Requiere activar primero ${feat.requires}`"
+              :title="
+                feat.requires === 'isp_module_enabled'
+                  ? t('tenants_mgmt.feature_flags_grid.requires_isp_title')
+                  : t('tenants_mgmt.feature_flags_grid.requires_other_title', {
+                      dep: feat.requires,
+                    })
+              "
             >
-              🔒 Requiere activar previamente: <strong>{{ feat.requires === 'isp_module_enabled' ? 'Módulo ISP' : feat.requires }}</strong>
+              {{ t('tenants_mgmt.feature_flags_grid.requires_prefix') }}
+              <strong>{{
+                feat.requires === 'isp_module_enabled'
+                  ? t('tenants_mgmt.feature_flags_grid.isp_module_short')
+                  : feat.requires
+              }}</strong>
             </div>
 
             <div class="card-bottom">
@@ -513,14 +543,20 @@
                 :to="feat.routePath"
                 class="context-link"
               >
-                Ir al módulo ➔
+                {{ t('tenants_mgmt.feature_flags_grid.go_to_module') }}
               </router-link>
               <span v-else class="context-placeholder"></span>
 
               <label
                 class="switch-toggle"
                 :class="{ 'switch-toggle--disabled': feat.requires && !isEnabled(feat.requires) }"
-                :title="feat.requires && !isEnabled(feat.requires) ? '🔒 Requiere activar Módulo ISP previamente' : `Alternar ${feat.label}`"
+                :title="
+                  feat.requires && !isEnabled(feat.requires)
+                    ? t('tenants_mgmt.feature_flags_grid.switch_locked_title')
+                    : t('tenants_mgmt.feature_flags_grid.switch_toggle_title', {
+                        label: feat.label,
+                      })
+                "
               >
                 <input
                   type="checkbox"
@@ -539,31 +575,40 @@
 
     <!-- Modal de Radio de Impacto (Blast Radius Shield) -->
     <div v-if="isImpactModalOpen" class="impact-modal-backdrop" @click.self="cancelDisableCritical">
-      <div class="impact-modal-card" role="dialog" aria-modal="true" aria-labelledby="impact-modal-title">
+      <div
+        class="impact-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="impact-modal-title"
+      >
         <div class="impact-modal-header">
           <span class="impact-icon">⚠️</span>
-          <h4 id="impact-modal-title" class="impact-title">Advertencia de Radio de Impacto</h4>
+          <h4 id="impact-modal-title" class="impact-title">
+            {{ t('tenants_mgmt.feature_flags_grid.impact_title') }}
+          </h4>
         </div>
 
         <p class="impact-text">
-          Estás a punto de desactivar un componente de <strong>Gobernanza Crítica</strong>:
+          {{ t('tenants_mgmt.feature_flags_grid.impact_text_prefix') }}
+          <strong>{{ t('tenants_mgmt.feature_flags_grid.impact_text_bold') }}</strong
+          >:
         </p>
 
         <div class="impact-target-box">
-          <span class="target-title">{{ pendingCriticalLabel }}</span>
-          <span class="target-desc">{{ pendingCriticalDesc }}</span>
+          <span class="target-title">{{ pendingCriticalFeature?.label }}</span>
+          <span class="target-desc">{{ pendingCriticalFeature?.description }}</span>
         </div>
 
         <p class="impact-warning">
-          Desactivar esta función puede suspender la telemetría viva de routers en producción o suprimir candados obligatorios de seguridad en el NOC.
+          {{ t('tenants_mgmt.feature_flags_grid.impact_warning') }}
         </p>
 
         <div class="impact-modal-actions">
           <button type="button" class="btn-cancel" @click="cancelDisableCritical">
-            Cancelar
+            {{ t('common.cancel') }}
           </button>
           <button type="button" class="btn-confirm-danger" @click="confirmDisableCritical">
-            Confirmar Desactivación
+            {{ t('tenants_mgmt.feature_flags_grid.confirm_disable_btn') }}
           </button>
         </div>
       </div>

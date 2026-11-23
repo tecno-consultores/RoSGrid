@@ -30,11 +30,7 @@
   const auditLogs = ref<AuditLogItem[]>([]);
   const selectedLog = ref<AuditLogItem | null>(null);
 
-  function pickStringField(
-    item: WebFigDynamic,
-    keys: string[],
-    fallback: string,
-  ): string {
+  function pickStringField(item: WebFigDynamic, keys: string[], fallback: string): string {
     for (const k of keys) {
       // eslint-disable-next-line security/detect-object-injection
       const v = item[k];
@@ -71,7 +67,9 @@
     loading.value = true;
     error.value = null;
     try {
-      const res = await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>('/api/v1/audit/logs');
+      const res = await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>(
+        '/api/v1/audit/logs',
+      );
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       auditLogs.value = raw.map(mapRawAuditLog);
     } catch {
@@ -169,8 +167,7 @@
     try {
       const res = await http.get<unknown>(`/api/v1/audit/logs/export?${params.toString()}`);
       if (format === 'json') {
-        const content =
-          typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
+        const content = typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
         const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
         downloadBlob(blob, `rosgrid-audit-report-${dateStr}.json`);
       } else {
@@ -193,9 +190,16 @@
     <!-- Cabecera -->
     <header class="audit-header">
       <div>
-        <h1 id="audit-title" class="audit-title">{{ t('audit_logs.title', 'Consola Forense de Auditoría Inmutable (WORM)') }}</h1>
+        <h1 id="audit-title" class="audit-title">
+          {{ t('audit_logs.title', 'Consola Forense de Auditoría Inmutable (WORM)') }}
+        </h1>
         <p class="audit-subtitle">
-          {{ t('audit_logs.subtitle', 'Cadena criptográfica SHA-256 inalterable y certificación de cadena de custodia para roles autorizados') }}
+          {{
+            t(
+              'audit_logs.subtitle',
+              'Cadena criptográfica SHA-256 inalterable y certificación de cadena de custodia para roles autorizados',
+            )
+          }}
         </p>
       </div>
 
@@ -216,7 +220,9 @@
           @click="verifyWormIntegrity"
         >
           <span v-if="verifying">⏳ {{ t('audit_logs.verifying', 'Verificando Cadena...') }}</span>
-          <span v-else>🔒 {{ t('audit_logs.btn_verify_integrity', 'Certificar Cadena WORM') }}</span>
+          <span v-else
+            >🔒 {{ t('audit_logs.btn_verify_integrity', 'Certificar Cadena WORM') }}</span
+          >
         </button>
 
         <button type="button" class="btn btn--secondary" @click="exportReport('csv')">
@@ -246,7 +252,9 @@
           Cadena de Custodia Criptográfica Certificada (WORM 100% Íntegra)
         </h2>
         <p class="seal-desc">
-          {{ integrityReport.message }} (<strong>{{ integrityReport.verified_records_count }}</strong>
+          {{ integrityReport.message }} (<strong>{{
+            integrityReport.verified_records_count
+          }}</strong>
           registros verificados).
         </p>
         <div class="seal-hash font-mono">Root / Último Hash: {{ integrityReport.root_hash }}</div>
@@ -277,7 +285,9 @@
     <!-- Filtros Forenses -->
     <section class="filters-card" aria-label="Filtros forenses de auditoría">
       <div class="filter-group">
-        <label for="filter-actor" class="filter-label">{{ t('audit_logs.th_actor', 'Usuario:') }}</label>
+        <label for="filter-actor" class="filter-label">{{
+          t('audit_logs.th_actor', 'Usuario:')
+        }}</label>
         <input
           id="filter-actor"
           v-model="filterActor"
@@ -288,7 +298,9 @@
       </div>
 
       <div class="filter-group">
-        <label for="filter-cat" class="filter-label">{{ t('audit_logs.filter_category', 'Categoría:') }}</label>
+        <label for="filter-cat" class="filter-label">{{
+          t('audit_logs.filter_category', 'Categoría:')
+        }}</label>
         <select id="filter-cat" v-model="filterCategory" class="form-select">
           <option value="ALL">{{ t('audit_logs.all_categories', 'Todas las Categorías') }}</option>
           <option value="AUTH">AUTH (Inicio / 2FA)</option>
@@ -310,7 +322,9 @@
       </div>
 
       <div class="filter-group">
-        <label for="filter-router" class="filter-label">{{ t('audit_logs.th_target', 'Router Afectado:') }}</label>
+        <label for="filter-router" class="filter-label">{{
+          t('audit_logs.th_target', 'Router Afectado:')
+        }}</label>
         <input
           id="filter-router"
           v-model="filterRouter"
@@ -324,7 +338,11 @@
     <!-- Contenedor Principal: Tabla + Inspector Lateral -->
     <div class="audit-layout">
       <!-- Tabla de Registros -->
-      <section class="logs-table-container" tabindex="0" aria-label="Lista de registros de auditoría">
+      <section
+        class="logs-table-container"
+        tabindex="0"
+        aria-label="Lista de registros de auditoría"
+      >
         <div v-if="loading" class="text-muted p-4">Cargando bitácora de auditoría...</div>
 
         <table v-else class="audit-table">

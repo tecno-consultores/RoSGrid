@@ -3,7 +3,15 @@
 
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity */
-  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue';
+  import {
+    ref,
+    computed,
+    onMounted,
+    onBeforeUnmount,
+    onActivated,
+    onDeactivated,
+    watch,
+  } from 'vue';
   import { useRoute } from 'vue-router';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
@@ -237,7 +245,9 @@
             id="btn-webfig-module-help"
             type="button"
             class="btn-webfig-module-help"
-            :aria-label="t('webfig.open_module_guide', 'Abrir guía contextual de este módulo WebFig')"
+            :aria-label="
+              t('webfig.open_module_guide', 'Abrir guía contextual de este módulo WebFig')
+            "
             @click="openHelp()"
           >
             ❓ {{ t('webfig.module_guide', 'Guía del Módulo') }}

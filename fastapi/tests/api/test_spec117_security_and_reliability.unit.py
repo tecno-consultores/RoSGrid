@@ -349,7 +349,8 @@ async def test_cis_corp8_unique_random_password_and_worm_redaction() -> None:
     audit_mock_custom.assert_awaited_once()
     db.execute.side_effect = [_Res(single=r_obj), _Res(single=None)]
     cli_fail = AsyncMock()
-    cli_fail.request = AsyncMock(side_effect=RuntimeError("conn lost"))
+    cli_fail.post = AsyncMock(side_effect=RuntimeError("conn lost"))
+    cli_fail.get = AsyncMock(side_effect=RuntimeError("conn lost"))
     cli_fail.close = AsyncMock()
     with (
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, cli_fail))),

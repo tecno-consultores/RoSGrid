@@ -9,7 +9,7 @@ import io
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NoReturn
 
 import pyotp
 from fastapi import (
@@ -23,11 +23,19 @@ from fastapi import (
     status,
 )
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.datastructures import FormData
 
 import src.redis_layer.client as redis_client_mod
-from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_roles
+from src.api.deps import (
+    get_client_ip,
+    get_current_user_claims,
+    parse_csv_commit_json_payload,
+    require_action,
+    require_roles,
+)
 from src.api.v1.inventory_helpers import (
     apply_router_scalar_updates,
     build_router_from_csv,
@@ -41,8 +49,10 @@ from src.api.v1.inventory_helpers import (
 from src.api.v1.webfig_common import _check_router_permission
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
+from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.models.core import SystemRoleEnum, Tenant, User, UserRouterPermission
 from src.models.inventory import (
     Router,
@@ -480,6 +490,84 @@ async def sync_router_syslog(
     return build_router_response(r, telemetry)
 
 
+_ROUTER_CONFLICT_DETAIL = "Ya existe un router con ese nombre, URL base o número de serie en este tenant."
+_ROUTER_UNIQUE_CONSTRAINTS = frozenset(
+    {
+        "uq_routers_tenant_name",
+        "uq_routers_tenant_url",
+        "uq_routers_tenant_serial",
+    }
+)
+
+
+def _normalize_unique_tags(raw_tags: list[str]) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for tag_name in raw_tags:
+        clean_tag = tag_name.strip().lower()
+        if clean_tag and clean_tag not in seen:
+            seen.add(clean_tag)
+            unique.append(clean_tag)
+    return unique
+
+
+def _extract_pg_error_meta(exc: IntegrityError) -> tuple[str | None, str | None, str]:
+    orig = getattr(exc, "orig", None)
+    cause = getattr(orig, "__cause__", None) if orig is not None else None
+    pgcode = (
+        getattr(orig, "pgcode", None)
+        or getattr(orig, "sqlstate", None)
+        or getattr(cause, "pgcode", None)
+        or getattr(cause, "sqlstate", None)
+    )
+    diag = getattr(orig, "diag", None)
+    constraint_name = (
+        getattr(orig, "constraint_name", None)
+        or getattr(cause, "constraint_name", None)
+        or getattr(diag, "constraint_name", None)
+    )
+    err_text = f"{orig or ''} {exc}".lower()
+    return pgcode, constraint_name, err_text
+
+
+def _raise_mapped_integrity_error(exc: IntegrityError) -> NoReturn:
+    pgcode, constraint_name, err_text = _extract_pg_error_meta(exc)
+    if pgcode is not None and pgcode != "23505":
+        raise exc
+    if constraint_name in _ROUTER_UNIQUE_CONSTRAINTS or any(c in err_text for c in _ROUTER_UNIQUE_CONSTRAINTS):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_ROUTER_CONFLICT_DETAIL) from exc
+    if constraint_name == "uq_router_tag" or "uq_router_tag" in err_text:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Etiqueta duplicada para este router.",
+        ) from exc
+    if constraint_name is None and ("duplicate key" in err_text or "unique constraint" in err_text):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_ROUTER_CONFLICT_DETAIL) from exc
+    raise exc
+
+
+async def _flush_or_conflict(db: AsyncSession) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        _raise_mapped_integrity_error(exc)
+    except SQLAlchemyError:
+        await db.rollback()
+        raise
+
+
+async def _commit_or_conflict(db: AsyncSession) -> None:
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        _raise_mapped_integrity_error(exc)
+    except SQLAlchemyError:
+        await db.rollback()
+        raise
+
+
 @router.post(
     "/routers",
     response_model=RouterResponse,
@@ -529,12 +617,10 @@ async def create_router(
         created_by=user_id,
     )
     db.add(new_router)
-    await db.flush()
+    await _flush_or_conflict(db)
 
-    for tag_name in payload.tags:
-        clean_tag = tag_name.strip().lower()
-        if clean_tag:
-            db.add(RouterTag(tenant_id=tenant_id, router_id=new_router.id, tag_name=clean_tag))
+    for clean_tag in _normalize_unique_tags(payload.tags):
+        db.add(RouterTag(tenant_id=tenant_id, router_id=new_router.id, tag_name=clean_tag))
 
     aad = f"{tenant_id}:{new_router.id}".encode()
     ct, iv, tag = encrypt_aes_gcm(payload.api_password.encode("utf-8"), aad)
@@ -553,7 +639,7 @@ async def create_router(
     )
 
     if payload.connect_and_discover_now:
-        host = payload.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+        host = extract_host_from_target(payload.api_base_url)
         async with MikrotikRestClient(
             host=host,
             port=payload.api_port,
@@ -563,7 +649,7 @@ async def create_router(
         ) as client:
             await perform_discovery(client, new_router)
 
-    await db.commit()
+    await _commit_or_conflict(db)
     await db.refresh(new_router, ["tags"])
 
     ip_addr = get_client_ip(request)
@@ -685,11 +771,10 @@ async def update_router(
 
     if payload.tags is not None:
         await db.execute(delete(RouterTag).where(RouterTag.router_id == r.id))
-        for tag_name in payload.tags:
-            clean_tag = tag_name.strip().lower()
-            if clean_tag:
-                db.add(RouterTag(tenant_id=tenant_id, router_id=r.id, tag_name=clean_tag))
+        for clean_tag in _normalize_unique_tags(payload.tags):
+            db.add(RouterTag(tenant_id=tenant_id, router_id=r.id, tag_name=clean_tag))
 
+    await _flush_or_conflict(db)
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -697,6 +782,7 @@ async def update_router(
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
         actor_role=claims.get("rol"),
         actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+        actor_user_agent=request.headers.get("User-Agent") if request is not None else None,
         event_category="INVENTORY",
         event_action="ROUTER_UPDATED",
         router_id=r.id,
@@ -705,7 +791,7 @@ async def update_router(
         after_state=payload.model_dump(exclude_unset=True),
         status_code=200,
     )
-    await db.commit()
+    await _commit_or_conflict(db)
     await db.refresh(r, ["tags"])
     active_mw_router_ids = await resolve_active_maintenance_router_ids(db, tenant_id, [r])
     redis = get_redis_client()
@@ -806,7 +892,7 @@ async def sync_discovery(
         aad,
     ).decode("utf-8")
 
-    host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+    host = extract_host_from_target(r.api_base_url)
     async with MikrotikRestClient(
         host=host,
         port=r.api_port,
@@ -815,7 +901,29 @@ async def sync_discovery(
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
         timeout=8.0,
     ) as client:
-        await perform_discovery(client, r)
+        try:
+            await perform_discovery(client, r)
+        except MikrotikSSLFingerprintMismatchError as ssl_exc:
+            r.is_reachable = False
+            r.ssl_trust_status = SSLTrustStatusEnum.FINGERPRINT_MISMATCH
+            r.last_connection_error = str(ssl_exc)
+            await write_audit_log(
+                session=db,
+                tenant_id=tenant_id,
+                actor_user_id=user_id,
+                actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
+                actor_role=claims.get("rol"),
+                actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
+                actor_user_agent=request.headers.get("User-Agent") if request is not None else None,
+                event_category="SECURITY",
+                event_action="SSL_MISMATCH_DETECTED",
+                router_id=r.id,
+                router_display_name=r.display_name,
+                error_message=str(ssl_exc),
+                status_code=502,
+            )
+            await db.commit()
+            raise
 
     await write_audit_log(
         session=db,
@@ -985,9 +1093,12 @@ async def import_csv_dry_run(
 ) -> CsvDryRunResponse:
     """Paso 1: Validación en seco de archivo CSV para onboarding masivo (máximo 500 filas)."""
     tenant_id = uuid.UUID(claims["tid"])
-    content = await file.read()
+    try:
+        content = await file.read()
+    finally:
+        await file.close()
     if len(content) > 2 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 2 MB")
+        raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
 
     try:
         decoded = content.decode("utf-8-sig")
@@ -1077,12 +1188,16 @@ async def import_csv_commit(
 
     if "multipart/form-data" in content_type:
         form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
-        content = await upload.read()
+        try:
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
+            content = await upload.read()
+        finally:
+            if isinstance(form, FormData):
+                await form.close()
         if len(content) > 2 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 2 MB")
+            raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
         try:
             decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
@@ -1091,15 +1206,16 @@ async def import_csv_commit(
         serials_res = await db.execute(select(Router.serial_number).where(Router.tenant_id == tenant_id))
         existing_serials = set(serials_res.scalars().all())
         seen_serials: set[str] = set()
-        for row in reader:
+        for idx, row in enumerate(reader, start=2):
+            if idx > 501:
+                raise HTTPException(status_code=400, detail="El archivo excede el límite de 500 filas")
             is_valid, _ = validate_single_csv_row(row, existing_serials, seen_serials)
             if is_valid:
                 items.append(row_to_commit_item(row))
         if not items:
             raise HTTPException(status_code=400, detail="El archivo CSV no contiene filas válidas para importar")
     else:
-        body = await request.json()
-        payload = CsvCommitRequest.model_validate(body)
+        payload = await parse_csv_commit_json_payload(request, CsvCommitRequest)
         items = payload.rows
 
     created_ids = []
@@ -1123,7 +1239,7 @@ async def import_csv_commit(
         created_ids.append(r.id)
 
         try:
-            host = item.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+            host = extract_host_from_target(item.api_base_url)
             async with MikrotikRestClient(
                 host=host,
                 port=item.api_port,
@@ -1149,5 +1265,5 @@ async def import_csv_commit(
         event_action="ROUTER_IMPORT_CSV_COMMITTED",
         after_state={"imported_count": len(created_ids)},
     )
-    await db.commit()
+    await _commit_or_conflict(db)
     return CsvCommitResponse(imported_count=len(created_ids), created_router_ids=created_ids)

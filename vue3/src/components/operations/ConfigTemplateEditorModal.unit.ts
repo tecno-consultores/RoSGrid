@@ -10,6 +10,9 @@ import { http } from '@/api/httpClient';
 const CLIENTE_NTP_KEY = 'CLIENTE_NTP';
 const ACTIVA_NTP_DESC = 'Activa el cliente NTP';
 const PRESET_SELECT_ID = '#preset-select';
+const BTN_PRIMARY_SEL = '.btn-primary';
+const ALERT_ERROR_SEL = '.alert--error';
+const RAW_JSON_SEL = '#tpl-raw-json';
 
 describe('ConfigTemplateEditorModal.vue — Predefined Templates & Golden Config Editor', () => {
   beforeEach(() => {
@@ -208,7 +211,7 @@ describe('ConfigTemplateEditorModal.vue — Predefined Templates & Golden Config
     await wrapper.find(PRESET_SELECT_ID).trigger('change');
     await flushPromises();
 
-    const saveBtn = wrapper.find('.btn-primary');
+    const saveBtn = wrapper.find(BTN_PRIMARY_SEL);
     await saveBtn.trigger('click');
     await flushPromises();
 
@@ -246,7 +249,9 @@ describe('ConfigTemplateEditorModal.vue — Predefined Templates & Golden Config
       },
     });
 
-    const stepsTabBtn = wrapper.findAll('.tab-btn').find((b) => b.text().includes('Pasos de Ejecución'));
+    const stepsTabBtn = wrapper
+      .findAll('.tab-btn')
+      .find((b) => b.text().includes('Pasos de Ejecución'));
     expect(stepsTabBtn).toBeDefined();
     await stepsTabBtn!.trigger('click');
 
@@ -269,5 +274,95 @@ describe('ConfigTemplateEditorModal.vue — Predefined Templates & Golden Config
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(wrapper.emitted('close')).toBeTruthy();
     wrapper.unmount();
+  });
+
+  it('valida campos obligatorios, agrega/elimina variables y pasos, y soporta modo edición PUT y manejo de errores', async () => {
+    const putSpy = vi
+      .spyOn(http, 'put')
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          id: 'tpl-edit-1',
+          name: 'DNS_EDIT',
+          category: 'NETWORK',
+          description: 'Desc editada',
+          variables_schema: [],
+          rest_steps_template: [{ method: 'PATCH', endpoint: 'ip/dns', payload: {} }],
+          requires_safemode: true,
+        },
+        headers: new Headers(),
+      })
+      .mockRejectedValueOnce({ detail: 'Fallo al actualizar' });
+
+    const createWrapper = mount(ConfigTemplateEditorModal, {
+      props: { isOpen: true, templateToEdit: null },
+    });
+
+    // Guardar sin nombre debe mostrar error
+    await createWrapper.find(BTN_PRIMARY_SEL).trigger('click');
+    expect(createWrapper.find(ALERT_ERROR_SEL).text()).toContain('obligatorio');
+
+    // Nombre válido pero sin descripción
+    await createWrapper.find('#tpl-name').setValue('tpl test');
+    await createWrapper.find(BTN_PRIMARY_SEL).trigger('click');
+    expect(createWrapper.find(ALERT_ERROR_SEL).text()).toContain('descripción');
+
+    // Agregar y eliminar variable
+    await createWrapper.findAll('.tab-btn')[1].trigger('click');
+    const addVarBtn = createWrapper
+      .findAll('button')
+      .find((b) => b.text().includes('+ Agregar Variable'));
+    await addVarBtn!.trigger('click');
+    expect(createWrapper.findAll('.var-item-card').length).toBe(2);
+    await createWrapper.find('.var-item-card .btn-icon-danger').trigger('click');
+    expect(createWrapper.findAll('.var-item-card').length).toBe(1);
+
+    // Agregar y eliminar paso hasta 0 pasos y validar error
+    await createWrapper.findAll('.tab-btn')[2].trigger('click');
+    await createWrapper.find('.step-card .btn-icon-danger').trigger('click');
+    await createWrapper.find('#tpl-desc').setValue('Desc valida');
+    await createWrapper.find(BTN_PRIMARY_SEL).trigger('click');
+    expect(createWrapper.find(ALERT_ERROR_SEL).text()).toContain('al menos un paso');
+
+    // Modo raw JSON inválido
+    await createWrapper.find('.btn-toggle-mode').trigger('click');
+    await createWrapper.find(RAW_JSON_SEL).setValue('{"not":"array"}');
+    await createWrapper.find(RAW_JSON_SEL).trigger('input');
+    expect(createWrapper.find(ALERT_ERROR_SEL).text()).toContain('arreglo');
+
+    await createWrapper.find(RAW_JSON_SEL).setValue('{bad');
+    await createWrapper.find(RAW_JSON_SEL).trigger('input');
+    expect(createWrapper.find(ALERT_ERROR_SEL).text()).toContain('inválida');
+    createWrapper.unmount();
+
+    // Modo edición PUT exitoso y error
+    const editWrapper = mount(ConfigTemplateEditorModal, {
+      props: {
+        isOpen: true,
+        templateToEdit: {
+          id: 'tpl-edit-1',
+          name: 'DNS_EDIT',
+          category: 'NETWORK',
+          description: 'Desc inicial',
+          variables_schema: [{ key: 'dns', label: 'DNS', default_val: '1.1.1.1' }],
+          rest_steps_template: [
+            { method: 'PATCH', endpoint: 'ip/dns', payload: { servers: '{{ dns }}' } },
+          ],
+          requires_safemode: true,
+        },
+      },
+    });
+    expect(editWrapper.find('#template-editor-title').text()).toContain(
+      'Editar Plantilla Golden Config',
+    );
+    await editWrapper.find(BTN_PRIMARY_SEL).trigger('click');
+    await flushPromises();
+    expect(putSpy).toHaveBeenCalledTimes(1);
+    expect(editWrapper.emitted('saved')).toBeTruthy();
+
+    await editWrapper.find(BTN_PRIMARY_SEL).trigger('click');
+    await flushPromises();
+    expect(editWrapper.find(ALERT_ERROR_SEL).text()).toContain('Fallo al actualizar');
+    editWrapper.unmount();
   });
 });

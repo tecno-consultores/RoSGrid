@@ -4,7 +4,6 @@
 """Endpoints del Monitor de Cumplimiento de SLA para Enlaces Dedicados (Hito 20.5 / docs/specs/33 §5)."""
 
 import logging
-import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -14,9 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_current_user_claims, require_action, require_feature, require_roles
-from src.api.v1.webfig_common import get_router_and_client
+from src.api.v1.webfig_common import _check_router_permission, get_router_and_client
 from src.db.session import get_tenant_db_session
-from src.models.core import SystemRoleEnum
+from src.mikrotik.normalizers import parse_ros7_ping_time_ms as _parse_ros7_ping_time_ms
+from src.models.core import SystemRoleEnum, Tenant
 from src.models.inventory import Router
 from src.models.operations import SlaProbeMetric
 from src.schemas.enterprise import (
@@ -33,8 +33,6 @@ router = APIRouter(
     tags=["Dedicated Link SLA Tracker"],
     dependencies=[Depends(require_feature("sla_tracker_enabled"))],
 )
-
-_ROS7_TIME_RE = re.compile(r"^(?:(?P<s>\d+(?:\.\d+)?)s)?(?:(?P<ms>\d+(?:\.\d+)?)ms)?(?:(?P<us>\d+(?:\.\d+)?)us)?$")
 
 _PUBLIC_SLA_REFERENCE_TARGETS: list[SlaDiscoveredTargetItem] = [
     SlaDiscoveredTargetItem(
@@ -68,27 +66,6 @@ _PUBLIC_SLA_REFERENCE_TARGETS: list[SlaDiscoveredTargetItem] = [
         recommended_threshold_ms=45.0,
     ),
 ]
-
-
-def _parse_ros7_ping_time_ms(raw_time: Any) -> float | None:
-    """Convierte tiempos RTT de RouterOS v7 ('4ms520us', '650us', '12ms', '1s20ms') a ms."""
-    if raw_time is None:
-        return None
-    if isinstance(raw_time, (int, float)):
-        return float(raw_time)
-    text = str(raw_time).strip().lower()
-    if not text:
-        return None
-    m = _ROS7_TIME_RE.match(text)
-    if m and (m.group("s") or m.group("ms") or m.group("us")):
-        sec = float(m.group("s") or 0.0)
-        ms = float(m.group("ms") or 0.0)
-        us = float(m.group("us") or 0.0)
-        return round((sec * 1000.0) + ms + (us / 1000.0), 2)
-    try:
-        return round(float(text.replace("ms", "").strip()), 2)
-    except ValueError:
-        return None
 
 
 def _extract_clean_gw_and_iface(raw_gw: str, raw_imm_gw: str = "") -> tuple[str, str | None]:
@@ -201,6 +178,8 @@ async def get_sla_discovered_targets(
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> list[SlaDiscoveredTargetItem]:
     tenant_id = uuid.UUID(str(claims["tid"]))
+    if claims.get("sub"):
+        await _check_router_permission(db, tenant_id, uuid.UUID(str(claims["sub"])), router_id, claims)
 
     r_stmt = select(Router).where(Router.id == router_id, Router.tenant_id == tenant_id)
     r_res = await db.execute(r_stmt)
@@ -249,6 +228,8 @@ async def get_sla_metrics(
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> list[SlaMetricItem]:
     tenant_id = uuid.UUID(str(claims["tid"]))
+    if claims.get("sub"):
+        await _check_router_permission(db, tenant_id, uuid.UUID(str(claims["sub"])), router_id, claims)
 
     r_stmt = select(Router).where(Router.id == router_id, Router.tenant_id == tenant_id)
     r_res = await db.execute(r_stmt)
@@ -436,12 +417,23 @@ async def export_sla_report(
     res = await db.execute(query)
     items = list(res.scalars().all())
 
-    # Métricas agregadas
-    total_targets = len({i.target_host for i in items}) or 1
-    uptimes = [i.uptime_percent for i in items] or [99.95]
-    global_uptime = sum(uptimes) / len(uptimes)
-    breaches = len([i for i in items if i.compliance_status == "BREACHED"])
-    downtime_minutes = round((100.0 - global_uptime) * 432.0, 1)
+    # Métricas agregadas (cero fabricación cuando no existen sondeos SLA en DB)
+    total_targets = len({i.target_host for i in items})
+    if items:
+        uptimes = [i.uptime_percent for i in items]
+        global_uptime = sum(uptimes) / len(uptimes)
+        breaches = len([i for i in items if i.compliance_status == "BREACHED"])
+        downtime_minutes = round((100.0 - global_uptime) * 432.0, 1)
+    else:
+        global_uptime = 0.0
+        breaches = 0
+        downtime_minutes = 0.0
+
+    tenant_name = str(claims.get("tslug") or claims.get("preferred_username") or claims.get("username") or "Enterprise")
+    if isinstance(db, AsyncSession):
+        t_obj = await db.get(Tenant, tenant_id)
+        if isinstance(t_obj, Tenant) and t_obj.name:
+            tenant_name = t_obj.name
 
     now_iso = datetime.now(UTC).isoformat()
     metric_items = [
@@ -464,7 +456,7 @@ async def export_sla_report(
     ]
 
     return SlaReportSummary(
-        tenant_name=str(claims.get("username", "Enterprise")),
+        tenant_name=tenant_name,
         period="Últimos 30 días",
         total_targets_monitored=total_targets,
         global_uptime_percent=round(global_uptime, 2),

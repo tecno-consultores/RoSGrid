@@ -163,12 +163,12 @@ flowchart TD
     Start["Migración a Node.js 26 (Ejecutada)"] --> DockerBuild["Compilación efímera con base-node-ionic:26"]
     
     DockerBuild --> TypeCheck["1. vue-tsc --noEmit (0 errores de tipado)"]
-    TypeCheck --> UnitTests["2. Vitest: 90 suites / 680 pruebas unitarias (95.05% lines/statements)"]
+    TypeCheck --> UnitTests["2. Vitest: 93 suites / 744 pruebas unitarias (95.68% lines/statements)"]
     UnitTests --> Lint["3. Prettier & ESLint (--max-warnings 0)"]
     Lint --> ProdBuild["4. pnpm build: Generación de bundle minificado"]
     
     ProdBuild --> NginxProd["5. Despliegue en Nginx 1.27 Alpine Non-Root"]
-    NginxProd --> AxeCore["6. @axe-core/playwright: 19/19 E2E y 0 violaciones WCAG 2.1 AA"]
+    NginxProd --> AxeCore["6. @axe-core/playwright: 52/52 E2E y 0 violaciones WCAG 2.1 AA"]
     AxeCore --> Karate["7. Karate Labs: 16 escenarios históricos (134 actuales en v1.3.0)"]
     Karate --> LocalProd["8. Pipeline ./scripts/probar-prod-local.sh (29/29)"]
 
@@ -178,8 +178,8 @@ flowchart TD
 ### Criterios de Aceptación Innegociables
 
 1. **Regla Cero:** Ningún comando de `pnpm` o `node` se ejecutará en la máquina host Ubuntu; todo el proceso se certificará dentro del contenedor Docker efímero.
-2. **Cero Regresiones en Pruebas Unitarias:** Las suites y pruebas de Vitest deben reportar `100% passing` (**90 suites / 680 pruebas** con `95.05%` de cobertura en `v1.3.0`).
-3. **Accesibilidad y Rendimiento:** Cero violaciones WCAG 2.1 AA reportadas por `@axe-core` (**19/19 E2E**) y puntuación Lighthouse CI `>= 90` en rendimiento y `>= 95` en accesibilidad.
+2. **Cero Regresiones en Pruebas Unitarias:** Las suites y pruebas de Vitest deben reportar `100% passing` (**93 suites / 744 pruebas** con `95.68%` de cobertura en `v1.3.0`).
+3. **Accesibilidad y Rendimiento:** Cero violaciones WCAG 2.1 AA reportadas por `@axe-core` (**52/52 E2E**) y puntuación Lighthouse CI `>= 90` en rendimiento y `>= 95` en accesibilidad.
 4. **Pruebas BDD Karate Labs:** Los escenarios integrales en `vue3/test/ui_business_flow.feature` (16 al momento de este reporte histórico; **134 en la versión vigente v1.3.0**) ejecutados y aprobados al 100%.
 
 ---

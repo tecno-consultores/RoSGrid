@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -49,7 +50,7 @@ _QUEUE_WRITE_ROLES = (
 # ============================================================================
 
 
-@router.get("/simple")
+@router.get("/simple", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_simple_queues(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -134,6 +135,7 @@ async def update_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica límites de velocidad o estado de una Simple Queue."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name:
@@ -196,6 +198,7 @@ async def delete_simple_queue(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una Simple Queue."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -282,7 +285,7 @@ async def move_simple_queue(
 # ============================================================================
 
 
-@router.get("/tree")
+@router.get("/tree", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_queue_trees(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -364,6 +367,7 @@ async def update_queue_tree(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un nodo en Queue Tree."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.parent:
@@ -423,6 +427,7 @@ async def delete_queue_tree(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un nodo de Queue Tree."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -460,7 +465,7 @@ async def delete_queue_tree(
     return {}
 
 
-@router.get("/types")
+@router.get("/types", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_queue_types(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),

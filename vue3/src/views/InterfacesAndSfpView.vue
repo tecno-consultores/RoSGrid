@@ -6,8 +6,11 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn, SfpOpticalDdmInfo } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
+
+  const { t } = useI18n();
 
   interface InterfaceRow extends Record<string, unknown> {
     id: string;
@@ -35,20 +38,20 @@
   const selectedSfpDdm = ref<SfpOpticalDdmInfo | null>(null);
   const isDdmModalOpen = ref(false);
 
-  const columns: TableColumn<InterfaceRow>[] = [
-    { key: 'name', label: 'Nombre', sortable: true },
-    { key: 'type', label: 'Tipo', sortable: true },
-    { key: 'mac_address', label: 'Dirección MAC' },
+  const columns = computed<TableColumn<InterfaceRow>[]>(() => [
+    { key: 'name', label: t('webfig.interfaces.col_name'), sortable: true },
+    { key: 'type', label: t('webfig.interfaces.col_type'), sortable: true },
+    { key: 'mac_address', label: t('webfig.interfaces.col_mac') },
     { key: 'mtu', label: 'MTU', align: 'center' },
     {
       key: 'traffic',
-      label: 'Tráfico (RX / TX)',
+      label: t('webfig.interfaces.col_traffic'),
       align: 'right',
       formatter: (row) => `${formatTraffic(row.rx_bps)} / ${formatTraffic(row.tx_bps)}`,
     },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'comment', label: t('webfig.interfaces.col_comment') },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
   function formatTraffic(bps?: number): string {
     if (!bps) return '0 bps';
@@ -107,7 +110,7 @@
       if (interfacesList.value.length === 0) {
         interfacesList.value = [];
       }
-      errorMessage.value = 'Error al consultar el inventario de interfaces.';
+      errorMessage.value = t('webfig.interfaces.err_load');
     } finally {
       isLoading.value = false;
       if (activeTab.value === 'wifi') {
@@ -130,7 +133,7 @@
       selectedCableTest.value = res.data;
       isCableTestModalOpen.value = true;
     } catch {
-      errorMessage.value = 'Error al ejecutar cable test TDR en ' + interfaceName;
+      errorMessage.value = t('webfig.interfaces.err_cable_test', { name: interfaceName });
     } finally {
       isRunningCableTest.value = false;
     }
@@ -143,7 +146,7 @@
       const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
         `/api/v1/routers/${routerId.value}/webfig/interfaces/wifi/registration-table`,
       );
-      wifiRegistrationList.value = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+      wifiRegistrationList.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
     } catch {
       wifiRegistrationList.value = [];
     }
@@ -189,7 +192,9 @@
     editIfaceForm.value = {
       name: iface.name,
       mtu: Number(iface.mtu || 1500),
-      vlan_id: Number((iface as WebFigDynamic).vlan_id || (iface as WebFigDynamic)['vlan-id'] || 10),
+      vlan_id: Number(
+        (iface as WebFigDynamic).vlan_id || (iface as WebFigDynamic)['vlan-id'] || 10,
+      ),
       interface: String((iface as WebFigDynamic).interface || ''),
       comment: String(iface.comment || ''),
       disabled: Boolean(iface.disabled),
@@ -227,15 +232,22 @@
       const res = await http.patch(endpoint, payload);
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de interfaz en espera de aprobación en Maker-Checker.'
-        : `Interfaz "${editIfaceForm.value.name}" actualizada exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_update')
+        : t('webfig.interfaces.msg_updated', { name: editIfaceForm.value.name });
       isEditIfaceModalOpen.value = false;
       loadInterfaces(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || 'Error al actualizar la interfaz.';
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.interfaces.err_update');
     } finally {
       isLoading.value = false;
     }
@@ -254,7 +266,7 @@
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al cambiar estado de la interfaz.';
+      errorMessage.value = error.detail || error.message || t('webfig.interfaces.err_toggle');
     } finally {
       isLoading.value = false;
     }
@@ -284,8 +296,11 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de VLAN en espera de aprobación humana en la bandeja Maker-Checker.'
-        : `Interfaz VLAN "${newVlan.value.name}" (ID ${newVlan.value.vlan_id}) creada exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_vlan_create')
+        : t('webfig.interfaces.msg_vlan_created', {
+            name: newVlan.value.name,
+            vlanId: newVlan.value.vlan_id,
+          });
       isCreateVlanModalOpen.value = false;
       newVlan.value = {
         name: `vlan${Number(newVlan.value.vlan_id) + 10}`,
@@ -297,9 +312,16 @@
       loadInterfaces(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || 'Error al crear la interfaz VLAN.';
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.interfaces.err_create_vlan');
     } finally {
       isLoading.value = false;
     }
@@ -308,7 +330,7 @@
   async function handleDeleteVlan(iface: InterfaceRow) {
     const isWg = isWireGuardType(iface.type);
     const label = isWg ? 'WireGuard' : 'VLAN';
-    if (!confirm(`¿Eliminar la interfaz ${label} "${iface.name}"?`)) {
+    if (!confirm(t('webfig.interfaces.confirm_delete', { type: label, name: iface.name }))) {
       return;
     }
     isLoading.value = true;
@@ -320,14 +342,21 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de eliminación en espera de aprobación humana en Maker-Checker.'
-        : `Interfaz ${label} "${iface.name}" eliminada exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_delete')
+        : t('webfig.interfaces.msg_deleted', { type: label, name: iface.name });
       loadInterfaces(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || `Error al eliminar la interfaz ${label}.`;
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.interfaces.err_delete', { type: label });
     } finally {
       isLoading.value = false;
     }
@@ -374,9 +403,9 @@
   <div class="interfaces-view">
     <header class="view-header">
       <div>
-        <h2 class="view-title">Interfaces de Red & Diagnóstico Óptico SFP</h2>
+        <h2 class="view-title">{{ t('webfig.interfaces.title') }}</h2>
         <p class="view-subtitle">
-          Supervisión en vivo de puertos Ethernet, SFP/SFP+ DDM, VLANs y Bridges
+          {{ t('webfig.interfaces.subtitle') }}
         </p>
       </div>
 
@@ -386,20 +415,20 @@
           type="button"
           class="btn-refresh font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.interfaces.aria_refresh')"
           @click="loadInterfaces(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? `🔄 ${t('webfig.interfaces.refreshing')}` : `🔄 ${t('common.refresh')}` }}
         </button>
       </div>
 
       <!-- Sub-pestañas de interfaces -->
-      <nav class="subtabs-bar" role="tablist" aria-label="Tipos de interfaces">
+      <nav class="subtabs-bar" role="tablist" :aria-label="t('webfig.interfaces.tabs_aria')">
         <button
           v-for="tab in [
-            { id: 'all', label: 'Todas' },
+            { id: 'all', label: t('webfig.interfaces.tab_all') },
             { id: 'ethernet', label: 'Ethernet' },
-            { id: 'sfp', label: 'SFP Óptico' },
+            { id: 'sfp', label: t('webfig.interfaces.tab_sfp') },
             { id: 'vlan', label: 'VLAN' },
             { id: 'bridge', label: 'Bridge' },
             { id: 'wireguard', label: 'WireGuard' },
@@ -423,7 +452,7 @@
         class="btn-primary font-tabular"
         @click="openCreateVlanModal"
       >
-        + Crear Subinterfaz VLAN
+        {{ t('webfig.interfaces.btn_create_vlan') }}
       </button>
     </header>
 
@@ -439,7 +468,7 @@
       <RgDataTable
         :columns="columns"
         :rows="filteredInterfaces"
-        caption="Listado de Interfaces RouterOS"
+        :caption="t('webfig.interfaces.table_caption')"
         row-key="id"
       >
         <template #actions="{ row }">
@@ -448,16 +477,16 @@
               v-if="row.is_sfp"
               type="button"
               class="btn-ddm font-tabular"
-              aria-label="Abrir diagnóstico óptico DDM del transceptor"
+              :aria-label="t('webfig.interfaces.aria_ddm')"
               @click="openSfpDdm(row.name)"
             >
-              🔍 DDM Óptico
+              🔍 {{ t('webfig.interfaces.btn_ddm') }}
             </button>
             <button
               type="button"
               class="btn-table-action"
-              title="Editar parámetros de interfaz"
-              aria-label="Editar interfaz"
+              :title="t('webfig.interfaces.act_edit_title')"
+              :aria-label="t('webfig.interfaces.act_edit_aria')"
               @click="openEditIfaceModal(row as InterfaceRow)"
             >
               ✏️
@@ -465,8 +494,16 @@
             <button
               type="button"
               class="btn-table-action"
-              :title="row.disabled ? 'Habilitar interfaz' : 'Deshabilitar interfaz'"
-              :aria-label="row.disabled ? 'Habilitar interfaz' : 'Deshabilitar interfaz'"
+              :title="
+                row.disabled
+                  ? t('webfig.interfaces.act_enable')
+                  : t('webfig.interfaces.act_disable')
+              "
+              :aria-label="
+                row.disabled
+                  ? t('webfig.interfaces.act_enable')
+                  : t('webfig.interfaces.act_disable')
+              "
               @click="handleToggleIface(row as InterfaceRow)"
             >
               {{ row.disabled ? '▶' : '⏸' }}
@@ -475,8 +512,8 @@
               v-if="row.type === 'ether' && !row.is_sfp"
               type="button"
               class="btn-table-action"
-              title="Diagnóstico TDR de pares de cobre (Cable Test)"
-              aria-label="Cable test TDR"
+              :title="t('webfig.interfaces.act_cable_test_title')"
+              :aria-label="t('webfig.interfaces.cable_test_tdr_aria')"
               @click="openCableTest(row.name)"
             >
               🔌 Cable Test
@@ -485,8 +522,16 @@
               v-if="row.type === 'vlan' || isWireGuardType(row.type)"
               type="button"
               class="btn-table-action btn-table-action--delete"
-              :title="isWireGuardType(row.type) ? 'Eliminar interfaz WireGuard' : 'Eliminar interfaz VLAN'"
-              :aria-label="isWireGuardType(row.type) ? 'Eliminar interfaz WireGuard' : 'Eliminar interfaz VLAN'"
+              :title="
+                isWireGuardType(row.type)
+                  ? t('webfig.interfaces.act_delete_wg')
+                  : t('webfig.interfaces.act_delete_vlan')
+              "
+              :aria-label="
+                isWireGuardType(row.type)
+                  ? t('webfig.interfaces.act_delete_wg')
+                  : t('webfig.interfaces.act_delete_vlan')
+              "
               @click="handleDeleteVlan(row as InterfaceRow)"
             >
               🗑️
@@ -496,31 +541,51 @@
       </RgDataTable>
 
       <!-- Tabla de Clientes Wi-Fi Registrados cuando la pestaña Wi-Fi está activa -->
-      <div v-if="activeTab === 'wifi'" style="margin-top: 1.5rem; background: rgba(14, 23, 42, 0.7); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 8px; padding: 1.25rem;">
-        <header style="margin-bottom: 0.75rem;">
-          <h3 style="margin: 0; color: #00e5ff;">📶 Clientes Wi-Fi Registrados (/interface/wifi/registration-table)</h3>
-          <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">Estaciones inalámbricas asociadas a radios locales o virtuales de este router.</p>
+      <div
+        v-if="activeTab === 'wifi'"
+        style="
+          margin-top: 1.5rem;
+          background: rgba(14, 23, 42, 0.7);
+          border: 1px solid rgba(0, 229, 255, 0.2);
+          border-radius: 8px;
+          padding: 1.25rem;
+        "
+      >
+        <header style="margin-bottom: 0.75rem">
+          <h3 style="margin: 0; color: #00e5ff">📶 {{ t('webfig.interfaces.wifi_title') }}</h3>
+          <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+            {{ t('webfig.interfaces.wifi_subtitle') }}
+          </p>
         </header>
 
-        <table class="rg-table font-tabular" style="width: 100%;">
+        <table class="rg-table font-tabular" style="width: 100%">
           <thead>
             <tr>
-              <th scope="col">Dirección MAC</th>
-              <th scope="col">Interfaz Radio / SSID</th>
-              <th scope="col">Señal (Signal dBm)</th>
-              <th scope="col">Tasa TX / RX</th>
+              <th scope="col">{{ t('webfig.interfaces.col_mac') }}</th>
+              <th scope="col">{{ t('webfig.interfaces.col_wifi_radio') }}</th>
+              <th scope="col">{{ t('webfig.interfaces.col_wifi_signal') }}</th>
+              <th scope="col">{{ t('webfig.interfaces.col_wifi_rate') }}</th>
               <th scope="col">Uptime</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="wifiRegistrationList.length === 0">
-              <td colspan="5" class="text-center" style="padding: 1rem; color: #64748b;">No hay clientes Wi-Fi asociados en este momento.</td>
+              <td colspan="5" class="text-center" style="padding: 1rem; color: #94a3b8">
+                {{ t('webfig.interfaces.wifi_empty') }}
+              </td>
             </tr>
-            <tr v-for="c in wifiRegistrationList" :key="String(c.mac_address || c['mac-address'] || c['.id'] || '')">
+            <tr
+              v-for="c in wifiRegistrationList"
+              :key="String(c.mac_address || c['mac-address'] || c['.id'] || '')"
+            >
               <td class="font-mono text-cyan font-bold">{{ c.mac_address || c['mac-address'] }}</td>
               <td class="font-mono">{{ c.interface || c.ssid || 'wifi1' }}</td>
-              <td class="font-mono text-emerald">{{ c.signal || c['signal-strength'] || '-55 dBm' }}</td>
-              <td class="font-mono">{{ c.tx_rate || c['tx-rate'] || '—' }} / {{ c.rx_rate || c['rx-rate'] || '—' }}</td>
+              <td class="font-mono text-emerald">
+                {{ c.signal || c['signal-strength'] || '-55 dBm' }}
+              </td>
+              <td class="font-mono">
+                {{ c.tx_rate || c['tx-rate'] || '—' }} / {{ c.rx_rate || c['rx-rate'] || '—' }}
+              </td>
               <td class="font-mono text-muted">{{ c.uptime || '—' }}</td>
             </tr>
           </tbody>
@@ -537,12 +602,12 @@
       <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-ddm-title">
         <header class="modal-header">
           <h3 id="modal-ddm-title" class="modal-title">
-            🔬 Diagnóstico Óptico SFP/SFP+ DDM — {{ selectedSfpDdm.interface_name }}
+            🔬 {{ t('webfig.interfaces.ddm_modal_title') }} — {{ selectedSfpDdm.interface_name }}
           </h3>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar diagnóstico DDM"
+            :aria-label="t('webfig.interfaces.aria_close_ddm')"
             @click="isDdmModalOpen = false"
           >
             ✕
@@ -551,27 +616,28 @@
 
         <div class="modal-body font-tabular">
           <div class="health-banner" :class="getHealthClass(selectedSfpDdm.optical_health)">
-            Salud Óptica: <strong>{{ selectedSfpDdm.optical_health }}</strong>
+            {{ t('webfig.interfaces.ddm_health') }}
+            <strong>{{ selectedSfpDdm.optical_health }}</strong>
           </div>
 
           <div class="ddm-grid">
             <div class="ddm-card">
-              <span class="ddm-label">Potencia TX (Láser Salida):</span>
+              <span class="ddm-label">{{ t('webfig.interfaces.ddm_tx_power') }}</span>
               <strong class="ddm-val text-cyan">{{ selectedSfpDdm.tx_power_dbm }} dBm</strong>
             </div>
 
             <div class="ddm-card">
-              <span class="ddm-label">Potencia RX (Recepción):</span>
+              <span class="ddm-label">{{ t('webfig.interfaces.ddm_rx_power') }}</span>
               <strong class="ddm-val text-emerald">{{ selectedSfpDdm.rx_power_dbm }} dBm</strong>
             </div>
 
             <div class="ddm-card">
-              <span class="ddm-label">Temperatura Transceptor:</span>
+              <span class="ddm-label">{{ t('webfig.interfaces.ddm_temp') }}</span>
               <strong class="ddm-val text-amber">{{ selectedSfpDdm.temperature_c }} °C</strong>
             </div>
 
             <div class="ddm-card">
-              <span class="ddm-label">Voltaje Suministro:</span>
+              <span class="ddm-label">{{ t('webfig.interfaces.ddm_voltage') }}</span>
               <strong class="ddm-val">{{ selectedSfpDdm.voltage_v }} V</strong>
             </div>
           </div>
@@ -579,7 +645,7 @@
 
         <footer class="modal-footer">
           <button type="button" class="btn-secondary" @click="isDdmModalOpen = false">
-            Cerrar
+            {{ t('common.close') }}
           </button>
         </footer>
       </div>
@@ -591,15 +657,20 @@
       class="rg-modal-backdrop"
       @click.self="isCreateVlanModalOpen = false"
     >
-      <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-vlan-create-title">
+      <div
+        class="rg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-vlan-create-title"
+      >
         <header class="modal-header">
           <h3 id="modal-vlan-create-title" class="modal-title">
-            🏷️ Crear Subinterfaz VLAN 802.1Q (/interface/vlan)
+            🏷️ {{ t('webfig.interfaces.modal_vlan_create_title') }}
           </h3>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar modal"
+            :aria-label="t('webfig.interfaces.aria_close_modal')"
             @click="isCreateVlanModalOpen = false"
           >
             ✕
@@ -608,17 +679,17 @@
 
         <form class="modal-form" @submit.prevent="handleCreateVlan">
           <div class="form-group">
-            <label for="vlan-create-name">Nombre de la Interfaz:</label>
+            <label for="vlan-create-name">{{ t('webfig.interfaces.lbl_iface_name') }}</label>
             <input
               id="vlan-create-name"
               v-model="newVlan.name"
               required
-              placeholder="ej. vlan10-clientes"
+              :placeholder="t('webfig.interfaces.ph_vlan_name')"
             />
           </div>
 
           <div class="form-group">
-            <label for="vlan-create-id">VLAN ID (Tag 802.1Q):</label>
+            <label for="vlan-create-id">{{ t('webfig.interfaces.lbl_vlan_id') }}</label>
             <input
               id="vlan-create-id"
               v-model.number="newVlan.vlan_id"
@@ -630,12 +701,12 @@
           </div>
 
           <div class="form-group">
-            <label for="vlan-create-parent">Interfaz Base (Padre):</label>
+            <label for="vlan-create-parent">{{ t('webfig.interfaces.lbl_parent_iface') }}</label>
             <input
               id="vlan-create-parent"
               v-model="newVlan.interface"
               required
-              placeholder="ej. bridge o ether1"
+              :placeholder="t('webfig.interfaces.ph_parent_iface')"
             />
           </div>
 
@@ -652,16 +723,20 @@
           </div>
 
           <div class="form-group">
-            <label for="vlan-create-comment">Comentario:</label>
-            <input id="vlan-create-comment" v-model="newVlan.comment" placeholder="ej. Subinterfaz para Troncal de Acceso" />
+            <label for="vlan-create-comment">{{ t('common.comment') }}</label>
+            <input
+              id="vlan-create-comment"
+              v-model="newVlan.comment"
+              :placeholder="t('webfig.interfaces.ph_vlan_comment')"
+            />
           </div>
 
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateVlanModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Crear con Safe Mode
+              {{ t('webfig.interfaces.btn_create_safemode') }}
             </button>
           </footer>
         </form>
@@ -674,15 +749,20 @@
       class="rg-modal-backdrop"
       @click.self="isEditIfaceModalOpen = false"
     >
-      <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-iface-edit-title">
+      <div
+        class="rg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-iface-edit-title"
+      >
         <header class="modal-header">
           <h3 id="modal-iface-edit-title" class="modal-title">
-            ✏️ Editar Interfaz — {{ editingIface.name }}
+            ✏️ {{ t('webfig.interfaces.modal_edit_title') }} — {{ editingIface.name }}
           </h3>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar modal"
+            :aria-label="t('webfig.interfaces.aria_close_modal')"
             @click="isEditIfaceModalOpen = false"
           >
             ✕
@@ -691,12 +771,12 @@
 
         <form class="modal-form" @submit.prevent="handleUpdateIface">
           <div class="form-group">
-            <label for="iface-edit-name">Nombre de la Interfaz:</label>
+            <label for="iface-edit-name">{{ t('webfig.interfaces.lbl_iface_name') }}</label>
             <input id="iface-edit-name" v-model="editIfaceForm.name" required />
           </div>
 
           <div v-if="editingIface.type === 'vlan'" class="form-group">
-            <label for="iface-edit-vlan-id">VLAN ID (Tag 802.1Q):</label>
+            <label for="iface-edit-vlan-id">{{ t('webfig.interfaces.lbl_vlan_id') }}</label>
             <input
               id="iface-edit-vlan-id"
               v-model.number="editIfaceForm.vlan_id"
@@ -720,16 +800,16 @@
           </div>
 
           <div class="form-group">
-            <label for="iface-edit-comment">Comentario:</label>
+            <label for="iface-edit-comment">{{ t('common.comment') }}</label>
             <input id="iface-edit-comment" v-model="editIfaceForm.comment" />
           </div>
 
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditIfaceModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>
@@ -745,12 +825,12 @@
       <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-cabletest-title">
         <header class="modal-header">
           <h3 id="modal-cabletest-title" class="modal-title">
-            🔌 Diagnóstico TDR de Cable Ethernet (Cable Test)
+            🔌 {{ t('webfig.interfaces.cable_modal_title') }}
           </h3>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar diagnóstico"
+            :aria-label="t('webfig.interfaces.aria_close_diag')"
             @click="isCableTestModalOpen = false"
           >
             ✕
@@ -758,17 +838,57 @@
         </header>
 
         <div class="modal-body font-tabular">
-          <div style="background: rgba(14, 23, 42, 0.6); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 6px; padding: 12px; margin-bottom: 12px;">
-            <div>Estado General: <strong :style="{ color: selectedCableTest.status === 'ok' || selectedCableTest.status === 'connected' ? '#10b981' : '#f59e0b' }">{{ String(selectedCableTest.status || 'COMPLETADO').toUpperCase() }}</strong></div>
-            <div v-if="selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs" style="margin-top: 6px; font-size: 0.85rem; color: #94a3b8;">
-              Pares: {{ selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs }}
+          <div
+            style="
+              background: rgba(14, 23, 42, 0.6);
+              border: 1px solid rgba(0, 229, 255, 0.2);
+              border-radius: 6px;
+              padding: 12px;
+              margin-bottom: 12px;
+            "
+          >
+            <div>
+              {{ t('webfig.interfaces.cable_general_status') }}
+              <strong
+                :style="{
+                  color:
+                    selectedCableTest.status === 'ok' || selectedCableTest.status === 'connected'
+                      ? '#10b981'
+                      : '#f59e0b',
+                }"
+                >{{
+                  String(
+                    selectedCableTest.status || t('webfig.interfaces.cable_completed'),
+                  ).toUpperCase()
+                }}</strong
+              >
+            </div>
+            <div
+              v-if="selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs"
+              style="margin-top: 6px; font-size: 0.85rem; color: #94a3b8"
+            >
+              {{ t('webfig.interfaces.cable_pairs') }}
+              {{ selectedCableTest['cable-pairs'] || selectedCableTest.cable_pairs }}
             </div>
           </div>
-          <pre class="font-mono" style="background: #030712; padding: 10px; border-radius: 6px; color: #a5f3fc; font-size: 0.8rem; overflow-x: auto; max-height: 200px;">{{ JSON.stringify(selectedCableTest, null, 2) }}</pre>
+          <pre
+            class="font-mono"
+            style="
+              background: #030712;
+              padding: 10px;
+              border-radius: 6px;
+              color: #a5f3fc;
+              font-size: 0.8rem;
+              overflow-x: auto;
+              max-height: 200px;
+            "
+            >{{ JSON.stringify(selectedCableTest, null, 2) }}</pre>
         </div>
 
         <footer class="modal-footer">
-          <button type="button" class="btn-secondary" @click="isCableTestModalOpen = false">Cerrar</button>
+          <button type="button" class="btn-secondary" @click="isCableTestModalOpen = false">
+            {{ t('common.close') }}
+          </button>
         </footer>
       </div>
     </div>

@@ -115,4 +115,68 @@ describe('IpamPrefixTable.vue — Tabla Integral de Subredes y Pools IPAM', () =
 
     expect(createSpy).toHaveBeenCalled();
   });
+
+  it('calcula siguiente recurso libre, sincroniza flota MikroTik, maneja errores con alert y cierra modales con Escape', async () => {
+    const ipamStore = useIpamStore();
+    ipamStore.prefixes = [
+      {
+        ...mockPrefixes[0],
+        prefix: '100.64.1.0/24',
+        utilization_pct: 95,
+        description: 'Pool (100.64.1.10-100.64.1.250)',
+      },
+      {
+        ...mockPrefixes[1],
+        utilization_pct: 80,
+      },
+    ];
+    ipamStore.vrfs = mockVrfs;
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'getNextAvailable')
+      .mockResolvedValueOnce({
+        next_available: '100.64.1.15/32',
+        is_subnet: false,
+        message: 'IP libre',
+      })
+      .mockRejectedValueOnce({ detail: 'Sin IPs libres' });
+    vi.spyOn(ipamStore, 'syncAllMikrotikIpam')
+      .mockResolvedValueOnce({
+        synced_prefixes: 2,
+        synced_ips: 10,
+        routers_processed: 1,
+        message: '',
+      })
+      .mockRejectedValueOnce(new Error('Sync timeout'));
+
+    const wrapper = mount(IpamPrefixTable);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('100.64.1.10-100.64.1.250');
+
+    await wrapper.find('.btn-cell--free').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#next-avail-modal-title').exists()).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(wrapper.find('#next-avail-modal-title').exists()).toBe(false);
+
+    await wrapper.find('.btn-cell--free').trigger('click');
+    await flushPromises();
+    expect(window.alert).toHaveBeenCalledWith('Sin IPs libres');
+
+    const syncBtn = wrapper.find('button[aria-label="Sincronizar pools y DHCP de la flota"]');
+    await syncBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.sync-feedback-banner').text()).toContain('2 prefijos/pools y 10 IPs');
+
+    await syncBtn.trigger('click');
+    await flushPromises();
+    expect(window.alert).toHaveBeenCalledWith('Sync timeout');
+
+    await wrapper.find('button[aria-label="Gestor IPv6 Corporativo"]').trigger('click');
+    expect(wrapper.emitted('open-corporate-modal')).toBeTruthy();
+    wrapper.unmount();
+  });
 });

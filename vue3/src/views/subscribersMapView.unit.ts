@@ -228,7 +228,7 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
       physical_location: 'Calle 4ta Poste 10',
       input_power_dbm: -15.5,
       latitude: 10.48,
-      longitude: -66.90,
+      longitude: -66.9,
       status: 'ACTIVE',
       occupied_ports_count: 2,
       available_ports_count: 14,
@@ -247,7 +247,12 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
         },
       ],
       subscribers: [
-        { id: 'onu-01', endpoint_identifier: 'CLI-01', device_serial: 'ZTEGC00001', optical_box_port: 1 } as never,
+        {
+          id: 'onu-01',
+          endpoint_identifier: 'CLI-01',
+          device_serial: 'ZTEGC00001',
+          optical_box_port: 1,
+        } as never,
       ],
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -353,7 +358,11 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
         return {
           status: 200,
           headers: new Headers(),
-          data: { imported_count: 1, created_ids: ['uuid-01'], message: 'Se importaron 1 clientes exitosamente.' },
+          data: {
+            imported_count: 1,
+            created_ids: ['uuid-01'],
+            message: 'Se importaron 1 clientes exitosamente.',
+          },
         } as never;
       }
       return { status: 200, headers: new Headers(), data: {} } as never;
@@ -498,7 +507,9 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
     await wrapperAdmin.vm.$nextTick();
 
     await vi.waitFor(() => {
-      expect(wrapperAdmin.find('#modal-import-optical-boxes-csv .csv-preview-table').exists()).toBe(true);
+      expect(wrapperAdmin.find('#modal-import-optical-boxes-csv .csv-preview-table').exists()).toBe(
+        true,
+      );
       expect(wrapperAdmin.text()).toContain('NAP-NORTE-01');
       expect(wrapperAdmin.text()).toContain('NAP-SUR-02');
       expect(wrapperAdmin.find('.badge-upsert').exists()).toBe(true);
@@ -557,5 +568,55 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
     });
     expect(wrapperNoc.find('#btn-import-subscribers-csv').exists()).toBe(false);
     expect(wrapperNoc.find('#btn-import-optical-boxes-csv').exists()).toBe(false);
+  });
+
+  it('muestra errores CSV >2MB y 400 (>500 filas) dentro de los modales y soporta tecla Space en KPIs (F-M1-09, M2-11)', async () => {
+    const authStore = useAuthStore();
+    authStore.currentRole = 'TENANT_ADMIN';
+    authStore.tenantFeatures = { isp_module_enabled: true };
+
+    const wrapper = mount(SubscribersMapView, {
+      global: {
+        stubs: { RouterLink: true },
+      },
+    });
+    await vi.waitFor(() => {
+      expect(wrapper.find(MOCK_MAP_SELECTOR).exists()).toBe(true);
+    });
+
+    // Tecla Space en tarjeta KPI
+    const kpiCards = wrapper.findAll('.kpi-card');
+    expect(kpiCards.length).toBe(4);
+    await kpiCards[1].trigger('keydown.space');
+    expect(kpiCards[1].classes()).toContain('active');
+
+    // Modal Clientes CSV >2MB
+    await wrapper.find('#btn-import-subscribers-csv').trigger('click');
+    const subModal = wrapper.find('#modal-import-subscribers-csv');
+    const bigFile = new File(['x'], 'big.csv', { type: 'text/csv' });
+    Object.defineProperty(bigFile, 'size', { value: 2 * 1024 * 1024 + 10 });
+    const subInput = subModal.find('#input-subscribers-csv-file');
+    Object.defineProperty(subInput.element, 'files', { value: [bigFile], configurable: true });
+    await subInput.trigger('change');
+    expect(subModal.find('.tactical-feedback-banner.feedback--error').text()).toContain('2 MB');
+
+    // Error 400 (>500 filas) en Cajas NAP CSV dentro del modal
+    await wrapper.find('#btn-import-optical-boxes-csv').trigger('click');
+    const boxesModal = wrapper.find('#modal-import-optical-boxes-csv');
+    const okFile = new File(['box_code\nNAP1'], 'boxes.csv', { type: 'text/csv' });
+    const boxesInput = boxesModal.find('#input-optical-boxes-csv-file');
+    Object.defineProperty(boxesInput.element, 'files', { value: [okFile], configurable: true });
+    await boxesInput.trigger('change');
+
+    vi.spyOn(http, 'post').mockRejectedValueOnce({
+      status: 400,
+      detail: 'El archivo CSV supera el límite de 500 filas.',
+    });
+    await boxesModal.find('#btn-run-optical-boxes-dry-run').trigger('click');
+    await vi.waitFor(() => {
+      expect(boxesModal.find('.tactical-feedback-banner.feedback--error').text()).toContain(
+        '500 filas',
+      );
+    });
   });
 });

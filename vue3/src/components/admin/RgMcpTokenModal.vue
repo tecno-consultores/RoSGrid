@@ -4,15 +4,13 @@
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import type { UserManagementItem, McpTokenResponse } from '@/types';
 
+  const { t } = useI18n();
+
   export type McpClientId =
-    | 'claude-desktop'
-    | 'claude-code'
-    | 'codex'
-    | 'cursor'
-    | 'vscode'
-    | 'hermes';
+    'claude-desktop' | 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'hermes';
 
   const props = defineProps<{
     user: UserManagementItem | null;
@@ -58,7 +56,7 @@
 
   const tokenPreview = computed<string>(() => {
     const tok = generatedTokenData.value?.token;
-    return tok ? `${tok.substring(0, 16)}...` : '<TU_TOKEN_BEARER_MCP>';
+    return tok ? `${tok.substring(0, 16)}...` : t('users_mgmt.mcp_modal.token_placeholder');
   });
 
   const activeClientSnippet = computed<string>(() => {
@@ -156,8 +154,7 @@
     if (!props.user) return;
     const cleanTotp = totpCode.value.replace(/\s+/g, '').trim();
     if (!/^\d{6}$/.test(cleanTotp)) {
-      errorMessage.value =
-        'Ingresa un código 2FA TOTP válido de 6 dígitos para emitir el token MCP.';
+      errorMessage.value = t('users_mgmt.mcp_modal.err_invalid_totp');
       return;
     }
 
@@ -179,7 +176,7 @@
       generatedTokenData.value = res.data;
       emit('token-generated', res.data);
     } catch (err: unknown) {
-      errorMessage.value = extractApiErrorMessage(err, 'Error al generar el token MCP.');
+      errorMessage.value = extractApiErrorMessage(err, t('users_mgmt.mcp_modal.err_generate'));
     } finally {
       isGenerating.value = false;
     }
@@ -269,17 +266,16 @@
       <header class="modal-header">
         <div>
           <h2 id="mcp-modal-title" class="modal-title">
-            <span class="mcp-icon">🤖</span> Generador de Token MCP (Agentes IA)
+            <span class="mcp-icon">🤖</span> {{ t('users_mgmt.mcp_modal.title') }}
           </h2>
           <p class="modal-subtitle">
-            Emisión de Token Bearer de larga duración para Claude Desktop, Hermes Agent o NOC
-            Autónomo.
+            {{ t('users_mgmt.mcp_modal.subtitle') }}
           </p>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal de token MCP"
+          :aria-label="t('users_mgmt.mcp_modal.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -290,22 +286,24 @@
         <!-- Banner del Operador Objetivo -->
         <div v-if="user" class="target-account-card">
           <div class="target-field">
-            <span class="field-label">Cuenta de Servicio:</span>
+            <span class="field-label">{{ t('users_mgmt.mcp_modal.field_service_account') }}</span>
             <span class="field-value"
-              >@{{ user.username }} ({{ user.full_name || 'Sin nombre' }})</span
+              >@{{ user.username }} ({{
+                user.full_name || t('users_mgmt.mcp_modal.no_name')
+              }})</span
             >
           </div>
           <div class="target-field">
-            <span class="field-label">Rol Asignado:</span>
+            <span class="field-label">{{ t('users_mgmt.mcp_modal.field_assigned_role') }}</span>
             <span class="role-badge">{{ user.role }}</span>
           </div>
           <div class="target-field">
-            <span class="field-label">Lista Blanca CIDR:</span>
+            <span class="field-label">{{ t('users_mgmt.mcp_modal.field_cidr_whitelist') }}</span>
             <span class="cidr-badge">
               {{
                 user.allowed_cidr_list && user.allowed_cidr_list.length > 0
                   ? user.allowed_cidr_list.join(', ')
-                  : 'Cualquier IP permitida (127.0.0.1 / Sin restricción CIDR)'
+                  : t('users_mgmt.mcp_modal.cidr_any')
               }}
             </span>
           </div>
@@ -321,19 +319,21 @@
           @submit.prevent="handleGenerateToken"
         >
           <div class="form-group">
-            <label for="expiry-selector" class="form-label">Período de Validez del Token:</label>
+            <label for="expiry-selector" class="form-label">{{
+              t('users_mgmt.mcp_modal.lbl_validity')
+            }}</label>
             <select id="expiry-selector" v-model="expiryDays" class="form-select">
-              <option :value="30">30 días (1 mes)</option>
-              <option :value="90">90 días (3 meses)</option>
-              <option :value="180">180 días (6 meses)</option>
-              <option :value="365">365 días (1 año - Recomendado)</option>
-              <option :value="730">730 días (2 años)</option>
+              <option :value="30">{{ t('users_mgmt.mcp_modal.opt_30d') }}</option>
+              <option :value="90">{{ t('users_mgmt.mcp_modal.opt_90d') }}</option>
+              <option :value="180">{{ t('users_mgmt.mcp_modal.opt_180d') }}</option>
+              <option :value="365">{{ t('users_mgmt.mcp_modal.opt_365d') }}</option>
+              <option :value="730">{{ t('users_mgmt.mcp_modal.opt_730d') }}</option>
             </select>
           </div>
 
           <div class="form-group">
             <label for="mcp-totp-code" class="form-label">
-              Código 2FA TOTP de Verificación (6 dígitos):
+              {{ t('users_mgmt.mcp_modal.lbl_totp') }}
             </label>
             <input
               id="mcp-totp-code"
@@ -350,25 +350,28 @@
           </div>
 
           <div class="security-info-box">
-            <div class="info-title">🛡️ Gobernanza Criptográfica de la Sesión:</div>
+            <div class="info-title">{{ t('users_mgmt.mcp_modal.sec_info_title') }}</div>
             <ul class="info-list">
               <li>
-                El token se registrará automáticamente en la pantalla de
-                <strong>Sesiones Activas & Kill-Switch</strong>.
+                {{ t('users_mgmt.mcp_modal.sec_info_li1_pre') }}
+                <strong>{{ t('users_mgmt.mcp_modal.sec_info_li1_bold') }}</strong
+                >.
               </li>
               <li>
-                Podrás revocar la sesión en caliente en 1 clic en caso de anomalías del agente
-                inteligente.
+                {{ t('users_mgmt.mcp_modal.sec_info_li2') }}
               </li>
-              <li>Se asociará la IP autorizada según la lista blanca CIDR del operador.</li>
+              <li>{{ t('users_mgmt.mcp_modal.sec_info_li3') }}</li>
             </ul>
           </div>
 
           <!-- Acceso a la Skill Oficial desde el Formulario -->
           <div class="skill-info-banner">
             <div class="skill-info-text">
-              <span class="skill-mini-badge">🧠 Skill Oficial</span>
-              <span><strong>rosgrid-noc-operator:</strong> Playbooks L1-L3, 5 SOPs y Safe Mode 60s.</span>
+              <span class="skill-mini-badge">{{ t('users_mgmt.mcp_modal.skill_badge') }}</span>
+              <span
+                ><strong>rosgrid-noc-operator:</strong>
+                {{ t('users_mgmt.mcp_modal.skill_mini_desc') }}</span
+              >
             </div>
             <div class="skill-mini-actions">
               <button
@@ -377,7 +380,11 @@
                 :class="{ 'btn-skill-mini--copied': isSkillCopied }"
                 @click="handleCopySkill"
               >
-                {{ isSkillCopied ? '✔ ¡Copiada!' : '📋 Copiar' }}
+                {{
+                  isSkillCopied
+                    ? t('users_mgmt.mcp_modal.btn_copied_f')
+                    : t('users_mgmt.mcp_modal.btn_copy')
+                }}
               </button>
               <button
                 type="button"
@@ -385,7 +392,7 @@
                 :disabled="isDownloadingSkill"
                 @click="handleDownloadSkill"
               >
-                ⬇️ Descargar
+                {{ t('users_mgmt.mcp_modal.btn_download') }}
               </button>
               <button
                 id="btn-copy-llms-context"
@@ -396,18 +403,20 @@
               >
                 {{
                   isLlmsContextCopied
-                    ? '✔ ¡Contexto llms.txt Copiado!'
-                    : '📋 Copiar Contexto llms.txt para Agente IA'
+                    ? t('users_mgmt.mcp_modal.btn_llms_copied')
+                    : t('users_mgmt.mcp_modal.btn_llms_copy')
                 }}
               </button>
             </div>
           </div>
 
           <footer class="modal-footer">
-            <button type="button" class="btn-cancel" @click="emit('close')">Cancelar</button>
+            <button type="button" class="btn-cancel" @click="emit('close')">
+              {{ t('common.cancel') }}
+            </button>
             <button type="submit" class="btn-generate" :disabled="isGenerating">
-              <span v-if="isGenerating">Generando Criptográficamente...</span>
-              <span v-else>⚡ Generar Token de Acceso MCP</span>
+              <span v-if="isGenerating">{{ t('users_mgmt.mcp_modal.btn_generating') }}</span>
+              <span v-else>{{ t('users_mgmt.mcp_modal.btn_generate') }}</span>
             </button>
           </footer>
         </form>
@@ -415,20 +424,23 @@
         <!-- Estado 2: Token Generado Exitosamente -->
         <div v-else class="generated-token-container">
           <div class="success-banner" role="status">
-            ✔ ¡Token Bearer MCP emitido y registrado en KeyDB exitosamente!
+            {{ t('users_mgmt.mcp_modal.success_banner') }}
           </div>
 
           <div class="warning-callout">
             <span class="warning-icon">⚠</span>
             <div>
-              <strong>Importante:</strong> Este token es una credencial de larga duración. Por
-              seguridad, <strong>no se volverá a mostrar</strong> una vez cerrada esta ventana.
-              Cópialo y guárdalo en tu gestor de secretos.
+              <strong>{{ t('users_mgmt.mcp_modal.warning_strong') }}</strong>
+              {{ t('users_mgmt.mcp_modal.warning_pre') }}
+              <strong>{{ t('users_mgmt.mcp_modal.warning_bold') }}</strong>
+              {{ t('users_mgmt.mcp_modal.warning_post') }}
             </div>
           </div>
 
           <div class="token-box-wrapper">
-            <label for="generated-token-input" class="token-label">Token Bearer JWT:</label>
+            <label for="generated-token-input" class="token-label">{{
+              t('users_mgmt.mcp_modal.lbl_jwt')
+            }}</label>
             <div class="token-input-group">
               <input
                 id="generated-token-input"
@@ -442,10 +454,14 @@
                 type="button"
                 class="btn-copy"
                 :class="{ 'btn-copy--copied': isCopied }"
-                aria-label="Copiar token al portapapeles"
+                :aria-label="t('users_mgmt.mcp_modal.aria_copy_token')"
                 @click="handleCopyToken"
               >
-                {{ isCopied ? '✔ ¡Copiado!' : '📋 Copiar' }}
+                {{
+                  isCopied
+                    ? t('users_mgmt.mcp_modal.btn_copied_m')
+                    : t('users_mgmt.mcp_modal.btn_copy')
+                }}
               </button>
             </div>
           </div>
@@ -453,21 +469,21 @@
           <!-- Metadatos de la Sesión -->
           <div class="session-meta-grid">
             <div class="meta-item">
-              <span class="meta-title">ID de Sesión (KeyDB):</span>
+              <span class="meta-title">{{ t('users_mgmt.mcp_modal.meta_session_id') }}</span>
               <span class="meta-val mono">{{ generatedTokenData.session_id }}</span>
             </div>
             <div class="meta-item">
-              <span class="meta-title">Fecha de Expiración:</span>
+              <span class="meta-title">{{ t('users_mgmt.mcp_modal.meta_expires_at') }}</span>
               <span class="meta-val">{{
                 new Date(generatedTokenData.expires_at).toLocaleDateString()
               }}</span>
             </div>
             <div class="meta-item">
-              <span class="meta-title">Emitido por:</span>
+              <span class="meta-title">{{ t('users_mgmt.mcp_modal.meta_issued_by') }}</span>
               <span class="meta-val">@{{ generatedTokenData.issued_by }}</span>
             </div>
             <div class="meta-item">
-              <span class="meta-title">Organización:</span>
+              <span class="meta-title">{{ t('users_mgmt.mcp_modal.meta_tenant') }}</span>
               <span class="meta-val">{{ generatedTokenData.tenant_slug }}</span>
             </div>
           </div>
@@ -475,10 +491,14 @@
           <!-- Snippet de Configuración para los 6 Clientes MCP -->
           <details class="snippet-accordion" open>
             <summary class="snippet-summary">
-              📖 Ver Configuración de Ejemplo para Claude Desktop y Hermes Agent (6 Clientes MCP)
+              {{ t('users_mgmt.mcp_modal.snippet_summary') }}
             </summary>
             <div class="snippet-content">
-              <div class="mcp-clients-tabs" role="tablist" aria-label="Clientes MCP soportados">
+              <div
+                class="mcp-clients-tabs"
+                role="tablist"
+                :aria-label="t('users_mgmt.mcp_modal.clients_tablist_aria')"
+              >
                 <button
                   v-for="client in mcpClientsList"
                   :key="client.id"
@@ -494,13 +514,14 @@
                 </button>
               </div>
               <p class="snippet-instruction">
-                Agrega este bloque en tu archivo
+                {{ t('users_mgmt.mcp_modal.snippet_inst_pre') }}
                 <code>{{
                   mcpClientsList.find((c) => c.id === selectedMcpClient)?.configFile ||
                   DEFAULT_CLAUDE_CONFIG_FILE
                 }}</code>
-                (compatible con <code>claude_desktop_config.json</code>, Claude Code CLI, Codex CLI,
-                Cursor IDE, VS Code Copilot y Hermes Agent):
+                {{ t('users_mgmt.mcp_modal.snippet_inst_compat_pre') }}
+                <code>claude_desktop_config.json</code>,
+                {{ t('users_mgmt.mcp_modal.snippet_inst_compat_post') }}
               </p>
               <pre class="snippet-pre"><code>{{ activeClientSnippet }}</code></pre>
             </div>
@@ -509,11 +530,11 @@
           <!-- Skill Oficial de Operaciones y Contexto llms.txt para Agentes IA -->
           <div class="skill-download-box">
             <div class="skill-header">
-              <span class="skill-badge">🧠 Skill Oficial</span>
+              <span class="skill-badge">{{ t('users_mgmt.mcp_modal.skill_badge') }}</span>
               <span class="skill-name">rosgrid-noc-operator</span>
             </div>
             <p class="skill-desc">
-              Instrucciones operativas, 8 Playbooks SOP (Diagnóstico 360°, cortes de fibra PON, inestabilidad BGP/OSPF, auditoría CIS y aislamiento) y gobierno Maker-Checker con Safe Mode (60s).
+              {{ t('users_mgmt.mcp_modal.skill_desc') }}
             </p>
             <div class="skill-actions">
               <button
@@ -522,7 +543,11 @@
                 :class="{ 'btn-skill-action--copied': isSkillCopied }"
                 @click="handleCopySkill"
               >
-                {{ isSkillCopied ? '✔ ¡Instrucciones Copiadas!' : '📋 Copiar System Prompt / Skill' }}
+                {{
+                  isSkillCopied
+                    ? t('users_mgmt.mcp_modal.btn_skill_copied')
+                    : t('users_mgmt.mcp_modal.btn_skill_copy')
+                }}
               </button>
               <button
                 type="button"
@@ -530,7 +555,11 @@
                 :disabled="isDownloadingSkill"
                 @click="handleDownloadSkill"
               >
-                {{ isDownloadingSkill ? 'Descargando...' : '⬇️ Descargar SKILL.md' }}
+                {{
+                  isDownloadingSkill
+                    ? t('users_mgmt.mcp_modal.btn_downloading')
+                    : t('users_mgmt.mcp_modal.btn_download_skill')
+                }}
               </button>
               <button
                 id="btn-copy-llms-context"
@@ -541,8 +570,8 @@
               >
                 {{
                   isLlmsContextCopied
-                    ? '✔ ¡Contexto llms.txt Copiado!'
-                    : '📋 Copiar Contexto llms.txt para Agente IA'
+                    ? t('users_mgmt.mcp_modal.btn_llms_copied')
+                    : t('users_mgmt.mcp_modal.btn_llms_copy')
                 }}
               </button>
             </div>
@@ -550,7 +579,7 @@
 
           <footer class="modal-footer">
             <button type="button" class="btn-primary" @click="emit('close')">
-              Entendido y Copiado
+              {{ t('users_mgmt.mcp_modal.btn_done') }}
             </button>
           </footer>
         </div>

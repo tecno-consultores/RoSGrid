@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -68,7 +69,7 @@ def _sanitize_secrets(raw_list: Any, role: str) -> Any:
 # ============================================================================
 
 
-@router.get("/active")
+@router.get("/active", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_active_sessions(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -91,6 +92,7 @@ async def disconnect_active_session(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Reconexión Rápida L1: Desconecta una sesión PPP activa para forzar reconexión del CPE."""
+    session_id = validate_ros_item_id(session_id, field_name="session_id")
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/ppp/active/{session_id}")
@@ -112,7 +114,7 @@ async def disconnect_active_session(
 # ============================================================================
 
 
-@router.get("/secrets")
+@router.get("/secrets", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_secrets(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -250,6 +252,7 @@ async def update_secret(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica perfil de velocidad, IP, caller-id o estado de un secret PPP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_secret_patch_data(payload)
     safe_patch = {k: ("[REDACTED]" if k == "password" else v) for k, v in patch_data.items()}
@@ -298,6 +301,7 @@ async def delete_secret(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una cuenta PPP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -335,7 +339,7 @@ async def delete_secret(
     return {}
 
 
-@router.get("/profiles")
+@router.get("/profiles", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_profiles(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -420,6 +424,7 @@ async def update_profile(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un perfil PPP existente."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name:
@@ -484,6 +489,7 @@ async def delete_profile(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un perfil PPP personalizado."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -526,7 +532,7 @@ async def delete_profile(
 # ============================================================================
 
 
-@router.get("/pppoe-servers")
+@router.get("/pppoe-servers", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_pppoe_servers(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -612,6 +618,7 @@ async def update_pppoe_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un servidor concentrador PPPoE existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_pppoe_server_patch_data(payload)
 
@@ -661,6 +668,7 @@ async def delete_pppoe_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor concentrador PPPoE bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     menu = "interface/pppoe-server/server"
     async with client:
@@ -699,7 +707,7 @@ async def delete_pppoe_server(
     return res
 
 
-@router.get("/ipsec/active-peers")
+@router.get("/ipsec/active-peers", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipsec_peers(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),

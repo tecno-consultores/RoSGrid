@@ -285,7 +285,7 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     setLocale('es');
   });
 
-  it('abre los modales de seguridad (clave, 2FA, MCP) desde el menú de usuario', async () => {
+  it('abre los modales de seguridad (clave, 2FA) desde el menú de usuario y no expone auto-emisión MCP', async () => {
     const wrapper = mount(RgResponsiveShell, {
       global: {
         stubs: {
@@ -299,10 +299,6 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
           RgStepUp2FAModal: {
             props: ['isOpen'],
             template: '<div v-if="isOpen" class="mock-2fa-modal">2FA</div>',
-          },
-          RgMcpTokenModal: {
-            props: ['isOpen'],
-            template: '<div v-if="isOpen" class="mock-mcp-modal">MCP</div>',
           },
         },
       },
@@ -322,12 +318,24 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     await totpBtn.trigger('click');
     expect(wrapper.find('.mock-2fa-modal').exists()).toBe(true);
 
-    // Abrir modal MCP
+    // No debe existir botón de auto-emisión MCP para roles humanos
     await wrapper.find('.user-profile-btn').trigger('click');
-    const mcpBtn = wrapper.find('.btn-mcp-token-menu');
-    expect(mcpBtn.exists()).toBe(true);
-    await mcpBtn.trigger('click');
-    expect(wrapper.find('.mock-mcp-modal').exists()).toBe(true);
+    expect(wrapper.find('.btn-mcp-token-menu').exists()).toBe(false);
+
+    const authStore = useAuthStore();
+    for (const adminRole of ['TENANT_ADMIN', 'SUPERADMIN_GLOBAL'] as const) {
+      authStore.setAuth({
+        id: 'usr-adm',
+        username: 'admin_noc',
+        email: 'admin@rosgrid.local',
+        role: adminRole,
+        tenant_id: 't-1',
+        tenant_slug: 'demo',
+        totp_enabled: true,
+      });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('.btn-mcp-token-menu').exists()).toBe(false);
+    }
   });
 
   it('permite cerrar sesión desde el fondo del menú y redirige a /login', async () => {
@@ -572,8 +580,15 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     expect(wrapper.text()).toContain('Visual Theme');
     expect(wrapper.text()).toContain('Change My Password');
     expect(wrapper.text()).toContain('Reset My 2FA');
-    expect(wrapper.text()).toContain('MCP Access Token');
+    expect(wrapper.text()).not.toContain('MCP Access Token');
     expect(wrapper.text()).toContain('Sign Out');
+
+    const footer = wrapper.find('footer.rg-global-footer');
+    expect(footer.text()).toContain('Developed by');
+    expect(footer.text()).toContain('GNU GPLv3 License');
+    expect(footer.find('a.footer-github-link').attributes('aria-label')).toBe(
+      'Official RoSGrid GitHub repository',
+    );
 
     // Restaurar a español
     setLocale('es');
@@ -593,7 +608,10 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
       },
     });
 
-    expect(wrapper.findComponent({ name: 'RgApiHealthBadge' }).exists() || wrapper.find('#api-health-badge').exists()).toBe(true);
+    expect(
+      wrapper.findComponent({ name: 'RgApiHealthBadge' }).exists() ||
+        wrapper.find('#api-health-badge').exists(),
+    ).toBe(true);
   });
 
   it('incluye el botón para ocultar y mostrar la barra lateral (#btn-toggle-sidebar) entre el logo y el tenant badge, y conmuta la clase rg-rail--collapsed', async () => {
@@ -703,6 +721,7 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
       tenant_id: 't-1',
       tenant_slug: 'sistemas',
       totp_enabled: true,
+      tenant_feature_flags: { enforce_maker_checker: true },
     });
 
     const wrapper = mount(RgResponsiveShell, {
@@ -903,20 +922,218 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     // 1. Fallo -> mantiene modal abierto con errorMessage visible
     stepUpModal.vm.$emit('submit-totp', '111222');
     await flushPromises();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', { totp_code: '111222' });
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', {
+      totp_code: '111222',
+    });
     expect(stepUpModal.props('isOpen')).toBe(true);
     expect(stepUpModal.props('errorMessage')).toContain('TOTP inválido');
 
     // 2. Éxito -> cierra modal, limpia error, cierra sesión local y redirige a /login para re-enrolamiento 2FA
     stepUpModal.vm.$emit('submit-totp', '654321');
     await flushPromises();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', { totp_code: '654321' });
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', {
+      totp_code: '654321',
+    });
     expect(stepUpModal.props('isOpen')).toBe(false);
     expect(stepUpModal.props('errorMessage')).toBe('');
     expect(authStore.user).toBeNull();
     expect(pushMock).toHaveBeenCalledWith('/login');
   });
+
+  function mountShellWithRail() {
+    return mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterLink: {
+            props: ['to'],
+            template: '<a :href="to"><slot /></a>',
+          },
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+  }
+
+  it('alinea visibilidad de /approvals en navegación lateral para AUDITOR y la oculta a INVENTORY_MANAGER y NOC_MONITOR', () => {
+    const authStore = useAuthStore();
+
+    authStore.setAuth({
+      id: 'usr-aud',
+      username: 'auditor',
+      email: 'auditor@rosgrid.local',
+      role: 'AUDITOR',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+      tenant_feature_flags: { enforce_maker_checker: true },
+    });
+    const auditorWrapper = mountShellWithRail();
+    expect(
+      auditorWrapper.findAll('nav.rg-rail a').some((a) => a.attributes('href') === '/approvals'),
+    ).toBe(true);
+
+    for (const deniedRole of ['INVENTORY_MANAGER', 'NOC_MONITOR'] as const) {
+      authStore.setAuth({
+        id: `usr-${deniedRole.toLowerCase()}`,
+        username: deniedRole.toLowerCase(),
+        email: `${deniedRole.toLowerCase()}@rosgrid.local`,
+        role: deniedRole,
+        tenant_id: 't-1',
+        tenant_slug: 'demo',
+        totp_enabled: false,
+      });
+      const deniedWrapper = mountShellWithRail();
+      expect(
+        deniedWrapper.findAll('nav.rg-rail a').some((a) => a.attributes('href') === '/approvals'),
+      ).toBe(false);
+    }
+  });
+
+  it('traduce los aria-label del riel principal y la barra móvil inferior al cambiar entre "es" y "en"', async () => {
+    const themeStore = useThemeAndLayoutStore();
+    themeStore.windowWidth = 375;
+    const { setLocale } = useI18n();
+    setLocale('es');
+
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+
+    expect(wrapper.find('nav.rg-rail').attributes('aria-label')).toBe('Navegación principal');
+    const mobileBar = wrapper.find('nav.rg-mobile-bottom-bar');
+    expect(mobileBar.exists()).toBe(true);
+    expect(mobileBar.attributes('aria-label')).toBe('Navegación móvil rápida de campo');
+    expect(mobileBar.text()).toContain('Vivo');
+    expect(mobileBar.text()).toContain('PPP/Colas');
+    expect(mobileBar.text()).toContain('Menú');
+
+    setLocale('en');
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('nav.rg-rail').attributes('aria-label')).toBe('Main navigation');
+    expect(mobileBar.attributes('aria-label')).toBe('Quick mobile field navigation');
+    expect(mobileBar.text()).toContain('Live');
+    expect(mobileBar.text()).toContain('PPP/Queues');
+    expect(mobileBar.text()).toContain('Menu');
+
+    setLocale('es');
+  });
+
+  it('oculta todos los enlaces para SERVICE_ACCOUNT y respeta flags enforce_maker_checker/isp_module_enabled y overrides DENY (Spec 118)', () => {
+    const authStore = useAuthStore();
+
+    // 1. SERVICE_ACCOUNT -> 0 enlaces en riel
+    authStore.setAuth({
+      id: 'usr-svc',
+      username: 'mcp_svc',
+      email: 'svc@rosgrid.local',
+      role: 'SERVICE_ACCOUNT',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+      feature_flags_override: { LIVE_DIAGNOSTICS: 'ALLOW' },
+    });
+    const svcWrapper = mountShellWithRail();
+    expect(svcWrapper.findAll('nav.rg-rail a')).toHaveLength(0);
+
+    // 2. Tenant flags apagados ocultan /approvals y /subscribers/map
+    authStore.setAuth({
+      id: 'usr-sup',
+      username: 'sup2',
+      email: 'sup2@rosgrid.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+      tenant_feature_flags: {
+        enforce_maker_checker: false,
+        isp_module_enabled: false,
+      },
+    });
+    const flagsOffWrapper = mountShellWithRail();
+    const flagsOffLinks = flagsOffWrapper.findAll('nav.rg-rail a').map((a) => a.attributes('href'));
+    expect(flagsOffLinks).not.toContain('/approvals');
+    expect(flagsOffLinks).not.toContain('/subscribers/map');
+
+    // 3. Tenant flags activos pero overrides DENY ocultan /approvals, /bulk-ops, /users, /enterprise/compliance
+    authStore.setAuth({
+      id: 'usr-adm-deny',
+      username: 'adm_deny',
+      email: 'adm@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+      tenant_feature_flags: {
+        enforce_maker_checker: true,
+        isp_module_enabled: true,
+      },
+      feature_flags_override: {
+        APPROVE_MAKER_CHECKER: 'DENY',
+        CONFIG_STANDARD_L1: 'DENY',
+        REBOOT_SHUTDOWN: 'DENY',
+        BULK_ACTIONS_UPGRADE_ROS: 'DENY',
+        USER_MANAGEMENT: 'DENY',
+        VIEW_ACTIVE_SESSIONS_KILLSWITCH: 'DENY',
+        ENTERPRISE_CIS_DRIFT_COMPLIANCE: 'DENY',
+        ENTERPRISE_SDWAN_SLA_ROGUEDHCP: 'DENY',
+        TOPOLOGY_L2_CVE_SYSLOG_MCP: 'DENY',
+        AUDIT_LOGS_QUERY: 'DENY',
+        WIFI_CAPSMAN_PROVISIONING: 'DENY',
+      },
+    });
+    const denyWrapper = mountShellWithRail();
+    const denyLinks = denyWrapper.findAll('nav.rg-rail a').map((a) => a.attributes('href'));
+    expect(denyLinks).not.toContain('/approvals');
+    expect(denyLinks).not.toContain('/bulk-ops');
+    expect(denyLinks).not.toContain('/users');
+    expect(denyLinks).not.toContain('/enterprise/compliance');
+    expect(denyLinks).toContain('/subscribers/map');
+  });
+
+  it('usa claves i18n shell.* en aria-label de preferencias y error fallback de 2FA', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+
+    await wrapper.find('.user-profile-btn').trigger('click');
+    const timeGroup = wrapper.find('.dropdown-section--time .dropdown-toggle-group');
+    const themeGroup = wrapper.find('.dropdown-section--theme .dropdown-toggle-group');
+    const langGroup = wrapper.find('.dropdown-section--lang .dropdown-toggle-group');
+
+    expect(timeGroup.attributes('aria-label')).toBeTruthy();
+    expect(timeGroup.attributes('aria-label')).not.toBe('Formato de reloj');
+    expect(themeGroup.attributes('aria-label')).toBeTruthy();
+    expect(themeGroup.attributes('aria-label')).not.toBe('Tema visual');
+    expect(langGroup.attributes('aria-label')).toBeTruthy();
+    expect(langGroup.attributes('aria-label')).not.toBe('Idioma del sistema');
+
+    setLocale('es');
+  });
 });
-
-
-

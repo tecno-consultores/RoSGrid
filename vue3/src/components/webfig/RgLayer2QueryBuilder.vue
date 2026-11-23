@@ -3,7 +3,10 @@
 
 <script setup lang="ts">
   import { ref, watch } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
   import type { Layer2ColumnSchemaItem, Layer2QueryFilterItem } from '@/types';
+
+  const { t } = useI18n();
 
   const props = withDefaults(
     defineProps<{
@@ -78,11 +81,13 @@
   <section
     id="layer2-query-builder"
     class="l2-query-builder font-tabular"
-    aria-label="Constructor de consultas Server-Side RouterOS (.query y .proplist)"
+    :aria-label="t('webfig.modals.layer2_query.builder_aria')"
   >
     <div class="qb-controls-row">
       <div class="qb-field-group">
-        <label for="qb-select-field" class="qb-label">Campo:</label>
+        <label for="qb-select-field" class="qb-label">{{
+          t('webfig.modals.layer2_query.lbl_field')
+        }}</label>
         <select id="qb-select-field" v-model="draftField" class="qb-select">
           <option v-for="col in columnsSchema" :key="col.key" :value="col.key">
             {{ col.label }} ({{ col.key }})
@@ -91,45 +96,44 @@
       </div>
 
       <div class="qb-field-group">
-        <label for="qb-select-operator" class="qb-label">Op:</label>
+        <label for="qb-select-operator" class="qb-label">{{
+          t('webfig.modals.layer2_query.lbl_op')
+        }}</label>
         <select id="qb-select-operator" v-model="draftOperator" class="qb-select qb-select--op">
           <option value="=">=</option>
           <option value="!=">!=</option>
-          <option value="~">~ (contiene)</option>
+          <option value="~">{{ t('webfig.modals.layer2_query.op_contains') }}</option>
           <option value=">">&gt;</option>
           <option value="<">&lt;</option>
         </select>
       </div>
 
       <div class="qb-field-group qb-field-group--value">
-        <label for="qb-input-value" class="qb-label">Valor:</label>
+        <label for="qb-input-value" class="qb-label">{{
+          t('webfig.modals.layer2_query.lbl_value')
+        }}</label>
         <input
           id="qb-input-value"
           v-model="draftValue"
           type="text"
           class="qb-input"
-          placeholder="Ej. true, rosgrid-ca, 10.0.0.1..."
+          :placeholder="t('webfig.modals.layer2_query.ph_value')"
           @keydown.enter.prevent="addFilterPill"
         />
       </div>
 
-      <button
-        id="btn-add-l2-filter"
-        type="button"
-        class="btn-qb-secondary"
-        @click="addFilterPill"
-      >
-        + Condición
+      <button id="btn-add-l2-filter" type="button" class="btn-qb-secondary" @click="addFilterPill">
+        {{ t('webfig.modals.layer2_query.btn_add_condition') }}
       </button>
 
-      <label class="qb-proplist-toggle" title="Solicitar al router únicamente las columnas visibles">
+      <label class="qb-proplist-toggle" :title="t('webfig.modals.layer2_query.proplist_title')">
         <input
           id="chk-proplist-optimize"
           type="checkbox"
           :checked="proplistActive"
           @change="toggleProplist"
         />
-        <span>⚡ Optimizar Payload (<code>.proplist</code>)</span>
+        <span>{{ t('webfig.modals.layer2_query.proplist_prefix') }}<code>.proplist</code>)</span>
       </label>
 
       <div class="qb-actions">
@@ -140,7 +144,7 @@
           :disabled="isLoading"
           @click="emit('apply')"
         >
-          🔎 Consultar Router (<code>.query</code>)
+          {{ t('webfig.modals.layer2_query.btn_apply_prefix') }}<code>.query</code>)
         </button>
         <button
           v-if="filters.length > 0"
@@ -149,12 +153,17 @@
           class="btn-qb-clear"
           @click="handleClearAll"
         >
-          Limpiar
+          {{ t('webfig.modals.layer2_query.btn_clear') }}
         </button>
       </div>
     </div>
 
-    <div v-if="filters.length > 0" class="qb-pills-row" role="list" aria-label="Filtros activos">
+    <div
+      v-if="filters.length > 0"
+      class="qb-pills-row"
+      role="list"
+      :aria-label="t('webfig.modals.layer2_query.active_filters_aria')"
+    >
       <span
         v-for="(f, idx) in filters"
         :key="`${f.field}-${f.operator}-${f.value}-${idx}`"
@@ -165,7 +174,7 @@
         <button
           type="button"
           class="qb-pill-remove"
-          :aria-label="`Eliminar condición ${f.field}`"
+          :aria-label="t('webfig.modals.layer2_query.remove_condition_aria', { field: f.field })"
           @click="removeFilterPill(idx)"
         >
           ✕

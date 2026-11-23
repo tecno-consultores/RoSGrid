@@ -60,7 +60,7 @@ A partir de MikroTik RouterOS v7.13+, MikroTik introdujo una política de seguri
 
   ```routeros
   /user group add name=rosgrid-api-group policy=api,rest-api,read,write,ftp,test,reboot,policy,sensitive
-  /user add name=rosgrid_agent group=rosgrid-api-group password="ClaveSegura"
+  /user add name=rosgrid_agent group=rosgrid-api-group password="CambiarPorClaveSegura2026!#1"
   ```
 
 - El cliente `fastapi/src/mikrotik/client.py` normaliza este error informando al operador la necesidad de habilitar la política `rest-api` en el grupo si recibe un 401 persistente.

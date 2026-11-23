@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import EnterpriseComplianceView from './EnterpriseComplianceView.vue';
 import { http, type ApiResponse } from '@/api/httpClient';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 
 const mockPush = vi.fn().mockResolvedValue({});
 const mockReplace = vi.fn().mockResolvedValue({});
@@ -30,6 +31,7 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
+    useI18n().setLocale('es');
     mockReplace.mockReturnValue(Promise.resolve());
     mockPush.mockReturnValue(Promise.resolve());
 
@@ -349,7 +351,9 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     await openPoliciesBtn.trigger('click');
 
     expect(wrapper.find('.cis-policies-modal').exists()).toBe(true);
-    expect(wrapper.text()).toContain('Políticas de Seguridad CIS Hardening — Personalización de Empresa');
+    expect(wrapper.text()).toContain(
+      'Políticas de Seguridad CIS Hardening — Personalización de Empresa',
+    );
 
     const saveBtn = wrapper.find('#btn-save-cis-policies');
     expect(saveBtn.exists()).toBe(true);
@@ -471,7 +475,6 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
       expect(wrapper.text()).toContain('El controlador CAPsMAN / WiFi no se encuentra activo');
     });
   });
-
 
   it('ejecuta reversión de config drift en 1 clic', async () => {
     vi.spyOn(http, 'post').mockResolvedValueOnce({
@@ -690,7 +693,9 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     const wrapper = mount(EnterpriseComplianceView, {
       global: {
         stubs: {
-          DiagnosticsAndSiemPanel: { template: '<div id="diagnostics-panel-stub">Panel Diagnóstico Stub</div>' },
+          DiagnosticsAndSiemPanel: {
+            template: '<div id="diagnostics-panel-stub">Panel Diagnóstico Stub</div>',
+          },
           FleetCveMatrix: true,
           ImmutableAuditLogsView: true,
         },
@@ -838,5 +843,77 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     } finally {
       setLocale('es');
     }
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
+  });
+
+  it('usa RgConfirmModal y banners reactivos para handleDeleteSsid y handleKickClient en la pestaña Wi-Fi', async () => {
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValue({
+      status: 200,
+      data: { status: 'ok' },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(EnterpriseComplianceView);
+    await wrapper.find('#tab-btn-wifi').trigger('click');
+    await flushPromises();
+
+    // 1. handleDeleteSsid: cancelar no llama DELETE; aceptar llama DELETE y muestra banner success
+    const delSsidBtn = wrapper.find('button[aria-label="Eliminar Corp-Secure"]');
+    expect(delSsidBtn.exists()).toBe(true);
+    await delSsidBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await delSsidBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/wifi/capsman/r-1/configurations/ssid-1');
+    expect(wrapper.find('.alert-banner.alert-success[role="status"]').text()).toContain(
+      'Corp-Secure',
+    );
+
+    // 2. handleKickClient: cancelar no llama DELETE; aceptar llama DELETE; error muestra alert-error
+    deleteSpy.mockClear();
+    const kickBtn = wrapper.find('button[aria-label*="F4:D4:88:12:34:56"]');
+    expect(kickBtn.exists()).toBe(true);
+    await kickBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await kickBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/wifi/clients/r-1/F4%3AD4%3A88%3A12%3A34%3A56');
+    expect(wrapper.find('.alert-banner.alert-success[role="status"]').text()).toContain(
+      'F4:D4:88:12:34:56',
+    );
+
+    deleteSpy.mockRejectedValueOnce({ detail: 'No se pudo expulsar cliente Wi-Fi' });
+    await kickBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.alert-banner.alert-error[role="alert"]').text()).toContain(
+      'No se pudo expulsar cliente Wi-Fi',
+    );
   });
 });

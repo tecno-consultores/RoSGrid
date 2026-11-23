@@ -75,7 +75,7 @@ Every `.vue` file located in `vue3/src/` (views, components, modals, widgets) **
 
 When interacting with RouterOS v7 telemetry or Syslog:
 - Verify and auto-provision all 10 canonical logging topics (`system,info`, `account`, `firewall,info`, `pppoe,ppp,info,warning,error`, etc.) to prevent administrative changes in WinBox/WebFig from going undetected.
-- Parse legacy BSD datagrams cleanly in the UDP Syslog collector (`514`/`5514`), stripping duplicate identities and dynamically inferring topics when missing.
+- Parse legacy BSD datagrams cleanly in the UDP Syslog collector (`5514`), stripping duplicate identities and dynamically inferring topics when missing.
 
 ---
 
@@ -87,7 +87,7 @@ Execute all tests and linters strictly inside ephemeral Docker containers (as de
 # Backend unit tests & linters (Rule Zero)
 docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -v "$(pwd)/fastapi:/app" -v "$(pwd):/workspace:ro" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "not integration" --cov=src --cov-fail-under=95 tests/
 docker run --rm --entrypoint ruff -v "$(pwd)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
-docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v "$(pwd)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --cache-dir=/tmp/mypy src/
+docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v "$(pwd)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --strict --cache-dir=/tmp/mypy src/
 
 # Frontend unit tests & type check (Rule Zero)
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd)/vue3:/app" -w /app sinfallas/base-node-ionic:26 sh -c "pnpm install --frozen-lockfile && npx vitest run --coverage && npx vue-tsc --noEmit"
@@ -116,7 +116,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Zero degradation of pre-existing functionality when introducing changes.
    - Before modifying shared modules, inspect incoming dependency edges via `.agents/scripts/inspect_blast_radius.py` and verify layer boundaries via `.agents/scripts/verify_topological_health.py`.
    - Shell-capable agents (Antigravity, Claude Code CLI) MUST execute AST queries directly via CLI scripts (`inspect_blast_radius.py`) or `qa-11x` stdio MCP and never spawn background Docker MCP daemons occupying host port `8080`.
-   - Preserve canonical Docker Compose ports (UDP `514`/`5514` for Syslog in prod or `127.0.0.1:5514` in local prod test, HTTP `8000`, WebFig `8085`), tolerate Docker NAT/bridge proxy addresses (`172.18.0.1`) via payload/identity fallback, and never clear frontend stores (`setRouters([])`) inside generic network catch blocks.
+   - Preserve canonical Docker Compose ports (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp` for Syslog, HTTP `8000`, WebFig `8085`), tolerate Docker NAT/bridge proxy addresses (`172.18.0.1`) via payload/identity fallback, and never clear frontend stores (`setRouters([])`) inside generic network catch blocks.
 3. **Visual Geometry & In-Flow Ergonomics (Anti-Sticky Footer):**
    - JSDOM does NOT calculate CSS Flexbox/Grid layouts or bounding boxes. Validate DOM hierarchy in unit tests and inspect real browser viewports.
    - Prohibit fixed floating bottom footers that steal vertical pixels; place footers in-flow inside `<main>` (`margin-top: auto`).
@@ -131,7 +131,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Any user-supplied or CSV-imported host/IP/URL (`api_base_url`, webhooks, syslog targets, documentation URLs) MUST pass anti-SSRF validation, rejecting loopback, link-local, cloud metadata (`169.254.0.0/16`), and internal Docker container hostnames (`rosgrid-db`, `rosgrid-redis`, `rosgrid-api`, `rosgrid-worker`).
 3. **Zero Plaintext Secrets, Vault Cryptography & Hardened Sessions:**
    - Router passwords are encrypted with `AES-256-GCM` using tenant-bound AAD (`f"{tenant_id}:{router_id}"`); decryption is restricted to `SUPERADMIN_GLOBAL` and `TENANT_ADMIN` via live 2FA Step-Up Auth (30s in-memory TTL).
-   - User passwords use Argon2id. Session cookies (`__Host-rg_at`, `__Host-rg_rt`) enforce `HttpOnly; Secure; SameSite=Strict; Path=/` with HMAC-SHA256 `X-CSRF-Token` verification.
+   - User passwords use Argon2id. Session cookies (`__Host-rg_at` with `Path=/`, `__Secure-rg_rt` with `Path=/api/v1/auth/refresh`) enforce `HttpOnly; Secure; SameSite=Strict` with HMAC-SHA256 `X-CSRF-Token` verification.
 4. **Zero-Trust MCP Governance & Service-Layer RBAC Defense (Spec 113):**
    - **Exclusive `SERVICE_ACCOUNT` + Non-Empty CIDR:** `POST /api/v1/mcp` is restricted exclusively to `SystemRoleEnum.SERVICE_ACCOUNT` with a mandatory non-empty `allowed_cidr_list` (empty `[]` is rejected with HTTP 403).
    - **Maker-Checker Across All 6 Mutation Tools:** All 6 Level-3 MCP mutation tools (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit`, `rosgrid_execute_poe_aware_upgrade`) MUST create an `ApprovalRequest` (`status: "AWAITING_APPROVAL"`, `safe_mode_timeout_seconds: 60`) and never modify the router directly until a human `Checker` approves the request.

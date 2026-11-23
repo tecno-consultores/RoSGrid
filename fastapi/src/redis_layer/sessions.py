@@ -96,25 +96,66 @@ async def create_session(
     pipe.sadd(user_sess_key, session_id)
     pipe.expire(user_sess_key, SESSION_TTL_SECONDS)
 
+    current_active_ttl = await redis.ttl(active_sess_key) if hasattr(redis, "ttl") else -2
     pipe.set(f"rg:sess_idx:{session_id}", tenant_id, ex=SESSION_TTL_SECONDS)
     pipe.zadd(active_sess_key, {session_id: float(now_epoch)})
-    pipe.expire(active_sess_key, SESSION_TTL_SECONDS)
+    if not isinstance(current_active_ttl, int) or current_active_ttl < SESSION_TTL_SECONDS:
+        pipe.expire(active_sess_key, SESSION_TTL_SECONDS)
     await pipe.execute()
     await purge_expired_active_sessions(tenant_id, user_id)
 
     return session_id, family_id, initial_rt
 
 
+def _is_long_lived_service_session(sess_data: dict[Any, Any]) -> bool:
+    role_val = _decode_redis_field(sess_data.get("role") or sess_data.get(b"role")).upper()
+    is_sa = (
+        _decode_redis_field(sess_data.get("is_service_account") or sess_data.get(b"is_service_account")).lower()
+        in ("true", "1")
+        or role_val == "SERVICE_ACCOUNT"
+    )
+    raw_idle = _decode_redis_field(sess_data.get("idle_timeout_seconds") or sess_data.get(b"idle_timeout_seconds"))
+    return is_sa or raw_idle == "0"
+
+
+async def _should_evict_active_session(redis: Any, tenant_id: str, sid: str) -> bool:
+    sess_key = f"rg:{tenant_id}:sess:{sid}"
+    hgetall_fn = getattr(redis, "hgetall", None)
+    if callable(hgetall_fn):
+        raw_h = hgetall_fn(sess_key)
+        sess_data = await raw_h if asyncio.iscoroutine(raw_h) else raw_h
+        if isinstance(sess_data, dict) and sess_data:
+            return not _is_long_lived_service_session(sess_data)
+        return True
+    exists_fn = getattr(redis, "exists", None)
+    if callable(exists_fn):
+        raw_ex = exists_fn(sess_key)
+        return not bool(await raw_ex if asyncio.iscoroutine(raw_ex) else raw_ex)
+    return True
+
+
 async def purge_expired_active_sessions(tenant_id: str, user_id: str | None = None) -> int:
-    """Purga miembros expirados de active_sessions vía ZREMRANGEBYSCORE y limpia user_sessions."""
+    """Purga miembros expirados de active_sessions preservando sesiones SERVICE_ACCOUNT vivas y limpia user_sessions."""
     redis = get_redis_client()
     active_sess_key = f"rg:{tenant_id}:active_sessions"
     cutoff = float(int(time.time()) - SESSION_TTL_SECONDS)
     removed = 0
-    zremrange = getattr(redis, "zremrangebyscore", None)
-    if callable(zremrange):
-        res = zremrange(active_sess_key, "-inf", cutoff)
-        removed = int(await res if asyncio.iscoroutine(res) else res)
+    zrangebyscore = getattr(redis, "zrangebyscore", None)
+    zrem = getattr(redis, "zrem", None)
+    if callable(zrangebyscore) and callable(zrem):
+        raw_candidates = zrangebyscore(active_sess_key, "-inf", cutoff)
+        candidates = await raw_candidates if asyncio.iscoroutine(raw_candidates) else raw_candidates
+        for raw_sid in candidates or ():
+            sid = _decode_redis_field(raw_sid)
+            if sid and await _should_evict_active_session(redis, tenant_id, sid):
+                res_rem = zrem(active_sess_key, sid)
+                rem_count = await res_rem if asyncio.iscoroutine(res_rem) else res_rem
+                removed += int(rem_count) if isinstance(rem_count, int) else 1
+    else:
+        zremrange = getattr(redis, "zremrangebyscore", None)
+        if callable(zremrange):
+            res = zremrange(active_sess_key, "-inf", cutoff)
+            removed = int(await res if asyncio.iscoroutine(res) else res)
     if user_id:
         user_sess_key = f"rg:{tenant_id}:user_sessions:{user_id}"
         members = await redis.smembers(user_sess_key)
@@ -173,12 +214,18 @@ async def validate_and_touch_session_activity(
         return False, "Sesión expirada o revocada por Kill-Switch"
 
     resolved_role = _decode_redis_field(sess_data.get("role") or sess_data.get(b"role"), role) or role
+    is_service_acct = _is_long_lived_service_session(sess_data) or resolved_role.upper() == "SERVICE_ACCOUNT"
     raw_idle = _decode_redis_field(sess_data.get("idle_timeout_seconds") or sess_data.get(b"idle_timeout_seconds"))
-    idle_limit = int(raw_idle) if raw_idle.isdigit() else get_role_idle_timeout_seconds(resolved_role)
+    if raw_idle.isdigit():
+        idle_limit = int(raw_idle)
+    elif is_service_acct:
+        idle_limit = 0
+    else:
+        idle_limit = get_role_idle_timeout_seconds(resolved_role)
 
     last_epoch = _parse_activity_epoch(sess_data.get("last_activity_at") or sess_data.get(b"last_activity_at"))
     now_epoch = time.time()
-    if last_epoch is not None and (now_epoch - last_epoch) > float(idle_limit):
+    if idle_limit > 0 and last_epoch is not None and (now_epoch - last_epoch) > float(idle_limit):
         await kill_session(
             tenant_id,
             session_id,

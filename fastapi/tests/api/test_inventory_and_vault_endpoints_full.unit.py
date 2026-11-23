@@ -4,6 +4,7 @@
 """Pruebas unitarias completas para endpoints de Inventario, Bóveda, Mantenimiento y Canales de Notificación (NFKC)."""
 
 import io
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -13,8 +14,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pyotp
 import pytest
 from fastapi import HTTPException, UploadFile
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.api.v1.inventory import (
+    _commit_or_conflict,
+    _flush_or_conflict,
     create_router,
     delete_router,
     get_router,
@@ -188,6 +192,9 @@ async def test_list_and_get_routers(test_router_full: Router) -> None:
 
     fake_redis = AsyncMock()
     fake_redis.hgetall.return_value = {"state": "ONLINE", "cpu": "20", "ram": "40"}
+    fake_pipe = MagicMock()
+    fake_pipe.execute = AsyncMock(return_value=[{"state": "ONLINE", "cpu": "20", "ram": "40"}, 1, 2, 1])
+    fake_redis.pipeline = MagicMock(return_value=fake_pipe)
 
     with patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis):
         # 1. list_routers
@@ -226,6 +233,7 @@ async def test_create_and_update_and_delete_router(test_router_full: Router, fak
     claims = {
         "tid": str(test_router_full.tenant_id),
         "sub": str(test_router_full.created_by),
+        "preferred_username": "noc_admin",
         "rol": SystemRoleEnum.TENANT_ADMIN.value,
     }
 
@@ -246,6 +254,9 @@ async def test_create_and_update_and_delete_router(test_router_full: Router, fak
 
     fake_redis = AsyncMock()
     fake_redis.hgetall.return_value = {}
+    fake_pipe = MagicMock()
+    fake_pipe.execute = AsyncMock(return_value=[{}, 0, 0, 0])
+    fake_redis.pipeline = MagicMock(return_value=fake_pipe)
 
     with (
         patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis),
@@ -276,16 +287,21 @@ async def test_create_and_update_and_delete_router(test_router_full: Router, fak
 @pytest.mark.asyncio
 async def test_sync_discovery_and_repin_ssl(test_router_full: Router, fake_request: MagicMock) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     db.execute.return_value = MockDbResult([test_router_full])
     db.refresh.side_effect = _fake_refresh
     claims = {
         "tid": str(test_router_full.tenant_id),
         "sub": str(test_router_full.created_by),
+        "preferred_username": "noc_admin",
         "rol": SystemRoleEnum.TENANT_ADMIN.value,
     }
 
     fake_redis = AsyncMock()
     fake_redis.hgetall.return_value = {}
+    fake_pipe = MagicMock()
+    fake_pipe.execute = AsyncMock(return_value=[{}, 0, 0, 0])
+    fake_redis.pipeline = MagicMock(return_value=fake_pipe)
 
     with (
         patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis),
@@ -361,7 +377,7 @@ async def test_csv_dry_run_and_commit(fake_request: MagicMock) -> None:
     commit_payload = CsvCommitRequest(rows=[row_item])
 
     fake_request.headers.get.return_value = "application/json"
-    fake_request.json = AsyncMock(return_value=commit_payload.model_dump(mode="json"))
+    fake_request.body = AsyncMock(return_value=json.dumps(commit_payload.model_dump(mode="json")).encode("utf-8"))
 
     with patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_csv_audit:
         commit_res = await import_csv_commit(fake_request, claims, db)
@@ -527,7 +543,7 @@ async def test_maintenance_window_endpoints(fake_request: MagicMock) -> None:
         assert created_mw.title == "Emergency Fix"
         mock_mw_create_audit.assert_awaited_once()
 
-    with patch("src.api.v1.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
+    with patch("src.services.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
         active_ids = await resolve_active_maintenance_router_ids(db, t_id, [target_router])
         assert r_id in active_ids
         router_view_during_mw = build_router_response(
@@ -543,7 +559,7 @@ async def test_maintenance_window_endpoints(fake_request: MagicMock) -> None:
         mock_mw_cancel_audit.assert_awaited_once()
 
     db.execute.return_value = MockDbResult([])
-    with patch("src.api.v1.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
+    with patch("src.services.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
         active_ids_after_cancel = await resolve_active_maintenance_router_ids(db, t_id, [target_router])
         assert r_id not in active_ids_after_cancel
         router_view_after_cancel = build_router_response(
@@ -772,7 +788,7 @@ async def test_resolve_active_maintenance_router_ids_3_temporal_phases():
     mock_res.scalars.return_value.all.return_value = [active_mw]
     mock_db.execute.return_value = mock_res
 
-    with patch("src.api.v1.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
+    with patch("src.services.maintenance.purge_expired_maintenance_windows", new=AsyncMock(return_value=0)):
         active_ids = await resolve_active_maintenance_router_ids(mock_db, tenant_id, [r1, r2])
         assert r1.id in active_ids
         assert r2.id not in active_ids
@@ -827,6 +843,7 @@ async def test_write_audit_log_resolves_usernames_and_router_names():
     mock_router = Router(id=router_id, display_name="CCR2004-Caracas-Core", tenant_id=tenant_id)
 
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     mock_hash_res = MagicMock()
     mock_hash_res.scalar_one_or_none.return_value = None
     mock_session.execute.return_value = mock_hash_res
@@ -899,6 +916,7 @@ async def test_update_router_cancels_active_maintenance_windows_when_set_to_prod
     )
 
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_router_res = MagicMock()
     mock_router_res.scalar_one_or_none.return_value = r
 
@@ -923,3 +941,308 @@ async def test_update_router_cancels_active_maintenance_windows_when_set_to_prod
 
         assert resp.admin_state == RouterAdminStateEnum.PRODUCTION
         assert active_mw.is_cancelled is True
+
+
+@pytest.mark.asyncio
+async def test_create_and_update_router_integrity_error_returns_409(
+    test_router_full: Router, fake_request: MagicMock
+) -> None:
+    """Verifica que colisiones de unicidad en create_router y update_router retornen HTTP 409 con rollback."""
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.flush = AsyncMock(side_effect=IntegrityError("INSERT", {}, Exception("uq_routers_tenant_url")))
+    db.rollback = AsyncMock()
+    fake_tenant = MagicMock()
+    fake_tenant.max_routers_quota = 100
+    db.get.return_value = fake_tenant
+    db.execute.return_value = MockDbResult([], single=None)
+
+    claims = {
+        "tid": str(test_router_full.tenant_id),
+        "sub": str(test_router_full.created_by),
+        "preferred_username": "noc_admin",
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
+    create_payload = CreateRouterRequest(
+        display_name="Dup-Router",
+        api_base_url="https://10.0.0.1",
+        api_port=443,
+        api_username="admin",
+        api_password="SuperPassword123",  # qa-secret-fixture-ok
+        network_role=RouterNetworkRoleEnum.CORE,
+        admin_state=RouterAdminStateEnum.PRODUCTION,
+        physical_location="Lab",
+        online_since_date=date.today(),
+        serial_number="SN-DUP-01",
+        connect_and_discover_now=False,
+    )
+
+    with pytest.raises(HTTPException) as exc_create:
+        await create_router(create_payload, fake_request, claims, db)
+    assert exc_create.value.status_code == 409
+    assert "Ya existe un router" in exc_create.value.detail
+    db.rollback.assert_awaited_once()
+
+    db_update = AsyncMock()
+    db_update.execute.return_value = MockDbResult([test_router_full])
+    db_update.flush = AsyncMock()
+    db_update.commit = AsyncMock(side_effect=IntegrityError("UPDATE", {}, Exception("uq_routers_tenant_name")))
+    db_update.rollback = AsyncMock()
+    update_payload = UpdateRouterRequest(display_name="Already-Taken-Name")
+
+    with (
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_audit,
+        pytest.raises(HTTPException) as exc_update,
+    ):
+        await update_router(test_router_full.id, update_payload, claims, db_update, fake_request)
+    assert exc_update.value.status_code == 409
+    assert "Ya existe un router" in exc_update.value.detail
+    mock_audit.assert_awaited_once()
+    assert mock_audit.await_args is not None
+    assert mock_audit.await_args.kwargs.get("actor_username") == "noc_admin"
+    assert mock_audit.await_args.kwargs.get("router_display_name") == "Already-Taken-Name"
+    assert mock_audit.await_args.kwargs.get("event_action") == "ROUTER_UPDATED"
+    db_update.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sync_discovery_propagates_ssl_mismatch_and_marks_router(
+    test_router_full: Router, fake_request: MagicMock
+) -> None:
+    """Verifica que sync_discovery propague MikrotikSSLFingerprintMismatchError y marque FINGERPRINT_MISMATCH."""
+    from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
+
+    db = AsyncMock()
+    db.execute.return_value = MockDbResult([test_router_full])
+    claims = {
+        "tid": str(test_router_full.tenant_id),
+        "sub": str(test_router_full.created_by),
+        "preferred_username": "noc_admin",
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
+    mismatch = MikrotikSSLFingerprintMismatchError(observed_fp="b" * 64, expected_fp="a" * 64)
+
+    with (
+        patch("src.api.v1.inventory.perform_discovery", AsyncMock(side_effect=mismatch)),
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_audit,
+        pytest.raises(MikrotikSSLFingerprintMismatchError),
+    ):
+        await sync_discovery(test_router_full.id, claims, db, fake_request)
+
+    assert test_router_full.ssl_trust_status == SSLTrustStatusEnum.FINGERPRINT_MISMATCH
+    assert test_router_full.is_reachable is False
+    mock_audit.assert_awaited_once()
+    assert mock_audit.await_args.kwargs.get("event_action") == "SSL_MISMATCH_DETECTED"
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_flush_and_commit_or_conflict_pg_codes_and_sqlalchemy_rollback() -> None:
+    """Verifica mapeo de pgcode/constraint_name en 409 vs FK/SQLAlchemyError rollback + re-raise."""
+
+    class _PgOrig(Exception):
+        def __init__(self, pgcode: str, constraint_name: str | None) -> None:
+            super().__init__(constraint_name or pgcode)
+            self.pgcode = pgcode
+            self.constraint_name = constraint_name
+
+    # 1. Unique router constraint (pgcode 23505) -> 409 _ROUTER_CONFLICT_DETAIL
+    db_uq = AsyncMock()
+    db_uq.flush = AsyncMock(side_effect=IntegrityError("INSERT", {}, _PgOrig("23505", "uq_routers_tenant_name")))
+    db_uq.rollback = AsyncMock()
+    with pytest.raises(HTTPException) as exc_uq:
+        await _flush_or_conflict(db_uq)
+    assert exc_uq.value.status_code == 409
+    assert "Ya existe un router" in exc_uq.value.detail
+    db_uq.rollback.assert_awaited_once()
+
+    # 2. Unique tag constraint (pgcode 23505, uq_router_tag) -> 409 tag duplicada
+    db_tag = AsyncMock()
+    db_tag.commit = AsyncMock(side_effect=IntegrityError("INSERT", {}, _PgOrig("23505", "uq_router_tag")))
+    db_tag.rollback = AsyncMock()
+    with pytest.raises(HTTPException) as exc_tag:
+        await _commit_or_conflict(db_tag)
+    assert exc_tag.value.status_code == 409
+    assert "Etiqueta duplicada" in exc_tag.value.detail
+    db_tag.rollback.assert_awaited_once()
+
+    # 3. FK violation (pgcode 23503) -> rollback + re-raise IntegrityError (nunca falso 409)
+    db_fk = AsyncMock()
+    db_fk.flush = AsyncMock(side_effect=IntegrityError("INSERT", {}, _PgOrig("23503", "routers_tenant_id_fkey")))
+    db_fk.rollback = AsyncMock()
+    with pytest.raises(IntegrityError):
+        await _flush_or_conflict(db_fk)
+    db_fk.rollback.assert_awaited_once()
+
+    # 4. OperationalError (SQLAlchemyError) -> rollback + re-raise en flush y commit
+    db_op_flush = AsyncMock()
+    db_op_flush.flush = AsyncMock(side_effect=OperationalError("FLUSH", {}, Exception("connection dropped")))
+    db_op_flush.rollback = AsyncMock()
+    with pytest.raises(OperationalError):
+        await _flush_or_conflict(db_op_flush)
+    db_op_flush.rollback.assert_awaited_once()
+
+    db_op_commit = AsyncMock()
+    db_op_commit.commit = AsyncMock(side_effect=OperationalError("COMMIT", {}, Exception("connection dropped")))
+    db_op_commit.rollback = AsyncMock()
+    with pytest.raises(OperationalError):
+        await _commit_or_conflict(db_op_commit)
+    db_op_commit.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_update_and_sync_discovery_ipv6_host_and_tag_dedup(
+    test_router_full: Router, fake_request: MagicMock
+) -> None:
+    """Verifica extracción de host IPv6 sin truncar y deduplicación de etiquetas en create/update/sync."""
+    db = AsyncMock()
+    added_objects: list[Any] = []
+
+    def _capture_add(obj: Any) -> Any:
+        added_objects.append(obj)
+        return _fake_add(obj)
+
+    db.execute.return_value = MockDbResult([], single=None)
+    db.refresh.side_effect = _fake_refresh
+    db.add = MagicMock(side_effect=_capture_add)
+    fake_tenant = MagicMock()
+    fake_tenant.max_routers_quota = 100
+    db.get.return_value = fake_tenant
+    claims = {
+        "tid": str(test_router_full.tenant_id),
+        "sub": str(test_router_full.created_by),
+        "preferred_username": "noc_admin",
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
+
+    captured_hosts: list[str] = []
+
+    class _FakeClientCtx:
+        def __init__(self, *, host: str, **_kwargs: Any) -> None:
+            captured_hosts.append(host)
+
+        async def __aenter__(self) -> "_FakeClientCtx":
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    fake_redis = AsyncMock()
+    fake_redis.hgetall.return_value = {}
+    fake_pipe = MagicMock()
+    fake_pipe.execute = AsyncMock(return_value=[{}, 0, 0, 0])
+    fake_redis.pipeline = MagicMock(return_value=fake_pipe)
+
+    create_payload = CreateRouterRequest(
+        display_name="IPv6-Router",
+        api_base_url="https://[2001:db8::1]:8443",
+        api_port=8443,
+        api_username="admin",
+        api_password="SuperPassword123",  # qa-secret-fixture-ok
+        network_role=RouterNetworkRoleEnum.CORE,
+        admin_state=RouterAdminStateEnum.PRODUCTION,
+        physical_location="Core-DC",
+        online_since_date=date.today(),
+        serial_number="SN-IPV6-01",
+        tags=["Core", "core", "  CORE  ", "Edge", ""],
+        connect_and_discover_now=True,
+    )
+
+    with (
+        patch("src.api.v1.inventory.MikrotikRestClient", side_effect=lambda **kw: _FakeClientCtx(**kw)),
+        patch("src.api.v1.inventory.perform_discovery", AsyncMock()),
+        patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis),
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_create_audit,
+    ):
+        created = await create_router(create_payload, fake_request, claims, db)
+        assert created.display_name == "IPv6-Router"
+        assert captured_hosts == ["2001:db8::1"]
+        created_tags = [obj.tag_name for obj in added_objects if isinstance(obj, RouterTag)]
+        assert created_tags == ["core", "edge"]
+        mock_create_audit.assert_awaited_once()
+        assert mock_create_audit.await_args is not None
+        assert mock_create_audit.await_args.kwargs.get("actor_username") == "noc_admin"
+        assert mock_create_audit.await_args.kwargs.get("event_action") == "ROUTER_CREATED"
+
+    # Update deduplicates tags
+    added_objects.clear()
+    db.execute.return_value = MockDbResult([test_router_full])
+    update_payload = UpdateRouterRequest(tags=["Core", "CORE", "Backup"])
+    with (
+        patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis),
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_update_audit,
+    ):
+        await update_router(test_router_full.id, update_payload, claims, db, fake_request)
+        updated_tags = [obj.tag_name for obj in added_objects if isinstance(obj, RouterTag)]
+        assert updated_tags == ["core", "backup"]
+        mock_update_audit.assert_awaited_once()
+        assert mock_update_audit.await_args is not None
+        assert mock_update_audit.await_args.kwargs.get("event_action") == "ROUTER_UPDATED"
+
+    # sync_discovery extracts full IPv6 host
+    captured_hosts.clear()
+    test_router_full.api_base_url = "https://[2001:db8::1]:8443"
+    db.execute.return_value = MockDbResult([test_router_full])
+    with (
+        patch("src.api.v1.inventory.MikrotikRestClient", side_effect=lambda **kw: _FakeClientCtx(**kw)),
+        patch("src.api.v1.inventory.perform_discovery", AsyncMock()),
+        patch("src.api.v1.inventory.get_redis_client", return_value=fake_redis),
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_sync_audit,
+    ):
+        await sync_discovery(test_router_full.id, claims, db, fake_request)
+        assert captured_hosts == ["2001:db8::1"]
+        mock_sync_audit.assert_awaited_once()
+        assert mock_sync_audit.await_args is not None
+        assert mock_sync_audit.await_args.kwargs.get("event_action") == "ROUTER_DISCOVERY_SYNCED"
+
+
+@pytest.mark.asyncio
+async def test_import_csv_commit_uses_commit_or_conflict_on_integrity_error(fake_request: MagicMock) -> None:
+    """Verifica que import_csv_commit ejecuta rollback y retorna 409 vía _commit_or_conflict."""
+    t_id = uuid.uuid4()
+    u_id = uuid.uuid4()
+    claims = {
+        "tid": str(t_id),
+        "sub": str(u_id),
+        "preferred_username": "noc_admin",
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
+    db = AsyncMock()
+    db.execute.return_value = MockDbResult([], single=None)
+    db.add = MagicMock(side_effect=_fake_add)
+    db.commit = AsyncMock(side_effect=IntegrityError("INSERT", {}, Exception("uq_routers_tenant_serial")))
+    db.rollback = AsyncMock()
+    fake_tenant = MagicMock()
+    fake_tenant.max_routers_quota = 100
+    db.get.return_value = fake_tenant
+
+    row_item = CsvCommitRowItem(
+        display_name="R-Dup-CSV",
+        api_base_url="https://10.0.0.99",
+        api_port=443,
+        network_role=RouterNetworkRoleEnum.CORE,
+        admin_state=RouterAdminStateEnum.PRODUCTION,
+        physical_location="DC1",
+        online_since_date=date.today(),
+        serial_number="SN-DUP-CSV",
+        api_username="admin",
+        api_password="SuperPassword123",  # qa-secret-fixture-ok
+        tags=["Core", "CORE"],
+    )
+    commit_payload = CsvCommitRequest(rows=[row_item])
+    fake_request.headers.get.return_value = "application/json"
+    fake_request.body = AsyncMock(return_value=json.dumps(commit_payload.model_dump(mode="json")).encode("utf-8"))
+
+    with (
+        patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_csv_audit,
+        pytest.raises(HTTPException) as exc_csv,
+    ):
+        await import_csv_commit(fake_request, claims, db)
+
+    assert exc_csv.value.status_code == 409
+    assert "Ya existe un router" in exc_csv.value.detail
+    db.rollback.assert_awaited_once()
+    mock_csv_audit.assert_awaited_once()
+    assert mock_csv_audit.await_args is not None
+    assert mock_csv_audit.await_args.kwargs.get("actor_username") == "noc_admin"
+    assert mock_csv_audit.await_args.kwargs.get("event_action") == "ROUTER_IMPORT_CSV_COMMITTED"

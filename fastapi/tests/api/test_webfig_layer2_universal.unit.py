@@ -204,7 +204,7 @@ async def test_resolve_schema_via_inspect_cache_and_live() -> None:
     cols, source = await _resolve_schema_via_inspect(redis_mock, tid, "7.16", "mpls/interface", client_mock)
     assert source == "console_inspect"
     assert any(c.key == "mpls-mtu" for c in cols)
-    redis_mock.setex.assert_awaited_once()
+    redis_mock.set.assert_awaited_once()
 
     # Caso 2: Cache hit desde Redis
     redis_mock.get.return_value = json.dumps([c.model_dump() for c in cols])

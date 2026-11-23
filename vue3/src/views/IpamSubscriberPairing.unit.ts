@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import IpamManagementView from './IpamManagementView.vue';
 import { useIpamStore } from '@/stores/useIpamStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
+import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 import type { CustomerService, SubscriberLiveCandidatesResponse } from '@/types';
 
@@ -20,8 +21,12 @@ describe('IpamSubscriberPairing — Emparejamiento de Red FTTH (DHCP / PPPoE / I
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
+    useI18n().setLocale('es');
     vi.spyOn(http, 'get').mockResolvedValue({ data: [] } as never);
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
   });
 
   const mockSubUnpaired: CustomerService = {
@@ -323,5 +328,39 @@ describe('IpamSubscriberPairing — Emparejamiento de Red FTTH (DHCP / PPPoE / I
         provision_on_router: true,
       }),
     );
+  });
+
+  it('muestra banner inline de error reactivo (role="alert") al fallar createCustomerService sin usar window.alert', async () => {
+    const ipamStore = useIpamStore();
+    const invStore = useInventoryStore();
+    invStore.routers = [{ id: 'r-01', display_name: 'BRAS-01', ip_address: '10.0.0.1' } as never];
+
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchCustomerServices').mockResolvedValue();
+    vi.spyOn(invStore, 'fetchRouters').mockResolvedValue();
+    vi.spyOn(ipamStore, 'createCustomerService').mockRejectedValueOnce({
+      detail: 'IP duplicada en tabla de abonados',
+    });
+
+    const wrapper = mount(IpamManagementView);
+    await flushPromises();
+
+    await wrapper.findAll('.tab-btn')[1].trigger('click');
+    await flushPromises();
+
+    const newBtn = wrapper.findAll('button').find((b) => b.text().includes('Registrar Abonado'));
+    expect(newBtn).toBeDefined();
+    await newBtn!.trigger('click');
+    await flushPromises();
+
+    await wrapper.find('#sub-name').setValue('Abonado-Test');
+    await wrapper.find('#sub-r').setValue('r-01');
+    await wrapper.find('form.modal-body').trigger('submit.prevent');
+    await flushPromises();
+
+    const alertBanners = wrapper.findAll('.banner--error[role="alert"]');
+    expect(alertBanners.length).toBeGreaterThan(0);
+    expect(alertBanners[0].text()).toContain('IP duplicada en tabla de abonados');
   });
 });

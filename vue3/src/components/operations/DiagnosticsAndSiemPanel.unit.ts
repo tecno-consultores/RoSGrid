@@ -46,7 +46,11 @@ describe('DiagnosticsAndSiemPanel.vue — Paquete 1-Click y SIEM del ISP (Spec 7
         content_type: 'application/zip',
         size_bytes: 2048,
         redacted_secrets_count: 3,
-        included_files: ['metadata.json', 'frontend/ui_errors.json', 'backend/application_logs.log'],
+        included_files: [
+          'metadata.json',
+          'frontend/ui_errors.json',
+          'backend/application_logs.log',
+        ],
         generated_at: '2026-11-03T22:00:00Z',
         bundle_base64: 'UEsDBAoAAAAAA==',
       },

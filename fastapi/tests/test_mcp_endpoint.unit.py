@@ -525,6 +525,7 @@ async def test_tool_rosgrid_compare_config_diff(mcp_context: dict[str, Any]) -> 
 @pytest.mark.asyncio
 async def test_tool_rosgrid_reconnect_pppoe_client(mcp_context: dict[str, Any]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     res_user = MagicMock()
     res_user.scalar_one_or_none.return_value = mcp_context["user"]
     db.execute.return_value = res_user
@@ -567,6 +568,7 @@ async def test_tool_rosgrid_reconnect_pppoe_client(mcp_context: dict[str, Any]) 
 @pytest.mark.asyncio
 async def test_tool_rosgrid_propose_network_change_maker_checker(mcp_context: dict[str, Any]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     res_user = MagicMock()
     res_user.scalar_one_or_none.return_value = mcp_context["user"]
     db.execute.return_value = res_user
@@ -858,6 +860,7 @@ async def test_tool_rosgrid_run_360_diagnostics(mcp_context: dict[str, Any]) -> 
 @pytest.mark.asyncio
 async def test_tool_rosgrid_isolate_subscriber(mcp_context: dict[str, Any]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     res_user = MagicMock()
     res_user.scalar_one_or_none.return_value = mcp_context["user"]
     db.execute.return_value = res_user
@@ -896,6 +899,7 @@ async def test_tool_rosgrid_isolate_subscriber(mcp_context: dict[str, Any]) -> N
 @pytest.mark.asyncio
 async def test_tool_rosgrid_restore_subscriber(mcp_context: dict[str, Any]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     res_user = MagicMock()
     res_user.scalar_one_or_none.return_value = mcp_context["user"]
     db.execute.return_value = res_user
@@ -931,6 +935,7 @@ async def test_tool_rosgrid_restore_subscriber(mcp_context: dict[str, Any]) -> N
 @pytest.mark.asyncio
 async def test_tool_rosgrid_change_rate_limit(mcp_context: dict[str, Any]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     res_user = MagicMock()
     res_user.scalar_one_or_none.return_value = mcp_context["user"]
     db.execute.return_value = res_user
@@ -1286,6 +1291,7 @@ async def test_mcp_all_mutation_tools_require_maker_checker_approval(mcp_context
     ):
         for tool_name in api_mcp.MCP_MUTATION_TOOLS:
             db = AsyncMock()
+            db.add = MagicMock()
             handler = api_mcp.TOOL_HANDLERS_MAP[tool_name]
             res = await handler(db, t_id, u_id, claims, sample_args[tool_name])
             assert res["status"] == "AWAITING_APPROVAL", f"{tool_name} no devolvió AWAITING_APPROVAL"
@@ -1424,6 +1430,7 @@ async def test_tools_21_and_22_mikrotik_docs_grounding(mcp_context: dict[str, An
 async def test_approvals_execute_mcp_deferred_tools() -> None:
     """Verifica que al aprobar una solicitud MCP en approvals.py se ejecute la acción diferida con el rol del Checker."""
     from src.api.v1.approvals import _execute_mcp_deferred_tool
+    from src.core.dispatch_security import sign_approval_dispatch
     from src.models.operations import ApprovalRequest, ApprovalStatusEnum
 
     db = AsyncMock()
@@ -1434,19 +1441,46 @@ async def test_approvals_execute_mcp_deferred_tools() -> None:
     r_id = uuid.uuid4()
     checker_claims = {"tid": str(t_id), "sub": str(checker_id), "rol": SystemRoleEnum.SUPERVISOR.value}
 
-    mock_action_resp = MagicMock()
-    mock_action_resp.model_dump.return_value = {"status": "EXECUTED", "service_id": str(sub_id)}
+    import json as _json
 
-    for tool_name in ("rosgrid_isolate_subscriber", "rosgrid_restore_subscriber", "rosgrid_change_rate_limit"):
+    from src.schemas.network_services import NetworkServiceActionResponse
+
+    real_action_resp = NetworkServiceActionResponse(
+        status="EXECUTED",
+        service_id=sub_id,
+        endpoint_identifier="pppoe-test-01",
+        message="OK",
+        bandwidth_profile_id=prof_id,
+    )
+
+    tool_origins = {
+        "rosgrid_isolate_subscriber": (
+            "POST",
+            "/ip/firewall/address-list",
+            CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        ),
+        "rosgrid_restore_subscriber": (
+            "DELETE",
+            "/ip/firewall/address-list",
+            CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        ),
+        "rosgrid_change_rate_limit": (
+            "PATCH",
+            "/queue/simple",
+            CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        ),
+    }
+
+    for tool_name, (m_method, m_path, m_action) in tool_origins.items():
         app_req = ApprovalRequest(
             id=uuid.uuid4(),
             tenant_id=t_id,
-            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+            action_type=m_action,
             status=ApprovalStatusEnum.PENDING,
             summary="Test",
             requester_justification="Test",
-            ros_rest_method="POST",
-            ros_rest_path="/queue/simple",
+            ros_rest_method=m_method,
+            ros_rest_path=m_path,
             request_payload={
                 "mcp_tool": tool_name,
                 "subscriber_device_id": str(sub_id),
@@ -1454,21 +1488,32 @@ async def test_approvals_execute_mcp_deferred_tools() -> None:
             },
             requested_by=uuid.uuid4(),
         )
+        sign_approval_dispatch(app_req, dispatch_kind="mcp_tool", dispatch_op=tool_name)
         with (
-            patch("src.api.v1.network_services.isolate_network_service", AsyncMock(return_value=mock_action_resp)),
-            patch("src.api.v1.network_services.restore_network_service", AsyncMock(return_value=mock_action_resp)),
             patch(
-                "src.api.v1.network_services.change_network_service_rate_limit",
-                AsyncMock(return_value=mock_action_resp),
+                "src.api.v1.network_services._execute_isolate_network_service",
+                AsyncMock(return_value=real_action_resp),
+            ),
+            patch(
+                "src.api.v1.network_services._execute_restore_network_service",
+                AsyncMock(return_value=real_action_resp),
+            ),
+            patch(
+                "src.api.v1.network_services._execute_change_network_service_rate_limit",
+                AsyncMock(return_value=real_action_resp),
             ),
         ):
             out = await _execute_mcp_deferred_tool(app_req, checker_claims, db, t_id, checker_id)
             assert out is not None
             assert out["status"] == "EXECUTED"
+            assert out["service_id"] == str(sub_id)
+            assert out["bandwidth_profile_id"] == str(prof_id)
+            assert _json.loads(_json.dumps(out))["service_id"] == str(sub_id)
 
     app_upg = ApprovalRequest(
         id=uuid.uuid4(),
         tenant_id=t_id,
+        router_id=r_id,
         action_type=CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION,
         status=ApprovalStatusEnum.PENDING,
         summary="Upgrade",
@@ -1482,6 +1527,7 @@ async def test_approvals_execute_mcp_deferred_tools() -> None:
         },
         requested_by=uuid.uuid4(),
     )
+    sign_approval_dispatch(app_upg, dispatch_kind="mcp_tool", dispatch_op="rosgrid_execute_poe_aware_upgrade")
     with (
         patch("src.api.v1.bulk_and_updates._resolve_upgrade_stages", AsyncMock(return_value=[[r_id]])),
         patch(
@@ -1553,6 +1599,7 @@ async def test_poe_upgrade_rejects_foreign_or_missing_router_and_invalid_channel
 @pytest.mark.asyncio
 async def test_approvals_deferred_pppoe_reconnect_resolves_live_id_and_handles_disconnected() -> None:
     from src.api.v1.approvals import _execute_mcp_deferred_tool
+    from src.core.dispatch_security import sign_approval_dispatch
     from src.models.operations import ApprovalRequest, ApprovalStatusEnum
 
     t_id = uuid.uuid4()
@@ -1565,7 +1612,7 @@ async def test_approvals_deferred_pppoe_reconnect_resolves_live_id_and_handles_d
         id=uuid.uuid4(),
         tenant_id=t_id,
         router_id=r_id,
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         status=ApprovalStatusEnum.PENDING,
         summary="PPPoE Reconnect",
         requester_justification="Test Reconnect",
@@ -1578,6 +1625,7 @@ async def test_approvals_deferred_pppoe_reconnect_resolves_live_id_and_handles_d
         },
         requested_by=uuid.uuid4(),
     )
+    sign_approval_dispatch(app_req, dispatch_kind="mcp_tool", dispatch_op="rosgrid_reconnect_pppoe_client")
 
     # Caso A: sesion activa encontrada con live id -> remove llamado y RECONNECTED
     client_mock_a = AsyncMock()
@@ -1603,6 +1651,7 @@ async def test_approvals_deferred_pppoe_reconnect_resolves_live_id_and_handles_d
 @pytest.mark.asyncio
 async def test_approvals_deferred_poe_upgrade_forwards_channel_and_target_version() -> None:
     from src.api.v1.approvals import _execute_mcp_deferred_tool
+    from src.core.dispatch_security import sign_approval_dispatch
     from src.models.operations import ApprovalRequest, ApprovalStatusEnum
 
     t_id = uuid.uuid4()
@@ -1631,6 +1680,7 @@ async def test_approvals_deferred_poe_upgrade_forwards_channel_and_target_versio
         },
         requested_by=uuid.uuid4(),
     )
+    sign_approval_dispatch(app_upg, dispatch_kind="mcp_tool", dispatch_op="rosgrid_execute_poe_aware_upgrade")
 
     captured_req = []
 

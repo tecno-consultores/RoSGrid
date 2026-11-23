@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikApiError, MikrotikRestClient
 from src.models.core import SystemRoleEnum
@@ -64,7 +65,7 @@ async def _verify_anti_suicide_rule(
     if name == "www-ssl":
         if payload.disabled is True or (payload.port is not None and payload.port != svc_data.get("port")):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Operación bloqueada: No puedes deshabilitar el servicio www-ssl a través del cual RoSGrid administra este MikroTik.",
             )
 
@@ -74,7 +75,7 @@ async def _verify_anti_suicide_rule(
 # ============================================================================
 
 
-@router.get("/addresses")
+@router.get("/addresses", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ip_addresses(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -172,6 +173,7 @@ async def update_ip_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una dirección IP existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address:
@@ -239,6 +241,7 @@ async def delete_ip_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una dirección IP existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -281,7 +284,7 @@ async def delete_ip_address(
 # ============================================================================
 
 
-@router.get("/routes")
+@router.get("/routes", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_routes(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -381,6 +384,7 @@ async def update_route(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una ruta existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.dst_address:
@@ -452,6 +456,7 @@ async def delete_route(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una ruta bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -494,7 +499,7 @@ async def delete_route(
 # ============================================================================
 
 
-@router.get("/arp")
+@router.get("/arp", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_arp(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -570,6 +575,7 @@ async def update_arp(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una entrada ARP estática existente."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
@@ -613,6 +619,7 @@ async def delete_arp(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Limpia o elimina una entrada ARP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.delete(f"/ip/arp/{item_id}")
@@ -634,7 +641,7 @@ async def delete_arp(
 # ============================================================================
 
 
-@router.get("/pools")
+@router.get("/pools", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_pools(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -747,6 +754,7 @@ async def update_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica los rangos, nombre o next-pool de un pool IP existente."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
@@ -812,6 +820,7 @@ async def delete_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un pool de conexiones IP bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -854,7 +863,7 @@ async def delete_pool(
 # ============================================================================
 
 
-@router.get("/dhcp-server/leases")
+@router.get("/dhcp-server/leases", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_dhcp_leases(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -956,6 +965,7 @@ async def make_dhcp_lease_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Convierte un lease DHCP dinámico en reservación estática."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.post("/ip/dhcp-server/lease/make-static", json_data={"numbers": item_id})
@@ -989,6 +999,7 @@ async def update_dhcp_lease(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una reservación estática DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address:
@@ -1057,6 +1068,7 @@ async def delete_dhcp_lease(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Libera o elimina una concesión DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -1099,7 +1111,7 @@ async def delete_dhcp_lease(
 # ============================================================================
 
 
-@router.get("/dhcp-servers")
+@router.get("/dhcp-servers", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_dhcp_servers(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1221,6 +1233,7 @@ async def update_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Actualiza configuración de un servidor DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
@@ -1290,6 +1303,7 @@ async def delete_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -1327,7 +1341,7 @@ async def delete_dhcp_server(
     return res
 
 
-@router.get("/dhcp-server/networks")
+@router.get("/dhcp-server/networks", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_dhcp_networks(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1450,6 +1464,7 @@ async def update_dhcp_network(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una red existente del servidor DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
@@ -1519,6 +1534,7 @@ async def delete_dhcp_network(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una subred del servidor DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -1561,7 +1577,7 @@ async def delete_dhcp_network(
 # ============================================================================
 
 
-@router.get("/dhcp-clients")
+@router.get("/dhcp-clients", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_dhcp_clients(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1660,6 +1676,7 @@ async def update_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un cliente DHCP WAN."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.interface is not None:
@@ -1731,6 +1748,7 @@ async def delete_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un cliente DHCP WAN."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -1784,6 +1802,7 @@ async def renew_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Renueva concesión WAN del cliente DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.post("/ip/dhcp-client/renew", json_data={"numbers": item_id})
@@ -1816,6 +1835,7 @@ async def release_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Libera concesión WAN del cliente DHCP."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         res = await client.post("/ip/dhcp-client/release", json_data={"numbers": item_id})
@@ -1837,7 +1857,7 @@ async def release_dhcp_client(
 # ============================================================================
 
 
-@router.get("/dns")
+@router.get("/dns", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def get_dns_info(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -2009,6 +2029,7 @@ async def update_dns_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un registro DNS estático existente."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
@@ -2079,6 +2100,7 @@ async def delete_dns_static(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un registro DNS estático."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -2144,7 +2166,7 @@ async def flush_dns_cache(
     return res
 
 
-@router.get("/neighbors")
+@router.get("/neighbors", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_neighbors(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -2164,7 +2186,7 @@ async def list_neighbors(
 # ============================================================================
 
 
-@router.get("/services")
+@router.get("/services", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_services(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -2195,6 +2217,7 @@ async def update_service(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica puerto o IPs permitidas de un servicio con regla anti-suicidio en www-ssl y Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.port is not None:

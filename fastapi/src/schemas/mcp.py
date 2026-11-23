@@ -5,7 +5,9 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.core.dispatch_security import validate_no_reserved_internal_keys
 
 
 class McpJsonRpcRequest(BaseModel):
@@ -21,6 +23,12 @@ class McpJsonRpcRequest(BaseModel):
         "tools/call",
     ]
     params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("params", mode="after")
+    @classmethod
+    def _reject_reserved_params(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="params")
+        return result
 
 
 class McpToolDefinition(BaseModel):

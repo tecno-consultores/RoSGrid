@@ -265,7 +265,7 @@ graph TD
 | | `outbound_webhooks_enabled` | `true` | Despacho de webhooks firmados HMAC-SHA256 ante eventos críticos de red. |
 | | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik (28 directivas). |
 | | `rogue_dhcp_enabled` | `true` | Inspección de DHCP Snooping en bridges L2 y detección/aislamiento de servidores DHCP intrusos. |
-| **Telemetría & CVEs** | `syslog_collector_enabled` | `true` | Receptor BSD RFC 3164 en UDP `5514` (`514`) y RingBuffer en vivo por router en KeyDB. |
+| **Telemetría & CVEs** | `syslog_collector_enabled` | `true` | Receptor BSD RFC 3164 en UDP `5514` y RingBuffer en vivo por router en KeyDB. |
 | | `cve_scanner_enabled` | `true` | Matriz de vulnerabilidades RouterOS v7 (`/api/v1/inventory/cves`) con fuentes MikroTik + NIST NVD v2.0. |
 | | `prometheus_fleet_exporter_enabled` | `true` | Exportador OpenMetrics de flota MikroTik en `GET /api/v1/metrics/fleet`. |
 | **Suite Corporativa** | `config_drift_monitoring_enabled` | `false` | Detección de desviaciones contra la plantilla maestra (*Golden Baseline*). |
@@ -365,7 +365,7 @@ flowchart TD
 
 ### 8.9 Tolerancia a Carreras Multi-Pestaña en Rotación de Refresh Tokens (*Leeway*)
 
-- Para eliminar falsos positivos de `REUSE_DETECTED` (que cerraban abruptamente la sesión cuando un usuario tenía múltiples pestañas abiertas o cuando Axios emitía refrescos paralelos), el backend implementa una ventana de gracia configurable mediante `ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS` (por defecto 5 segundos).
+- Para eliminar falsos positivos de `REUSE_DETECTED` (que cerraban abruptamente la sesión cuando un usuario tenía múltiples pestañas abiertas o cuando `httpClient.ts` con `fetch` nativo emitía refrescos paralelos), el backend implementa una ventana de gracia configurable mediante `ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS` (por defecto 5 segundos).
 - Durante esta ventana, las solicitudes concurrentes que presenten el token recientemente rotado reciben el nuevo token vigente sin destruir la sesión. Superado el intervalo de gracia, se activa la respuesta de contención forzosa revocando la sesión completa en KeyDB y PostgreSQL.
 
 ### 8.10 Aislamiento Multi-Tenant en Llaves de Idempotencia
@@ -398,7 +398,7 @@ sequenceDiagram
 ```
 
 ### 9.1 Reglas de Autorización y Gobernanza RBAC
-1. **Restricción Exclusiva:** Únicamente los usuarios con `role == "SUPERADMIN_GLOBAL"` tienen acceso al endpoint `POST /api/v1/auth/switch-tenant` y al componente visual interactivo. Cualquier otro rol (`TENANT_ADMIN`, `OPERATOR`, `FIELD_TECH`) recibe un rechazo estricto `HTTP 403 Forbidden`.
+1. **Restricción Exclusiva:** Únicamente los usuarios con `role == "SUPERADMIN_GLOBAL"` tienen acceso al endpoint `POST /api/v1/auth/switch-tenant` y al componente visual interactivo. Cualquier otro rol (`TENANT_ADMIN`, `SUPPORT_L2`, `FIELD_TECH`) recibe un rechazo estricto `HTTP 403 Forbidden`.
 2. **Visualización Adaptativa:**
    - Para `SUPERADMIN_GLOBAL`: El elemento en cabecera es un botón táctico `🏢 {tenantSlug} ▾` con popover de búsqueda rápida (`🔍 Buscar empresa...`) y listado de empresas con indicador de empresa activa.
    - Para otros roles: El elemento se renderiza como una etiqueta estática (badge solo de lectura), garantizando que el operador permanezca consciente de su tenant sin opciones de evasión.

@@ -11,6 +11,11 @@ from typing import Any
 
 from src.core.crypto import encrypt_aes_gcm
 from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.discovery import (
+    discover_hardware,
+    inspect_router_syslog_config,
+)
+from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.models.inventory import (
     Router,
     RouterAdminStateEnum,
@@ -81,98 +86,6 @@ async def enrich_router_telemetry(redis: Any, tenant_id: uuid.UUID, r_id: uuid.U
     }
 
 
-async def _discover_identity(client: MikrotikRestClient, r: Router) -> None:
-    try:
-        ident_res = await client.get("/system/identity")
-        if isinstance(ident_res, dict) and "name" in ident_res:
-            new_ident = str(ident_res["name"]).strip()
-            if new_ident:
-                old_ident = r.ros_identity
-                r.ros_identity = new_ident
-                if old_ident and old_ident != new_ident:
-                    r.display_name = new_ident
-    except Exception as exc:
-        logger.debug("Discovery identity error: %s", exc)
-
-
-async def _discover_resource(client: MikrotikRestClient, r: Router) -> None:
-    try:
-        res_data = await client.get("/system/resource")
-        if isinstance(res_data, dict):
-            r.ros_version = res_data.get("version", r.ros_version)
-            r.board_name = res_data.get("board-name", r.board_name)
-            r.architecture_name = res_data.get("architecture-name", r.architecture_name)
-            if not r.model_name and r.board_name:
-                r.model_name = r.board_name
-    except Exception as exc:
-        logger.debug("Discovery resource error: %s", exc)
-
-
-async def _discover_routerboard(client: MikrotikRestClient, r: Router) -> None:
-    try:
-        rb_data = await client.get("/system/routerboard")
-        if isinstance(rb_data, dict):
-            r.model_name = rb_data.get("model", r.model_name or r.board_name)
-            r.firmware_version = rb_data.get("current-firmware", r.firmware_version)
-            r.upgrade_firmware_version = rb_data.get("upgrade-firmware", r.upgrade_firmware_version)
-            sn = rb_data.get("serial-number")
-            if sn and (not r.serial_number or r.serial_number == "UNKNOWN"):
-                r.serial_number = str(sn)
-    except Exception as exc:
-        logger.debug("Discovery routerboard error: %s", exc)
-
-
-async def discover_hardware(client: MikrotikRestClient, r: Router) -> None:
-    """Descubre identidad, recursos y routerboard mediante RouterOS REST API."""
-    await _discover_identity(client, r)
-    await _discover_resource(client, r)
-    await _discover_routerboard(client, r)
-
-
-def inspect_router_syslog_config(actions: Any, rules: Any = None) -> bool:
-    """Evalúa determinísticamente si RouterOS v7 tiene Syslog remoto activo hacia RoSGrid.
-
-    Criterio Canónico (Doble Candado - Espec 43):
-    1. Debe existir en /system/logging/action una acción con name == 'rosgridsyslog' y target == 'remote',
-       con destino 'remote' válido (distinto de '0.0.0.0' y no vacío).
-    2. Debe existir en /system/logging al menos una regla activa (disabled == false) que utilice
-       la acción 'rosgridsyslog'.
-    3. Las configuraciones de fábrica estándar de MikroTik (acciones 'memory', 'disk', 'echo', 'remote'
-       con 0.0.0.0 y sin reglas activas de RoSGrid) retornan estrictamente False.
-    """
-    if not isinstance(actions, list) or not isinstance(rules, list):
-        return False
-
-    has_valid_rosgrid_action = False
-    for act in actions:
-        if not isinstance(act, dict):
-            continue
-        name = str(act.get("name", "")).strip().lower()
-        target = str(act.get("target", "")).strip().lower()
-        remote_dest = str(act.get("remote", "")).strip()
-
-        # Candado 1: Acción debe llamarse estrictamente 'rosgridsyslog'
-        if name == "rosgridsyslog" and target == "remote":
-            if remote_dest and remote_dest != "0.0.0.0":
-                has_valid_rosgrid_action = True
-                break
-
-    if not has_valid_rosgrid_action:
-        return False
-
-    # Candado 2: Debe existir regla activa apuntando a 'rosgridsyslog'
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        act_name = str(rule.get("action", "")).strip().lower()
-        disabled_val = str(rule.get("disabled", "false")).strip().lower()
-        is_disabled = disabled_val in ("true", "yes", "1")
-        if act_name == "rosgridsyslog" and not is_disabled:
-            return True
-
-    return False
-
-
 async def discover_and_persist_syslog_status(
     client: MikrotikRestClient,
     tenant_id: uuid.UUID,
@@ -238,6 +151,12 @@ async def perform_discovery(client: MikrotikRestClient, r: Router, redis: Any = 
         r.last_discovery_sync_at = datetime.now(UTC)
         r.last_connection_error = None
         return True
+    except MikrotikSSLFingerprintMismatchError as ssl_exc:
+        r.is_reachable = False
+        r.ssl_trust_status = SSLTrustStatusEnum.FINGERPRINT_MISMATCH
+        r.last_connection_error = str(ssl_exc)
+        logger.warning("Discrepancia SSL TOFU en autodescubrimiento de %s: %s", r.display_name, ssl_exc)
+        raise
     except Exception as exc:
         r.is_reachable = False
         r.last_connection_error = str(exc)
@@ -256,8 +175,8 @@ async def resolve_active_maintenance_router_ids(
     try:
         from sqlalchemy import select
 
-        from src.api.v1.maintenance import purge_expired_maintenance_windows
         from src.models.inventory import MaintenanceWindow
+        from src.services.maintenance import purge_expired_maintenance_windows
 
         await purge_expired_maintenance_windows(db, tenant_id=tenant_id, commit=True)
         now_utc = datetime.now(UTC)
@@ -495,11 +414,8 @@ def build_router_from_csv(
         serial_number=item.serial_number.strip(),
         created_by=user_id,
     )
-    tags = [
-        RouterTag(tenant_id=tenant_id, router_id=router_id, tag_name=clean_tag)
-        for tag in item.tags
-        if (clean_tag := tag.strip().lower())
-    ]
+    unique_tags = list(dict.fromkeys(clean for tag in item.tags if (clean := tag.strip().lower())))
+    tags = [RouterTag(tenant_id=tenant_id, router_id=router_id, tag_name=clean_tag) for clean_tag in unique_tags]
     aad = f"{tenant_id}:{router_id}".encode()
     ct, iv, tag = encrypt_aes_gcm(item.api_password.encode("utf-8"), aad)
     vault = RouterCredentialsVault(

@@ -500,6 +500,7 @@ async def test_perform_pre_upgrade_backup_uses_export_router_rsc_and_rejects_emp
     t_id = uuid.uuid4()
     u_id = uuid.uuid4()
     db = AsyncMock()
+    db.add = MagicMock()
     mock_exec = MagicMock()
     mock_exec.scalar_one_or_none.return_value = None
     db.execute.return_value = mock_exec

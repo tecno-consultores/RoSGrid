@@ -3,7 +3,10 @@
 
 <script setup lang="ts">
   import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
   import type { Layer2RpcActionDescriptor } from '@/types';
+
+  const { t } = useI18n();
 
   const props = withDefaults(
     defineProps<{
@@ -91,9 +94,7 @@
   function handleSubmit(): void {
     if (!props.descriptor) return;
     const cleanedParams = Object.fromEntries(
-      Object.entries(formValues.value).filter(
-        ([, v]) => v !== '' && v !== undefined && v !== null,
-      ),
+      Object.entries(formValues.value).filter(([, v]) => v !== '' && v !== undefined && v !== null),
     );
     emit('submit', {
       action: props.descriptor.action,
@@ -134,13 +135,13 @@
         <div class="modal-header__titles">
           <h3 class="modal-title">{{ descriptor.icon }} {{ descriptor.label }}</h3>
           <span v-if="targetRowLabel" class="target-chip">
-            Objetivo: <code>{{ targetRowLabel }}</code>
+            {{ t('webfig.modals.layer2_rpc.target_prefix') }} <code>{{ targetRowLabel }}</code>
           </span>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal RPC"
+          :aria-label="t('webfig.modals.layer2_rpc.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -151,16 +152,15 @@
         <div class="rpc-meta-banner">
           <span class="meta-verb">POST /rest/.../{{ descriptor.action }}</span>
           <span v-if="descriptor.requires_safe_mode" class="badge-safemode">
-            🛡️ Safe Mode (60s)
+            {{ t('webfig.modals.layer2_rpc.safemode_badge') }}
           </span>
           <span v-if="descriptor.requires_confirmation" class="badge-confirm">
-            ⚠️ Requiere confirmación
+            {{ t('webfig.modals.layer2_rpc.confirm_badge') }}
           </span>
         </div>
 
         <p v-if="descriptor.params_schema.length === 0" class="empty-params-hint">
-          Esta acción RPC se ejecutará directamente sobre el registro seleccionado sin parámetros
-          adicionales.
+          {{ t('webfig.modals.layer2_rpc.empty_params_hint') }}
         </p>
 
         <div v-else class="rpc-fields-list">
@@ -204,14 +204,20 @@
         </div>
 
         <footer class="modal-footer">
-          <button type="button" class="btn-secondary" @click="emit('close')">Cancelar</button>
+          <button type="button" class="btn-secondary" @click="emit('close')">
+            {{ t('common.cancel') }}
+          </button>
           <button
             id="btn-confirm-rpc-action"
             type="submit"
             class="btn-primary"
             :disabled="isSubmitting"
           >
-            {{ isSubmitting ? '⏳ Ejecutando...' : `⚡ Ejecutar ${descriptor.action}` }}
+            {{
+              isSubmitting
+                ? t('webfig.modals.layer2_rpc.executing')
+                : t('webfig.modals.layer2_rpc.execute_action', { action: descriptor.action })
+            }}
           </button>
         </footer>
       </form>

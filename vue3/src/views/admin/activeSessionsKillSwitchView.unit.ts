@@ -114,12 +114,23 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
             session_id: 'sess-103',
             user_id: 'u-103',
             username: 'tech_other',
-            role: 'SECURITY_AUDITOR',
+            role: 'AUDITOR',
             ip_address: '10.0.0.96',
             user_agent: 'CustomBot/1.0',
             created_at: new Date().toISOString(),
             last_active_at: new Date().toISOString(),
             seconds_since_active: 10,
+          },
+          {
+            session_id: 'sess-104',
+            user_id: 'u-104',
+            username: 'tech_fallback',
+            role: '',
+            ip_address: '10.0.0.95',
+            user_agent: 'CustomBot/1.0',
+            created_at: new Date().toISOString(),
+            last_active_at: new Date().toISOString(),
+            seconds_since_active: 12,
           },
         ],
       },
@@ -145,6 +156,8 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
     expect(wrapper.text()).toContain('Windows PC');
     expect(wrapper.text()).toContain('macOS');
     expect(wrapper.text()).toContain('Navegador Web');
+    expect(wrapper.text()).toContain('NOC_MONITOR');
+    expect(wrapper.text()).not.toContain('GUEST');
 
     // Botón refrescar
     await wrapper.find('.btn-refresh').trigger('click');

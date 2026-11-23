@@ -17,7 +17,7 @@ Para optimizar la ergonomía operativa del NOC:
 2. **Conmutador de Vista Esquemática L2 (`#btn-wallboard-toggle-l2-view`) en `NocWallboardView.vue`:**
    - Cuando varios routers están co-ubicados en el mismo rack o torre, el operador puede alternar en la cabecera del Wallboard NOC entre **`🗺️ Mapa Geográfico`** y **`🕸️ Grafo Esquemático L2`** (que renderiza `L2TopologyView` embebido dentro del panel izquierdo del Wallboard NOC sin salir de la pantalla 24/7).
 3. **Simplificación del Menú Principal Izquierdo (`RgResponsiveShell.vue`):**
-   - Se retira el ítem suelto `Topología L2` de `globalNavItems` en `RgResponsiveShell.vue` (conservando la ruta `/topology/l2` en `vue-router` por retrocompatibilidad).
+   - En Hito `30.24` se retiró temporalmente el ítem suelto `Topología L2`; **actualizado en `v1.3.0` (M2):** `/topology/l2` (`L2TopologyView.vue`) está **activo y accesible** tanto como vista independiente (menú lateral `RgResponsiveShell.vue`, paleta `Ctrl+K` `RgCommandPalette.vue` y `DashboardHomeView.vue` bajo `l2_topology_enabled` + `TOPOLOGY_L2_CVE_SYSLOG_MCP`) como embebido en `NocWallboardView.vue`.
 
 ---
 

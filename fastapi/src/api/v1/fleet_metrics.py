@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.config import settings
+from src.core.config import is_dev_environment, settings
 from src.db.session import get_tenant_db_session
 from src.models.core import Tenant
 from src.models.inventory import Router
@@ -100,12 +100,12 @@ def _validate_scrape_auth(authorization: str | None = Header(None)) -> None:
 
     expected_token = settings.ROSGRID_PROMETHEUS_SCRAPE_TOKEN
     if not expected_token:
-        if settings.ROSGRID_ENV == "production":
+        if not is_dev_environment():
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
                     "code": "PROMETHEUS_UNAUTHORIZED",
-                    "message": "ROSGRID_PROMETHEUS_SCRAPE_TOKEN es obligatorio en producción.",
+                    "message": "ROSGRID_PROMETHEUS_SCRAPE_TOKEN es obligatorio fuera de entornos de desarrollo.",
                 },
             )
         return
@@ -205,7 +205,7 @@ async def get_prometheus_fleet_metrics(
     _auth: None = Depends(_validate_scrape_auth),
 ) -> Response:
     """Exportador dinámico de telemetría de flota en formato estándar Prometheus (cero persistencia en Postgres)."""
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         from src.db.session import set_tenant_context
 
         await set_tenant_context(db, None, is_superadmin=True)

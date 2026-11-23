@@ -190,7 +190,10 @@ describe('httpClient — Zero Trust & Interceptores', () => {
     });
 
     it('dispara redirección, purga localStorage y lanza ApiError cuando la rotación de token falla (401)', async () => {
-      window.localStorage.setItem('rosgrid_user', JSON.stringify({ id: 'usr-1', username: 'admin' }));
+      window.localStorage.setItem(
+        'rosgrid_user',
+        JSON.stringify({ id: 'usr-1', username: 'admin' }),
+      );
       window.localStorage.setItem('rosgrid_csrf', 'stale-csrf');
       window.localStorage.setItem('rosgrid_session_id', 'stale-sid');
 
@@ -380,10 +383,7 @@ describe('httpClient — Zero Trust & Interceptores', () => {
       expect(resFallback.status).toBe(200);
       expect(capturedCsrfs[0]).toBe('fallback-stored-csrf');
       expect(capturedCsrfs[1]).toBe('rotated-csrf-token-999');
-      expect(capturedRefreshCsrfs).toEqual([
-        'authoritative-cookie-csrf',
-        'fallback-stored-csrf',
-      ]);
+      expect(capturedRefreshCsrfs).toEqual(['authoritative-cookie-csrf', 'fallback-stored-csrf']);
 
       window.removeEventListener('rosgrid:csrf-refreshed', csrfEventSpy);
     });
@@ -437,7 +437,9 @@ describe('httpClient — Zero Trust & Interceptores', () => {
       expect(rPut.isMakerCheckerIntercepted).toBe(true);
       expect(mcSpy).toHaveBeenCalledOnce();
 
-      const rPatch = await http.patch('/api/v1/operations/notification-channels/1', { name: 'NOC-new' });
+      const rPatch = await http.patch('/api/v1/operations/notification-channels/1', {
+        name: 'NOC-new',
+      });
       expect(rPatch.status).toBe(200);
 
       const rDel = await http.delete('/api/v1/inventory/routers/1');
@@ -448,7 +450,9 @@ describe('httpClient — Zero Trust & Interceptores', () => {
         status: 0,
       });
 
-      expect(() => resolveUrl('https://evil.example.com/steal')).toThrow('Origen externo no autorizado');
+      expect(() => resolveUrl('https://evil.example.com/steal')).toThrow(
+        'Origen externo no autorizado',
+      );
       expect(() => resolveUrl('http://[::invalid')).toThrow('URL absoluta inválida en httpClient');
       window.removeEventListener('rosgrid:maker-checker-intercepted', mcSpy);
     });

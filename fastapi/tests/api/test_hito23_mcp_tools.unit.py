@@ -150,6 +150,7 @@ async def test_handle_execute_poe_aware_upgrade(mcp_context):
     t_id = mcp_context["tenant_id"]
     r_id = mcp_context["router_id"]
     db = AsyncMock()
+    db.add = MagicMock()
 
     with patch("src.api.v1.mcp._resolve_upgrade_stages", AsyncMock(return_value=[[r_id]])):
         res = await api_mcp._handle_execute_poe_aware_upgrade(

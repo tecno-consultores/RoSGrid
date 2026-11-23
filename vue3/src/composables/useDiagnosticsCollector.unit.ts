@@ -68,7 +68,12 @@ describe('useDiagnosticsCollector — Ring Buffer de Diagnóstico UI (Spec 72)',
     const { uiDiagnosticBuffer } = useDiagnosticsCollector();
     window.dispatchEvent(
       new CustomEvent(API_HEALTH_EVENT, {
-        detail: { ok: false, status: 500, latencyMs: 50, url: '/api/v1/system/diagnostics/ui-error' },
+        detail: {
+          ok: false,
+          status: 500,
+          latencyMs: 50,
+          url: '/api/v1/system/diagnostics/ui-error',
+        },
       }),
     );
     expect(uiDiagnosticBuffer.value.length).toBe(0);

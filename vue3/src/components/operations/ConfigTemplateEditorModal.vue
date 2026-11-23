@@ -5,6 +5,9 @@
   /* eslint-disable security/detect-object-injection */
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t } = useI18n();
 
   export interface TemplateVariable {
     key: string;
@@ -66,14 +69,14 @@
   const successMessage = ref('');
   const dryRunPreview = ref<string>('');
 
-  const categories = [
-    { value: 'NETWORK', label: 'Red & Interfaces' },
-    { value: 'SYSTEM', label: 'Sistema & Servicios' },
-    { value: 'SECURITY', label: 'Seguridad & Firewall' },
-    { value: 'ROUTING', label: 'Enrutamiento v7 BGP/OSPF' },
-    { value: 'MAINTENANCE', label: 'Mantenimiento & Respaldos' },
-    { value: 'CUSTOM', label: 'Personalizada' },
-  ];
+  const categories = computed(() => [
+    { value: 'NETWORK', label: t('bulk_ops.template_editor_modal.cat_network') },
+    { value: 'SYSTEM', label: t('bulk_ops.template_editor_modal.cat_system') },
+    { value: 'SECURITY', label: t('bulk_ops.template_editor_modal.cat_security') },
+    { value: 'ROUTING', label: t('bulk_ops.template_editor_modal.cat_routing') },
+    { value: 'MAINTENANCE', label: t('bulk_ops.template_editor_modal.cat_maintenance') },
+    { value: 'CUSTOM', label: t('bulk_ops.template_editor_modal.cat_custom') },
+  ]);
 
   function formatStepPayloadDraft(payload: TemplateStep['payload']): string {
     if (payload === undefined || payload === null) return '{}';
@@ -99,7 +102,9 @@
     syncDraftsFromSteps();
     rawJsonText.value = JSON.stringify(steps.value, null, 2);
     errorMessage.value = '';
-    successMessage.value = `Plantilla predefinida "${preset.name}" cargada correctamente.`;
+    successMessage.value = t('bulk_ops.template_editor_modal.msg_preset_loaded', {
+      name: preset.name,
+    });
     updatePreview();
   }
 
@@ -120,7 +125,7 @@
       variables.value = [
         {
           key: 'param_valor',
-          label: 'Parámetro de configuración',
+          label: t('bulk_ops.template_editor_modal.default_param_label'),
           default_val: '',
           var_type: 'string',
         },
@@ -154,9 +159,10 @@
   }
 
   function addVariable() {
+    const nextNum = variables.value.length + 1;
     variables.value.push({
-      key: `var_${variables.value.length + 1}`,
-      label: `Nueva Variable ${variables.value.length + 1}`,
+      key: `var_${nextNum}`,
+      label: t('bulk_ops.template_editor_modal.default_var_label', { n: nextNum }),
       default_val: '',
       var_type: 'string',
     });
@@ -206,10 +212,10 @@
         syncStepsToRaw();
         updatePreview();
       } else {
-        stepJsonErrors.value[index] = 'El payload debe ser un objeto JSON válido (ej. { "key": "val" }).';
+        stepJsonErrors.value[index] = t('bulk_ops.template_editor_modal.err_step_json_obj');
       }
     } catch {
-      stepJsonErrors.value[index] = 'Sintaxis JSON inválida en el payload de este paso.';
+      stepJsonErrors.value[index] = t('bulk_ops.template_editor_modal.err_step_json_syntax');
     }
   }
 
@@ -241,10 +247,10 @@
         syncDraftsFromSteps();
         errorMessage.value = '';
       } else {
-        errorMessage.value = 'El JSON de pasos debe ser un arreglo de objetos.';
+        errorMessage.value = t('bulk_ops.template_editor_modal.err_raw_json_array');
       }
     } catch {
-      errorMessage.value = 'Sintaxis JSON inválida en los pasos de la plantilla.';
+      errorMessage.value = t('bulk_ops.template_editor_modal.err_raw_json_syntax');
     }
     renderDryRunPreview();
   }
@@ -263,12 +269,12 @@
 
     const cleanName = name.value.trim().toUpperCase();
     if (!cleanName) {
-      errorMessage.value = 'El nombre de la plantilla es obligatorio.';
+      errorMessage.value = t('bulk_ops.template_editor_modal.err_name_required');
       activeTab.value = 'general';
       return;
     }
     if (!description.value.trim()) {
-      errorMessage.value = 'La descripción es obligatoria.';
+      errorMessage.value = t('bulk_ops.template_editor_modal.err_desc_required');
       activeTab.value = 'general';
       return;
     }
@@ -277,13 +283,13 @@
       syncRawToSteps();
       if (errorMessage.value) return;
     } else if (stepJsonErrors.value.some(Boolean)) {
-      errorMessage.value = 'Corrige los errores de sintaxis JSON en los pasos antes de guardar.';
+      errorMessage.value = t('bulk_ops.template_editor_modal.err_fix_step_json');
       activeTab.value = 'steps';
       return;
     }
 
     if (steps.value.length === 0) {
-      errorMessage.value = 'La plantilla debe contener al menos un paso de ejecución.';
+      errorMessage.value = t('bulk_ops.template_editor_modal.err_min_one_step');
       activeTab.value = 'steps';
       return;
     }
@@ -304,11 +310,11 @@
           `/api/v1/operations/templates/${props.templateToEdit.id}`,
           payload,
         );
-        successMessage.value = 'Plantilla actualizada exitosamente.';
+        successMessage.value = t('bulk_ops.template_editor_modal.msg_updated');
         emit('saved', res.data);
       } else {
         const res = await http.post<TemplateItem>('/api/v1/operations/templates', payload);
-        successMessage.value = 'Plantilla creada exitosamente.';
+        successMessage.value = t('bulk_ops.template_editor_modal.msg_created');
         emit('saved', res.data);
       }
       setTimeout(() => {
@@ -324,7 +330,7 @@
         errorObj.detail ||
         errorObj.response?.data?.detail ||
         errorObj.message ||
-        'Error al guardar la plantilla.';
+        t('bulk_ops.template_editor_modal.err_save');
     } finally {
       isSubmitting.value = false;
     }
@@ -366,12 +372,16 @@
       <header class="modal-header">
         <h2 id="template-editor-title" class="modal-title">
           <span class="icon" aria-hidden="true">⚡</span>
-          {{ isEditing ? 'Editar Plantilla Golden Config' : 'Nueva Plantilla Golden Config' }}
+          {{
+            isEditing
+              ? t('bulk_ops.template_editor_modal.title_edit')
+              : t('bulk_ops.template_editor_modal.title_new')
+          }}
         </h2>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar configurador de plantillas"
+          :aria-label="t('bulk_ops.template_editor_modal.close_aria')"
           @click="handleClose"
         >
           ✕
@@ -379,14 +389,14 @@
       </header>
 
       <!-- Pestañas de Navegación del Editor -->
-      <nav class="modal-tabs" aria-label="Secciones del editor de plantilla">
+      <nav class="modal-tabs" :aria-label="t('bulk_ops.template_editor_modal.tabs_aria')">
         <button
           type="button"
           class="tab-btn"
           :class="{ 'tab-btn--active': activeTab === 'general' }"
           @click="activeTab = 'general'"
         >
-          1. Metadatos & Categoría
+          {{ t('bulk_ops.template_editor_modal.tab_general') }}
         </button>
         <button
           type="button"
@@ -394,7 +404,7 @@
           :class="{ 'tab-btn--active': activeTab === 'variables' }"
           @click="activeTab = 'variables'"
         >
-          2. Variables Dinámicas ({{ variables.length }})
+          {{ t('bulk_ops.template_editor_modal.tab_variables', { count: variables.length }) }}
         </button>
         <button
           type="button"
@@ -402,7 +412,7 @@
           :class="{ 'tab-btn--active': activeTab === 'steps' }"
           @click="activeTab = 'steps'"
         >
-          3. Pasos de Ejecución ({{ steps.length }})
+          {{ t('bulk_ops.template_editor_modal.tab_steps', { count: steps.length }) }}
         </button>
         <button
           type="button"
@@ -415,7 +425,7 @@
             }
           "
         >
-          4. Dry-Run / Previsualizador
+          {{ t('bulk_ops.template_editor_modal.tab_preview') }}
         </button>
       </nav>
 
@@ -435,28 +445,36 @@
           <!-- Selector de Plantilla Predefinida del Sistema -->
           <div class="preset-card">
             <div class="preset-card-header">
-              <span class="preset-badge">⚡ PLANTILLA PREDEFINIDA</span>
-              <span class="preset-hint"
-                >Puedes autocompletar con una plantilla estándar de RouterOS v7</span
-              >
+              <span class="preset-badge">{{
+                t('bulk_ops.template_editor_modal.preset_badge')
+              }}</span>
+              <span class="preset-hint">{{ t('bulk_ops.template_editor_modal.preset_hint') }}</span>
             </div>
             <div class="preset-selector-row">
-              <label for="preset-select" class="form-label mb-0 font-bold">Cargar Preset:</label>
+              <label for="preset-select" class="form-label mb-0 font-bold">{{
+                t('bulk_ops.template_editor_modal.lbl_load_preset')
+              }}</label>
               <select
                 id="preset-select"
                 v-model="selectedPresetKey"
                 class="form-control form-select-preset"
-                aria-label="Cargar plantilla predefinida"
+                :aria-label="t('bulk_ops.template_editor_modal.aria_load_preset')"
                 @change="loadPredefinedPreset(($event.target as HTMLSelectElement).value)"
               >
-                <option value="">-- Seleccionar plantilla predefinida recomendada --</option>
-                <option value="CLIENTE_NTP">🕒 Cliente NTP (/system ntp client) [SYSTEM]</option>
-                <option value="DNS_CORPORATIVO_RESILIENTE">
-                  🌐 DNS Corporativo Resiliente [NETWORK]
+                <option value="">
+                  {{ t('bulk_ops.template_editor_modal.opt_select_preset') }}
                 </option>
-                <option value="SNMP_V2C_MONITOREO_NOC">🛡️ SNMP v2c Monitoreo NOC [SECURITY]</option>
+                <option value="CLIENTE_NTP">
+                  {{ t('bulk_ops.template_editor_modal.preset_ntp') }}
+                </option>
+                <option value="DNS_CORPORATIVO_RESILIENTE">
+                  {{ t('bulk_ops.template_editor_modal.preset_dns') }}
+                </option>
+                <option value="SNMP_V2C_MONITOREO_NOC">
+                  {{ t('bulk_ops.template_editor_modal.preset_snmp') }}
+                </option>
                 <option value="SYSLOG_CENTRALIZADO_ROSGRID">
-                  📜 Syslog Centralizado RoSGrid [SECURITY]
+                  {{ t('bulk_ops.template_editor_modal.preset_syslog') }}
                 </option>
               </select>
             </div>
@@ -464,23 +482,26 @@
 
           <div class="form-group">
             <label for="tpl-name" class="form-label">
-              Identificador de la Plantilla: <span class="required">*</span>
+              {{ t('bulk_ops.template_editor_modal.lbl_tpl_name') }}
+              <span class="required">*</span>
             </label>
             <input
               id="tpl-name"
               v-model="name"
               type="text"
               class="form-control"
-              placeholder="Ej. DNS_CORPORATIVO_EMERGENCIA"
+              :placeholder="t('bulk_ops.template_editor_modal.ph_tpl_name')"
               maxlength="120"
               @input="formatName(($event.target as HTMLInputElement).value)"
             />
-            <span class="help-text">Se normaliza en MAYÚSCULAS_CON_GUIONES_BAJOS</span>
+            <span class="help-text">{{ t('bulk_ops.template_editor_modal.help_tpl_name') }}</span>
           </div>
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="tpl-category" class="form-label">Categoría:</label>
+              <label for="tpl-category" class="form-label">{{
+                t('bulk_ops.template_editor_modal.lbl_category')
+              }}</label>
               <select id="tpl-category" v-model="category" class="form-control">
                 <option v-for="cat in categories" :key="cat.value" :value="cat.value">
                   {{ cat.label }}
@@ -492,8 +513,8 @@
               <label class="checkbox-label">
                 <input v-model="requiresSafemode" type="checkbox" class="form-checkbox" />
                 <span class="checkbox-text">
-                  <strong>Safe Mode de 60s Obligatorio</strong> (Reversión automática si se pierde
-                  conectividad)
+                  <strong>{{ t('bulk_ops.template_editor_modal.safemode_strong') }}</strong>
+                  {{ t('bulk_ops.template_editor_modal.safemode_desc') }}
                 </span>
               </label>
             </div>
@@ -501,14 +522,15 @@
 
           <div class="form-group">
             <label for="tpl-desc" class="form-label">
-              Descripción & Propósito Operativo: <span class="required">*</span>
+              {{ t('bulk_ops.template_editor_modal.lbl_description') }}
+              <span class="required">*</span>
             </label>
             <textarea
               id="tpl-desc"
               v-model="description"
               class="form-control textarea"
               rows="3"
-              placeholder="Explica qué hace esta plantilla, su impacto en la flota y cuándo debe ser aplicada."
+              :placeholder="t('bulk_ops.template_editor_modal.ph_description')"
             ></textarea>
           </div>
         </div>
@@ -517,14 +539,13 @@
         <div v-show="activeTab === 'variables'" class="tab-pane">
           <div class="pane-header-row">
             <div>
-              <h3 class="pane-title">Variables Parametrizables</h3>
+              <h3 class="pane-title">{{ t('bulk_ops.template_editor_modal.vars_title') }}</h3>
               <p class="pane-subtitle">
-                Estas variables serán solicitadas al operador antes de ejecutar la acción sobre la
-                flota.
+                {{ t('bulk_ops.template_editor_modal.vars_subtitle') }}
               </p>
             </div>
             <button type="button" class="btn-secondary-sm" @click="addVariable">
-              + Agregar Variable
+              {{ t('bulk_ops.template_editor_modal.btn_add_var') }}
             </button>
           </div>
 
@@ -532,37 +553,42 @@
             <div v-for="(v, idx) in variables" :key="idx" class="var-item-card">
               <div class="var-field flex-2">
                 <label :for="'var-key-' + idx" class="var-label"
-                  >Clave &#123;&#123; {{ v.key }} &#125;&#125;:</label
+                  >{{ t('bulk_ops.template_editor_modal.lbl_var_key') }} &#123;&#123;
+                  {{ v.key }} &#125;&#125;:</label
                 >
                 <input
                   :id="'var-key-' + idx"
                   v-model="v.key"
                   type="text"
                   class="form-control form-control--mono"
-                  placeholder="ej. dns_primario"
+                  :placeholder="t('bulk_ops.template_editor_modal.ph_var_key')"
                   @input="updatePreview"
                 />
               </div>
 
               <div class="var-field flex-3">
-                <label :for="'var-label-' + idx" class="var-label">Etiqueta Descriptiva:</label>
+                <label :for="'var-label-' + idx" class="var-label">{{
+                  t('bulk_ops.template_editor_modal.lbl_var_label')
+                }}</label>
                 <input
                   :id="'var-label-' + idx"
                   v-model="v.label"
                   type="text"
                   class="form-control"
-                  placeholder="ej. Servidor DNS Primario"
+                  :placeholder="t('bulk_ops.template_editor_modal.ph_var_label')"
                 />
               </div>
 
               <div class="var-field flex-2">
-                <label :for="'var-def-' + idx" class="var-label">Valor por Defecto:</label>
+                <label :for="'var-def-' + idx" class="var-label">{{
+                  t('bulk_ops.template_editor_modal.lbl_var_default')
+                }}</label>
                 <input
                   :id="'var-def-' + idx"
                   v-model="v.default_val"
                   type="text"
                   class="form-control form-control--mono"
-                  placeholder="ej. 1.1.1.1"
+                  :placeholder="t('bulk_ops.template_editor_modal.ph_var_default')"
                   @input="updatePreview"
                 />
               </div>
@@ -570,8 +596,8 @@
               <button
                 type="button"
                 class="btn-icon-danger"
-                title="Eliminar variable"
-                aria-label="Eliminar variable"
+                :title="t('bulk_ops.template_editor_modal.aria_remove_var')"
+                :aria-label="t('bulk_ops.template_editor_modal.aria_remove_var')"
                 @click="removeVariable(idx)"
               >
                 🗑️
@@ -584,9 +610,9 @@
         <div v-show="activeTab === 'steps'" class="tab-pane">
           <div class="pane-header-row">
             <div>
-              <h3 class="pane-title">Pasos REST / Comandos RouterOS</h3>
+              <h3 class="pane-title">{{ t('bulk_ops.template_editor_modal.steps_title') }}</h3>
               <p class="pane-subtitle">
-                Secuencia de comandos que ejecutará cada router de forma transaccional.
+                {{ t('bulk_ops.template_editor_modal.steps_subtitle') }}
               </p>
             </div>
             <div class="pane-actions">
@@ -599,41 +625,43 @@
                   else syncStepsToRaw();
                 "
               >
-                {{ rawJsonMode ? 'Visual' : '{ } JSON' }}
+                {{ rawJsonMode ? t('bulk_ops.template_editor_modal.mode_visual') : '{ } JSON' }}
               </button>
               <button v-if="!rawJsonMode" type="button" class="btn-secondary-sm" @click="addStep">
-                + Agregar Paso
+                {{ t('bulk_ops.template_editor_modal.btn_add_step') }}
               </button>
             </div>
           </div>
 
           <!-- Modo JSON Crudo -->
           <div v-if="rawJsonMode" class="raw-json-container">
-            <label for="tpl-raw-json" class="form-label">Estructura JSON de Pasos REST:</label>
+            <label for="tpl-raw-json" class="form-label">{{
+              t('bulk_ops.template_editor_modal.lbl_raw_json')
+            }}</label>
             <textarea
               id="tpl-raw-json"
               v-model="rawJsonText"
               class="form-control textarea mono-editor"
               rows="10"
-              aria-label="Estructura JSON de pasos REST RouterOS v7"
+              :aria-label="t('bulk_ops.template_editor_modal.aria_raw_json')"
               placeholder="[ { 'method': 'PATCH', 'endpoint': 'ip/dns', 'payload': { ... } } ]"
               @input="updatePreview"
             ></textarea>
-            <span class="help-text"
-              >Edita directamente la estructura JSON de pasos REST RouterOS v7.</span
-            >
+            <span class="help-text">{{ t('bulk_ops.template_editor_modal.help_raw_json') }}</span>
           </div>
 
           <!-- Modo Estructurado Visual -->
           <div v-else class="steps-list">
             <div v-for="(st, idx) in steps" :key="idx" class="step-card">
               <div class="step-card-header">
-                <span class="step-number">Paso #{{ idx + 1 }}</span>
+                <span class="step-number">{{
+                  t('bulk_ops.template_editor_modal.step_number', { n: idx + 1 })
+                }}</span>
                 <button
                   type="button"
                   class="btn-icon-danger"
-                  title="Eliminar paso"
-                  :aria-label="`Eliminar paso ${idx + 1}`"
+                  :title="t('bulk_ops.template_editor_modal.title_remove_step')"
+                  :aria-label="t('bulk_ops.template_editor_modal.aria_remove_step', { n: idx + 1 })"
                   @click="removeStep(idx)"
                 >
                   🗑️
@@ -642,7 +670,9 @@
 
               <div class="form-row">
                 <div class="form-group flex-1">
-                  <label :for="`step-method-${idx}`" class="form-label">Método REST:</label>
+                  <label :for="`step-method-${idx}`" class="form-label">{{
+                    t('bulk_ops.template_editor_modal.lbl_rest_method')
+                  }}</label>
                   <select
                     :id="`step-method-${idx}`"
                     v-model="st.method"
@@ -652,23 +682,27 @@
                       updatePreview();
                     "
                   >
-                    <option value="PATCH">PATCH (Actualizar propiedad)</option>
-                    <option value="POST">POST (Crear recurso / Ejecutar script)</option>
-                    <option value="PUT">PUT (Reemplazar configuración)</option>
-                    <option value="DELETE">DELETE (Remover elemento)</option>
+                    <option value="PATCH">
+                      {{ t('bulk_ops.template_editor_modal.opt_patch') }}
+                    </option>
+                    <option value="POST">{{ t('bulk_ops.template_editor_modal.opt_post') }}</option>
+                    <option value="PUT">{{ t('bulk_ops.template_editor_modal.opt_put') }}</option>
+                    <option value="DELETE">
+                      {{ t('bulk_ops.template_editor_modal.opt_delete') }}
+                    </option>
                   </select>
                 </div>
 
                 <div class="form-group flex-2">
-                  <label :for="`step-endpoint-${idx}`" class="form-label"
-                    >Endpoint RouterOS (/rest/...):</label
-                  >
+                  <label :for="`step-endpoint-${idx}`" class="form-label">{{
+                    t('bulk_ops.template_editor_modal.lbl_endpoint')
+                  }}</label>
                   <input
                     :id="`step-endpoint-${idx}`"
                     v-model="st.endpoint"
                     type="text"
                     class="form-control form-control--mono"
-                    placeholder="ej. ip/dns, system/ntp/client, snmp"
+                    :placeholder="t('bulk_ops.template_editor_modal.ph_endpoint')"
                     @input="
                       syncStepsToRaw();
                       updatePreview();
@@ -678,9 +712,9 @@
               </div>
 
               <div class="form-group">
-                <label :for="`step-payload-${idx}`" class="form-label"
-                  >Payload JSON (parámetros y variables):</label
-                >
+                <label :for="`step-payload-${idx}`" class="form-label">{{
+                  t('bulk_ops.template_editor_modal.lbl_payload_json')
+                }}</label>
                 <textarea
                   :id="`step-payload-${idx}`"
                   :value="stepJsonDrafts[idx] ?? ''"
@@ -689,9 +723,7 @@
                   rows="3"
                   :aria-invalid="Boolean(stepJsonErrors[idx])"
                   placeholder="{ 'servers': '{{ dns_servers }}' }"
-                  @input="
-                    (e) => onStepPayloadInput(idx, (e.target as HTMLTextAreaElement).value)
-                  "
+                  @input="(e) => onStepPayloadInput(idx, (e.target as HTMLTextAreaElement).value)"
                 ></textarea>
                 <p v-if="stepJsonErrors[idx]" class="step-json-error" role="alert">
                   ⚠️ {{ stepJsonErrors[idx] }}
@@ -705,14 +737,13 @@
         <div v-show="activeTab === 'preview'" class="tab-pane">
           <div class="pane-header-row">
             <div>
-              <h3 class="pane-title">Previsualización de Renderizado en Pre-Vuelo</h3>
+              <h3 class="pane-title">{{ t('bulk_ops.template_editor_modal.preview_title') }}</h3>
               <p class="pane-subtitle">
-                Así se construirá la carga útil final para cada router con las variables
-                sustituidas.
+                {{ t('bulk_ops.template_editor_modal.preview_subtitle') }}
               </p>
             </div>
             <button type="button" class="btn-secondary-sm" @click="updatePreview">
-              🔄 Actualizar Renderizado
+              {{ t('bulk_ops.template_editor_modal.btn_refresh_preview') }}
             </button>
           </div>
 
@@ -722,11 +753,17 @@
 
       <footer class="modal-footer">
         <button type="button" class="btn-secondary" :disabled="isSubmitting" @click="handleClose">
-          Cancelar
+          {{ t('common.cancel') }}
         </button>
 
         <button type="button" class="btn-primary" :disabled="isSubmitting" @click="handleSave">
-          {{ isSubmitting ? 'Guardando...' : isEditing ? 'Guardar Cambios' : '+ Crear Plantilla' }}
+          {{
+            isSubmitting
+              ? t('common.saving')
+              : isEditing
+                ? t('common.save_changes')
+                : t('bulk_ops.template_editor_modal.btn_create_tpl')
+          }}
         </button>
       </footer>
     </div>

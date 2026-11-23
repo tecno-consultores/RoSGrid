@@ -116,6 +116,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_history_hashes: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     role: Mapped[SystemRoleEnum] = mapped_column(
         Enum(SystemRoleEnum, name="system_role_enum", create_type=False), nullable=False
     )

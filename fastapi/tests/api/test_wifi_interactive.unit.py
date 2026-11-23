@@ -62,6 +62,7 @@ def mock_router(sample_claims: dict) -> Router:
 @pytest.fixture
 def mock_db(mock_router: Router) -> AsyncMock:
     db = AsyncMock()
+    db.add = MagicMock()
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = mock_router
     db.execute.return_value = mock_res
@@ -71,6 +72,7 @@ def mock_db(mock_router: Router) -> AsyncMock:
 @pytest.fixture
 def mock_db_not_found() -> AsyncMock:
     db = AsyncMock()
+    db.add = MagicMock()
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None
     db.execute.return_value = mock_res

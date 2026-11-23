@@ -77,7 +77,11 @@
     );
   });
 
-  function isRouterOnline(r: { is_reachable?: boolean; operational_status?: string; is_online?: boolean }): boolean {
+  function isRouterOnline(r: {
+    is_reachable?: boolean;
+    operational_status?: string;
+    is_online?: boolean;
+  }): boolean {
     if (r.is_online !== undefined) return r.is_online;
     if (r.operational_status) return r.operational_status === 'ONLINE';
     return r.is_reachable !== false;
@@ -86,9 +90,7 @@
   function openBatchBackupModal() {
     batchResults.value = null;
     batchSearchQuery.value = '';
-    const onlineIds = inventoryStore.routers
-      .filter((r) => isRouterOnline(r))
-      .map((r) => r.id);
+    const onlineIds = inventoryStore.routers.filter((r) => isRouterOnline(r)).map((r) => r.id);
     selectedBatchRouterIds.value =
       onlineIds.length > 0 ? onlineIds : inventoryStore.routers.map((r) => r.id);
     isBatchModalOpen.value = true;
@@ -113,12 +115,9 @@
     isBatchRunning.value = true;
     error.value = null;
     try {
-      const res = await http.post<BatchBackupTriggerResponseData>(
-        '/api/v1/backups/batch-trigger',
-        {
-          router_ids: selectedBatchRouterIds.value,
-        },
-      );
+      const res = await http.post<BatchBackupTriggerResponseData>('/api/v1/backups/batch-trigger', {
+        router_ids: selectedBatchRouterIds.value,
+      });
       batchResults.value = res.data;
       backupSuccessMsg.value = `Respaldo múltiple completado: ${res.data.created_count} nuevos, ${res.data.deduplicated_count} sin cambios (deduplicados), ${res.data.failed_count} fallidos.`;
       if (routerId.value && selectedBatchRouterIds.value.includes(routerId.value)) {
@@ -141,7 +140,9 @@
     loading.value = true;
     error.value = null;
     try {
-      const res = await http.get<{ items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/backups`);
+      const res = await http.get<{ items?: WebFigDynamic[] }>(
+        `/api/v1/routers/${routerId.value}/backups`,
+      );
       const raw = res.data?.items || [];
       backups.value = raw.map((b: WebFigDynamic) => ({
         id: String(b.id || ''),
@@ -163,7 +164,10 @@
       loading.value = false;
       if (backups.value.length === 0) {
         selectedBaseId.value = '';
-      } else if (!selectedBaseId.value || !backups.value.some((b) => b.id === selectedBaseId.value)) {
+      } else if (
+        !selectedBaseId.value ||
+        !backups.value.some((b) => b.id === selectedBaseId.value)
+      ) {
         selectedBaseId.value = backups.value[0].id;
       }
       compareDiff();
@@ -446,7 +450,13 @@
     <!-- Cabecera de la vista -->
     <header class="diff-header">
       <div>
-        <h1 id="diff-title" class="diff-title">{{ t('backups_diff.title') }}</h1>
+        <component
+          :is="route.path.includes('/webfig/') ? 'h2' : 'h1'"
+          id="diff-title"
+          class="diff-title"
+        >
+          {{ t('backups_diff.title') }}
+        </component>
         <p class="diff-subtitle">
           {{ t('backups_diff.subtitle') }}
         </p>
@@ -510,7 +520,9 @@
     <div class="diff-layout">
       <!-- Columna Izquierda: Línea de tiempo de 30 días -->
       <section class="backups-sidebar" aria-labelledby="sidebar-backups-title">
-        <h2 id="sidebar-backups-title" class="sidebar-heading">{{ t('backups_diff.sidebar_title') }}</h2>
+        <h2 id="sidebar-backups-title" class="sidebar-heading">
+          {{ t('backups_diff.sidebar_title') }}
+        </h2>
 
         <div v-if="loading" class="sidebar-loading">{{ t('backups_diff.loading_backups') }}</div>
 
@@ -539,12 +551,12 @@
                 {{ new Date(b.created_at).toLocaleString() }}
               </span>
               <div class="backup-top-badges">
-                <span v-if="selectedBaseId === b.id" class="badge-pill badge-pill--base"
-                  >{{ t('backups_diff.badge_base') }}</span
-                >
-                <span v-if="selectedTargetId === b.id" class="badge-pill badge-pill--target"
-                  >{{ t('backups_diff.badge_target') }}</span
-                >
+                <span v-if="selectedBaseId === b.id" class="badge-pill badge-pill--base">{{
+                  t('backups_diff.badge_base')
+                }}</span>
+                <span v-if="selectedTargetId === b.id" class="badge-pill badge-pill--target">{{
+                  t('backups_diff.badge_target')
+                }}</span>
                 <span class="ros-tag">v{{ b.ros_version_at_backup }}</span>
               </div>
             </div>
@@ -680,7 +692,8 @@
             </div>
 
             <div class="keyboard-hint" title="Usa las teclas 'n' y 'p' para navegar diferencias">
-              <kbd>n</kbd> {{ t('backups_diff.keyboard_hint').split('/')[0] }} / <kbd>p</kbd> {{ t('backups_diff.keyboard_hint').split('/')[1] }}
+              <kbd>n</kbd> {{ t('backups_diff.keyboard_hint').split('/')[0] }} / <kbd>p</kbd>
+              {{ t('backups_diff.keyboard_hint').split('/')[1] }}
             </div>
           </div>
         </div>
@@ -694,7 +707,9 @@
         </div>
 
         <!-- Área de código diff -->
-        <div v-else-if="diffLoading" class="diff-loading">{{ t('backups_diff.calculating_diff') }}</div>
+        <div v-else-if="diffLoading" class="diff-loading">
+          {{ t('backups_diff.calculating_diff') }}
+        </div>
 
         <!-- Modo Lado a Lado (Split) -->
         <div
@@ -808,7 +823,8 @@
               📦 Respaldo Simultáneo de Múltiples Equipos (.rsc)
             </h2>
             <p class="batch-modal-subtitle">
-              Selecciona los routers a respaldar. Los equipos sin cambios aplicarán deduplicación inteligente SHA-256.
+              Selecciona los routers a respaldar. Los equipos sin cambios aplicarán deduplicación
+              inteligente SHA-256.
             </p>
           </div>
           <button
@@ -822,9 +838,7 @@
         </header>
 
         <div class="batch-toolbar">
-          <label for="batch-backup-search" class="sr-only">
-            Buscar equipo por nombre o IP
-          </label>
+          <label for="batch-backup-search" class="sr-only"> Buscar equipo por nombre o IP </label>
           <input
             id="batch-backup-search"
             v-model="batchSearchQuery"
@@ -890,7 +904,12 @@
           </label>
         </div>
 
-        <div v-if="batchResults" class="batch-results-box" role="region" aria-label="Resultados del respaldo por lote">
+        <div
+          v-if="batchResults"
+          class="batch-results-box"
+          role="region"
+          aria-label="Resultados del respaldo por lote"
+        >
           <div class="batch-results-summary">
             <span class="badge badge--added">✅ {{ batchResults.created_count }} Nuevos</span>
             <span class="badge badge--bin-available">
@@ -901,7 +920,11 @@
             </span>
           </div>
           <ul class="batch-results-list">
-            <li v-for="resItem in batchResults.results" :key="resItem.router_id" class="batch-result-row">
+            <li
+              v-for="resItem in batchResults.results"
+              :key="resItem.router_id"
+              class="batch-result-row"
+            >
               <strong>{{ resItem.display_name }}</strong>
               <span>
                 {{
@@ -917,9 +940,7 @@
         </div>
 
         <footer class="batch-modal-footer">
-          <button type="button" class="btn-text" @click="isBatchModalOpen = false">
-            Cerrar
-          </button>
+          <button type="button" class="btn-text" @click="isBatchModalOpen = false">Cerrar</button>
           <button
             id="btn-execute-batch-backup"
             type="button"
@@ -1024,13 +1045,13 @@
   }
 
   .btn--primary {
-    background-color: #0284c7;
+    background-color: #0369a1;
     color: #ffffff;
-    border-color: #0369a1;
+    border-color: #075985;
   }
 
   .btn--primary:hover:not(:disabled) {
-    background-color: #0369a1;
+    background-color: #075985;
   }
 
   .alert {
@@ -1172,7 +1193,7 @@
 
   .ros-tag {
     font-size: 0.7rem;
-    background: #0284c7;
+    background: #0369a1;
     color: white;
     padding: 0.1rem 0.4rem;
     border-radius: 3px;
@@ -1205,7 +1226,7 @@
 
   .badge--removed {
     background: rgba(239, 68, 68, 0.2);
-    color: #f87171;
+    color: #fca5a5;
     border: 1px solid rgba(239, 68, 68, 0.4);
   }
 
@@ -1227,7 +1248,7 @@
   }
 
   .btn-text--active {
-    background: #0284c7;
+    background: #0369a1;
     color: white;
     border-color: #38bdf8;
   }
@@ -1287,7 +1308,7 @@
 
   .diff-vs {
     font-weight: 700;
-    color: #64748b;
+    color: #94a3b8;
     font-size: 0.8rem;
   }
 
@@ -1319,13 +1340,13 @@
   }
 
   .btn-toggle--active {
-    background: #0284c7;
-    color: white;
+    background: #0369a1;
+    color: #ffffff;
   }
 
   .keyboard-hint {
     font-size: 0.75rem;
-    color: #64748b;
+    color: #94a3b8;
   }
 
   kbd {
@@ -1411,7 +1432,7 @@
     width: 45px;
     padding: 0.15rem 0.5rem;
     text-align: right;
-    color: #64748b;
+    color: #94a3b8;
     font-variant-numeric: tabular-nums;
     user-select: none;
     border-right: 1px solid #1e293b;

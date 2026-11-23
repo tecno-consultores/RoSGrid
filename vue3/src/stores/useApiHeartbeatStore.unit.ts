@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useApiHeartbeatStore } from './useApiHeartbeatStore';
 
+const API_HEALTH_EVENT = 'rosgrid:api-health-event';
+
 describe('useApiHeartbeatStore — Monitoreo Ligero y Resiliente de API', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -108,7 +110,7 @@ describe('useApiHeartbeatStore — Monitoreo Ligero y Resiliente de API', () => 
       ok: true,
       headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
       json: async () => {
-        throw new Error("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON");
+        throw new Error('Unexpected token \'<\', "<!DOCTYPE "... is not valid JSON');
       },
     });
 
@@ -134,7 +136,7 @@ describe('useApiHeartbeatStore — Monitoreo Ligero y Resiliente de API', () => 
   it('actualiza estado pasivamente al recibir evento rosgrid:api-health-event exitoso', () => {
     const store = useApiHeartbeatStore();
 
-    const event = new CustomEvent('rosgrid:api-health-event', {
+    const event = new CustomEvent(API_HEALTH_EVENT, {
       detail: { ok: true, status: 200, latencyMs: 16, url: '/api/v1/routers' },
     });
 
@@ -148,7 +150,7 @@ describe('useApiHeartbeatStore — Monitoreo Ligero y Resiliente de API', () => 
   it('marca offline pasivamente al recibir evento de fallo de red (status: 0)', () => {
     const store = useApiHeartbeatStore();
 
-    const event = new CustomEvent('rosgrid:api-health-event', {
+    const event = new CustomEvent(API_HEALTH_EVENT, {
       detail: { ok: false, status: 0, latencyMs: null, url: '/api/v1/routers' },
     });
 
@@ -172,6 +174,23 @@ describe('useApiHeartbeatStore — Monitoreo Ligero y Resiliente de API', () => 
 
     await vi.waitFor(() => expect(store.isChecking).toBe(false));
     expect(store.status).toBe('online');
+
+    // Simular actividad API activa con monitoreo encendido -> ejecuta resetIntervalTimer
+    store.handleApiActivity(
+      new CustomEvent(API_HEALTH_EVENT, {
+        detail: { ok: true, status: 200, latencyMs: 12 },
+      }),
+    );
+    expect(store.latencyMs).toBe(12);
+
+    // Simular visibilitychange (oculta -> visible después de >45s)
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    store.lastChecked = new Date(Date.now() - 60000);
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(store.isChecking).toBe(false));
 
     store.stopMonitoring();
   });

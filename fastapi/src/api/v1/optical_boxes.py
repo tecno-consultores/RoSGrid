@@ -16,9 +16,18 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Res
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.datastructures import FormData
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
+from src.api.deps import (
+    get_client_ip,
+    get_current_user_claims,
+    parse_csv_commit_json_payload,
+    require_action,
+    require_feature,
+    require_roles,
+)
 from src.core.audit import write_audit_log
+from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
@@ -187,7 +196,7 @@ async def _load_optical_box_csv_context(
         if r.ros_identity:
             routers_by_key[r.ros_identity.strip().lower()] = r
         if r.api_base_url:
-            clean_ip = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+            clean_ip = extract_host_from_target(r.api_base_url)
             routers_by_key[clean_ip.strip().lower()] = r
 
     b_res = await db.execute(select(OpticalBox).where(OpticalBox.tenant_id == tenant_id))
@@ -323,9 +332,12 @@ async def import_optical_boxes_csv_dry_run(
 ) -> OpticalBoxCsvDryRunResponse:
     """Paso 1: Validación en seco de archivo CSV para carga masiva / Upsert de Cajas NAP (máximo 500 filas)."""
     tenant_id = get_tenant_id(claims)
-    content = await file.read()
+    try:
+        content = await file.read()
+    finally:
+        await file.close()
     if len(content) > 2 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 2 MB")
+        raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
     try:
         decoded = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -374,10 +386,16 @@ async def import_optical_boxes_csv_commit(
 
     if "multipart/form-data" in content_type:
         form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
-        content = await upload.read()
+        try:
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
+            content = await upload.read()
+        finally:
+            if isinstance(form, FormData):
+                await form.close()
+        if len(content) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
         try:
             decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
@@ -385,12 +403,13 @@ async def import_optical_boxes_csv_commit(
         reader = csv.DictReader(io.StringIO(decoded))
         seen_codes: set[str] = set()
         for idx, row in enumerate(reader, start=2):
+            if idx > 501:
+                raise HTTPException(status_code=400, detail="El archivo excede el límite de 500 filas")
             p = _validate_optical_box_csv_row(row, idx, routers_by_key, boxes_by_code, seen_codes)
             if p.is_valid:
                 valid_rows.append(p)
     else:
-        body = await request.json()
-        payload = OpticalBoxCsvCommitRequest.model_validate(body)
+        payload = await parse_csv_commit_json_payload(request, OpticalBoxCsvCommitRequest)
         valid_rows = [r for r in payload.rows if r.is_valid]
 
     if not valid_rows:

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_action, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles, resolve_claim_actor
 from src.api.v1.rbac import ACTIONS_METADATA, _get_tenant_role_overrides
 from src.core.audit import write_audit_log
 from src.core.config import settings
@@ -22,6 +22,7 @@ from src.core.crypto import (
     decrypt_aes_gcm,
     encrypt_aes_gcm,
     hash_password_async,
+    validate_stig_password_complexity,
     verify_password_async,
 )
 from src.db.session import get_db_session, set_tenant_context
@@ -74,7 +75,7 @@ class ApproveUserRequest(BaseModel):
 
 
 def _actor_username_from_claims(claims: dict[str, Any], fallback: str = "admin") -> str:
-    return str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or fallback)
+    return resolve_claim_actor(claims, fallback)
 
 
 async def _resolve_tenant_for_quota(db: AsyncSession, tenant_id: uuid.UUID, tenant_obj: Tenant | None) -> Tenant | None:
@@ -219,12 +220,21 @@ async def create_user(
             detail="Ya existe un usuario con este username o email en la organización",
         )
 
+    raw_pwd = str(body.temporary_password)
+    is_valid_pwd, pwd_err = validate_stig_password_complexity(raw_pwd)
+    if not is_valid_pwd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=pwd_err or "Contraseña temporal no cumple complejidad STIG.",
+        )
+    new_pwd_hash = await hash_password_async(raw_pwd)
     new_user = User(
         tenant_id=target_tenant_id,
         username=body.username.strip(),
         email=body.email.strip().lower(),
         full_name=body.full_name.strip(),
-        password_hash=await hash_password_async(str(body.temporary_password)),
+        password_hash=new_pwd_hash,
+        password_history_hashes=[new_pwd_hash],
         role=body.role,
         is_active=True,
         is_locked=False,
@@ -365,7 +375,7 @@ async def assign_router_permissions(
     target_tenant_id = target_user.tenant_id
     target_user.has_all_routers_access = body.has_all_routers_access
 
-    if body.router_assignments and type(db) is AsyncSession:
+    if body.router_assignments and isinstance(db, AsyncSession):
         from src.models.inventory import Router
 
         assigned_ids = [item.router_id for item in body.router_assignments]
@@ -433,7 +443,7 @@ async def _load_caller_for_admin_reset(db: AsyncSession, caller_id: uuid.UUID) -
         cand = await db.get(User, caller_id)
         if isinstance(cand, User):
             return cand
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         cand_caller = (await db.execute(select(User).where(User.id == caller_id))).scalar_one_or_none()
         return cand_caller if isinstance(cand_caller, User) else None
     return None
@@ -557,6 +567,46 @@ async def reset_user_2fa(
     return {"status": "2fa_reset_completed"}
 
 
+def _build_rotated_password_history(
+    new_hash: str,
+    current_hash: str | None,
+    prior_hashes: list[str],
+    generations: int,
+) -> list[str]:
+    updated = [new_hash]
+    for candidate in [current_hash, *prior_hashes]:
+        if isinstance(candidate, str) and candidate and candidate not in updated:
+            updated.append(candidate)
+    return updated[:generations]
+
+
+async def _enforce_and_rotate_password_history(user: User, clean_new_pwd: str) -> None:
+    generations = max(1, int(getattr(settings, "ROSGRID_PASSWORD_HISTORY_GENERATIONS", 5)))
+    if user.password_hash and await verify_password_async(clean_new_pwd, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La nueva contraseña no puede ser idéntica a la contraseña actual (DISA STIG V-222545).",
+        )
+    raw_history = getattr(user, "password_history_hashes", None) or []
+    prior_hashes = [h for h in raw_history if isinstance(h, str) and h and h != user.password_hash][
+        : max(0, generations - 1)
+    ]
+    for old_hash in prior_hashes:
+        if await verify_password_async(clean_new_pwd, old_hash):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"La nueva contraseña no puede coincidir con ninguna de las últimas {generations} "
+                    "contraseñas utilizadas (DISA STIG V-222545)."
+                ),
+            )
+    new_hash = await hash_password_async(clean_new_pwd)
+    user.password_history_hashes = _build_rotated_password_history(
+        new_hash, user.password_hash, prior_hashes, generations
+    )
+    user.password_hash = new_hash
+
+
 @router.post("/change-password")
 async def change_password(
     body: ChangePasswordRequest,
@@ -622,21 +672,17 @@ async def change_password(
             )
 
     clean_new_pwd = body.new_password.strip()
-    if len(clean_new_pwd) < 8:
+    is_valid_pwd, pwd_err = validate_stig_password_complexity(clean_new_pwd)
+    if not is_valid_pwd:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La nueva contraseña debe tener al menos 8 caracteres.",
+            detail=pwd_err or "La nueva contraseña no cumple la complejidad mínima STIG.",
         )
 
-    if user.password_hash and await verify_password_async(clean_new_pwd, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La nueva contraseña no puede ser idéntica a la contraseña actual (DISA STIG V-222545).",
-        )
+    await _enforce_and_rotate_password_history(user, clean_new_pwd)
 
     from datetime import UTC, datetime
 
-    user.password_hash = await hash_password_async(clean_new_pwd)
     user.password_changed_at = datetime.now(UTC)
     user.failed_login_attempts = 0
     user.is_locked = False
@@ -652,7 +698,7 @@ async def change_password(
     await write_audit_log(
         session=db,
         tenant_id=user.tenant_id,
-        actor_username=str(claims.get("preferred_username") or user.username),
+        actor_username=_actor_username_from_claims(claims, fallback=user.username if is_self else "admin"),
         actor_role=str(caller_role),
         actor_ip=get_client_ip(request),
         event_category="USER_SECURITY",
@@ -880,7 +926,7 @@ async def generate_user_mcp_token(
     caller_role = claims.get("rol")
     caller_id = uuid.UUID(str(claims["sub"]))
     caller_tenant_id = uuid.UUID(claims["tid"])
-    caller_username = claims.get("preferred_username") or claims.get("sub") or "admin"
+    caller_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
     is_sa = caller_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
 
     await set_tenant_context(db, caller_tenant_id, is_superadmin=is_sa)
@@ -957,6 +1003,8 @@ async def generate_user_mcp_token(
         "tenant_id": str(target_user.tenant_id),
         "created_at": now_iso,
         "last_activity_at": now_iso,
+        "idle_timeout_seconds": "0",
+        "expires_at": exp_iso,
         "ip_address": allowed_ip,
         "user_agent": "RoSGrid-MCP-Daemon/1.0",
         "is_service_account": "true",
@@ -964,11 +1012,14 @@ async def generate_user_mcp_token(
         "allowed_cidr_list": json.dumps(target_user.allowed_cidr_list),
     }
 
+    current_active_ttl = await redis.ttl(active_sess_key) if hasattr(redis, "ttl") else -2
     pipe = redis.pipeline()
     pipe.hset(sess_key, mapping=mapping)  # type: ignore[arg-type]
     pipe.expire(sess_key, ttl_seconds)
     pipe.set(f"rg:sess_idx:{session_id}", str(target_user.tenant_id), ex=ttl_seconds)
     pipe.zadd(active_sess_key, {session_id: float(now)})
+    if not isinstance(current_active_ttl, int) or current_active_ttl < ttl_seconds:
+        pipe.expire(active_sess_key, ttl_seconds)
     pipe.sadd(user_sess_key, session_id)
     pipe.expire(user_sess_key, ttl_seconds)
     await pipe.execute()
@@ -1263,7 +1314,7 @@ async def reassign_user_tenant(
     await write_audit_log(
         session=db,
         tenant_id=target_tenant.id,
-        actor_username=str(claims.get("preferred_username") or "superadmin"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "superadmin"),
         actor_role=str(claims.get("rol") or SystemRoleEnum.SUPERADMIN_GLOBAL.value),
         actor_ip=get_client_ip(request),
         event_category="USER_MANAGEMENT",

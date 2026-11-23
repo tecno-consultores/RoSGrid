@@ -8,6 +8,8 @@ import IpamIpGridModal from './IpamIpGridModal.vue';
 import { useIpamStore } from '@/stores/useIpamStore';
 import type { IPAMPrefix } from '@/types';
 
+const IP_DETAIL_PANEL_SEL = '.ip-detail-panel';
+
 const mockPrefix: IPAMPrefix = {
   id: 'pfx-01',
   tenant_id: 't-1',
@@ -87,7 +89,54 @@ describe('IpamIpGridModal.vue — Cuadrícula Visual 16x16 de Hosts IPv4', () =>
     expect(tiles.length).toBe(256);
     await tiles[10].trigger('click');
 
-    expect(wrapper.find('.ip-detail-panel').exists()).toBe(true);
+    expect(wrapper.find(IP_DETAIL_PANEL_SEL).exists()).toBe(true);
     expect(wrapper.find('.detail-ip').text()).toContain('100.64.10.10/32');
+  });
+
+  it('aplica clases de estado para SOFT_LOCKED y DHCP_DYNAMIC y cierra con Escape o botón footer', async () => {
+    const ipamStore = useIpamStore();
+    ipamStore.addresses = [
+      {
+        id: 'addr-sl',
+        tenant_id: 't-1',
+        prefix_id: 'pfx-01',
+        address: '100.64.10.5/32',
+        ip_family: 'IPv4',
+        status: 'SOFT_LOCKED',
+        mac_address: 'AA:BB:CC:DD:EE:05',
+        interface_name: 'ether2',
+        description: 'Reservado temporal',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: 'addr-dyn',
+        tenant_id: 't-1',
+        prefix_id: 'pfx-01',
+        address: '100.64.10.6/32',
+        ip_family: 'IPv4',
+        status: 'DHCP_DYNAMIC',
+        description: 'Pool DHCP',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    ];
+    vi.spyOn(ipamStore, 'fetchAddresses').mockResolvedValue();
+
+    const wrapper = mount(IpamIpGridModal, { props: { prefix: mockPrefix } });
+    await flushPromises();
+
+    const tiles = wrapper.findAll('.ip-tile');
+    expect(tiles[5].classes()).toContain('tile--soft-locked');
+    expect(tiles[6].classes()).toContain('tile--pool');
+
+    await tiles[5].trigger('click');
+    expect(wrapper.find(IP_DETAIL_PANEL_SEL).text()).toContain('AA:BB:CC:DD:EE:05');
+    expect(wrapper.find(IP_DETAIL_PANEL_SEL).text()).toContain('ether2');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.find('.modal-footer .btn-rg').trigger('click');
+    expect(wrapper.emitted('close')?.length).toBe(2);
+    wrapper.unmount();
   });
 });

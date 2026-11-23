@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
+from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum
@@ -194,7 +195,7 @@ async def create_prefix(
         network_obj = ipaddress.ip_network(payload.prefix, strict=True)
     except ValueError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Formato CIDR inválido: {e}"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Formato CIDR inválido: {e}"
         ) from e
 
     # Verificar concordancia con ip_family
@@ -202,7 +203,7 @@ async def create_prefix(
         payload.ip_family == IPFamilyEnum.IPv6 and network_obj.version != 6
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"El prefijo '{payload.prefix}' no concuerda con la familia {payload.ip_family}",
         )
 
@@ -378,7 +379,7 @@ async def create_address(
         ip_iface = ipaddress.ip_interface(payload.address)
     except ValueError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Dirección IP inválida: {e}"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Dirección IP inválida: {e}"
         ) from e
 
     # Verificar si ya existe
@@ -495,6 +496,12 @@ async def create_customer_service(
     """Registra un nuevo servicio de cliente con su asignación IP Dual-Stack."""
     tenant_id = get_tenant_id(claims)
 
+    router_obj = (
+        await db.execute(select(Router).where(Router.id == payload.router_id, Router.tenant_id == tenant_id))
+    ).scalar_one_or_none()
+    if not router_obj:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router de acceso no encontrado en el tenant")
+
     endpoint_val = payload.endpoint_identifier or payload.pppoe_username
     # Si tiene endpoint/username, validar que no esté duplicado en el mismo router
     if endpoint_val:
@@ -585,7 +592,7 @@ def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
             return _create_client_from_vault(r, tenant_id)
         except Exception as e:
             logger.warning(f"No se pudieron descifrar credenciales de bóveda para {r.display_name}: {e}")
-    host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+    host = extract_host_from_target(r.api_base_url)
     return MikrotikRestClient(host=host, port=r.api_port, username="admin", password="")
 
 

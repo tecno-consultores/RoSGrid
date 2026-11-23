@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.core.dispatch_security import validate_ros_item_id_value
 from src.core.ssrf import verify_router_host_ssrf as _verify_host_ssrf
 from src.models.inventory import (
     RouterAdminStateEnum,
@@ -96,6 +97,11 @@ class CreateRouterRequest(StrictBaseModel):
     @classmethod
     def check_api_base_url(cls, v: str) -> str:
         return validate_router_target_url(v) or v
+
+    @field_validator("api_username")
+    @classmethod
+    def check_api_username(cls, v: str) -> str:
+        return validate_ros_item_id_value(v, field_name="api_username")
 
 
 class UpdateRouterRequest(StrictBaseModel):
@@ -223,6 +229,11 @@ class CsvCommitRowItem(StrictBaseModel):
     @classmethod
     def check_api_base_url(cls, v: str) -> str:
         return validate_router_target_url(v) or v
+
+    @field_validator("api_username")
+    @classmethod
+    def check_api_username(cls, v: str) -> str:
+        return validate_ros_item_id_value(v, field_name="api_username")
 
 
 class CsvCommitRequest(StrictBaseModel):

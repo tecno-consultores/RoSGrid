@@ -46,7 +46,7 @@ flowchart TD
     end
 
     subgraph "Capa 3: Control de Acceso y Gobierno"
-        L3["Matriz RBAC (11 Roles API / 13 Roles RBAC UI) + RLS en PostgreSQL 17<br>Maker-Checker (HTTP 202) + Kill-Switch (<100ms)"]
+        L3["Matriz RBAC Unificada (11 Roles × 30 Acciones FE/BE) + RLS en PostgreSQL 17<br>Maker-Checker (HTTP 202) + Kill-Switch (<100ms)"]
     end
 
     subgraph "Capa 4: Bóveda de Claves y Hardening"
@@ -81,7 +81,7 @@ flowchart TD
 
 - **Contraseñas de Usuario:** Hash con `Argon2id` de alta dureza de memoria.
 - **Segundo Factor Obligatorio (2FA):** TOTP conforme al RFC 6238 para todos los operadores humanos.
-- **Cero Tokens en `localStorage`:** Los tokens de sesión viajan exclusivamente en cookies `__Host-rg_at` y `__Host-rg_rt` con banderas `HttpOnly; Secure; SameSite=Strict`, acompañadas de validación `X-CSRF-Token` firmada con `HMAC-SHA256`.
+- **Cero Tokens en `localStorage`:** Los tokens de sesión viajan exclusivamente en cookies `__Host-rg_at` (`Path=/`) y `__Secure-rg_rt` (`Path=/api/v1/auth/refresh`) con banderas `HttpOnly; Secure; SameSite=Strict`, acompañadas de validación `X-CSRF-Token` firmada con `HMAC-SHA256`.
 - **Detección de Robo de Sesión (*Reuse Detection*) y *Kill-Switch*:** KeyDB invalida automáticamente toda la familia de Refresh Tokens si detecta el reúso de un token rotado y permite la expulsión instantánea en vivo (`SESSION_KILLED` con cierre de WebSockets código `4401`).
 
 ### 3.3 Bóveda Criptográfica `AES-256-GCM` y *Step-Up Auth* (30s)
@@ -116,7 +116,7 @@ flowchart TD
 ### 3.9 Servidor MCP Protegido para Agentes IA (`POST /api/v1/mcp`) y Gobierno Autónomo
 
 - **Autenticación Machine-to-Machine Restringida:** El endpoint JSON-RPC 2.0 Streamable HTTP solo acepta autenticación `Bearer` proveniente del rol `SERVICE_ACCOUNT`.
-- **Lista Blanca de Red (CIDR):** La IP del agente IA (Hermes Agent o Claude) debe pertenecer estrictamente a la subred declarada en `user.allowed_cidr`. Cualquier intento fuera de rango responde `403 Forbidden`.
+- **Lista Blanca de Red (CIDR):** La IP del agente IA (Hermes Agent o Claude) debe pertenecer estrictamente a la subred declarada en `user.allowed_cidr_list`. Cualquier intento fuera de rango responde `403 Forbidden`.
 - **Rate-Limiting en KeyDB:** La variable `ROSGRID_MCP_RATE_LIMIT_PER_MIN` (por defecto `30` req/min) previene sobrecargas al plano de control del MikroTik.
 - **Trazabilidad WORM:** Cada llamada a herramientas (`tools/call`) se registra en la bitácora inmutable con acción `MCP_AI_TOOL_CALL`.
 - **Contención de Mutaciones (Maker-Checker Obligatorio en 6 Tools Mutables de 23):** Todas las herramientas mutables del catálogo MCP (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit` y `rosgrid_execute_poe_aware_upgrade`) no ejecutan cambios directamente en el router; crean una solicitud retenida con estado `202 Accepted` (`AWAITING_APPROVAL`) para que un operador humano la revise y apruebe, respaldada por *Safe Mode (60s)*. Consulta `docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`.
@@ -183,5 +183,5 @@ Para una inspección profunda de los controles y auditorías de RoSGrid:
 - [docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Cadena WORM SHA-256, índice BRIN y ADR sobre la exclusión de terminales libres.
 - [docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Especificación exhaustiva de endpoints protegidos y WebSocket multiplexor.
 - [docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Arquitectura de seguridad del servidor Model Context Protocol.
-- [docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de validación local y suite de 28 bloques contractuales (77 aserciones HTTP) de integración UI-API.
+- [docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./docs/08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de validación local y suite Front-Back (76 verificaciones HTTP) de integración UI-API.
 - [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro de pruebas de aceptación UAT 11X (88 casos UAT).

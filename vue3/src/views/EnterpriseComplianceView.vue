@@ -40,6 +40,7 @@
   import CapsmanQuickSetupModal from '@/components/wifi/CapsmanQuickSetupModal.vue';
   import CapsmanSecurityProfilesModal from '@/components/wifi/CapsmanSecurityProfilesModal.vue';
   import CapsmanSsidModal from '@/components/wifi/CapsmanSsidModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const FleetCveMatrix = defineAsyncComponent(() => import('@/views/FleetCveMatrix.vue'));
   const ImmutableAuditLogsView = defineAsyncComponent(
@@ -132,10 +133,14 @@
   }
 
   const canWriteCompliance = computed(
-    () => Boolean(authStore.user) && authStore.canUseUserFeature('ENTERPRISE_CIS_DRIFT_COMPLIANCE', true),
+    () =>
+      Boolean(authStore.user) &&
+      authStore.canUseUserFeature('ENTERPRISE_CIS_DRIFT_COMPLIANCE', true),
   );
   const canWriteSdwanSlaSwitching = computed(
-    () => Boolean(authStore.user) && authStore.canUseUserFeature('ENTERPRISE_SDWAN_SLA_ROGUEDHCP', true),
+    () =>
+      Boolean(authStore.user) &&
+      authStore.canUseUserFeature('ENTERPRISE_SDWAN_SLA_ROGUEDHCP', true),
   );
   const canWriteWifi = computed(
     () => Boolean(authStore.user) && authStore.canUseUserFeature('WIFI_CAPSMAN_PROVISIONING', true),
@@ -157,7 +162,11 @@
   watch(
     () => route?.query?.tab,
     (newTab) => {
-      if (newTab && typeof newTab === 'string' && availableTabs.value.some((t) => t.id === newTab)) {
+      if (
+        newTab &&
+        typeof newTab === 'string' &&
+        availableTabs.value.some((t) => t.id === newTab)
+      ) {
         activeTab.value = newTab as TabType;
       }
     },
@@ -218,10 +227,14 @@
     const earned = active.filter((d) => d.passed).reduce((acc, cur) => acc + (cur.weight || 0), 0);
     const score = Math.min(100, Math.round((earned / totalActiveWeight) * 100));
     cisAudit.value.security_score = score;
-    cisAudit.value.compliance_grade = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F';
+    cisAudit.value.compliance_grade =
+      score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F';
     cisAudit.value.total_directives = active.length;
     cisAudit.value.passed_directives = active.filter((d) => d.passed).length;
-    cisAudit.value.failed_directives = Math.max(0, active.length - cisAudit.value.passed_directives);
+    cisAudit.value.failed_directives = Math.max(
+      0,
+      active.length - cisAudit.value.passed_directives,
+    );
   }
 
   async function toggleDirectiveEnabled(d: CisDirectiveResult) {
@@ -350,9 +363,13 @@
         target.trusted_ports = res.data.trusted_ports;
         target.untrusted_ports = res.data.untrusted_ports;
       }
-      successMessage.value = res.data.dhcp_snooping_enabled
-        ? `DHCP Snooping activado en ${res.data.bridge_name} bajo Safe Mode (60s).`
-        : `DHCP Snooping desactivado en ${res.data.bridge_name} bajo Safe Mode (60s).`;
+      successMessage.value = t('enterprise.switching_saved_msg', {
+        state: res.data.dhcp_snooping_enabled
+          ? t('enterprise.switching_enabled_word')
+          : t('enterprise.switching_disabled_word'),
+        bridge: res.data.bridge_name,
+        count: (res.data.trusted_ports || []).length,
+      });
       selectedBridgeForSnooping.value = null;
     } catch (err: unknown) {
       const e = err as {
@@ -361,7 +378,7 @@
         message?: string;
       };
       errorMessage.value =
-        e.detail || e.response?.data?.detail || e.message || 'Error al configurar DHCP Snooping';
+        e.detail || e.response?.data?.detail || e.message || t('enterprise.err_dhcp_snooping');
     } finally {
       actionLoading.value = false;
     }
@@ -434,7 +451,7 @@
   function handleSlaPresetChange() {
     if (selectedSlaPresetHost.value === 'CUSTOM') {
       slaProbeForm.value.target_host = '';
-      slaProbeForm.value.target_name = 'Enlace Personalizado';
+      slaProbeForm.value.target_name = t('enterprise.sla_custom_link_name');
       return;
     }
     const found = slaDiscoveredTargets.value.find(
@@ -466,7 +483,13 @@
         response?: { data?: { detail?: string; message?: string } };
         message?: string;
       };
-      return err.detail || err.response?.data?.detail || err.response?.data?.message || err.message || fallback;
+      return (
+        err.detail ||
+        err.response?.data?.detail ||
+        err.response?.data?.message ||
+        err.message ||
+        fallback
+      );
     }
     return fallback;
   }
@@ -475,15 +498,18 @@
     if (!selectedRouterId.value) return;
     isTogglingCapsman.value = true;
     try {
-      const res = await http.post<{ message?: string }>(`/api/v1/wifi/capsman/${selectedRouterId.value}/manager/toggle`, {
-        enabled,
-        require_peer_certificate: false,
-        auto_certificates: true,
-      });
-      successMessage.value = res.data?.message || 'Estado de CAPsMAN conmutado exitosamente.';
+      const res = await http.post<{ message?: string }>(
+        `/api/v1/wifi/capsman/${selectedRouterId.value}/manager/toggle`,
+        {
+          enabled,
+          require_peer_certificate: false,
+          auto_certificates: true,
+        },
+      );
+      successMessage.value = res.data?.message || t('enterprise.msg_capsman_toggled');
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      errorMessage.value = extractComplianceError(rawErr, 'Error al conmutar CAPsMAN.');
+      errorMessage.value = extractComplianceError(rawErr, t('enterprise.err_toggle_capsman'));
     } finally {
       isTogglingCapsman.value = false;
     }
@@ -493,11 +519,13 @@
     if (!selectedRouterId.value) return;
     isReprovisioning.value = true;
     try {
-      const res = await http.post<{ message?: string }>(`/api/v1/wifi/capsman/${selectedRouterId.value}/reprovision`);
-      successMessage.value = res.data?.message || 'Señal de reprovisionamiento enviada a la flota de APs.';
+      const res = await http.post<{ message?: string }>(
+        `/api/v1/wifi/capsman/${selectedRouterId.value}/reprovision`,
+      );
+      successMessage.value = res.data?.message || t('enterprise.msg_reprovision_sent');
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      errorMessage.value = extractComplianceError(rawErr, 'Error al reprovisionar flota de APs.');
+      errorMessage.value = extractComplianceError(rawErr, t('enterprise.err_reprovision_fleet'));
     } finally {
       isReprovisioning.value = false;
     }
@@ -522,33 +550,84 @@
         { disabled: nextDisabled },
       );
       successMessage.value = nextDisabled
-        ? `SSID ${ssid.name} deshabilitado [X].`
-        : `SSID ${ssid.name} habilitado exitosamente.`;
+        ? t('enterprise.msg_ssid_disabled', { name: ssid.name })
+        : t('enterprise.msg_ssid_enabled', { name: ssid.name });
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      errorMessage.value = extractComplianceError(rawErr, 'Error al alternar estado del SSID.');
+      errorMessage.value = extractComplianceError(rawErr, t('enterprise.err_toggle_ssid'));
     }
   }
 
-  async function handleDeleteSsid(ssid: WifiSsidProfile) {
-    if (!confirm(`¿Eliminar la configuración SSID ${ssid.name}?`)) return;
+  type CompliancePendingConfirm =
+    | { kind: 'delete-ssid'; ssid: WifiSsidProfile }
+    | { kind: 'kick-client'; client: WifiClientItem };
+
+  const pendingConfirm = ref<CompliancePendingConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  const confirmModalTitle = computed(() => {
+    if (!pendingConfirm.value) return '';
+    return pendingConfirm.value.kind === 'delete-ssid'
+      ? t('enterprise.confirm_delete_ssid_title')
+      : t('enterprise.confirm_kick_client_title');
+  });
+
+  const confirmModalMessage = computed(() => {
+    if (!pendingConfirm.value) return '';
+    if (pendingConfirm.value.kind === 'delete-ssid') {
+      return t('enterprise.confirm_delete_ssid_msg', { name: pendingConfirm.value.ssid.name });
+    }
+    const { client } = pendingConfirm.value;
+    return t('enterprise.confirm_kick_client_msg', {
+      mac: client.mac_address,
+      target: client.hostname || client.ssid,
+    });
+  });
+
+  function handleDeleteSsid(ssid: WifiSsidProfile) {
+    pendingConfirm.value = { kind: 'delete-ssid', ssid };
+  }
+
+  function handleKickClient(client: WifiClientItem) {
+    pendingConfirm.value = { kind: 'kick-client', client };
+  }
+
+  async function executeDeleteSsid(ssid: WifiSsidProfile) {
     try {
-      await http.delete(`/api/v1/wifi/capsman/${selectedRouterId.value}/configurations/${encodeURIComponent(ssid.id)}`);
-      successMessage.value = `Configuración ${ssid.name} eliminada.`;
+      await http.delete(
+        `/api/v1/wifi/capsman/${selectedRouterId.value}/configurations/${encodeURIComponent(ssid.id)}`,
+      );
+      successMessage.value = t('enterprise.msg_ssid_deleted', { name: ssid.name });
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      errorMessage.value = extractComplianceError(rawErr, 'Error al eliminar SSID.');
+      errorMessage.value = extractComplianceError(rawErr, t('enterprise.err_delete_ssid'));
     }
   }
 
-  async function handleKickClient(client: WifiClientItem) {
-    if (!confirm(`¿Expulsar al cliente ${client.mac_address} (${client.hostname || client.ssid})?`)) return;
+  async function executeKickClient(client: WifiClientItem) {
     try {
-      await http.delete(`/api/v1/wifi/clients/${selectedRouterId.value}/${encodeURIComponent(client.mac_address)}`);
-      successMessage.value = `Cliente ${client.mac_address} expulsado exitosamente.`;
+      await http.delete(
+        `/api/v1/wifi/clients/${selectedRouterId.value}/${encodeURIComponent(client.mac_address)}`,
+      );
+      successMessage.value = t('enterprise.msg_client_kicked', { mac: client.mac_address });
       await loadWifiTab();
     } catch (rawErr: unknown) {
-      errorMessage.value = extractComplianceError(rawErr, 'Error al expulsar cliente.');
+      errorMessage.value = extractComplianceError(rawErr, t('enterprise.err_kick_client'));
+    }
+  }
+
+  async function confirmPendingAction() {
+    if (!pendingConfirm.value) return;
+    isConfirmBusy.value = true;
+    try {
+      if (pendingConfirm.value.kind === 'delete-ssid') {
+        await executeDeleteSsid(pendingConfirm.value.ssid);
+      } else {
+        await executeKickClient(pendingConfirm.value.client);
+      }
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
     }
   }
 
@@ -624,10 +703,13 @@
         profile: selectedCisProfile.value,
         rules: editingPolicies.value,
       };
-      const res = await http.put<CisPoliciesConfigResponse>('/api/v1/compliance/cis-policies', payload);
+      const res = await http.put<CisPoliciesConfigResponse>(
+        '/api/v1/compliance/cis-policies',
+        payload,
+      );
       cisPoliciesConfig.value = res.data;
       showCisPolicyModal.value = false;
-      successMessage.value = 'Políticas de seguridad CIS actualizadas exitosamente para la empresa.';
+      successMessage.value = t('enterprise.msg_cis_policies_saved');
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
@@ -711,7 +793,7 @@
     if (!selectedRouterId.value) return;
     const ip = targetIp || trafficAnomalies.value[0]?.ip_address || trafficAnomalies.value[0]?.ip;
     if (!ip || ip === '0.0.0.0') {
-      errorMessage.value = 'No hay ninguna IP anómala válida seleccionada para mitigar.';
+      errorMessage.value = t('enterprise.err_no_anomaly_ip');
       return;
     }
     isMitigatingTraffic.value = true;
@@ -721,13 +803,13 @@
         target_ip: ip,
         action: 'fast_drop',
         duration_seconds: 300,
-        comment: 'Mitigación 1-Clic desde Consola SLA',
+        comment: t('enterprise.mitigate_comment'),
       });
-      successMessage.value = `Mitigación de anomalía para ${ip} aplicada exitosamente en MikroTik (300s).`;
+      successMessage.value = t('enterprise.msg_anomaly_mitigated', { ip: String(ip) });
       await loadTrafficAnomalies();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al ejecutar mitigación de anomalía';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_mitigate_anomaly');
     } finally {
       isMitigatingTraffic.value = false;
     }
@@ -788,8 +870,7 @@
       }
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value =
-        e.detail || e.message || 'Error al sincronizar datos del módulo corporativo';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_sync_enterprise');
     } finally {
       isLoading.value = false;
     }
@@ -813,7 +894,7 @@
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Fallo al revertir configuración';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_revert_drift');
     } finally {
       actionLoading.value = false;
     }
@@ -831,11 +912,14 @@
           router_id: selectedRouterId.value,
         },
       );
-      successMessage.value = `¡Endurecimiento completado! Nuevo puntaje de seguridad: ${res.data.new_security_score}/100. Directivas aplicadas: ${res.data.applied_directives_count}.`;
+      successMessage.value = t('enterprise.msg_autoharden_done', {
+        score: res.data.new_security_score,
+        count: res.data.applied_directives_count,
+      });
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Fallo durante el auto-hardening del router';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_autoharden');
     } finally {
       actionLoading.value = false;
     }
@@ -856,21 +940,27 @@
           directive_codes_to_apply: [directiveCode],
         },
       );
-      successMessage.value = `¡Directiva ${directiveCode} aplicada con éxito bajo Safe Mode! Nuevo puntaje: ${res.data.new_security_score}/100.`;
+      successMessage.value = t('enterprise.msg_directive_applied', {
+        code: directiveCode,
+        score: res.data.new_security_score,
+      });
       if (cisAudit.value && cisAudit.value.directives) {
         const d = cisAudit.value.directives.find((item) => item.code === directiveCode);
         if (d && !d.passed) {
           d.passed = true;
-          d.finding = 'Remediación aplicada exitosamente bajo Safe Mode.';
+          d.finding = t('enterprise.msg_directive_finding_remediated');
           cisAudit.value.passed_directives = (cisAudit.value.passed_directives || 0) + 1;
-          cisAudit.value.failed_directives = Math.max(0, (cisAudit.value.failed_directives || 1) - 1);
+          cisAudit.value.failed_directives = Math.max(
+            0,
+            (cisAudit.value.failed_directives || 1) - 1,
+          );
           cisAudit.value.security_score = res.data.new_security_score;
         }
       }
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
       errorMessage.value =
-        e.detail || e.message || `Fallo al aplicar la directiva ${directiveCode}`;
+        e.detail || e.message || t('enterprise.err_apply_directive', { code: directiveCode });
     } finally {
       applyingDirectiveCode.value = null;
     }
@@ -879,7 +969,7 @@
   // 3. Provision SD-WAN Spoke
   async function handleProvisionSpoke() {
     if (!newSpoke.value.spoke_name) {
-      errorMessage.value = 'El nombre de la sucursal/spoke es obligatorio.';
+      errorMessage.value = t('enterprise.err_spoke_name_required');
       return;
     }
     actionLoading.value = true;
@@ -892,12 +982,14 @@
         routing_protocol: newSpoke.value.routing_protocol,
         multi_wan_failover_enabled: newSpoke.value.multi_wan_failover_enabled,
       });
-      successMessage.value = `Spoke ${newSpoke.value.spoke_name} aprovisionado con éxito.`;
+      successMessage.value = t('enterprise.msg_spoke_provisioned', {
+        name: newSpoke.value.spoke_name,
+      });
       newSpoke.value.spoke_name = '';
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al aprovisionar túnel SD-WAN';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_provision_spoke');
     } finally {
       actionLoading.value = false;
     }
@@ -915,10 +1007,12 @@
           ...multiWanForm.value,
         },
       );
-      successMessage.value = `Política de failover recursivo desplegada exitosamente bajo Safe Mode. Script ID: ${res.data.netwatch_script_id}`;
+      successMessage.value = t('enterprise.msg_multiwan_deployed', {
+        id: res.data.netwatch_script_id,
+      });
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al desplegar política Multi-WAN';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_deploy_multiwan');
     } finally {
       actionLoading.value = false;
     }
@@ -934,14 +1028,16 @@
         {
           router_id: selectedRouterId.value,
           interface_name: interfaceName,
-          reason: 'Servidor DHCP no autorizado detectado en bridge',
+          reason: t('enterprise.rogue_dhcp_reason'),
         },
       );
-      successMessage.value = `Puerto ${res.data.interface_name} aislado y deshabilitado administrativamente (Safe Mode 60s).`;
+      successMessage.value = t('enterprise.switching_port_isolated_msg', {
+        port: res.data.interface_name,
+      });
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al aislar puerto';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_isolate_port');
     } finally {
       actionLoading.value = false;
     }
@@ -956,11 +1052,11 @@
         router_id: selectedRouterId.value,
         ...slaProbeForm.value,
       });
-      successMessage.value = 'Ciclo de sondeo SLA ejecutado y persistido con éxito.';
+      successMessage.value = t('enterprise.msg_sla_probe_done');
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al ejecutar sondeo SLA';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_sla_probe');
     } finally {
       actionLoading.value = false;
     }
@@ -985,12 +1081,11 @@
           count: 10,
         });
       }
-      successMessage.value =
-        'Sondeo real de Gateway WAN y referencia Quad9 (9.9.9.9) completado con éxito.';
+      successMessage.value = t('enterprise.msg_sla_baseline_done');
       await loadTabData();
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al ejecutar sondeo base SLA';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_sla_baseline');
     } finally {
       actionLoading.value = false;
     }
@@ -1016,10 +1111,10 @@
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      successMessage.value = 'Informe formal de SLA exportado para auditoría.';
+      successMessage.value = t('enterprise.msg_sla_exported');
     } catch (err: unknown) {
       const e = err as { message?: string; detail?: string };
-      errorMessage.value = e.detail || e.message || 'Error al exportar informe SLA';
+      errorMessage.value = e.detail || e.message || t('enterprise.err_sla_export');
     } finally {
       actionLoading.value = false;
     }
@@ -1105,23 +1200,30 @@
       <div class="header-controls">
         <div
           class="safemode-badge"
-          :title="t('enterprise.safemode_title', 'Todas las mutaciones están protegidas bajo Safe Mode de 60s')"
+          :title="
+            t(
+              'enterprise.safemode_title',
+              'Todas las mutaciones están protegidas bajo Safe Mode de 60s',
+            )
+          "
         >
           <span class="indicator-dot pulse"></span>
           <span>{{ t('enterprise.safemode_notice', 'Safe Mode (60s) Activo') }}</span>
         </div>
 
         <div class="router-selector-box">
-          <label for="compliance-router-select" class="sr-only"
-            >{{ t('enterprise.select_router_fleet', 'Seleccionar Router de la Flota') }}</label
-          >
+          <label for="compliance-router-select" class="sr-only">{{
+            t('enterprise.select_router_fleet', 'Seleccionar Router de la Flota')
+          }}</label>
           <select
             id="compliance-router-select"
             v-model="selectedRouterId"
             class="tactical-select"
             :aria-label="t('enterprise.select_router_fleet', 'Seleccionar router de la flota')"
           >
-            <option value="" disabled>{{ t('enterprise.select_router_placeholder', 'Seleccione un equipo...') }}</option>
+            <option value="" disabled>
+              {{ t('enterprise.select_router_placeholder', 'Seleccione un equipo...') }}
+            </option>
             <option v-for="r in routersList" :key="r.id" :value="r.id">
               {{ r.display_name }} ({{ r.ip_address }}) [{{ r.network_role }}]
             </option>
@@ -1141,7 +1243,11 @@
     </div>
 
     <!-- Barra de Pestañas Tácticas (Módulos dinámicos por Feature Flags + RBAC) -->
-    <nav class="tactical-tabs-nav" role="tablist" :aria-label="t('enterprise.tabs_aria', 'Módulos de Cumplimiento')">
+    <nav
+      class="tactical-tabs-nav"
+      role="tablist"
+      :aria-label="t('enterprise.tabs_aria', 'Módulos de Cumplimiento')"
+    >
       <button
         v-if="isTabAllowed('drift')"
         id="tab-btn-drift"
@@ -1297,7 +1403,9 @@
     <div class="tab-content-container">
       <div v-if="isLoading" class="loading-state" aria-busy="true">
         <div class="tactical-spinner"></div>
-        <p>{{ t('enterprise.syncing_state', 'Sincronizando estado técnico con RouterOS v7...') }}</p>
+        <p>
+          {{ t('enterprise.syncing_state', 'Sincronizando estado técnico con RouterOS v7...') }}
+        </p>
       </div>
 
       <!-- ================================================================= -->
@@ -1314,7 +1422,10 @@
           <div class="drift-summary-meta">
             <span class="meta-item">
               <strong>{{ t('enterprise.drift_master_template', 'Plantilla Maestra:') }}</strong>
-              {{ driftResult?.baseline_template_name || t('enterprise.drift_default', 'Predeterminada') }}
+              {{
+                driftResult?.baseline_template_name ||
+                t('enterprise.drift_default', 'Predeterminada')
+              }}
             </span>
             <span class="meta-item">
               <strong>{{ t('enterprise.drift_status', 'Estado:') }}</strong>
@@ -1323,7 +1434,9 @@
                 :class="driftResult?.drift_detected ? 'badge-danger' : 'badge-success'"
               >
                 {{
-                  driftResult?.drift_detected ? t('enterprise.drift_detected', 'DESVIACIÓN DETECTADA') : t('enterprise.drift_clean', 'CONFIGURACIÓN HOMOLOGADA')
+                  driftResult?.drift_detected
+                    ? t('enterprise.drift_detected', 'DESVIACIÓN DETECTADA')
+                    : t('enterprise.drift_clean', 'CONFIGURACIÓN HOMOLOGADA')
                 }}
               </span>
             </span>
@@ -1347,10 +1460,20 @@
         </div>
 
         <!-- Visor de Git Diff Unificado -->
-        <div class="git-diff-viewer" :aria-label="t('enterprise.drift_diff_title', 'Diferencias de configuración')">
+        <div
+          class="git-diff-viewer"
+          :aria-label="t('enterprise.drift_diff_title', 'Diferencias de configuración')"
+        >
           <div class="diff-header">
-            <span>{{ t('enterprise.drift_diff_title', 'Diferencias contra Línea Base Golden Template') }}</span>
-            <span class="diff-sub">{{ t('enterprise.drift_diff_legend', 'Verde: Añadido en router | Rojo: Faltante según estándar') }}</span>
+            <span>{{
+              t('enterprise.drift_diff_title', 'Diferencias contra Línea Base Golden Template')
+            }}</span>
+            <span class="diff-sub">{{
+              t(
+                'enterprise.drift_diff_legend',
+                'Verde: Añadido en router | Rojo: Faltante según estándar',
+              )
+            }}</span>
           </div>
           <pre class="diff-pre"><code><span
             v-for="(line, lineIdx) in (driftResult?.diff_unified || '').split('\n')"
@@ -1375,10 +1498,17 @@
         <div class="cis-policy-banner">
           <div class="policy-info">
             <span class="badge badge-info">
-              {{ t('enterprise.active_profile', 'Perfil Activo:') }} {{ cisPoliciesConfig?.profile || 'CORPORATE' }}
+              {{ t('enterprise.active_profile', 'Perfil Activo:') }}
+              {{ cisPoliciesConfig?.profile || 'CORPORATE' }}
             </span>
             <span class="policy-details text-subtle text-xs">
-              {{ cisPoliciesConfig?.rules?.filter(r => r.enabled).length ?? 10 }} {{ t('enterprise.directives_enabled_policy', 'directivas habilitadas en la política de esta organización') }}
+              {{ cisPoliciesConfig?.rules?.filter((r) => r.enabled).length ?? 10 }}
+              {{
+                t(
+                  'enterprise.directives_enabled_policy',
+                  'directivas habilitadas en la política de esta organización',
+                )
+              }}
             </span>
           </div>
           <button
@@ -1398,7 +1528,9 @@
             <div class="score-grade" :class="'grade-' + (cisAudit?.compliance_grade || 'C')">
               {{ t('enterprise.grade', 'Grado') }} {{ cisAudit?.compliance_grade || 'C' }}
             </div>
-            <p class="score-desc">{{ t('enterprise.cis_score_desc', 'Puntaje Global de Cumplimiento Normativo CIS') }}</p>
+            <p class="score-desc">
+              {{ t('enterprise.cis_score_desc', 'Puntaje Global de Cumplimiento Normativo CIS') }}
+            </p>
           </div>
 
           <div class="score-meta-card">
@@ -1411,7 +1543,9 @@
               <strong class="text-success">{{ cisAudit?.passed_directives || 0 }}</strong>
             </div>
             <div class="metric-row">
-              <span>{{ t('enterprise.cis_directives_failed', 'Directivas Fallidas / Riesgo:') }}</span>
+              <span>{{
+                t('enterprise.cis_directives_failed', 'Directivas Fallidas / Riesgo:')
+              }}</span>
               <strong class="text-danger">{{ cisAudit?.failed_directives || 0 }}</strong>
             </div>
             <button
@@ -1428,7 +1562,11 @@
         </div>
 
         <!-- Barra de Filtros Tácticos por Perfil / Estado -->
-        <div class="cis-filters-toolbar mb-3" role="group" :aria-label="t('enterprise.filter_cis_aria', 'Filtros de directivas CIS')">
+        <div
+          class="cis-filters-toolbar mb-3"
+          role="group"
+          :aria-label="t('enterprise.filter_cis_aria', 'Filtros de directivas CIS')"
+        >
           <button
             id="filter-cis-all"
             type="button"
@@ -1445,7 +1583,11 @@
             :class="{ active: cisFilterProfile === 'ISP' }"
             @click="cisFilterProfile = 'ISP'"
           >
-            🌐 {{ t('enterprise.filter_isp', 'Recomendados ISP') }} ({{ (cisAudit?.directives || []).filter(d => d.profile_target === 'ALL' || d.profile_target === 'ISP').length }})
+            🌐 {{ t('enterprise.filter_isp', 'Recomendados ISP') }} ({{
+              (cisAudit?.directives || []).filter(
+                (d) => d.profile_target === 'ALL' || d.profile_target === 'ISP',
+              ).length
+            }})
           </button>
           <button
             id="filter-cis-corporate"
@@ -1454,7 +1596,11 @@
             :class="{ active: cisFilterProfile === 'CORPORATE' }"
             @click="cisFilterProfile = 'CORPORATE'"
           >
-            🏢 {{ t('enterprise.filter_corporate', 'Recomendados Empresa') }} ({{ (cisAudit?.directives || []).filter(d => d.profile_target === 'ALL' || d.profile_target === 'CORPORATE').length }})
+            🏢 {{ t('enterprise.filter_corporate', 'Recomendados Empresa') }} ({{
+              (cisAudit?.directives || []).filter(
+                (d) => d.profile_target === 'ALL' || d.profile_target === 'CORPORATE',
+              ).length
+            }})
           </button>
           <button
             id="filter-cis-enabled"
@@ -1463,7 +1609,9 @@
             :class="{ active: cisFilterProfile === 'ENABLED' }"
             @click="cisFilterProfile = 'ENABLED'"
           >
-            ✅ {{ t('enterprise.filter_enabled', 'Activas') }} ({{ (cisAudit?.directives || []).filter(d => d.enabled !== false).length }})
+            ✅ {{ t('enterprise.filter_enabled', 'Activas') }} ({{
+              (cisAudit?.directives || []).filter((d) => d.enabled !== false).length
+            }})
           </button>
           <button
             id="filter-cis-disabled"
@@ -1472,24 +1620,42 @@
             :class="{ active: cisFilterProfile === 'DISABLED' }"
             @click="cisFilterProfile = 'DISABLED'"
           >
-            ⏸️ {{ t('enterprise.filter_disabled', 'Desactivadas') }} ({{ (cisAudit?.directives || []).filter(d => d.enabled === false).length }})
+            ⏸️ {{ t('enterprise.filter_disabled', 'Desactivadas') }} ({{
+              (cisAudit?.directives || []).filter((d) => d.enabled === false).length
+            }})
           </button>
         </div>
 
         <!-- Tabla de Directivas CIS Hardening -->
         <div class="tactical-table-wrapper">
-          <table id="cis-directives-table" class="tactical-table cis-table" :aria-label="t('enterprise.tab_cis', 'Directivas CIS Hardening')">
+          <table
+            id="cis-directives-table"
+            class="tactical-table cis-table"
+            :aria-label="t('enterprise.tab_cis', 'Directivas CIS Hardening')"
+          >
             <thead>
               <tr>
-                <th scope="col" style="width: 70px;">{{ t('enterprise.cis_th_active', 'Activa') }}</th>
-                <th scope="col" style="width: 110px;">{{ t('enterprise.cis_th_code', 'Código') }}</th>
+                <th scope="col" style="width: 70px">
+                  {{ t('enterprise.cis_th_active', 'Activa') }}
+                </th>
+                <th scope="col" style="width: 110px">
+                  {{ t('enterprise.cis_th_code', 'Código') }}
+                </th>
                 <th scope="col">{{ t('enterprise.cis_th_title', 'Directiva Técnica') }}</th>
-                <th scope="col" style="min-width: 220px;">{{ t('enterprise.cis_th_standards', 'Referencias Normativas') }}</th>
-                <th scope="col" style="width: 80px;">{{ t('enterprise.cis_th_weight', 'Peso') }}</th>
-                <th scope="col" style="width: 120px;">{{ t('enterprise.cis_th_status', 'Estado') }}</th>
+                <th scope="col" style="min-width: 220px">
+                  {{ t('enterprise.cis_th_standards', 'Referencias Normativas') }}
+                </th>
+                <th scope="col" style="width: 80px">{{ t('enterprise.cis_th_weight', 'Peso') }}</th>
+                <th scope="col" style="width: 120px">
+                  {{ t('enterprise.cis_th_status', 'Estado') }}
+                </th>
                 <th scope="col">{{ t('enterprise.cis_th_finding', 'Hallazgo Técnico') }}</th>
-                <th scope="col">{{ t('enterprise.cis_th_remediation', 'Remediación RouterOS v7') }}</th>
-                <th scope="col" style="width: 130px;">{{ t('enterprise.cis_th_action', 'Acción') }}</th>
+                <th scope="col">
+                  {{ t('enterprise.cis_th_remediation', 'Remediación RouterOS v7') }}
+                </th>
+                <th scope="col" style="width: 130px">
+                  {{ t('enterprise.cis_th_action', 'Acción') }}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1504,7 +1670,7 @@
                     type="checkbox"
                     class="tactical-checkbox cis-directive-toggle"
                     :checked="d.enabled !== false"
-                    :aria-label="`Alternar estado de directiva ${d.code}`"
+                    :aria-label="t('enterprise.aria_toggle_directive', { code: d.code })"
                     @change="toggleDirectiveEnabled(d)"
                   />
                 </td>
@@ -1512,7 +1678,14 @@
                   <div class="font-mono text-cyan font-bold">{{ d.code }}</div>
                   <span
                     class="badge badge-xs mt-1"
-                    :class="'badge-' + (d.severity === 'CRITICAL' ? 'danger' : d.severity === 'HIGH' ? 'warning' : 'info')"
+                    :class="
+                      'badge-' +
+                      (d.severity === 'CRITICAL'
+                        ? 'danger'
+                        : d.severity === 'HIGH'
+                          ? 'warning'
+                          : 'info')
+                    "
                   >
                     {{ d.severity || 'HIGH' }}
                   </span>
@@ -1532,7 +1705,7 @@
                       target="_blank"
                       rel="noopener noreferrer"
                       class="link-ref cis-standard-link"
-                      :aria-label="`Abrir estándar oficial para ${d.code} en nueva pestaña`"
+                      :aria-label="t('enterprise.aria_open_standard', { code: d.code })"
                     >
                       <span>🔗</span> {{ t('enterprise.link_standard', 'Estándar') }}
                     </a>
@@ -1542,7 +1715,7 @@
                       target="_blank"
                       rel="noopener noreferrer"
                       class="link-ref link-mikrotik cis-reference-link"
-                      :aria-label="`Abrir documentación oficial de MikroTik para ${d.code} en nueva pestaña`"
+                      :aria-label="t('enterprise.aria_open_mikrotik_docs', { code: d.code })"
                     >
                       <span>📖</span> {{ t('enterprise.link_mikrotik', 'MikroTik v7') }}
                     </a>
@@ -1550,18 +1723,15 @@
                 </td>
                 <td>{{ d.weight }} pts</td>
                 <td>
-                  <span
-                    v-if="d.enabled === false"
-                    class="badge badge-secondary"
-                  >
+                  <span v-if="d.enabled === false" class="badge badge-secondary">
                     {{ t('enterprise.status_disabled', 'DESACTIVADA') }}
                   </span>
-                  <span
-                    v-else
-                    class="badge"
-                    :class="d.passed ? 'badge-success' : 'badge-danger'"
-                  >
-                    {{ d.passed ? t('enterprise.cis_passed', 'APROBADO') : t('enterprise.cis_failed', 'FALLIDO') }}
+                  <span v-else class="badge" :class="d.passed ? 'badge-success' : 'badge-danger'">
+                    {{
+                      d.passed
+                        ? t('enterprise.cis_passed', 'APROBADO')
+                        : t('enterprise.cis_failed', 'FALLIDO')
+                    }}
                   </span>
                 </td>
                 <td class="text-subtle text-xs">{{ getDirectiveFinding(d) }}</td>
@@ -1574,10 +1744,12 @@
                     type="button"
                     class="btn-apply-remediation"
                     :disabled="actionLoading || applyingDirectiveCode === d.code"
-                    :aria-label="`Auto-remediar directiva ${d.code} con Safe Mode`"
+                    :aria-label="t('enterprise.aria_remediate_directive', { code: d.code })"
                     @click="openRemediationModal(d)"
                   >
-                    <span v-if="applyingDirectiveCode === d.code">{{ t('enterprise.applying', '⏳ Aplicando...') }}</span>
+                    <span v-if="applyingDirectiveCode === d.code">{{
+                      t('enterprise.applying', '⏳ Aplicando...')
+                    }}</span>
                     <span v-else>{{ t('enterprise.btn_apply', '⚡ Auto-Remediar') }}</span>
                   </button>
                   <span
@@ -1586,10 +1758,7 @@
                   >
                     {{ t('enterprise.compliant', '✓ Cumplido') }}
                   </span>
-                  <span
-                    v-else
-                    class="text-subtle text-xs font-mono"
-                  >
+                  <span v-else class="text-subtle text-xs font-mono">
                     {{ t('enterprise.status_inactive', '(Inactiva)') }}
                   </span>
                 </td>
@@ -1610,7 +1779,12 @@
           <div class="modal-card remediation-modal">
             <header class="modal-header">
               <h3 id="modal-remediation-title">
-                {{ t('enterprise.modal_remediate_title', '⚡ Auto-Remediación Asistida — Safe Mode (60s)') }}
+                {{
+                  t(
+                    'enterprise.modal_remediate_title',
+                    '⚡ Auto-Remediación Asistida — Safe Mode (60s)',
+                  )
+                }}
               </h3>
               <button
                 type="button"
@@ -1623,7 +1797,9 @@
             </header>
             <div class="modal-body">
               <div class="remediation-directive-info mb-3">
-                <span class="font-mono text-cyan font-bold">{{ remediationTargetDirective.code }}</span>
+                <span class="font-mono text-cyan font-bold">{{
+                  remediationTargetDirective.code
+                }}</span>
                 <strong> — {{ getDirectiveTitle(remediationTargetDirective) }}</strong>
                 <p v-if="remediationTargetDirective.rationale" class="text-subtle text-xs mt-1">
                   {{ getDirectiveRationale(remediationTargetDirective) }}
@@ -1633,16 +1809,27 @@
               <div class="safemode-shield-alert mb-3">
                 <span class="shield-icon">🛡️</span>
                 <div class="shield-text">
-                  <strong>{{ t('enterprise.safemode_shield_title', 'Protección Safe Mode (60 segundos):') }}</strong>
+                  <strong>{{
+                    t('enterprise.safemode_shield_title', 'Protección Safe Mode (60 segundos):')
+                  }}</strong>
                   <p class="text-xs text-subtle mb-0">
-                    {{ t('enterprise.safemode_shield_desc', 'La configuración se aplicará en una sesión transaccional temporal de RouterOS v7. Si la conectividad hacia RoSGrid se interrumpe durante 60 segundos, el router revertirá automáticamente todos los cambios para prevenir bloqueos de gestión.') }}
+                    {{
+                      t(
+                        'enterprise.safemode_shield_desc',
+                        'La configuración se aplicará en una sesión transaccional temporal de RouterOS v7. Si la conectividad hacia RoSGrid se interrumpe durante 60 segundos, el router revertirá automáticamente todos los cambios para prevenir bloqueos de gestión.',
+                      )
+                    }}
                   </p>
                 </div>
               </div>
 
               <div class="command-preview-card mb-3">
-                <span class="label text-xs text-subtle font-mono">{{ t('enterprise.command_preview_label', 'COMANDO ROUTEROS V7 QUE SE EJECUTARÁ:') }}</span>
-                <pre class="command-code"><code>{{ remediationTargetDirective.remediation_cmd }}</code></pre>
+                <span class="label text-xs text-subtle font-mono">{{
+                  t('enterprise.command_preview_label', 'COMANDO ROUTEROS V7 QUE SE EJECUTARÁ:')
+                }}</span>
+                <pre
+                  class="command-code"
+                ><code>{{ remediationTargetDirective.remediation_cmd }}</code></pre>
               </div>
 
               <div class="modal-actions-row">
@@ -1660,8 +1847,12 @@
                   :disabled="actionLoading"
                   @click="confirmApplyDirective"
                 >
-                  <span v-if="actionLoading">{{ t('enterprise.applying_safemode', '⏳ Aplicando bajo Safe Mode...') }}</span>
-                  <span v-else>{{ t('enterprise.btn_confirm_safe_remediate', '⚡ Confirmar y Aplicar (Safe Mode)') }}</span>
+                  <span v-if="actionLoading">{{
+                    t('enterprise.applying_safemode', '⏳ Aplicando bajo Safe Mode...')
+                  }}</span>
+                  <span v-else>{{
+                    t('enterprise.btn_confirm_safe_remediate', '⚡ Confirmar y Aplicar (Safe Mode)')
+                  }}</span>
                 </button>
               </div>
             </div>
@@ -1679,7 +1870,12 @@
           <div class="modal-card cis-policies-modal">
             <header class="modal-header">
               <h3 id="modal-cis-policies-title">
-                {{ t('enterprise.modal_policies_title', '⚙️ Políticas de Seguridad CIS Hardening — Personalización de Empresa') }}
+                {{
+                  t(
+                    'enterprise.modal_policies_title',
+                    '⚙️ Políticas de Seguridad CIS Hardening — Personalización de Empresa',
+                  )
+                }}
               </h3>
               <button
                 type="button"
@@ -1693,11 +1889,20 @@
 
             <div class="modal-body">
               <p class="modal-intro text-subtle text-xs mb-3">
-                {{ t('enterprise.modal_policies_intro', 'Selecciona una plantilla base según el tipo de infraestructura (ISP vs Corporativo) o ajusta individualmente las directivas, severidades y pesos ponderados de auditoría.') }}
+                {{
+                  t(
+                    'enterprise.modal_policies_intro',
+                    'Selecciona una plantilla base según el tipo de infraestructura (ISP vs Corporativo) o ajusta individualmente las directivas, severidades y pesos ponderados de auditoría.',
+                  )
+                }}
               </p>
 
               <!-- Selector de Presets de Empresa -->
-              <div class="profile-presets-row" role="group" :aria-label="t('enterprise.presets_aria', 'Perfiles predefinidos de empresa')">
+              <div
+                class="profile-presets-row"
+                role="group"
+                :aria-label="t('enterprise.presets_aria', 'Perfiles predefinidos de empresa')"
+              >
                 <button
                   type="button"
                   class="preset-btn"
@@ -1706,8 +1911,15 @@
                 >
                   <span class="preset-icon">🏢</span>
                   <div class="preset-text">
-                    <strong>{{ t('enterprise.preset_corp_title', 'Corporativo / Empresa') }}</strong>
-                    <small>{{ t('enterprise.preset_corp_desc', 'VLAN de gestión, puertos de acceso, servicios confinados') }}</small>
+                    <strong>{{
+                      t('enterprise.preset_corp_title', 'Corporativo / Empresa')
+                    }}</strong>
+                    <small>{{
+                      t(
+                        'enterprise.preset_corp_desc',
+                        'VLAN de gestión, puertos de acceso, servicios confinados',
+                      )
+                    }}</small>
                   </div>
                 </button>
                 <button
@@ -1719,7 +1931,12 @@
                   <span class="preset-icon">🌐</span>
                   <div class="preset-text">
                     <strong>{{ t('enterprise.preset_isp_title', 'Proveedor ISP / WISP') }}</strong>
-                    <small>{{ t('enterprise.preset_isp_desc', 'BGP Prefix Limit, MD5, FastTrack selectivo QoS, Bogons') }}</small>
+                    <small>{{
+                      t(
+                        'enterprise.preset_isp_desc',
+                        'BGP Prefix Limit, MD5, FastTrack selectivo QoS, Bogons',
+                      )
+                    }}</small>
                   </div>
                 </button>
                 <button
@@ -1731,22 +1948,46 @@
                   <span class="preset-icon">🖥️</span>
                   <div class="preset-text">
                     <strong>{{ t('enterprise.preset_dc_title', 'Data Center / Tránsito') }}</strong>
-                    <small>{{ t('enterprise.preset_dc_desc', 'Seguridad estricta en todas las directivas (Máxima exigencia)') }}</small>
+                    <small>{{
+                      t(
+                        'enterprise.preset_dc_desc',
+                        'Seguridad estricta en todas las directivas (Máxima exigencia)',
+                      )
+                    }}</small>
                   </div>
                 </button>
               </div>
 
               <!-- Tabla de directivas configurables -->
               <div class="directives-config-table-wrapper">
-                <table class="tactical-table policies-table" :aria-label="t('enterprise.modal_policies_title', 'Configuración de Directivas CIS')">
+                <table
+                  class="tactical-table policies-table"
+                  :aria-label="
+                    t('enterprise.modal_policies_title', 'Configuración de Directivas CIS')
+                  "
+                >
                   <thead>
                     <tr>
-                      <th scope="col" style="width: 70px;">{{ t('enterprise.policies_th_active', 'Activa') }}</th>
-                      <th scope="col" style="width: 100px;">{{ t('enterprise.policies_th_code', 'Código') }}</th>
-                      <th scope="col">{{ t('enterprise.policies_th_title', 'Directiva Técnica') }}</th>
-                      <th scope="col" style="width: 110px;">{{ t('enterprise.policies_th_severity', 'Severidad') }}</th>
-                      <th scope="col" style="width: 90px;">{{ t('enterprise.policies_th_weight', 'Peso') }}</th>
-                      <th scope="col">{{ t('enterprise.policies_th_remediation', 'Comando RouterOS Remediación') }}</th>
+                      <th scope="col" style="width: 70px">
+                        {{ t('enterprise.policies_th_active', 'Activa') }}
+                      </th>
+                      <th scope="col" style="width: 100px">
+                        {{ t('enterprise.policies_th_code', 'Código') }}
+                      </th>
+                      <th scope="col">
+                        {{ t('enterprise.policies_th_title', 'Directiva Técnica') }}
+                      </th>
+                      <th scope="col" style="width: 110px">
+                        {{ t('enterprise.policies_th_severity', 'Severidad') }}
+                      </th>
+                      <th scope="col" style="width: 90px">
+                        {{ t('enterprise.policies_th_weight', 'Peso') }}
+                      </th>
+                      <th scope="col">
+                        {{
+                          t('enterprise.policies_th_remediation', 'Comando RouterOS Remediación')
+                        }}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1760,7 +2001,7 @@
                           v-model="rule.enabled"
                           type="checkbox"
                           class="tactical-checkbox"
-                          :aria-label="`Activar directiva ${rule.code}`"
+                          :aria-label="t('enterprise.aria_enable_directive', { code: rule.code })"
                         />
                       </td>
                       <td class="font-mono text-cyan font-bold">{{ rule.code }}</td>
@@ -1771,7 +2012,14 @@
                       <td>
                         <span
                           class="badge"
-                          :class="'badge-' + (rule.severity === 'CRITICAL' ? 'danger' : rule.severity === 'HIGH' ? 'warning' : 'info')"
+                          :class="
+                            'badge-' +
+                            (rule.severity === 'CRITICAL'
+                              ? 'danger'
+                              : rule.severity === 'HIGH'
+                                ? 'warning'
+                                : 'info')
+                          "
                         >
                           {{ rule.severity }}
                         </span>
@@ -1784,7 +2032,7 @@
                           max="50"
                           class="tactical-input weight-input"
                           :disabled="!rule.enabled"
-                          :aria-label="`Peso ponderado para ${rule.code}`"
+                          :aria-label="t('enterprise.aria_weight_directive', { code: rule.code })"
                         />
                       </td>
                       <td>
@@ -1793,7 +2041,7 @@
                           type="text"
                           class="tactical-input font-mono text-xs"
                           :disabled="!rule.enabled"
-                          :aria-label="`Comando de remediación para ${rule.code}`"
+                          :aria-label="t('enterprise.aria_remediation_cmd', { code: rule.code })"
                         />
                       </td>
                     </tr>
@@ -1804,8 +2052,25 @@
 
             <footer class="modal-footer">
               <div class="footer-summary">
-                <span>{{ t('enterprise.policies_enabled_count', 'Habilitadas:') }} <strong>{{ editingPolicies.filter(r => r.enabled).length }}/{{ editingPolicies.length }}</strong></span>
-                <span class="ml-4">{{ t('enterprise.policies_total_weight', 'Peso Total:') }} <strong>{{ editingPolicies.filter(r => r.enabled).reduce((acc, r) => acc + (r.weight || 0), 0) }} pts</strong></span>
+                <span
+                  >{{ t('enterprise.policies_enabled_count', 'Habilitadas:') }}
+                  <strong
+                    >{{ editingPolicies.filter((r) => r.enabled).length }}/{{
+                      editingPolicies.length
+                    }}</strong
+                  ></span
+                >
+                <span class="ml-4"
+                  >{{ t('enterprise.policies_total_weight', 'Peso Total:') }}
+                  <strong
+                    >{{
+                      editingPolicies
+                        .filter((r) => r.enabled)
+                        .reduce((acc, r) => acc + (r.weight || 0), 0)
+                    }}
+                    pts</strong
+                  ></span
+                >
               </div>
               <div class="footer-actions">
                 <button
@@ -1822,8 +2087,12 @@
                   :disabled="savingPolicies"
                   @click="saveCisPolicies"
                 >
-                  <span v-if="savingPolicies">{{ t('enterprise.policies_saving', '💾 Guardando...') }}</span>
-                  <span v-else>{{ t('enterprise.policies_save_btn', '💾 Guardar Políticas del Tenant') }}</span>
+                  <span v-if="savingPolicies">{{
+                    t('enterprise.policies_saving', '💾 Guardando...')
+                  }}</span>
+                  <span v-else>{{
+                    t('enterprise.policies_save_btn', '💾 Guardar Políticas del Tenant')
+                  }}</span>
                 </button>
               </div>
             </footer>
@@ -1870,22 +2139,30 @@
         <div v-if="canWriteSdwanSlaSwitching" class="sdwan-grid">
           <!-- Formulario de Aprovisionamiento Spoke -->
           <div class="sdwan-card">
-            <h2 class="card-title">{{ t('enterprise.spoke_provision_title', 'Aprovisionar Sucursal Spoke') }}</h2>
+            <h2 class="card-title">
+              {{ t('enterprise.spoke_provision_title', 'Aprovisionar Sucursal Spoke') }}
+            </h2>
             <form class="tactical-form" @submit.prevent="handleProvisionSpoke">
               <div class="form-group">
-                <label for="spoke-name-input">{{ t('enterprise.spoke_branch_name', 'Nombre de la Sucursal') }}</label>
+                <label for="spoke-name-input">{{
+                  t('enterprise.spoke_branch_name', 'Nombre de la Sucursal')
+                }}</label>
                 <input
                   id="spoke-name-input"
                   v-model="newSpoke.spoke_name"
                   type="text"
                   class="tactical-input"
-                  :placeholder="t('enterprise.sdwan_branch_placeholder', 'Ej: Sucursal-Valencia-Norte')"
+                  :placeholder="
+                    t('enterprise.sdwan_branch_placeholder', 'Ej: Sucursal-Valencia-Norte')
+                  "
                   required
                 />
               </div>
 
               <div class="form-group">
-                <label for="spoke-proto-select">{{ t('enterprise.spoke_routing_proto', 'Protocolo de Enrutamiento') }}</label>
+                <label for="spoke-proto-select">{{
+                  t('enterprise.spoke_routing_proto', 'Protocolo de Enrutamiento')
+                }}</label>
                 <select
                   id="spoke-proto-select"
                   v-model="newSpoke.routing_protocol"
@@ -1893,7 +2170,9 @@
                 >
                   <option value="BGP">BGP (Border Gateway Protocol v7)</option>
                   <option value="OSPF">OSPFv3</option>
-                  <option value="STATIC">{{ t('enterprise.sdwan_static_routes', 'Rutas Estáticas / PBR') }}</option>
+                  <option value="STATIC">
+                    {{ t('enterprise.sdwan_static_routes', 'Rutas Estáticas / PBR') }}
+                  </option>
                 </select>
               </div>
 
@@ -1906,11 +2185,17 @@
 
           <!-- Failover Multi-WAN PBR -->
           <div class="sdwan-card">
-            <h2 class="card-title">{{ t('enterprise.multiwan_policies_title', 'Políticas Multi-WAN & Netwatch Failover') }}</h2>
+            <h2 class="card-title">
+              {{
+                t('enterprise.multiwan_policies_title', 'Políticas Multi-WAN & Netwatch Failover')
+              }}
+            </h2>
             <form class="tactical-form" @submit.prevent="handleDeployMultiWan">
               <div class="form-row">
                 <div class="form-group">
-                  <label for="wan-primary-input">{{ t('enterprise.wan_primary', 'WAN Primaria') }}</label>
+                  <label for="wan-primary-input">{{
+                    t('enterprise.wan_primary', 'WAN Primaria')
+                  }}</label>
                   <input
                     id="wan-primary-input"
                     v-model="multiWanForm.primary_wan_interface"
@@ -1920,7 +2205,9 @@
                   />
                 </div>
                 <div class="form-group">
-                  <label for="wan-backup-input">{{ t('enterprise.wan_backup', 'WAN Respaldo (LTE/Radio)') }}</label>
+                  <label for="wan-backup-input">{{
+                    t('enterprise.wan_backup', 'WAN Respaldo (LTE/Radio)')
+                  }}</label>
                   <input
                     id="wan-backup-input"
                     v-model="multiWanForm.backup_wan_interface"
@@ -1933,7 +2220,9 @@
 
               <div class="form-row">
                 <div class="form-group">
-                  <label for="wan-check-host">{{ t('enterprise.wan_check_host', 'Host Sondeo (Netwatch)') }}</label>
+                  <label for="wan-check-host">{{
+                    t('enterprise.wan_check_host', 'Host Sondeo (Netwatch)')
+                  }}</label>
                   <input
                     id="wan-check-host"
                     v-model="multiWanForm.check_host"
@@ -1943,7 +2232,9 @@
                   />
                 </div>
                 <div class="form-group">
-                  <label for="wan-threshold-ms">{{ t('enterprise.wan_threshold', 'Umbral Conmutación (ms)') }}</label>
+                  <label for="wan-threshold-ms">{{
+                    t('enterprise.wan_threshold', 'Umbral Conmutación (ms)')
+                  }}</label>
                   <input
                     id="wan-threshold-ms"
                     v-model="multiWanForm.failover_threshold_ms"
@@ -1964,7 +2255,10 @@
 
         <!-- Lista de Túneles Spoke Activos -->
         <div class="tactical-table-wrapper" style="margin-top: 1.5rem">
-          <table class="tactical-table" :aria-label="t('enterprise.sdwan_table_aria', 'Túneles SD-WAN Spoke')">
+          <table
+            class="tactical-table"
+            :aria-label="t('enterprise.sdwan_table_aria', 'Túneles SD-WAN Spoke')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('enterprise.sdwan_th_spoke', 'Sucursal Spoke') }}</th>
@@ -1985,7 +2279,13 @@
                 <td>
                   <span class="badge badge-info">{{ s.routing_protocol }}</span>
                 </td>
-                <td>{{ s.multi_wan_failover_enabled ? t('common.enabled', 'Habilitado') : t('common.disabled', 'Deshabilitado') }}</td>
+                <td>
+                  {{
+                    s.multi_wan_failover_enabled
+                      ? t('common.enabled', 'Habilitado')
+                      : t('common.disabled', 'Deshabilitado')
+                  }}
+                </td>
                 <td>
                   <span
                     class="badge"
@@ -1997,7 +2297,12 @@
               </tr>
               <tr v-if="sdwanSpokes.length === 0">
                 <td colspan="7" class="text-center text-subtle">
-                  {{ t('enterprise.sdwan_no_spokes', 'No hay túneles Spoke aprovisionados en el tenant actual.') }}
+                  {{
+                    t(
+                      'enterprise.sdwan_no_spokes',
+                      'No hay túneles Spoke aprovisionados en el tenant actual.',
+                    )
+                  }}
                 </td>
               </tr>
             </tbody>
@@ -2015,10 +2320,25 @@
         aria-labelledby="tab-btn-switching"
         class="tab-panel"
       >
-        <div class="panel-action-bar" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+        <div
+          class="panel-action-bar"
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+          "
+        >
           <div>
             <span class="text-subtle text-xs">
-              {{ t('enterprise.switching_intro_desc', 'Configure DHCP Snooping individualmente por Bridge bajo Safe Mode (60s) o despliegue la política en toda la flota.') }}
+              {{
+                t(
+                  'enterprise.switching_intro_desc',
+                  'Configure DHCP Snooping individualmente por Bridge bajo Safe Mode (60s) o despliegue la política en toda la flota.',
+                )
+              }}
             </span>
           </div>
           <button
@@ -2028,20 +2348,36 @@
             @click="navigateToBulkDhcpSnooping()"
           >
             <span>🚀</span>
-            <span>{{ t('enterprise.btn_bulk_dhcp_snooping', 'Desplegar en Flota (Acciones Masivas)') }}</span>
+            <span>{{
+              t('enterprise.btn_bulk_dhcp_snooping', 'Desplegar en Flota (Acciones Masivas)')
+            }}</span>
           </button>
         </div>
 
         <div class="snooping-cards-grid">
           <div v-for="b in snoopingBridges" :key="b.bridge_name" class="bridge-card">
-            <div class="bridge-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <div
+              class="bridge-header"
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 0.5rem;
+                flex-wrap: wrap;
+              "
+            >
               <h2 class="bridge-name">Bridge: {{ b.bridge_name }}</h2>
-              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap">
                 <span
                   class="badge"
                   :class="b.dhcp_snooping_enabled ? 'badge-success' : 'badge-danger'"
                 >
-                  DHCP Snooping: {{ b.dhcp_snooping_enabled ? t('common.status_active', 'ACTIVO') : t('common.status_inactive', 'INACTIVO') }}
+                  DHCP Snooping:
+                  {{
+                    b.dhcp_snooping_enabled
+                      ? t('common.status_active', 'ACTIVO')
+                      : t('common.status_inactive', 'INACTIVO')
+                  }}
                 </span>
                 <span v-if="b.add_dhcp_option82" class="badge badge-info">Option 82</span>
                 <button
@@ -2049,35 +2385,48 @@
                   type="button"
                   class="tactical-btn"
                   :class="b.dhcp_snooping_enabled ? 'btn-secondary' : 'btn-primary'"
-                  style="padding: 0.25rem 0.65rem; font-size: 0.75rem;"
+                  style="padding: 0.25rem 0.65rem; font-size: 0.75rem"
                   @click="openSnoopingConfigModal(b)"
                 >
-                  <span v-if="b.dhcp_snooping_enabled">{{ t('enterprise.switching_btn_configure_disable', '⚙️ Configurar / Desactivar') }}</span>
-                  <span v-else>{{ t('enterprise.switching_btn_enable_snooping', '⚡ Activar DHCP Snooping') }}</span>
+                  <span v-if="b.dhcp_snooping_enabled">{{
+                    t('enterprise.switching_btn_configure_disable', '⚙️ Configurar / Desactivar')
+                  }}</span>
+                  <span v-else>{{
+                    t('enterprise.switching_btn_enable_snooping', '⚡ Activar DHCP Snooping')
+                  }}</span>
                 </button>
               </div>
             </div>
 
             <div class="ports-classification">
               <div>
-                <span class="ports-title text-success">{{ t('enterprise.switching_trusted', 'Puertos Confiables (Trusted / Uplink):') }}</span>
+                <span class="ports-title text-success">{{
+                  t('enterprise.switching_trusted', 'Puertos Confiables (Trusted / Uplink):')
+                }}</span>
                 <div class="tags-group">
                   <span v-for="p in b.trusted_ports" :key="p" class="port-tag tag-trusted">
                     {{ p }}
                   </span>
-                  <span v-if="b.trusted_ports.length === 0" class="text-subtle text-xs">{{ t('enterprise.switching_no_trusted_ports', 'Ningún puerto marcado como Trusted') }}</span>
+                  <span v-if="b.trusted_ports.length === 0" class="text-subtle text-xs">{{
+                    t('enterprise.switching_no_trusted_ports', 'Ningún puerto marcado como Trusted')
+                  }}</span>
                 </div>
               </div>
 
               <div>
-                <span class="ports-title text-warning"
-                  >{{ t('enterprise.switching_untrusted', 'Puertos de Acceso (Untrusted / Confinados):') }}</span
-                >
+                <span class="ports-title text-warning">{{
+                  t('enterprise.switching_untrusted', 'Puertos de Acceso (Untrusted / Confinados):')
+                }}</span>
                 <div class="tags-group">
                   <span v-for="p in b.untrusted_ports" :key="p" class="port-tag tag-untrusted">
                     {{ p }}
                   </span>
-                  <span v-if="b.untrusted_ports.length === 0" class="text-subtle text-xs">{{ t('enterprise.switching_no_untrusted_ports', 'Sin puertos Untrusted en este bridge') }}</span>
+                  <span v-if="b.untrusted_ports.length === 0" class="text-subtle text-xs">{{
+                    t(
+                      'enterprise.switching_no_untrusted_ports',
+                      'Sin puertos Untrusted en este bridge',
+                    )
+                  }}</span>
                 </div>
               </div>
             </div>
@@ -2096,7 +2445,8 @@
           <div class="modal-card remediation-modal">
             <header class="modal-header">
               <h3 id="modal-snooping-title">
-                🛡️ {{ t('enterprise.modal_snooping_title', 'Configurar DHCP Snooping — Bridge:') }} {{ snoopingForm.bridge_name }}
+                🛡️ {{ t('enterprise.modal_snooping_title', 'Configurar DHCP Snooping — Bridge:') }}
+                {{ snoopingForm.bridge_name }}
               </h3>
               <button
                 type="button"
@@ -2111,69 +2461,148 @@
               <div class="safemode-shield-alert mb-3">
                 <span class="shield-icon">⚠️</span>
                 <div class="shield-text">
-                  <strong>{{ t('enterprise.modal_snooping_golden_title', 'Regla de Oro en RouterOS v7 (Puertos Trusted):') }}</strong>
+                  <strong>{{
+                    t(
+                      'enterprise.modal_snooping_golden_title',
+                      'Regla de Oro en RouterOS v7 (Puertos Trusted):',
+                    )
+                  }}</strong>
                   <p class="text-xs text-subtle mb-0">
-                    {{ t('enterprise.modal_snooping_golden_desc', 'Al activar dhcp-snooping=yes, el bridge descartará todos los mensajes DHCP Server (DHCPOFFER / DHCPACK) recibidos por puertos no confiables. Debe marcar como Trusted el puerto uplink o troncal donde reside su servidor DHCP legítimo.') }}
+                    {{
+                      t(
+                        'enterprise.modal_snooping_golden_desc',
+                        'Al activar dhcp-snooping=yes, el bridge descartará todos los mensajes DHCP Server (DHCPOFFER / DHCPACK) recibidos por puertos no confiables. Debe marcar como Trusted el puerto uplink o troncal donde reside su servidor DHCP legítimo.',
+                      )
+                    }}
                   </p>
                 </div>
               </div>
 
               <div class="form-group mb-3">
-                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer">
                   <input id="chk-snooping-enabled" v-model="snoopingForm.enabled" type="checkbox" />
-                  <strong>{{ t('enterprise.modal_snooping_enable_label', 'Habilitar DHCP Snooping en') }} <code>{{ snoopingForm.bridge_name }}</code></strong>
-                  <span class="text-subtle text-xs">{{ t('enterprise.modal_snooping_enable_hint', '(Filtra respuestas DHCP no autorizadas en Capa 2)') }}</span>
+                  <strong
+                    >{{ t('enterprise.modal_snooping_enable_label', 'Habilitar DHCP Snooping en') }}
+                    <code>{{ snoopingForm.bridge_name }}</code></strong
+                  >
+                  <span class="text-subtle text-xs">{{
+                    t(
+                      'enterprise.modal_snooping_enable_hint',
+                      '(Filtra respuestas DHCP no autorizadas en Capa 2)',
+                    )
+                  }}</span>
                 </label>
               </div>
 
               <div class="form-group mb-3">
-                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
-                  <input id="chk-snooping-option82" v-model="snoopingForm.add_dhcp_option82" type="checkbox" :disabled="!snoopingForm.enabled" />
-                  <span><strong>{{ t('enterprise.modal_snooping_opt82_label', 'Inyectar DHCP Option 82 (add-dhcp-option82=yes)') }}</strong> <span class="text-subtle text-xs">{{ t('enterprise.modal_snooping_opt82_hint', '— Identifica circuito y puerto físico del suscriptor') }}</span></span>
+                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer">
+                  <input
+                    id="chk-snooping-option82"
+                    v-model="snoopingForm.add_dhcp_option82"
+                    type="checkbox"
+                    :disabled="!snoopingForm.enabled"
+                  />
+                  <span
+                    ><strong>{{
+                      t(
+                        'enterprise.modal_snooping_opt82_label',
+                        'Inyectar DHCP Option 82 (add-dhcp-option82=yes)',
+                      )
+                    }}</strong>
+                    <span class="text-subtle text-xs">{{
+                      t(
+                        'enterprise.modal_snooping_opt82_hint',
+                        '— Identifica circuito y puerto físico del suscriptor',
+                      )
+                    }}</span></span
+                  >
                 </label>
               </div>
 
               <div class="form-group mb-3">
-                <label class="text-xs font-bold mb-1" style="display: block;">
-                  {{ t('enterprise.modal_snooping_trusted_title', 'Seleccione los Puertos Confiables (Trusted Ports / Uplink DHCP):') }}
+                <label class="text-xs font-bold mb-1" style="display: block">
+                  {{
+                    t(
+                      'enterprise.modal_snooping_trusted_title',
+                      'Seleccione los Puertos Confiables (Trusted Ports / Uplink DHCP):',
+                    )
+                  }}
                 </label>
-                <div v-if="snoopingForm.all_ports.length > 0" class="tags-group" style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
+                <div
+                  v-if="snoopingForm.all_ports.length > 0"
+                  class="tags-group"
+                  style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.5rem"
+                >
                   <button
                     v-for="p in snoopingForm.all_ports"
                     :key="p"
                     type="button"
                     class="port-tag"
-                    :class="snoopingForm.trusted_ports.includes(p) ? 'tag-trusted' : 'tag-untrusted'"
-                    style="cursor: pointer; border: 1px solid currentColor;"
+                    :class="
+                      snoopingForm.trusted_ports.includes(p) ? 'tag-trusted' : 'tag-untrusted'
+                    "
+                    style="cursor: pointer; border: 1px solid currentColor"
                     @click="toggleTrustedPortInForm(p)"
                   >
-                    {{ snoopingForm.trusted_ports.includes(p) ? `${t('enterprise.modal_snooping_port_trusted', '✔ TRUSTED (Uplink / Servidor DHCP)')}: ${p}` : `${t('enterprise.modal_snooping_port_untrusted', '🔒 UNTRUSTED (Puerto de Acceso Cliente)')}: ${p}` }}
+                    {{
+                      snoopingForm.trusted_ports.includes(p)
+                        ? `${t('enterprise.modal_snooping_port_trusted', '✔ TRUSTED (Uplink / Servidor DHCP)')}: ${p}`
+                        : `${t('enterprise.modal_snooping_port_untrusted', '🔒 UNTRUSTED (Puerto de Acceso Cliente)')}: ${p}`
+                    }}
                   </button>
                 </div>
                 <p v-else class="text-xs text-subtle mb-2">
-                  {{ t('enterprise.modal_snooping_no_ports', 'Este bridge aún no tiene puertos miembros registrados en /interface/bridge/port.') }}
+                  {{
+                    t(
+                      'enterprise.modal_snooping_no_ports',
+                      'Este bridge aún no tiene puertos miembros registrados en /interface/bridge/port.',
+                    )
+                  }}
                 </p>
 
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                <div style="display: flex; gap: 0.5rem; align-items: center">
                   <label for="input-manual-trusted-port" class="sr-only">
-                    {{ t('enterprise.modal_snooping_add_trunk_label', 'Nombre de interfaz trunk confiable') }}
+                    {{
+                      t(
+                        'enterprise.modal_snooping_add_trunk_label',
+                        'Nombre de interfaz trunk confiable',
+                      )
+                    }}
                   </label>
                   <input
                     id="input-manual-trusted-port"
                     v-model="snoopingForm.manual_trusted_port"
                     type="text"
                     class="tactical-input"
-                    :aria-label="t('enterprise.modal_snooping_add_trunk_label', 'Nombre de interfaz trunk confiable')"
-                    :placeholder="t('enterprise.modal_snooping_add_trunk_placeholder', 'Nombre de interfaz (ej. sfp-sfpplus1)')"
+                    :aria-label="
+                      t(
+                        'enterprise.modal_snooping_add_trunk_label',
+                        'Nombre de interfaz trunk confiable',
+                      )
+                    "
+                    :placeholder="
+                      t(
+                        'enterprise.modal_snooping_add_trunk_placeholder',
+                        'Nombre de interfaz (ej. sfp-sfpplus1)',
+                      )
+                    "
                   />
-                  <button type="button" class="tactical-btn btn-secondary" @click="addManualTrustedPort">
+                  <button
+                    type="button"
+                    class="tactical-btn btn-secondary"
+                    @click="addManualTrustedPort"
+                  >
                     {{ t('enterprise.modal_snooping_btn_add_trusted', '+ Añadir Trusted') }}
                   </button>
                 </div>
               </div>
 
               <div class="modal-actions-row">
-                <button type="button" class="tactical-btn btn-secondary" @click="selectedBridgeForSnooping = null">
+                <button
+                  type="button"
+                  class="tactical-btn btn-secondary"
+                  @click="selectedBridgeForSnooping = null"
+                >
                   {{ t('common.cancel', 'Cancelar') }}
                 </button>
                 <button
@@ -2183,8 +2612,12 @@
                   :disabled="actionLoading"
                   @click="handleSaveBridgeSnooping"
                 >
-                  <span v-if="actionLoading">{{ t('enterprise.applying_safemode', '⏳ Aplicando bajo Safe Mode...') }}</span>
-                  <span v-else>{{ t('enterprise.modal_snooping_btn_save', '⚡ Guardar y Aplicar (Safe Mode 60s)') }}</span>
+                  <span v-if="actionLoading">{{
+                    t('enterprise.applying_safemode', '⏳ Aplicando bajo Safe Mode...')
+                  }}</span>
+                  <span v-else>{{
+                    t('enterprise.modal_snooping_btn_save', '⚡ Guardar y Aplicar (Safe Mode 60s)')
+                  }}</span>
                 </button>
               </div>
             </div>
@@ -2193,10 +2626,18 @@
 
         <!-- Alertas de Rogue DHCP -->
         <h2 class="section-subtitle" style="margin-top: 1.5rem">
-          {{ t('enterprise.switching_rogue_title', 'Servidores DHCP No Autorizados Detectados (Rogue DHCP)') }}
+          {{
+            t(
+              'enterprise.switching_rogue_title',
+              'Servidores DHCP No Autorizados Detectados (Rogue DHCP)',
+            )
+          }}
         </h2>
         <div class="tactical-table-wrapper">
-          <table class="tactical-table" :aria-label="t('enterprise.switching_rogue_aria', 'Alertas Rogue DHCP')">
+          <table
+            class="tactical-table"
+            :aria-label="t('enterprise.switching_rogue_aria', 'Alertas Rogue DHCP')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('enterprise.switching_th_alert', 'ID Alerta') }}</th>
@@ -2235,7 +2676,12 @@
               </tr>
               <tr v-if="rogueAlerts.length === 0">
                 <td colspan="6" class="text-center text-success">
-                  {{ t('enterprise.switching_zero_rogue', 'Cero servidores DHCP no autorizados detectados en la red.') }}
+                  {{
+                    t(
+                      'enterprise.switching_zero_rogue',
+                      'Cero servidores DHCP no autorizados detectados en la red.',
+                    )
+                  }}
                 </td>
               </tr>
             </tbody>
@@ -2280,7 +2726,10 @@
 
         <!-- Tabla de Métricas de SLA -->
         <div class="tactical-table-wrapper">
-          <table class="tactical-table" :aria-label="t('enterprise.sla_table_aria', 'Métricas de Cumplimiento de SLA')">
+          <table
+            class="tactical-table"
+            :aria-label="t('enterprise.sla_table_aria', 'Métricas de Cumplimiento de SLA')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('enterprise.sla_th_target', 'Destino / Gateway') }}</th>
@@ -2317,7 +2766,12 @@
               </tr>
               <tr v-if="slaMetrics.length === 0">
                 <td colspan="10" class="text-center text-subtle">
-                  {{ t('enterprise.sla_no_metrics', 'No se han registrado ciclos de sondeo SLA para este router. Use "Sondear Gateway WAN + Quad9 (9.9.9.9)" o el formulario inferior.') }}
+                  {{
+                    t(
+                      'enterprise.sla_no_metrics',
+                      'No se han registrado ciclos de sondeo SLA para este router. Use "Sondear Gateway WAN + Quad9 (9.9.9.9)" o el formulario inferior.',
+                    )
+                  }}
                 </td>
               </tr>
             </tbody>
@@ -2326,10 +2780,14 @@
 
         <!-- Formulario de Ejecución de Sondeo Inmediato -->
         <div v-if="canWriteSdwanSlaSwitching" class="sla-form-card" style="margin-top: 1.5rem">
-          <h2 class="card-title">{{ t('enterprise.sla_probe_title', 'Ejecutar Ciclo de Sondeo Inmediato') }}</h2>
+          <h2 class="card-title">
+            {{ t('enterprise.sla_probe_title', 'Ejecutar Ciclo de Sondeo Inmediato') }}
+          </h2>
           <form class="tactical-form form-inline" @submit.prevent="handleTriggerProbe">
             <div class="form-group">
-              <label for="sla-target-preset">{{ t('enterprise.sla_target_preset_label', 'Destino Sugerido / Gateway') }}</label>
+              <label for="sla-target-preset">{{
+                t('enterprise.sla_target_preset_label', 'Destino Sugerido / Gateway')
+              }}</label>
               <select
                 id="sla-target-preset"
                 v-model="selectedSlaPresetHost"
@@ -2338,10 +2796,17 @@
               >
                 <optgroup
                   v-if="slaDiscoveredTargets.some((item) => item.category === 'ROUTER_GATEWAY')"
-                  :label="t('enterprise.sla_optgroup_gateways', '🌐 Gateways WAN Detectados en Router (/ip/route)')"
+                  :label="
+                    t(
+                      'enterprise.sla_optgroup_gateways',
+                      '🌐 Gateways WAN Detectados en Router (/ip/route)',
+                    )
+                  "
                 >
                   <option
-                    v-for="gw in slaDiscoveredTargets.filter((item) => item.category === 'ROUTER_GATEWAY')"
+                    v-for="gw in slaDiscoveredTargets.filter(
+                      (item) => item.category === 'ROUTER_GATEWAY',
+                    )"
                     :key="gw.target_host"
                     :value="gw.target_host"
                   >
@@ -2350,30 +2815,44 @@
                 </optgroup>
                 <optgroup
                   v-if="slaDiscoveredTargets.some((item) => item.category === 'ROUTER_DNS')"
-                  :label="t('enterprise.sla_optgroup_dns', '🖧 DNS Configurados en Router (/ip/dns)')"
+                  :label="
+                    t('enterprise.sla_optgroup_dns', '🖧 DNS Configurados en Router (/ip/dns)')
+                  "
                 >
                   <option
-                    v-for="dns in slaDiscoveredTargets.filter((item) => item.category === 'ROUTER_DNS')"
+                    v-for="dns in slaDiscoveredTargets.filter(
+                      (item) => item.category === 'ROUTER_DNS',
+                    )"
                     :key="dns.target_host"
                     :value="dns.target_host"
                   >
                     {{ dns.target_host }} — {{ dns.target_name }}
                   </option>
                 </optgroup>
-                <optgroup :label="t('enterprise.sla_optgroup_public', '🛡️ Referencias Públicas DNS / Anycast')">
+                <optgroup
+                  :label="
+                    t('enterprise.sla_optgroup_public', '🛡️ Referencias Públicas DNS / Anycast')
+                  "
+                >
                   <option
-                    v-for="pub in slaDiscoveredTargets.filter((item) => item.category === 'PUBLIC_REFERENCE')"
+                    v-for="pub in slaDiscoveredTargets.filter(
+                      (item) => item.category === 'PUBLIC_REFERENCE',
+                    )"
                     :key="pub.target_host"
                     :value="pub.target_host"
                   >
                     {{ pub.target_host }} — {{ pub.target_name }}
                   </option>
                 </optgroup>
-                <option value="CUSTOM">{{ t('enterprise.sla_option_custom', '✍️ Otra IP / Host Personalizado...') }}</option>
+                <option value="CUSTOM">
+                  {{ t('enterprise.sla_option_custom', '✍️ Otra IP / Host Personalizado...') }}
+                </option>
               </select>
             </div>
             <div class="form-group">
-              <label for="sla-target-host">{{ t('enterprise.sla_target_host_label', 'Host / IP Destino') }}</label>
+              <label for="sla-target-host">{{
+                t('enterprise.sla_target_host_label', 'Host / IP Destino')
+              }}</label>
               <input
                 id="sla-target-host"
                 v-model="slaProbeForm.target_host"
@@ -2384,7 +2863,9 @@
               />
             </div>
             <div class="form-group">
-              <label for="sla-target-name">{{ t('enterprise.sla_target_name_label', 'Nombre del Enlace') }}</label>
+              <label for="sla-target-name">{{
+                t('enterprise.sla_target_name_label', 'Nombre del Enlace')
+              }}</label>
               <input
                 id="sla-target-name"
                 v-model="slaProbeForm.target_name"
@@ -2393,7 +2874,9 @@
               />
             </div>
             <div class="form-group">
-              <label for="sla-threshold">{{ t('enterprise.sla_threshold_label', 'Umbral Máximo (ms)') }}</label>
+              <label for="sla-threshold">{{
+                t('enterprise.sla_threshold_label', 'Umbral Máximo (ms)')
+              }}</label>
               <input
                 id="sla-threshold"
                 v-model="slaProbeForm.sla_threshold_ms"
@@ -2410,14 +2893,52 @@
         </div>
 
         <!-- Panel de Anomalías de Tráfico & Mitigación en 1 Clic -->
-        <div class="traffic-anomalies-card" style="margin-top: 1.5rem; background: rgba(14, 23, 42, 0.7); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 8px; padding: 1.25rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 8px;">
+        <div
+          class="traffic-anomalies-card"
+          style="
+            margin-top: 1.5rem;
+            background: rgba(14, 23, 42, 0.7);
+            border: 1px solid rgba(0, 229, 255, 0.2);
+            border-radius: 8px;
+            padding: 1.25rem;
+          "
+        >
+          <div
+            style="
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              margin-bottom: 0.75rem;
+              flex-wrap: wrap;
+              gap: 8px;
+            "
+          >
             <div>
-              <h3 style="margin: 0; color: #00e5ff; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
-                🚨 {{ t('enterprise.sla_anomalies_title', 'Detección de Anomalías de Tráfico & Mitigación en 1 Clic') }}
+              <h3
+                style="
+                  margin: 0;
+                  color: #00e5ff;
+                  font-size: 1.1rem;
+                  display: flex;
+                  align-items: center;
+                  gap: 8px;
+                "
+              >
+                🚨
+                {{
+                  t(
+                    'enterprise.sla_anomalies_title',
+                    'Detección de Anomalías de Tráfico & Mitigación en 1 Clic',
+                  )
+                }}
               </h3>
-              <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">
-                {{ t('enterprise.sla_anomalies_subtitle', 'Monitoreo volumétrico en tiempo real con FastDrop automático para mitigar ataques DoS / anomalías.') }}
+              <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+                {{
+                  t(
+                    'enterprise.sla_anomalies_subtitle',
+                    'Monitoreo volumétrico en tiempo real con FastDrop automático para mitigar ataques DoS / anomalías.',
+                  )
+                }}
               </p>
             </div>
             <button
@@ -2428,19 +2949,39 @@
               @click="handleMitigateAnomaly()"
             >
               <span>🛡️</span>
-              {{ isMitigatingTraffic ? t('enterprise.sla_btn_mitigating', 'Mitigando...') : t('enterprise.sla_btn_mitigate_fastdrop', 'Mitigar Anomalía (FastDrop 300s)') }}
+              {{
+                isMitigatingTraffic
+                  ? t('enterprise.sla_btn_mitigating', 'Mitigando...')
+                  : t('enterprise.sla_btn_mitigate_fastdrop', 'Mitigar Anomalía (FastDrop 300s)')
+              }}
             </button>
           </div>
 
-          <div v-if="trafficAnomalies.length === 0" style="padding: 12px; background: rgba(15, 23, 42, 0.5); border-radius: 6px; color: #10b981; font-size: 0.9rem;">
-            {{ t('enterprise.sla_zero_anomalies', '✔ Cero anomalías volumétricas detectadas en el router en la ventana actual.') }}
+          <div
+            v-if="trafficAnomalies.length === 0"
+            style="
+              padding: 12px;
+              background: rgba(15, 23, 42, 0.5);
+              border-radius: 6px;
+              color: #10b981;
+              font-size: 0.9rem;
+            "
+          >
+            {{
+              t(
+                'enterprise.sla_zero_anomalies',
+                '✔ Cero anomalías volumétricas detectadas en el router en la ventana actual.',
+              )
+            }}
           </div>
           <div v-else class="tactical-table-wrapper">
-            <table class="tactical-table font-tabular" style="width: 100%;">
+            <table class="tactical-table font-tabular" style="width: 100%">
               <thead>
                 <tr>
                   <th scope="col">{{ t('enterprise.sla_th_src_ip', 'IP Origen') }}</th>
-                  <th scope="col">{{ t('enterprise.sla_th_concurrent_conns', 'Conexiones Concurrentes') }}</th>
+                  <th scope="col">
+                    {{ t('enterprise.sla_th_concurrent_conns', 'Conexiones Concurrentes') }}
+                  </th>
                   <th scope="col">{{ t('enterprise.sla_th_traffic_rate', 'Tasa de Tráfico') }}</th>
                   <th scope="col">{{ t('enterprise.sla_th_severity', 'Severidad') }}</th>
                   <th scope="col">{{ t('enterprise.sla_th_anomaly_action', 'Acción') }}</th>
@@ -2449,13 +2990,28 @@
               <tbody>
                 <tr v-for="a in trafficAnomalies" :key="String(a.ip_address || a.ip || '')">
                   <td class="font-mono text-cyan">{{ a.ip_address || a.ip }}</td>
-                  <td class="font-mono">{{ a.connection_count ?? a.conns_count ?? a.conns ?? '—' }}</td>
                   <td class="font-mono">
-                    {{ a.rate_mbps ? `${a.rate_mbps} Mbps` : (a.estimated_pps != null ? `${a.estimated_pps} pps` : '—') }}
+                    {{ a.connection_count ?? a.conns_count ?? a.conns ?? '—' }}
+                  </td>
+                  <td class="font-mono">
+                    {{
+                      a.rate_mbps
+                        ? `${a.rate_mbps} Mbps`
+                        : a.estimated_pps != null
+                          ? `${a.estimated_pps} pps`
+                          : '—'
+                    }}
                   </td>
                   <td>
-                    <span class="badge badge-danger">{{ a.severity || t('enterprise.sla_anomaly_fallback', 'ANOMALÍA') }}</span>
-                    <span v-if="a.anomaly_type" class="text-xs text-muted" style="margin-left: 0.35rem;">({{ a.anomaly_type }})</span>
+                    <span class="badge badge-danger">{{
+                      a.severity || t('enterprise.sla_anomaly_fallback', 'ANOMALÍA')
+                    }}</span>
+                    <span
+                      v-if="a.anomaly_type"
+                      class="text-xs text-muted"
+                      style="margin-left: 0.35rem"
+                      >({{ a.anomaly_type }})</span
+                    >
                   </td>
                   <td>
                     <button
@@ -2487,24 +3043,40 @@
         <div class="wifi-overview-grid">
           <div class="wifi-stat-card">
             <div class="stat-number text-cyan">{{ capsmanOverview?.managed_aps_count || 0 }}</div>
-            <div class="stat-label">{{ t('enterprise.wifi_stat_aps', 'Puntos de Acceso (APs) Gestionados') }}</div>
+            <div class="stat-label">
+              {{ t('enterprise.wifi_stat_aps', 'Puntos de Acceso (APs) Gestionados') }}
+            </div>
           </div>
           <div class="wifi-stat-card">
             <div class="stat-number text-success">
               {{ capsmanOverview?.active_radios_count || 0 }}
             </div>
-            <div class="stat-label">{{ t('enterprise.wifi_stat_radios', 'Radios Activas (2.4GHz / 5GHz / 6GHz)') }}</div>
+            <div class="stat-label">
+              {{ t('enterprise.wifi_stat_radios', 'Radios Activas (2.4GHz / 5GHz / 6GHz)') }}
+            </div>
           </div>
           <div class="wifi-stat-card">
             <div class="stat-number text-primary">
               {{ capsmanOverview?.connected_clients_count || 0 }}
             </div>
-            <div class="stat-label">{{ t('enterprise.wifi_stat_clients', 'Clientes Inalámbricos Conectados') }}</div>
+            <div class="stat-label">
+              {{ t('enterprise.wifi_stat_clients', 'Clientes Inalámbricos Conectados') }}
+            </div>
           </div>
         </div>
 
         <!-- Barra de Operaciones Tácticas Wi-Fi -->
-        <div v-if="canWriteWifi" class="wifi-action-toolbar" style="margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;">
+        <div
+          v-if="canWriteWifi"
+          class="wifi-action-toolbar"
+          style="
+            margin-top: 1.25rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            align-items: center;
+          "
+        >
           <button
             id="btn-wifi-quick-setup"
             type="button"
@@ -2544,7 +3116,12 @@
             :disabled="isReprovisioning"
             @click="handleReprovisionFleet"
           >
-            🔄 {{ isReprovisioning ? t('common.loading', 'Reprovisionando...') : t('wifi.btn_reprovision', 'Forzar Reprovisión APs') }}
+            🔄
+            {{
+              isReprovisioning
+                ? t('common.loading', 'Reprovisionando...')
+                : t('wifi.btn_reprovision', 'Forzar Reprovisión APs')
+            }}
           </button>
           <button
             id="btn-wifi-toggle-capsman"
@@ -2553,17 +3130,37 @@
             :disabled="isTogglingCapsman"
             @click="handleToggleCapsman(!capsmanOverview?.capsman_running)"
           >
-            📶 {{ capsmanOverview?.capsman_running ? t('wifi.btn_disable_capsman', 'Desactivar CAPsMAN') : t('wifi.btn_enable_capsman', 'Activar CAPsMAN') }}
+            📶
+            {{
+              capsmanOverview?.capsman_running
+                ? t('wifi.btn_disable_capsman', 'Desactivar CAPsMAN')
+                : t('wifi.btn_enable_capsman', 'Activar CAPsMAN')
+            }}
           </button>
         </div>
 
         <div
           v-if="capsmanOverview && !capsmanOverview.capsman_running"
           class="alert-box alert-box--info"
-          style="margin-top: 1.25rem; display: flex; align-items: center; gap: 0.75rem; padding: 0.85rem 1.25rem; border-radius: 6px; background: rgba(0, 210, 255, 0.08); border: 1px solid rgba(0, 210, 255, 0.25); color: #a5f3fc;"
+          style="
+            margin-top: 1.25rem;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.85rem 1.25rem;
+            border-radius: 6px;
+            background: rgba(0, 210, 255, 0.08);
+            border: 1px solid rgba(0, 210, 255, 0.25);
+            color: #a5f3fc;
+          "
         >
-          <span style="font-size: 1.2rem;">ℹ️</span>
-          <span>{{ t('enterprise.wifi_capsman_inactive', 'El controlador CAPsMAN / WiFi no se encuentra activo o no gestiona radios remotas en este equipo.') }}</span>
+          <span style="font-size: 1.2rem">ℹ️</span>
+          <span>{{
+            t(
+              'enterprise.wifi_capsman_inactive',
+              'El controlador CAPsMAN / WiFi no se encuentra activo o no gestiona radios remotas en este equipo.',
+            )
+          }}</span>
         </div>
 
         <!-- Perfiles de SSIDs -->
@@ -2571,38 +3168,70 @@
           {{ t('enterprise.wifi_ssids_title', 'Perfiles de Redes Inalámbricas (SSIDs)') }}
         </h2>
         <div class="tactical-table-wrapper">
-          <table class="tactical-table" :aria-label="t('enterprise.wifi_ssids_aria', 'SSIDs CAPsMAN')">
+          <table
+            class="tactical-table"
+            :aria-label="t('enterprise.wifi_ssids_aria', 'SSIDs CAPsMAN')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('enterprise.wifi_th_profile_name', 'Nombre Perfil') }}</th>
                 <th scope="col">{{ t('enterprise.wifi_th_ssid', 'SSID Emitido') }}</th>
-                <th scope="col">{{ t('enterprise.wifi_th_sec_proto', 'Protocolo de Seguridad') }}</th>
+                <th scope="col">
+                  {{ t('enterprise.wifi_th_sec_proto', 'Protocolo de Seguridad') }}
+                </th>
                 <th scope="col">{{ t('enterprise.wifi_th_vlan', 'VLAN') }}</th>
                 <th scope="col">{{ t('enterprise.wifi_th_isolation', 'Aislamiento') }}</th>
-                <th scope="col">{{ t('enterprise.wifi_th_bandwidth', 'Perfil Ancho de Banda') }}</th>
+                <th scope="col">
+                  {{ t('enterprise.wifi_th_bandwidth', 'Perfil Ancho de Banda') }}
+                </th>
                 <th scope="col">{{ t('common.actions', 'Acciones') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="s in wifiSsids" :key="s.id" :class="{ 'row-disabled': s.disabled }">
                 <td class="font-bold">
-                  <span v-if="s.disabled" class="badge badge-danger" style="margin-right: 0.35rem;" title="Deshabilitado">[X]</span>
+                  <span
+                    v-if="s.disabled"
+                    class="badge badge-danger"
+                    style="margin-right: 0.35rem"
+                    :title="t('common.disabled')"
+                    >[X]</span
+                  >
                   {{ s.name }}
                 </td>
                 <td class="font-mono text-cyan">{{ s.ssid }}</td>
                 <td>
                   <span class="badge badge-info">{{ s.security_type }}</span>
                 </td>
-                <td class="font-mono">{{ s.vlan_id ? `VLAN ${s.vlan_id}` : t('enterprise.wifi_native_vlan', 'Nativa') }}</td>
-                <td>{{ s.client_isolation ? t('enterprise.wifi_isolated_yes', 'Sí (Aislado)') : t('common.no', 'No') }}</td>
-                <td class="font-mono text-subtle">{{ s.rate_limit_profile || t('enterprise.wifi_unlimited', 'Ilimitado') }}</td>
+                <td class="font-mono">
+                  {{ s.vlan_id ? `VLAN ${s.vlan_id}` : t('enterprise.wifi_native_vlan', 'Nativa') }}
+                </td>
                 <td>
-                  <div style="display: flex; gap: 0.4rem;">
+                  {{
+                    s.client_isolation
+                      ? t('enterprise.wifi_isolated_yes', 'Sí (Aislado)')
+                      : t('common.no', 'No')
+                  }}
+                </td>
+                <td class="font-mono text-subtle">
+                  {{ s.rate_limit_profile || t('enterprise.wifi_unlimited', 'Ilimitado') }}
+                </td>
+                <td>
+                  <div style="display: flex; gap: 0.4rem">
                     <button
                       type="button"
                       class="rg-btn-secondary btn-toggle-ssid-state"
-                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"
-                      :aria-label="`${s.disabled ? 'Habilitar' : 'Deshabilitar'} ${s.name}`"
+                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem"
+                      :aria-label="
+                        t(
+                          s.disabled
+                            ? 'enterprise.aria_enable_ssid'
+                            : 'enterprise.aria_disable_ssid',
+                          {
+                            name: s.name,
+                          },
+                        )
+                      "
                       @click="handleToggleSsidDisabled(s)"
                     >
                       {{ s.disabled ? '▶️' : '⏸️' }}
@@ -2610,7 +3239,7 @@
                     <button
                       type="button"
                       class="rg-btn-secondary"
-                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"
+                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem"
                       :aria-label="`${t('common.edit', 'Editar')} ${s.name}`"
                       @click="handleEditSsid(s)"
                     >
@@ -2619,7 +3248,7 @@
                     <button
                       type="button"
                       class="rg-btn-danger-sm"
-                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"
+                      style="padding: 0.2rem 0.5rem; font-size: 0.75rem"
                       :aria-label="`${t('common.delete', 'Eliminar')} ${s.name}`"
                       @click="handleDeleteSsid(s)"
                     >
@@ -2630,7 +3259,12 @@
               </tr>
               <tr v-if="wifiSsids.length === 0">
                 <td colspan="7" class="text-center text-subtle" style="padding: 1.5rem">
-                  {{ t('enterprise.wifi_no_ssids', 'No se encontraron perfiles de SSIDs inalámbricos aprovisionados en el router.') }}
+                  {{
+                    t(
+                      'enterprise.wifi_no_ssids',
+                      'No se encontraron perfiles de SSIDs inalámbricos aprovisionados en el router.',
+                    )
+                  }}
                 </td>
               </tr>
             </tbody>
@@ -2639,14 +3273,24 @@
 
         <!-- Clientes WiFi Conectados -->
         <h2 class="section-subtitle" style="margin-top: 1.5rem">
-          {{ t('enterprise.wifi_clients_title', 'Clientes WiFi en Tiempo Real (Fast Roaming 802.11r/k/v)') }}
+          {{
+            t(
+              'enterprise.wifi_clients_title',
+              'Clientes WiFi en Tiempo Real (Fast Roaming 802.11r/k/v)',
+            )
+          }}
         </h2>
         <div class="tactical-table-wrapper">
-          <table class="tactical-table" :aria-label="t('enterprise.wifi_clients_aria', 'Clientes WiFi')">
+          <table
+            class="tactical-table"
+            :aria-label="t('enterprise.wifi_clients_aria', 'Clientes WiFi')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('enterprise.wifi_th_mac', 'MAC Address') }}</th>
-                <th scope="col">{{ t('enterprise.wifi_th_hostname', 'Hostname / Dispositivo') }}</th>
+                <th scope="col">
+                  {{ t('enterprise.wifi_th_hostname', 'Hostname / Dispositivo') }}
+                </th>
                 <th scope="col">{{ t('enterprise.wifi_th_ap', 'AP Conectado') }}</th>
                 <th scope="col">{{ t('enterprise.wifi_th_client_ssid', 'SSID') }}</th>
                 <th scope="col">{{ t('enterprise.wifi_th_rssi', 'Señal RSSI (dBm)') }}</th>
@@ -2684,7 +3328,7 @@
                   <button
                     type="button"
                     class="rg-btn-danger-sm"
-                    style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"
+                    style="padding: 0.2rem 0.5rem; font-size: 0.75rem"
                     :aria-label="`${t('wifi.kick_client', 'Expulsar cliente')} ${c.mac_address}`"
                     @click="handleKickClient(c)"
                   >
@@ -2694,14 +3338,18 @@
               </tr>
               <tr v-if="wifiClients.length === 0">
                 <td colspan="9" class="text-center text-subtle" style="padding: 1.5rem">
-                  {{ t('enterprise.wifi_no_clients', 'No hay clientes inalámbricos conectados en este momento.') }}
+                  {{
+                    t(
+                      'enterprise.wifi_no_clients',
+                      'No hay clientes inalámbricos conectados en este momento.',
+                    )
+                  }}
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
-
 
       <!-- ================================================================= -->
       <!-- TAB 7: Canales de Notificación y Alertas                          -->
@@ -2756,6 +3404,15 @@
       :edit-item="selectedSsidForEdit"
       @close="showSsidModal = false"
       @saved="loadWifiTab"
+    />
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="confirmModalTitle"
+      :message="confirmModalMessage"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="confirmPendingAction"
+      @cancel="pendingConfirm = null"
     />
   </div>
 </template>

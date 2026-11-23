@@ -50,8 +50,19 @@ BLOCKED_DOMAIN_SUFFIXES: tuple[str, ...] = (
 ROUTER_BLOCKED_SUFFIXES: tuple[str, ...] = (".local", *BLOCKED_DOMAIN_SUFFIXES)
 
 ALLOWED_SMTP_PORTS: frozenset[int] = frozenset({25, 465, 587, 2525})
-_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
-_NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+_CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
+_THIS_NETWORK_V4 = ipaddress.IPv4Network("0.0.0.0/8")
+_NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_NETWORK = ipaddress.IPv6Network("64:ff9b:1::/48")
+_SIIT_TRANSLATED_NETWORK = ipaddress.IPv6Network("::ffff:0:0:0/96")
+_V4_COMPAT_NETWORK = ipaddress.IPv6Network("::/96")
+_EMBEDDED_V4_PREFIXES: tuple[ipaddress.IPv6Network, ...] = (
+    _NAT64_NETWORK,
+    _NAT64_LOCAL_NETWORK,
+    _SIIT_TRANSLATED_NETWORK,
+)
+_IPV6_UNSPECIFIED = ipaddress.IPv6Address("::")
+_IPV6_LOOPBACK = ipaddress.IPv6Address("::1")
 
 
 def _allow_dns_error_fallback() -> bool:
@@ -61,7 +72,7 @@ def _allow_dns_error_fallback() -> bool:
 
 
 def _unwrap_ipv6_tunnels(ip_obj: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
-    """Extrae direcciones IPv4 encapsuladas en IPv6 (mapped, 6to4 y Teredo)."""
+    """Extrae direcciones IPv4 encapsuladas en IPv6 (mapped, 6to4, Teredo, NAT64, SIIT e IPv4-compat)."""
     nested: list[ipaddress.IPv4Address] = []
     if ip_obj.ipv4_mapped is not None:
         nested.append(ip_obj.ipv4_mapped)
@@ -69,6 +80,9 @@ def _unwrap_ipv6_tunnels(ip_obj: ipaddress.IPv6Address) -> list[ipaddress.IPv4Ad
         nested.append(ip_obj.sixtofour)
     if ip_obj.teredo is not None:
         nested.extend(ip_obj.teredo)
+    is_v4_compat = ip_obj in _V4_COMPAT_NETWORK and ip_obj not in (_IPV6_UNSPECIFIED, _IPV6_LOOPBACK)
+    if is_v4_compat or any(ip_obj in prefix for prefix in _EMBEDDED_V4_PREFIXES):
+        nested.append(ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF))
     return nested
 
 
@@ -88,28 +102,85 @@ def _is_ip_allowed_by_cidrs(
     return False
 
 
-def _is_ip_safe(
-    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
-    *,
-    allow_private_cidrs: list[str] | None = None,
+def _is_ipv6_safe(
+    ip_obj: ipaddress.IPv6Address,
+    allow_private_cidrs: list[str] | None,
 ) -> bool:
-    if isinstance(ip_obj, ipaddress.IPv6Address):
-        nested = _unwrap_ipv6_tunnels(ip_obj)
-        if nested:
-            return all(_is_ip_safe(inner, allow_private_cidrs=allow_private_cidrs) for inner in nested)
-        if ip_obj in _NAT64_NETWORK:
-            return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
-    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NETWORK:
-        return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
-    if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+    nested = _unwrap_ipv6_tunnels(ip_obj)
+    if nested and not all(_is_ip_safe(inner, allow_private_cidrs=allow_private_cidrs) for inner in nested):
         return False
+    if ip_obj in _NAT64_NETWORK:
+        return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
+    if ip_obj.ipv4_mapped is not None or ip_obj.sixtofour is not None or ip_obj.teredo is not None:
+        return True
     if ip_obj.is_private or ip_obj.is_reserved:
         return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
     return True
 
 
+def _is_ip_safe(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    allow_private_cidrs: list[str] | None = None,
+) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _THIS_NETWORK_V4:
+        return False
+    if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+        return False
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        return _is_ipv6_safe(ip_obj, allow_private_cidrs)
+    if ip_obj in _CGNAT_NETWORK or ip_obj.is_private or ip_obj.is_reserved:
+        return _is_ip_allowed_by_cidrs(ip_obj, allow_private_cidrs)
+    return True
+
+
+def _strip_ip_brackets(host: str) -> str:
+    """Normaliza host eliminando espacios, puntos finales, corchetes IPv6 y zone-id."""
+    clean = (host or "").strip().lower().rstrip(".")
+    if clean.startswith("[") and clean.endswith("]"):
+        clean = clean[1:-1]
+    if "%" in clean and ":" in clean:
+        clean = clean.split("%", 1)[0]
+    return clean
+
+
+def _is_noncanonical_ipv4(host: str) -> bool:
+    """Detecta literales IPv4 no canónicos (octal, hexadecimal, entero decimal o abreviado)."""
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    try:
+        socket.inet_aton(host)
+        return True
+    except OSError:
+        return False
+
+
+def extract_host_from_target(target: str | None) -> str:
+    """Extrae el host/IP de una URL o literal destino preservando direcciones IPv6 sin corchetes."""
+    raw = str(target or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        bare_candidate = raw[1:-1] if raw.startswith("[") and raw.endswith("]") else raw
+        try:
+            ipaddress.ip_address(bare_candidate.split("%", 1)[0])
+            return bare_candidate
+        except ValueError:
+            pass
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urllib.parse.urlsplit(candidate)
+    if parsed.hostname:
+        return parsed.hostname
+    return raw.split("://")[-1].split("/")[0].strip("[]")
+
+
 def _validate_hostname_structure(hostname: str) -> bool:
-    clean = hostname.strip().lower().rstrip(".")
+    clean = _strip_ip_brackets(hostname)
     norm = clean.replace("_", "-")
     if (
         not clean
@@ -117,13 +188,14 @@ def _validate_hostname_structure(hostname: str) -> bool:
         or norm in BLOCKED_OUTBOUND_HOSTS
         or norm.startswith("rosgrid-")
         or clean.endswith(BLOCKED_DOMAIN_SUFFIXES)
+        or _is_noncanonical_ipv4(clean)
     ):
         return False
     return True
 
 
 def _check_router_ip_ssrf(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, host: str) -> None:
-    """Valida que la IP de un router no sea loopback, link-local, no especificada ni multicast."""
+    """Valida que la IP de un router no sea loopback, link-local, no especificada, 0.0.0.0/8 ni multicast."""
     if isinstance(ip_obj, ipaddress.IPv6Address):
         for inner in _unwrap_ipv6_tunnels(ip_obj):
             _check_router_ip_ssrf(inner, host)
@@ -133,11 +205,13 @@ def _check_router_ip_ssrf(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
         raise ValueError(f"Dirección link-local / metadatos cloud no permitida para routers: '{host}'")
     if ip_obj.is_unspecified or ip_obj.is_multicast:
         raise ValueError(f"Dirección no especificada o multicast no permitida para routers: '{host}'")
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _THIS_NETWORK_V4:
+        raise ValueError(f"Dirección de red local (0.0.0.0/8) no permitida para routers: '{host}'")
 
 
 def verify_router_host_ssrf(host: str, *, resolve_dns: bool = False) -> None:
     """Valida un host/IP destino de router MikroTik contra SSRF (permite RFC1918/CGNAT, bloquea infra interna)."""
-    host_lower = (host or "").strip().lower().rstrip(".")
+    host_lower = _strip_ip_brackets(host)
     norm_host = host_lower.replace("_", "-")
     if (
         not host_lower
@@ -147,6 +221,8 @@ def verify_router_host_ssrf(host: str, *, resolve_dns: bool = False) -> None:
         or host_lower.endswith(ROUTER_BLOCKED_SUFFIXES)
     ):
         raise ValueError(f"Host de infraestructura interna no permitido para routers: '{host}'")
+    if _is_noncanonical_ipv4(host_lower):
+        raise ValueError(f"Representación IPv4 no canónica no permitida para routers: '{host}'")
 
     try:
         ip_obj = ipaddress.ip_address(host_lower)
@@ -165,13 +241,14 @@ def verify_router_host_ssrf(host: str, *, resolve_dns: bool = False) -> None:
                 _check_router_ip_ssrf(resolved_ip, host)
         except ValueError:
             raise
-        except OSError:
-            pass
+        except OSError as exc:
+            if not _allow_dns_error_fallback():
+                raise ValueError(f"No se pudo resolver DNS para host de router '{host}': {exc}") from exc
 
 
 async def verify_router_host_ssrf_async(host: str, *, resolve_dns: bool = False) -> None:
     """Valida de forma asíncrona (sin bloquear el event loop) un host/IP destino de router MikroTik contra SSRF."""
-    host_lower = (host or "").strip().lower().rstrip(".")
+    host_lower = _strip_ip_brackets(host)
     norm_host = host_lower.replace("_", "-")
     if (
         not host_lower
@@ -181,6 +258,8 @@ async def verify_router_host_ssrf_async(host: str, *, resolve_dns: bool = False)
         or host_lower.endswith(ROUTER_BLOCKED_SUFFIXES)
     ):
         raise ValueError(f"Host de infraestructura interna no permitido para routers: '{host}'")
+    if _is_noncanonical_ipv4(host_lower):
+        raise ValueError(f"Representación IPv4 no canónica no permitida para routers: '{host}'")
 
     try:
         ip_obj = ipaddress.ip_address(host_lower)
@@ -200,8 +279,9 @@ async def verify_router_host_ssrf_async(host: str, *, resolve_dns: bool = False)
                 _check_router_ip_ssrf(resolved_ip, host)
         except ValueError:
             raise
-        except OSError:
-            pass
+        except OSError as exc:
+            if not _allow_dns_error_fallback():
+                raise ValueError(f"No se pudo resolver DNS para host de router '{host}': {exc}") from exc
 
 
 def _all_resolved_ips_safe(infos: list[Any], allow_private_cidrs: list[str] | None) -> bool:
@@ -225,7 +305,7 @@ def is_safe_outbound_url(
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https"):
             return False
-        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+        hostname = _strip_ip_brackets(parsed.hostname or "")
         if not _validate_hostname_structure(hostname):
             return False
         try:
@@ -253,7 +333,7 @@ async def is_safe_outbound_url_async(
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https"):
             return False
-        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+        hostname = _strip_ip_brackets(parsed.hostname or "")
         if not _validate_hostname_structure(hostname):
             return False
         try:
@@ -278,7 +358,7 @@ def _parse_smtp_port_and_host(host: str, port: int, allow_localhost_fallback: bo
         return None, False
     if port_int not in ALLOWED_SMTP_PORTS:
         return None, False
-    clean_host = (host or "").strip().lower().rstrip(".")
+    clean_host = _strip_ip_brackets(host)
     if allow_localhost_fallback and clean_host == "localhost":
         return clean_host, True
     if not _validate_hostname_structure(clean_host):

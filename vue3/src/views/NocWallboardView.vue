@@ -21,7 +21,14 @@
   interface NocEvent {
     id: string;
     timestamp: string;
-    type: 'ROUTER_DOWN' | 'ROUTER_UP' | 'HIGH_CPU' | 'SSL_MISMATCH' | 'MAINTENANCE' | 'BACKUP' | 'OPERATION';
+    type:
+      | 'ROUTER_DOWN'
+      | 'ROUTER_UP'
+      | 'HIGH_CPU'
+      | 'SSL_MISMATCH'
+      | 'MAINTENANCE'
+      | 'BACKUP'
+      | 'OPERATION';
     router_identity: string;
     message: string;
     severity: 'critical' | 'warning' | 'info';
@@ -189,7 +196,9 @@
       timestamp: new Date(latest.timestampIso).toLocaleTimeString(),
       type: determineEventType(latest.eventName),
       router_identity: latest.routerDisplayName || 'Sistema',
-      message: latest.message ? formatEventMessage(latest.message, latest.routerDisplayName) : actionDesc,
+      message: latest.message
+        ? formatEventMessage(latest.message, latest.routerDisplayName)
+        : actionDesc,
       severity: determineSeverity(latest.severity),
     };
   }
@@ -210,7 +219,9 @@
 
   async function loadRouters(forceProbe = false) {
     try {
-      const url = forceProbe ? '/api/v1/inventory/routers?refresh=true' : '/api/v1/inventory/routers';
+      const url = forceProbe
+        ? '/api/v1/inventory/routers?refresh=true'
+        : '/api/v1/inventory/routers';
       const res = await http.get<RouterItem[] | { items: RouterItem[] }>(url);
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       if (raw.length > 0) {
@@ -233,8 +244,12 @@
                   .split(':')[0]
               : ''),
           ros_version: (item.ros_version as string) || 'v7',
-          is_reachable: Boolean(item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE'),
-          operational_status: (item.operational_status as string) || (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
+          is_reachable: Boolean(
+            item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE',
+          ),
+          operational_status:
+            (item.operational_status as string) ||
+            (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
           syslog_active: Boolean(item.syslog_active),
         }));
       }
@@ -249,8 +264,12 @@
 
   async function loadOpticalBoxes() {
     try {
-      const res = await http.get<OpticalBoxItem[] | { items: OpticalBoxItem[] }>('/api/v1/optical-boxes');
-      const raw = Array.isArray(res.data) ? res.data : (res.data as { items?: OpticalBoxItem[] })?.items || [];
+      const res = await http.get<OpticalBoxItem[] | { items: OpticalBoxItem[] }>(
+        '/api/v1/optical-boxes',
+      );
+      const raw = Array.isArray(res.data)
+        ? res.data
+        : (res.data as { items?: OpticalBoxItem[] })?.items || [];
       opticalBoxes.value = raw;
     } catch {
       // Preservar estado previo en memoria ante fallo transitorio
@@ -259,8 +278,12 @@
 
   async function loadSubscribers() {
     try {
-      const res = await http.get<SubscriberDeviceItem[] | { items: SubscriberDeviceItem[] }>('/api/v1/subscriber-devices');
-      const raw = Array.isArray(res.data) ? res.data : (res.data as { items?: SubscriberDeviceItem[] })?.items || [];
+      const res = await http.get<SubscriberDeviceItem[] | { items: SubscriberDeviceItem[] }>(
+        '/api/v1/subscriber-devices',
+      );
+      const raw = Array.isArray(res.data)
+        ? res.data
+        : (res.data as { items?: SubscriberDeviceItem[] })?.items || [];
       subscribers.value = raw;
     } catch {
       // Preservar estado previo en memoria ante fallo transitorio
@@ -470,7 +493,11 @@
           class="btn-wallboard-refresh"
           @click="showLogicalL2Graph = !showLogicalL2Graph"
         >
-          {{ showLogicalL2Graph ? t('wallboard.btn_geo_map', '🗺️ Mapa Geográfico') : t('wallboard.btn_l2_graph', '🕸️ Grafo L2 / PoE') }}
+          {{
+            showLogicalL2Graph
+              ? t('wallboard.btn_geo_map', '🗺️ Mapa Geográfico')
+              : t('wallboard.btn_l2_graph', '🕸️ Grafo L2 / PoE')
+          }}
         </button>
         <button
           id="btn-wallboard-refresh"
@@ -620,9 +647,7 @@
         <div class="events-header">
           <div class="events-header-left">
             <span class="events-live-dot" aria-hidden="true"></span>
-            <h2 id="events-panel-title" class="events-title">
-              Cinta de Eventos Críticos
-            </h2>
+            <h2 id="events-panel-title" class="events-title">Cinta de Eventos Críticos</h2>
             <span class="events-count-pill font-mono">{{ liveEvents.length }}</span>
           </div>
           <button

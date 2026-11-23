@@ -66,6 +66,7 @@ services:
     mem_limit: 3g
     cpus: 2.0
     environment:
+      CI: 'true'
       HOME: /tmp
       NODE_OPTIONS: "--max-old-space-size=2048"
       TZ: 'America/Caracas'
@@ -97,6 +98,7 @@ services:
     mem_limit: 4g
     cpus: 2.0
     environment:
+      CI: 'true'
       HOME: /tmp
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm

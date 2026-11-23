@@ -369,7 +369,9 @@ describe('useNocEventsStore — WebSocket Global & Alertas NOC', () => {
   it('genera ID fallback sin crypto.randomUUID en contextos no-TLS y limpia todo en resetState', () => {
     const store = useNocEventsStore();
     const originalCrypto = globalThis.crypto;
-    vi.stubGlobal('crypto', { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) });
+    vi.stubGlobal('crypto', {
+      getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto),
+    });
 
     store.handleIncomingEvent(
       JSON.stringify({
@@ -388,5 +390,55 @@ describe('useNocEventsStore — WebSocket Global & Alertas NOC', () => {
     expect(store.activeAlertsCount).toBe(0);
     expect(store.lastDeviceStatusEvent).toBeNull();
     vi.stubGlobal('crypto', originalCrypto);
+  });
+
+  it('carga registros recientes de auditoría con fetchRecentAuditLogs y desconecta ante rosgrid:session-expired', async () => {
+    const store = useNocEventsStore();
+    const { http } = await import('@/api/httpClient');
+
+    const getSpy = vi
+      .spyOn(http, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: {
+          items: [
+            {
+              id: 'aud-1',
+              event_action: 'ROUTER_OUTAGE_DETECTED',
+              status_code: 502,
+              actor_username: 'sys_monitor',
+              router_id: 'r-01',
+              router_display_name: 'Core-01',
+              created_at: '2026-11-20T10:00:00Z',
+            },
+            {
+              event_category: 'AUTH_LOGIN',
+              status_code: 200,
+              actor_username: 'admin',
+            },
+          ],
+        },
+      })
+      .mockRejectedValueOnce(new Error('Network down'));
+
+    await store.fetchRecentAuditLogs();
+    expect(store.recentEvents).toHaveLength(2);
+    expect(store.recentEvents[0].severity).toBe('WARNING');
+    expect(store.recentEvents[0].routerDisplayName).toBe('Core-01');
+    expect(store.recentEvents[1].severity).toBe('INFO');
+
+    // Fallo de red ignorado sin romper estado
+    await store.fetchRecentAuditLogs(true);
+    expect(store.recentEvents).toHaveLength(2);
+
+    store.connectEventsWebSocket('ws://localhost:8000/ws/test');
+    vi.advanceTimersByTime(20);
+    expect(store.isConnected).toBe(true);
+
+    window.dispatchEvent(new CustomEvent('rosgrid:session-expired'));
+    expect(store.isConnected).toBe(false);
+
+    getSpy.mockRestore();
   });
 });

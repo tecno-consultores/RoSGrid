@@ -5,7 +5,7 @@
 
 import uuid
 from decimal import Decimal
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -98,6 +98,7 @@ async def test_certify_installation_associates_gps_coordinates_to_subscriber() -
 async def test_detect_fiber_cuts_triggers_mass_outage_when_threshold_exceeded() -> None:
     """Verifica que si la cantidad de ONUs caídas supera mass_outage_threshold se emita MASS_OUTAGE_TRIGGERED (Sub-tarea 19.2)."""
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     r_id = uuid.uuid4()
 
@@ -146,6 +147,7 @@ async def test_detect_fiber_cuts_triggers_mass_outage_when_threshold_exceeded() 
 async def test_detect_fiber_cuts_does_not_trigger_mass_outage_when_below_threshold() -> None:
     """Verifica que caídas por debajo del umbral generen corte pero no caída masiva."""
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     r_id = uuid.uuid4()
 

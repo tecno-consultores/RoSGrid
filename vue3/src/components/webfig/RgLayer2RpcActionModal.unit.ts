@@ -84,4 +84,43 @@ describe('RgLayer2RpcActionModal.vue (Spec 54 — 27.16.2)', () => {
     await wrapper.find('.btn-close').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('soporta parámetros boolean_ros e integer, autocompleta numbers y cierra con Escape', async () => {
+    const wrapper = mount(RgLayer2RpcActionModal, {
+      props: {
+        isOpen: true,
+        descriptor: {
+          action: 'ping-test',
+          label: 'Ping Test',
+          icon: '📡',
+          scope: 'row',
+          requires_safe_mode: false,
+          requires_confirmation: false,
+          params_schema: [
+            { key: 'numbers', label: 'IDs', type: 'string', required: false },
+            { key: 'arp_ping', label: 'ARP Ping', type: 'boolean_ros', required: false },
+            { key: 'count', label: 'Count', type: 'integer', required: true },
+          ],
+        },
+        targetRow: { '.id': '*F' },
+        isSubmitting: true,
+      },
+    });
+
+    expect(wrapper.find('#btn-confirm-rpc-action').text()).toContain('Ejecutando');
+    await wrapper.find('#rpc-param-arp_ping').setValue(true);
+    await wrapper.find('#rpc-param-count').setValue('4');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')?.[0][0]).toEqual({
+      action: 'ping-test',
+      params: { numbers: '*F', arp_ping: true, count: 4 },
+      target_id: '*F',
+      requires_safe_mode: false,
+    });
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toBeTruthy();
+    wrapper.unmount();
+  });
 });

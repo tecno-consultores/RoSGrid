@@ -8,6 +8,7 @@
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
 
@@ -40,6 +41,7 @@
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
   const webFigStore = useWebFigStore();
+  const { t } = useI18n();
 
   const activeTab = ref<'interfaces' | 'peers'>('interfaces');
   const isLoading = ref(false);
@@ -92,31 +94,32 @@
     comment: '',
   });
 
-  const ifaceColumns: TableColumn<WireGuardIfaceRow>[] = [
-    { key: 'name', label: 'Interfaz Túnel', sortable: true },
-    { key: 'listen_port', label: 'Puerto de Escucha (UDP)', align: 'center' },
+  const ifaceColumns = computed<TableColumn<WireGuardIfaceRow>[]>(() => [
+    { key: 'name', label: t('webfig.wireguard.col_tunnel_iface'), sortable: true },
+    { key: 'listen_port', label: t('webfig.wireguard.col_listen_port'), align: 'center' },
     { key: 'mtu', label: 'MTU', align: 'center' },
-    { key: 'public_key', label: 'Clave Pública (Public Key)' },
+    { key: 'public_key', label: t('webfig.wireguard.col_pubkey') },
     {
       key: 'running',
-      label: 'Estado',
+      label: t('common.status'),
       align: 'center',
-      formatter: (row) => (row.running ? '🟢 En Servicio' : '⚪ Detenida'),
+      formatter: (row) =>
+        row.running ? t('webfig.wireguard.val_running') : t('webfig.wireguard.val_stopped'),
     },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'comment', label: t('webfig.wireguard.col_comment') },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
-  const peerColumns: TableColumn<WireGuardPeerRow>[] = [
-    { key: 'interface', label: 'Interfaz', sortable: true },
-    { key: 'public_key', label: 'Clave Pública del Peer' },
-    { key: 'allowed_address', label: 'Allowed IPs (Rutas VPN)', sortable: true },
-    { key: 'endpoint_address', label: 'Endpoint Remoto' },
-    { key: 'endpoint_port', label: 'Puerto', align: 'center' },
-    { key: 'last_handshake', label: 'Último Handshake', align: 'right' },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+  const peerColumns = computed<TableColumn<WireGuardPeerRow>[]>(() => [
+    { key: 'interface', label: t('webfig.wireguard.col_iface'), sortable: true },
+    { key: 'public_key', label: t('webfig.wireguard.col_peer_pubkey') },
+    { key: 'allowed_address', label: t('webfig.wireguard.col_allowed_ips'), sortable: true },
+    { key: 'endpoint_address', label: t('webfig.wireguard.col_endpoint') },
+    { key: 'endpoint_port', label: t('webfig.wireguard.col_port'), align: 'center' },
+    { key: 'last_handshake', label: t('webfig.wireguard.col_last_handshake'), align: 'right' },
+    { key: 'comment', label: t('webfig.wireguard.col_comment') },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
   async function loadData(forceRefresh = false) {
     isLoading.value = true;
@@ -144,7 +147,11 @@
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         peersList.value = items.map((p: WebFigDynamic) => ({
           ...p,
-          id: String(p.id || p['.id'] || `${String(p.interface || '')}-${String(p.public_key || p['public-key'] || '')}`),
+          id: String(
+            p.id ||
+              p['.id'] ||
+              `${String(p.interface || '')}-${String(p.public_key || p['public-key'] || '')}`,
+          ),
           interface: String(p.interface || ''),
           public_key: String(p.public_key || p['public-key'] || ''),
           allowed_address: String(p.allowed_address || p['allowed-address'] || ''),
@@ -152,13 +159,15 @@
           endpoint_port: p.endpoint_port
             ? Number(p.endpoint_port)
             : Number(p['endpoint-port'] || 0),
-          last_handshake: String(p.last_handshake || p['last-handshake'] || 'Nunca'),
+          last_handshake: String(
+            p.last_handshake || p['last-handshake'] || t('webfig.wireguard.never'),
+          ),
           disabled: p.disabled === 'true' || p.disabled === true,
         }));
       }
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al cargar recursos WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -174,8 +183,8 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud WireGuard en espera de aprobación humana en Maker-Checker.'
-        : `Interfaz WireGuard "${newIface.value.name}" creada exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_create_iface')
+        : t('webfig.wireguard.msg_iface_created', { name: newIface.value.name });
       isCreateIfaceModalOpen.value = false;
       newIface.value = {
         name: `wg${ifacesList.value.length + 1}`,
@@ -187,7 +196,7 @@
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear la interfaz WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_create_iface');
     } finally {
       isLoading.value = false;
     }
@@ -203,8 +212,8 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de Peer WireGuard en espera de aprobación humana en Maker-Checker.'
-        : `Peer WireGuard registrado exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_create_peer')
+        : t('webfig.wireguard.msg_peer_created');
       isCreatePeerModalOpen.value = false;
       newPeer.value = {
         interface: ifacesList.value[0]?.name || 'wg0',
@@ -219,7 +228,7 @@
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al agregar el Peer WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_create_peer');
     } finally {
       isLoading.value = false;
     }
@@ -248,21 +257,21 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de interfaz WireGuard en espera de aprobación en Maker-Checker.'
-        : `Interfaz WireGuard "${editIfaceForm.value.name}" actualizada exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_update_iface')
+        : t('webfig.wireguard.msg_iface_updated', { name: editIfaceForm.value.name });
       isEditIfaceModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al actualizar la interfaz WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_update_iface');
     } finally {
       isLoading.value = false;
     }
   }
 
   async function handleDeleteIface(iface: WireGuardIfaceRow) {
-    if (!confirm(`¿Eliminar la interfaz de túnel WireGuard "${iface.name}"?`)) {
+    if (!confirm(t('webfig.wireguard.confirm_delete_iface', { name: iface.name }))) {
       return;
     }
     isLoading.value = true;
@@ -273,13 +282,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Eliminación de interfaz WireGuard en espera de aprobación en Maker-Checker.'
-        : `Interfaz de túnel WireGuard "${iface.name}" eliminada exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_delete_iface')
+        : t('webfig.wireguard.msg_iface_deleted', { name: iface.name });
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al eliminar la interfaz WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_delete_iface');
     } finally {
       isLoading.value = false;
     }
@@ -311,21 +320,21 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de Peer WireGuard en espera de aprobación en Maker-Checker.'
-        : `Peer WireGuard actualizado exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_update_peer')
+        : t('webfig.wireguard.msg_peer_updated');
       isEditPeerModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al actualizar el Peer WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_update_peer');
     } finally {
       isLoading.value = false;
     }
   }
 
   async function handleDeletePeer(peer: WireGuardPeerRow) {
-    if (!confirm(`¿Eliminar el Peer WireGuard de la interfaz "${peer.interface}"?`)) {
+    if (!confirm(t('webfig.wireguard.confirm_delete_peer', { iface: peer.interface }))) {
       return;
     }
     isLoading.value = true;
@@ -336,13 +345,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Eliminación de Peer WireGuard en espera de aprobación en Maker-Checker.'
-        : `Peer WireGuard eliminado exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_delete_peer')
+        : t('webfig.wireguard.msg_peer_deleted');
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al eliminar el Peer WireGuard.';
+      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_delete_peer');
     } finally {
       isLoading.value = false;
     }
@@ -394,10 +403,9 @@
   <div class="wireguard-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">VPN Moderna WireGuard (RouterOS v7)</h1>
+        <h2 class="view-title">{{ t('webfig.wireguard.title') }}</h2>
         <p class="view-subtitle">
-          Administración de interfaces de túnel WireGuard de alto rendimiento y gestión de Peers
-          criptográficos.
+          {{ t('webfig.wireguard.subtitle') }}
         </p>
       </div>
 
@@ -408,7 +416,7 @@
           class="btn-primary"
           @click="isCreateIfaceModalOpen = true"
         >
-          + Crear Interfaz WireGuard
+          {{ t('webfig.wireguard.btn_create_iface') }}
         </button>
         <button
           v-if="activeTab === 'peers'"
@@ -416,17 +424,17 @@
           class="btn-primary"
           @click="isCreatePeerModalOpen = true"
         >
-          + Agregar Peer WireGuard
+          {{ t('webfig.wireguard.btn_add_peer') }}
         </button>
         <button
           id="btn-webfig-refresh"
           type="button"
           class="btn-refresh font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.wireguard.aria_refresh')"
           @click="loadData(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? `🔄 ${t('webfig.wireguard.refreshing')}` : `🔄 ${t('common.refresh')}` }}
         </button>
       </div>
     </header>
@@ -439,14 +447,14 @@
     </div>
 
     <!-- Pestañas -->
-    <nav class="tabs-nav" aria-label="Pestañas de WireGuard">
+    <nav class="tabs-nav" :aria-label="t('webfig.wireguard.tabs_aria')">
       <button
         type="button"
         class="tab-btn"
         :class="{ 'tab-btn--active': activeTab === 'interfaces' }"
         @click="setTab('interfaces')"
       >
-        🛡️ Interfaces de Túnel
+        🛡️ {{ t('webfig.wireguard.tab_interfaces') }}
       </button>
       <button
         type="button"
@@ -454,7 +462,7 @@
         :class="{ 'tab-btn--active': activeTab === 'peers' }"
         @click="setTab('peers')"
       >
-        👥 Peers & Claves Públicas
+        👥 {{ t('webfig.wireguard.tab_peers') }}
       </button>
     </nav>
 
@@ -464,7 +472,7 @@
         <RgDataTable
           :columns="ifaceColumns"
           :rows="ifacesList"
-          caption="Túneles WireGuard Configurados"
+          :caption="t('webfig.wireguard.cap_ifaces')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -472,20 +480,20 @@
               <button
                 type="button"
                 class="btn-table-action"
-                title="Editar interfaz de túnel WireGuard"
-                aria-label="Editar interfaz WireGuard"
+                :title="t('webfig.wireguard.act_edit_iface_title')"
+                :aria-label="t('webfig.wireguard.act_edit_iface_aria')"
                 @click="openEditIfaceModal(row as WireGuardIfaceRow)"
               >
-                ✏️ Editar
+                ✏️ {{ t('common.edit') }}
               </button>
               <button
                 type="button"
                 class="btn-table-action btn-table-action--delete"
-                title="Eliminar interfaz de túnel WireGuard"
-                aria-label="Eliminar interfaz WireGuard"
+                :title="t('webfig.wireguard.act_delete_iface_title')"
+                :aria-label="t('webfig.wireguard.act_delete_iface_aria')"
                 @click="handleDeleteIface(row as WireGuardIfaceRow)"
               >
-                🗑️ Eliminar
+                🗑️ {{ t('common.delete') }}
               </button>
             </div>
           </template>
@@ -496,7 +504,7 @@
         <RgDataTable
           :columns="peerColumns"
           :rows="peersList"
-          caption="Peers Criptográficos WireGuard"
+          :caption="t('webfig.wireguard.cap_peers')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -504,20 +512,20 @@
               <button
                 type="button"
                 class="btn-table-action"
-                title="Editar Peer WireGuard"
-                aria-label="Editar Peer WireGuard"
+                :title="t('webfig.wireguard.act_edit_peer')"
+                :aria-label="t('webfig.wireguard.act_edit_peer')"
                 @click="openEditPeerModal(row as WireGuardPeerRow)"
               >
-                ✏️ Editar
+                ✏️ {{ t('common.edit') }}
               </button>
               <button
                 type="button"
                 class="btn-table-action btn-table-action--delete"
-                title="Eliminar Peer WireGuard"
-                aria-label="Eliminar Peer WireGuard"
+                :title="t('webfig.wireguard.act_delete_peer')"
+                :aria-label="t('webfig.wireguard.act_delete_peer')"
                 @click="handleDeletePeer(row as WireGuardPeerRow)"
               >
-                🗑️ Eliminar
+                🗑️ {{ t('common.delete') }}
               </button>
             </div>
           </template>
@@ -533,16 +541,28 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-wg-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-wg-title">Crear Interfaz WireGuard</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateIfaceModalOpen = false">✕</button>
+          <h2 id="modal-wg-title">{{ t('webfig.wireguard.modal_create_iface_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateIfaceModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateIface">
           <div class="form-group">
-            <label for="wg-name">Nombre de Interfaz:</label>
-            <input id="wg-name" v-model="newIface.name" required placeholder="ej. wg0 o wg-hq" />
+            <label for="wg-name">{{ t('webfig.wireguard.lbl_iface_name') }}</label>
+            <input
+              id="wg-name"
+              v-model="newIface.name"
+              required
+              :placeholder="t('webfig.wireguard.ph_iface_name')"
+            />
           </div>
           <div class="form-group">
-            <label for="wg-port">Puerto de Escucha UDP (Listen Port):</label>
+            <label for="wg-port">{{ t('webfig.wireguard.lbl_listen_port_full') }}</label>
             <input
               id="wg-port"
               v-model.number="newIface.listen_port"
@@ -564,19 +584,19 @@
             />
           </div>
           <div class="form-group">
-            <label for="wg-comment">Comentario:</label>
+            <label for="wg-comment">{{ t('common.comment') }}</label>
             <input
               id="wg-comment"
               v-model="newIface.comment"
-              placeholder="ej. Túnel VPN Sucursales"
+              :placeholder="t('webfig.wireguard.ph_iface_comment')"
             />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateIfaceModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Crear con Safe Mode
+              {{ t('webfig.wireguard.btn_create_safemode') }}
             </button>
           </footer>
         </form>
@@ -591,42 +611,54 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-peer-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-peer-title">Agregar Peer Criptográfico WireGuard</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreatePeerModalOpen = false">✕</button>
+          <h2 id="modal-peer-title">{{ t('webfig.wireguard.modal_add_peer_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreatePeerModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreatePeer">
           <div class="form-group">
-            <label for="peer-iface">Interfaz WireGuard Local:</label>
-            <input id="peer-iface" v-model="newPeer.interface" required placeholder="ej. wg0" />
+            <label for="peer-iface">{{ t('webfig.wireguard.lbl_local_iface') }}</label>
+            <input
+              id="peer-iface"
+              v-model="newPeer.interface"
+              required
+              :placeholder="t('webfig.wireguard.ph_local_iface')"
+            />
           </div>
           <div class="form-group">
-            <label for="peer-pubkey">Clave Pública (Base64):</label>
+            <label for="peer-pubkey">{{ t('webfig.wireguard.lbl_pubkey_base64') }}</label>
             <input
               id="peer-pubkey"
               v-model="newPeer.public_key"
               required
-              placeholder="44 caracteres Base64..."
+              :placeholder="t('webfig.wireguard.ph_pubkey_base64')"
             />
           </div>
           <div class="form-group">
-            <label for="peer-allowed">Allowed IPs (Redes Enrutadas):</label>
+            <label for="peer-allowed">{{ t('webfig.wireguard.lbl_allowed_ips') }}</label>
             <input
               id="peer-allowed"
               v-model="newPeer.allowed_address"
               required
-              placeholder="ej. 10.250.0.2/32 o 0.0.0.0/0"
+              :placeholder="t('webfig.wireguard.ph_allowed_ips')"
             />
           </div>
           <div class="form-group">
-            <label for="peer-endpoint">Endpoint Remoto (IP o FQDN):</label>
+            <label for="peer-endpoint">{{ t('webfig.wireguard.lbl_remote_endpoint') }}</label>
             <input
               id="peer-endpoint"
               v-model="newPeer.endpoint_address"
-              placeholder="ej. vpn.empresa.com o IP pública"
+              :placeholder="t('webfig.wireguard.ph_remote_endpoint')"
             />
           </div>
           <div class="form-group">
-            <label for="peer-eport">Puerto Endpoint:</label>
+            <label for="peer-eport">{{ t('webfig.wireguard.lbl_endpoint_port') }}</label>
             <input
               id="peer-eport"
               v-model.number="newPeer.endpoint_port"
@@ -637,10 +669,10 @@
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreatePeerModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Registrar Peer con Safe Mode
+              {{ t('webfig.wireguard.btn_register_peer_safemode') }}
             </button>
           </footer>
         </form>
@@ -655,32 +687,55 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-edit-wg-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-edit-wg-title">Editar Interfaz WireGuard ({{ editIfaceForm.name }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditIfaceModalOpen = false">✕</button>
+          <h2 id="modal-edit-wg-title">
+            {{ t('webfig.wireguard.modal_edit_iface_title', { name: editIfaceForm.name }) }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditIfaceModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateIface">
           <div class="form-group">
-            <label for="edit-wg-name">Nombre de Interfaz:</label>
+            <label for="edit-wg-name">{{ t('webfig.wireguard.lbl_iface_name') }}</label>
             <input id="edit-wg-name" v-model="editIfaceForm.name" required />
           </div>
           <div class="form-group">
-            <label for="edit-wg-port">Puerto de Escucha UDP:</label>
-            <input id="edit-wg-port" v-model.number="editIfaceForm.listen_port" type="number" min="1024" max="65535" required />
+            <label for="edit-wg-port">{{ t('webfig.wireguard.lbl_listen_port_short') }}</label>
+            <input
+              id="edit-wg-port"
+              v-model.number="editIfaceForm.listen_port"
+              type="number"
+              min="1024"
+              max="65535"
+              required
+            />
           </div>
           <div class="form-group">
             <label for="edit-wg-mtu">MTU:</label>
-            <input id="edit-wg-mtu" v-model.number="editIfaceForm.mtu" type="number" min="1280" max="65535" required />
+            <input
+              id="edit-wg-mtu"
+              v-model.number="editIfaceForm.mtu"
+              type="number"
+              min="1280"
+              max="65535"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-wg-comment">Comentario:</label>
+            <label for="edit-wg-comment">{{ t('common.comment') }}</label>
             <input id="edit-wg-comment" v-model="editIfaceForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditIfaceModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>
@@ -693,42 +748,62 @@
       class="modal-backdrop"
       @click.self="isEditPeerModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-peer-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-peer-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-peer-title">Editar Peer WireGuard</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditPeerModalOpen = false">✕</button>
+          <h2 id="modal-edit-peer-title">{{ t('webfig.wireguard.modal_edit_peer_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditPeerModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdatePeer">
           <div class="form-group">
-            <label for="edit-peer-iface">Interfaz WireGuard Local:</label>
+            <label for="edit-peer-iface">{{ t('webfig.wireguard.lbl_local_iface') }}</label>
             <input id="edit-peer-iface" v-model="editPeerForm.interface" required />
           </div>
           <div class="form-group">
-            <label for="edit-peer-pubkey">Clave Pública (Base64):</label>
+            <label for="edit-peer-pubkey">{{ t('webfig.wireguard.lbl_pubkey_base64') }}</label>
             <input id="edit-peer-pubkey" v-model="editPeerForm.public_key" required />
           </div>
           <div class="form-group">
-            <label for="edit-peer-allowed">Allowed IPs (Redes Enrutadas):</label>
+            <label for="edit-peer-allowed">{{ t('webfig.wireguard.lbl_allowed_ips') }}</label>
             <input id="edit-peer-allowed" v-model="editPeerForm.allowed_address" required />
           </div>
           <div class="form-group">
-            <label for="edit-peer-endpoint">Endpoint Remoto:</label>
+            <label for="edit-peer-endpoint">{{
+              t('webfig.wireguard.lbl_remote_endpoint_short')
+            }}</label>
             <input id="edit-peer-endpoint" v-model="editPeerForm.endpoint_address" />
           </div>
           <div class="form-group">
-            <label for="edit-peer-eport">Puerto Endpoint:</label>
-            <input id="edit-peer-eport" v-model.number="editPeerForm.endpoint_port" type="number" min="1" max="65535" />
+            <label for="edit-peer-eport">{{ t('webfig.wireguard.lbl_endpoint_port') }}</label>
+            <input
+              id="edit-peer-eport"
+              v-model.number="editPeerForm.endpoint_port"
+              type="number"
+              min="1"
+              max="65535"
+            />
           </div>
           <div class="form-group">
-            <label for="edit-peer-comment">Comentario:</label>
+            <label for="edit-peer-comment">{{ t('common.comment') }}</label>
             <input id="edit-peer-comment" v-model="editPeerForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditPeerModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>

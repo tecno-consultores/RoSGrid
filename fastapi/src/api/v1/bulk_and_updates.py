@@ -7,6 +7,7 @@ Las entradas de texto son validadas con normalización canónica Unicode NFKC co
 
 import hashlib
 import logging
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -27,6 +28,7 @@ from src.api.v1.webfig_common import (
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import (
     MikrotikApiError,
@@ -1677,21 +1679,30 @@ _FORBIDDEN_BULK_STEP_PREFIXES = (
 )
 
 
+def _matches_forbidden_bulk_prefix(candidate: str) -> bool:
+    return any(
+        candidate == forbidden or candidate.startswith(f"{forbidden}/") for forbidden in _FORBIDDEN_BULK_STEP_PREFIXES
+    )
+
+
 def _validate_bulk_step_endpoint(raw_endpoint: str) -> str:
-    trimmed = raw_endpoint.strip()
+    normalized = unicodedata.normalize("NFKC", raw_endpoint)
+    trimmed = normalized.strip()
     cleaned = trimmed.strip("/")
-    if not cleaned or ".." in trimmed or "?" in trimmed or "#" in trimmed or "//" in trimmed:
+    if not cleaned or ".." in trimmed or "?" in trimmed or "#" in trimmed or "//" in trimmed or "\\" in trimmed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Endpoint de plantilla masiva inválido o sospechoso: '{raw_endpoint}'",
         )
+    for seg in cleaned.split("/"):
+        validate_ros_item_id(seg, field_name="endpoint")
     lowered = cleaned.lower()
-    for forbidden in _FORBIDDEN_BULK_STEP_PREFIXES:
-        if lowered == forbidden or lowered.startswith(f"{forbidden}/"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Endpoint prohibido en ejecución masiva de plantillas: '/{cleaned}'",
-            )
+    stripped_rest = lowered[5:].strip("/") if lowered.startswith("rest/") else lowered
+    if _matches_forbidden_bulk_prefix(lowered) or _matches_forbidden_bulk_prefix(stripped_rest):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Endpoint prohibido en ejecución masiva de plantillas: '/{cleaned}'",
+        )
     return cleaned
 
 
@@ -2044,6 +2055,7 @@ async def create_bulk_job(
     payload: BulkJobCreateRequest,
     claims: dict[str, Any] = Depends(require_roles(*_OPERATOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
+    request: Request = None,  # type: ignore[assignment]
 ) -> BulkJobDetailResponse:
     """Crea una acción masiva multi-router con intercepción Maker-Checker si el rol es SUPPORT_L2."""
     tenant_id = uuid.UUID(claims["tid"])
@@ -2076,18 +2088,36 @@ async def create_bulk_job(
     for rid in target_ids:
         await _check_router_permission(db, tenant_id, user_id, rid, claims, require_write=True)
 
-    is_l2 = role == SystemRoleEnum.SUPPORT_L2.value
-    job_status = BulkJobStatusEnum.AWAITING_APPROVAL if is_l2 else BulkJobStatusEnum.QUEUED
+    from src.api.deps import _load_role_and_user_overrides
+    from src.api.v1.webfig_common import _is_maker_checker_enforced
+    from src.rbac.checker import evaluate_role_permission
+    from src.rbac.policy_matrix import MAKER_CHECKER
+
+    is_maker_checker = False
+    if role and await _is_maker_checker_enforced(tenant_id):
+        try:
+            role_enum = SystemRoleEnum(str(role))
+        except ValueError:
+            role_enum = None
+        if role_enum is not None and role_enum != SystemRoleEnum.SUPERADMIN_GLOBAL:
+            overrides = await _load_role_and_user_overrides(
+                str(tenant_id), str(user_id), role_enum.value, fail_closed=False
+            )
+            is_maker_checker = (
+                evaluate_role_permission(role_enum, "BULK_ACTIONS_UPGRADE_ROS", overrides=overrides or None)
+                == MAKER_CHECKER
+            )
+    job_status = BulkJobStatusEnum.AWAITING_APPROVAL if is_maker_checker else BulkJobStatusEnum.QUEUED
 
     approval_req_id: uuid.UUID | None = None
-    if is_l2:
+    if is_maker_checker:
         now_utc = datetime.now(UTC)
         app_req = ApprovalRequest(
             tenant_id=tenant_id,
             action_type=CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION,
             status=ApprovalStatusEnum.PENDING,
             summary=f"Acción masiva: {payload.title} sobre {len(target_ids)} routers",
-            requester_justification="Solicitud de ejecución masiva generada por Soporte N2",
+            requester_justification=f"Solicitud de ejecución masiva generada por {role}",
             ros_rest_method="BULK",
             ros_rest_path="/operations/bulk-jobs",
             request_payload={"parameters": payload.execution_parameters},
@@ -2128,9 +2158,9 @@ async def create_bulk_job(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=str(claims.get("preferred_username") or "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=role or SystemRoleEnum.SUPPORT_L3.value,
-        actor_ip="internal-api",
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
         event_category="BULK_OPERATIONS",
         event_action="BULK_JOB_CREATED",
         after_state={
@@ -2145,7 +2175,7 @@ async def create_bulk_job(
     await db.commit()
     await db.refresh(bulk_job)
 
-    if is_l2 and approval_req_id is not None:
+    if is_maker_checker and approval_req_id is not None:
         from src.api.v1.webfig_common import publish_maker_checker_event
 
         await publish_maker_checker_event(
@@ -2156,7 +2186,7 @@ async def create_bulk_job(
         )
 
     # Si no requiere aprobación Maker-Checker, despachar inmediatamente en la flota
-    if not is_l2:
+    if not is_maker_checker:
         bulk_job = await execute_bulk_job_on_fleet(bulk_job, db, claims)
         await db.commit()
         await db.refresh(bulk_job)
@@ -2479,45 +2509,46 @@ async def _execute_single_router_upgrade(
     """Ejecuta backup e instalación para un router individual respetando auto-detección CHR."""
     try:
         r_obj, client = await get_router_and_client(rid, claims, db, require_write=True)
-        backup_ok = await _perform_pre_upgrade_backup(client, r_obj, tenant_id, user_id, db)
-        if not backup_ok:
-            return {"router_id": str(rid), "status": "ABORTED_PRE_BACKUP_FAILED", "stage": stage_idx}, False
+        async with client:
+            backup_ok = await _perform_pre_upgrade_backup(client, r_obj, tenant_id, user_id, db)
+            if not backup_ok:
+                return {"router_id": str(rid), "status": "ABORTED_PRE_BACKUP_FAILED", "stage": stage_idx}, False
 
-        is_chr = _is_chr_router(r_obj)
-        await _cleanup_corrupted_npk_downloads(client)
-        await client.post("system/package/update/set", {"channel": payload.channel})
-        chk_res = await client.post("system/package/update/check-for-updates", {}, timeout=30.0)
+            is_chr = _is_chr_router(r_obj)
+            await _cleanup_corrupted_npk_downloads(client)
+            await client.post("system/package/update/set", {"channel": payload.channel})
+            chk_res = await client.post("system/package/update/check-for-updates", {}, timeout=30.0)
 
-        if payload.auto_upgrade_firmware and not is_chr:
-            try:
-                await client.post("system/routerboard/settings/set", {"auto-upgrade": "yes"})
-                await client.post("system/routerboard/upgrade", {})
-            except MikrotikApiError as rb_exc:
-                if "routerboard" in str(rb_exc).lower():
-                    is_chr = True
-                else:
-                    raise
+            if payload.auto_upgrade_firmware and not is_chr:
+                try:
+                    await client.post("system/routerboard/settings/set", {"auto-upgrade": "yes"})
+                    await client.post("system/routerboard/upgrade", {})
+                except MikrotikApiError as rb_exc:
+                    if "routerboard" in str(rb_exc).lower():
+                        is_chr = True
+                    else:
+                        raise
 
-        prev_version = _clean_version_token(r_obj.ros_version) or None
-        update_res = await _trigger_router_package_install(client, r_obj, payload.channel, chk_res)
-        target_ver = (
-            update_res.get("target_version")
-            if isinstance(update_res, dict) and update_res.get("target_version")
-            else (r_obj.update_available_version or r_obj.ros_version)
-        )
-        mode = "CHR_OS_ONLY" if is_chr else "ROUTERBOARD_OS_AND_FIRMWARE"
-        return {
-            "router_id": str(rid),
-            "display_name": r_obj.display_name,
-            "status": "UPGRADE_TRIGGERED",
-            "mode": mode,
-            "is_chr": is_chr,
-            "channel": payload.channel,
-            "installed_version": prev_version,
-            "target_version": target_ver,
-            "detail": update_res,
-            "stage": stage_idx,
-        }, True
+            prev_version = _clean_version_token(r_obj.ros_version) or None
+            update_res = await _trigger_router_package_install(client, r_obj, payload.channel, chk_res)
+            target_ver = (
+                update_res.get("target_version")
+                if isinstance(update_res, dict) and update_res.get("target_version")
+                else (r_obj.update_available_version or r_obj.ros_version)
+            )
+            mode = "CHR_OS_ONLY" if is_chr else "ROUTERBOARD_OS_AND_FIRMWARE"
+            return {
+                "router_id": str(rid),
+                "display_name": r_obj.display_name,
+                "status": "UPGRADE_TRIGGERED",
+                "mode": mode,
+                "is_chr": is_chr,
+                "channel": payload.channel,
+                "installed_version": prev_version,
+                "target_version": target_ver,
+                "detail": update_res,
+                "stage": stage_idx,
+            }, True
     except Exception as exc:
         return {"router_id": str(rid), "status": "FAILED", "error": str(exc), "stage": stage_idx}, False
 
@@ -2534,16 +2565,15 @@ async def _process_upgrade_stages(
     _ensure_admin_operations_role(claims)
     results: list[dict[str, Any]] = []
     failed_count = 0
-    total_processed = 0
+    total_batch = sum(len(stage) for stage in ordered_stages)
 
     for stage_idx, stage in enumerate(ordered_stages):
         for rid in stage:
-            total_processed += 1
             res_dict, ok = await _execute_single_router_upgrade(rid, payload, claims, db, tenant_id, user_id, stage_idx)
             results.append(res_dict)
             if not ok:
                 failed_count += 1
-            if evaluate_safety_stop(failed_count, total_processed, payload.safety_stop_threshold_percent):
+            if evaluate_safety_stop(failed_count, total_batch, payload.safety_stop_threshold_percent):
                 return results, True
     return results, False
 
@@ -2557,6 +2587,7 @@ async def execute_fleet_updates(
     payload: RosUpdateExecuteRequest,
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_OPERATIONS_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
+    request: Request = None,  # type: ignore[assignment]
 ) -> RosUpdateExecuteResponse:
     """Lanza la actualización segura de RouterOS con backup previo obligatorio, Step-Up 2FA y orden PoE-aware."""
     tenant_id = uuid.UUID(claims["tid"])
@@ -2577,9 +2608,9 @@ async def execute_fleet_updates(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=user_id,
-        actor_username=str(claims.get("preferred_username") or "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN.value),
-        actor_ip="internal-api",
+        actor_ip=get_client_ip(request) if request is not None else "127.0.0.1",
         event_category="FIRMWARE_UPGRADE",
         event_action="FLEET_ROS_UPDATE_EXECUTED",
         after_state={

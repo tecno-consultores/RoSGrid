@@ -143,7 +143,7 @@ def test_create_tenant_request_auto_populates_admin_full_name() -> None:
         tax_id="123456789",
         admin_username="pedro",
         admin_email="pedro@gmail.com",
-        admin_password="123456789",
+        admin_password="StigPassword123!#",  # qa-secret-fixture-ok
         max_routers_quota=50,
         max_users_quota=20,
         default_safemode_seconds=60,

@@ -176,14 +176,18 @@
     >
       <span class="switcher-icon" aria-hidden="true">🏢</span>
       <strong class="switcher-slug">{{ authStore.tenantSlug }}</strong>
-      <span class="switcher-arrow" aria-hidden="true">{{ isSwitching ? '⏳' : isOpen ? '▲' : '▾' }}</span>
+      <span class="switcher-arrow" aria-hidden="true">{{
+        isSwitching ? '⏳' : isOpen ? '▲' : '▾'
+      }}</span>
     </button>
 
     <!-- Menú Desplegable Flotante (Tactical NOC Popover) -->
     <transition name="fade-slide">
       <div v-if="isOpen" class="tenant-switcher-popover" @keydown="handleListboxKeydown">
         <div class="popover-header">
-          <span class="popover-title">{{ t('tenant_switcher.title', 'Conmutar Organización') }}</span>
+          <span class="popover-title">{{
+            t('tenant_switcher.title', 'Conmutar Organización')
+          }}</span>
           <span class="popover-badge">SuperAdmin</span>
         </div>
 
@@ -196,7 +200,11 @@
             :aria-expanded="isOpen"
             aria-autocomplete="list"
             :aria-controls="filteredTenants.length > 0 ? 'tenant-switcher-listbox' : undefined"
-            :aria-activedescendant="filteredTenants[activeIndex] ? `tenant-opt-${filteredTenants[activeIndex].id}` : undefined"
+            :aria-activedescendant="
+              filteredTenants[activeIndex]
+                ? `tenant-opt-${filteredTenants[activeIndex].id}`
+                : undefined
+            "
             :placeholder="t('tenant_switcher.search_placeholder', '🔍 Buscar empresa...')"
             :aria-label="t('tenant_switcher.search_aria', 'Buscar organización para conmutar')"
             class="search-input"
@@ -205,7 +213,9 @@
           />
         </div>
 
-        <div v-if="isLoading" class="popover-loading">{{ t('tenant_switcher.loading', 'Cargando empresas...') }}</div>
+        <div v-if="isLoading" class="popover-loading">
+          {{ t('tenant_switcher.loading', 'Cargando empresas...') }}
+        </div>
 
         <ul
           v-else-if="filteredTenants.length > 0"
@@ -228,16 +238,22 @@
             @mouseenter="activeIndex = idx"
             @click="handleSelectTenant(tItem)"
           >
-            <span class="option-indicator">{{ tItem.slug === authStore.tenantSlug ? '●' : '○' }}</span>
+            <span class="option-indicator">{{
+              tItem.slug === authStore.tenantSlug ? '●' : '○'
+            }}</span>
             <div class="option-details">
               <span class="option-name">{{ tItem.name }}</span>
               <span class="option-slug">{{ tItem.slug }}</span>
             </div>
-            <span v-if="tItem.slug === authStore.tenantSlug" class="active-pill">{{ t('tenant_switcher.current', 'Actual') }}</span>
+            <span v-if="tItem.slug === authStore.tenantSlug" class="active-pill">{{
+              t('tenant_switcher.current', 'Actual')
+            }}</span>
           </li>
         </ul>
 
-        <div v-else class="popover-empty">{{ t('tenant_switcher.empty', 'No se encontraron empresas activas') }}</div>
+        <div v-else class="popover-empty">
+          {{ t('tenant_switcher.empty', 'No se encontraron empresas activas') }}
+        </div>
       </div>
     </transition>
   </div>
@@ -462,7 +478,9 @@
   /* Animación */
   .fade-slide-enter-active,
   .fade-slide-leave-active {
-    transition: opacity 0.15s ease, transform 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
   }
 
   .fade-slide-enter-from,

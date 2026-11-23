@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -44,7 +45,7 @@ router = APIRouter(prefix="/routers/{router_id}/webfig/ipv6", tags=["WebFig IPv6
 # ============================================================================
 
 
-@router.get("/addresses")
+@router.get("/addresses", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_addresses(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -143,6 +144,7 @@ async def update_ipv6_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una dirección IPv6 existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.address is not None:
@@ -212,6 +214,7 @@ async def delete_ipv6_address(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una dirección IPv6."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -254,7 +257,7 @@ async def delete_ipv6_address(
 # ============================================================================
 
 
-@router.get("/dhcp-clients")
+@router.get("/dhcp-clients", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_dhcp_clients(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -355,6 +358,7 @@ async def update_ipv6_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un cliente DHCPv6 WAN bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.interface is not None:
@@ -428,6 +432,7 @@ async def delete_ipv6_dhcp_client(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de cliente DHCPv6."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -470,7 +475,7 @@ async def delete_ipv6_dhcp_client(
 # ============================================================================
 
 
-@router.get("/dhcp-servers")
+@router.get("/dhcp-servers", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_dhcp_servers(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -565,6 +570,7 @@ async def update_ipv6_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un servidor DHCPv6 existente bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
@@ -634,6 +640,7 @@ async def delete_ipv6_dhcp_server(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una instancia de servidor DHCPv6."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -676,7 +683,7 @@ async def delete_ipv6_dhcp_server(
 # ============================================================================
 
 
-@router.get("/pools")
+@router.get("/pools", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_pools(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -769,6 +776,7 @@ async def update_ipv6_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un pool de prefijos IPv6 bajo Safe Mode."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
@@ -834,6 +842,7 @@ async def delete_ipv6_pool(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un pool IPv6."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -876,7 +885,7 @@ async def delete_ipv6_pool(
 # ============================================================================
 
 
-@router.get("/neighbors")
+@router.get("/neighbors", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_neighbors(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -891,7 +900,7 @@ async def list_ipv6_neighbors(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/ipv6/neighbor", client, refresh)
 
 
-@router.get("/nd")
+@router.get("/nd", dependencies=[Depends(require_action("CONFIG_STANDARD_L1", allow_read_only=True))])
 async def list_ipv6_nd_settings(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),

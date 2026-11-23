@@ -10,6 +10,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
+from pydantic import AnyUrl
 from sqlalchemy import event
 from sqlalchemy.orm import Session as _SyncSession
 
@@ -30,6 +31,8 @@ _SENSITIVE_FIELD_SUBSTRINGS = (
     "master_key",
     "preshared_key",
     "wpa_key",
+    "auth_key",
+    "auth-key",
     "private",
 )
 
@@ -64,13 +67,38 @@ def sanitize_sensitive_data(data: Any) -> Any:
         return float(data)
     if isinstance(data, Enum):
         return data.value
-    if isinstance(data, (uuid.UUID, datetime, date)):
+    if isinstance(
+        data,
+        (
+            uuid.UUID,
+            datetime,
+            date,
+            ipaddress.IPv4Address,
+            ipaddress.IPv6Address,
+            ipaddress.IPv4Network,
+            ipaddress.IPv6Network,
+            AnyUrl,
+        ),
+    ):
         return str(data)
     return data
 
 
 _LOOPBACK_ACTOR_IP = "127.0.0.1"
 _ZERO_TENANT_UUID = uuid.UUID(int=0)
+
+
+def _normalize_actor_ip(actor_ip: str | None) -> str:
+    """Normaliza y valida sintácticamente una dirección IP para la columna INET de PostgreSQL."""
+    if not actor_ip or not isinstance(actor_ip, str):
+        return _LOOPBACK_ACTOR_IP
+    candidate = actor_ip.strip()
+    if not candidate:
+        return _LOOPBACK_ACTOR_IP
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return _LOOPBACK_ACTOR_IP
 
 
 @event.listens_for(_SyncSession, "after_soft_rollback")
@@ -157,10 +185,13 @@ def audit_actor_from_claims(claims: dict[str, Any], request: Any = None) -> dict
     """Deriva los campos de actor WORM (tenant, usuario, rol, IP y User-Agent) desde los claims JWT."""
     headers = getattr(request, "headers", {}) if request is not None else {}
     sub = claims.get("sub")
+    pref = str(claims.get("preferred_username") or "").strip()
+    uname = str(claims.get("username") or "").strip()
+    sub_str = str(sub or "").strip()
     return {
         "tenant_id": _safe_parse_uuid(claims.get("tid"), default=_ZERO_TENANT_UUID),
         "actor_user_id": _safe_parse_uuid(sub, default=None),
-        "actor_username": str(claims.get("username") or sub or "system"),
+        "actor_username": pref or uname or sub_str or "system",
         "actor_role": claims.get("rol"),
         "actor_ip": extract_client_ip(request),
         "actor_user_agent": headers.get("user-agent"),
@@ -286,6 +317,7 @@ async def write_audit_log(
     seq_num = await _allocate_audit_seq_num(session, is_async_session)
 
     safe_username = sanitize_log_string(resolved_username, max_len=64) or "system"
+    safe_actor_ip = _normalize_actor_ip(actor_ip)
     safe_ua = sanitize_log_string(actor_user_agent, max_len=256)
     safe_err = sanitize_log_string(error_message, max_len=512)
     safe_router_name = sanitize_log_string(resolved_router_name, max_len=120)
@@ -298,7 +330,7 @@ async def write_audit_log(
         "actor_user_id": str(actor_user_id) if actor_user_id else None,
         "actor_username": safe_username,
         "actor_role": role_str,
-        "actor_ip": str(actor_ip) if actor_ip else None,
+        "actor_ip": safe_actor_ip,
         "event_category": event_category,
         "event_action": event_action,
         "router_id": str(router_id) if router_id else None,
@@ -318,7 +350,7 @@ async def write_audit_log(
         "actor_user_id": actor_user_id,
         "actor_username": safe_username,
         "actor_role": actor_role,
-        "actor_ip": actor_ip,
+        "actor_ip": safe_actor_ip,
         "actor_user_agent": safe_ua,
         "event_category": event_category,
         "event_action": event_action,

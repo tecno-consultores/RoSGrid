@@ -22,6 +22,7 @@ from src.api.v1.webfig_common import (
     invalidate_webfig_cache,
 )
 from src.core.audit import write_audit_log
+from src.core.dispatch_security import validate_ros_item_id, validate_ros_item_id_value
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import (
     MikrotikConnectionError,
@@ -113,7 +114,9 @@ async def _fetch_system_routerboard(client: MikrotikRestClient) -> dict[str, Any
 # ============================================================================
 
 
-@system_router.get("/live-status")
+@system_router.get(
+    "/live-status", dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))]
+)
 async def get_live_status(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -172,7 +175,7 @@ async def update_identity(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=actor_uid,
-        actor_username=str(claims.get("preferred_username") or claims.get("username") or actor_sub or "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "operator"),
         actor_role=str(claims.get("rol", SystemRoleEnum.TENANT_ADMIN.value)),
         actor_ip=client_host,
         event_category="WEBFIG_SYSTEM",
@@ -193,7 +196,7 @@ async def update_identity(
     }
 
 
-@system_router.get("/users")
+@system_router.get("/users", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_system_users(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES, SystemRoleEnum.SUPPORT_L2)),
@@ -252,7 +255,7 @@ async def create_system_user(
             summary=f"Crear usuario RouterOS '{payload.name}' (grupo {payload.group})",
             ros_rest_method="PUT",
             ros_rest_path="/user",
-            request_payload=safe_before_state,
+            request_payload=body,
             action_type=CriticalActionTypeEnum.ROUTER_INTERNAL_USER_CHANGE,
             requester_justification=payload.comment,
         )
@@ -294,7 +297,7 @@ def _check_disabling_api_user(router_obj: Any, before: Any, disabled: bool | Non
     if isinstance(before, dict) and router_obj.vault:
         if before.get("name") == router_obj.vault.api_username and disabled is True:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Operación bloqueada: No puedes deshabilitar el usuario API de RoSGrid.",
             )
 
@@ -308,6 +311,7 @@ async def update_system_user(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica permisos o clave de un usuario interno bajo Safe Mode y Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     patch_data = _build_user_patch_data(payload)
     redacted_patch = {k: ("[REDACTED]" if k == "password" else v) for k, v in patch_data.items()}
@@ -322,7 +326,7 @@ async def update_system_user(
             summary=f"Modificar usuario RouterOS ({item_id})",
             ros_rest_method="PATCH",
             ros_rest_path=f"/user/{item_id}",
-            request_payload=redacted_patch,
+            request_payload=patch_data,
             action_type=CriticalActionTypeEnum.ROUTER_INTERNAL_USER_CHANGE,
             previous_state_snapshot=before if isinstance(before, dict) else None,
             requester_justification=payload.comment,
@@ -351,7 +355,7 @@ async def update_system_user(
     return res
 
 
-@system_router.get("/scripts")
+@system_router.get("/scripts", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_scripts(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES, SystemRoleEnum.SUPPORT_L2)),
@@ -419,6 +423,7 @@ async def run_script(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Ejecuta un script interno bajo Safe Mode y Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
         intercepted = await intercept_maker_checker_if_needed(
@@ -452,7 +457,7 @@ async def run_script(
     return res
 
 
-@system_router.get("/scheduler")
+@system_router.get("/scheduler", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_schedulers(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -465,7 +470,7 @@ async def list_schedulers(
         return _filter_schedulers(raw)
 
 
-@system_router.get("/packages")
+@system_router.get("/packages", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_packages(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -528,11 +533,7 @@ async def reboot_router(
             request_payload={"reason": effective_reason},
             action_type=CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN,
             requester_justification=effective_reason,
-            intercept_roles={
-                SystemRoleEnum.SUPPORT_L2.value,
-                SystemRoleEnum.SUPPORT_L1.value,
-                SystemRoleEnum.FIELD_TECH.value,
-            },
+            action_key="REBOOT_SHUTDOWN",
         )
         if intercepted is not None:
             return intercepted
@@ -621,7 +622,8 @@ async def _check_safemode_job_live(client: MikrotikRestClient, job: dict[str, An
         scheduler_armed = bool(isinstance(scheds, list) and len(scheds) > 0)
     if menu and item_id:
         try:
-            live_item = await client.get(f"/{menu}/{item_id}")
+            clean_item_id = validate_ros_item_id_value(str(item_id))
+            live_item = await client.get(f"/{menu}/{clean_item_id}")
         except Exception:
             live_item = None
     return scheduler_armed, live_item
@@ -640,7 +642,9 @@ async def _cleanup_active_schedulers(client: MikrotikRestClient, job_name: str |
                 await remove_deadmans_switch(client, str(s["name"]))
 
 
-@system_router.get("/safemode/status")
+@system_router.get(
+    "/safemode/status", dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))]
+)
 async def get_safemode_status(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -668,7 +672,7 @@ async def get_safemode_status(
     }
 
 
-@system_router.post("/safemode/verify")
+@system_router.post("/safemode/verify", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def verify_safemode_live_on_router(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -714,7 +718,7 @@ _SAFEMODE_WRITE_ROLES = (
 )
 
 
-@system_router.post("/safemode/confirm")
+@system_router.post("/safemode/confirm", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def confirm_safemode_changes(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_SAFEMODE_WRITE_ROLES)),
@@ -747,7 +751,7 @@ async def confirm_safemode_changes(
     return {"status": "CONFIRMED", "job_name": job_name}
 
 
-@system_router.post("/safemode/rollback")
+@system_router.post("/safemode/rollback", dependencies=[Depends(require_action("L1_OPERATIONS"))])
 async def rollback_safemode_changes(
     router_id: uuid.UUID,
     claims: dict[str, Any] = Depends(require_roles(*_SAFEMODE_WRITE_ROLES)),

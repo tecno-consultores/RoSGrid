@@ -22,7 +22,7 @@ Este documento detalla los requisitos técnicos y el procedimiento paso a paso p
 - **Conectividad de Red:** El contenedor `rosgrid-api` y `rosgrid-worker` deben alcanzar la IP de gestión de cada MikroTik por el puerto **TCP `443`** (o el puerto personalizado asignado a `/ip/service/www-ssl`).
 - **Puertos Expuestos en el Servidor RoSGrid:**
   - **`8085/TCP`** (`ROSGRID_WEB_PORT=8085` mapeado hacia `:8080` interno de Nginx non-root): Acceso a la Consola Web y `/api/v1/mcp`.
-  - **`5514/UDP`** (y mapeo `514:5514/UDP` vía `ROSGRID_SYSLOG_PORT=5514`): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
+  - **`5514/UDP`** (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
 - **Reloj Sincronizado (NTP):** Tanto el servidor host de RoSGrid como los operadores deben tener la hora sincronizada vía NTP para la validación de códigos **2FA TOTP (RFC 6238)**.
 
 ---
@@ -277,7 +277,7 @@ Para profundizar en la configuración y operación de cada subsistema:
 - [05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR de seguridad y grafos Mermaid.
 - [06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Especificación técnica de endpoints REST y WebSockets.
 - [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Conexión de agentes autónomos IA (Hermes Agent / Claude).
-- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de pruebas locales y suite de 28 contratos de integración.
+- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline de pruebas locales y suite Front-Back (76 verificaciones de integración).
 - [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (88 casos E2E).
 - [10_REPORTE_INVESTIGACION_PYTHON_3_15.md](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Migración a Python 3.15 (`sinfallas/base-python-uv:3.15`).
 - [11_REPORTE_INVESTIGACION_NODE_26.md](./11_REPORTE_INVESTIGACION_NODE_26.md) — Migración a Node.js 26 LTS (`sinfallas/base-node-ionic:26`).

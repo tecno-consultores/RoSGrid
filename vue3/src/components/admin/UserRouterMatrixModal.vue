@@ -4,7 +4,10 @@
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import type { RouterPermissionItem, UserManagementItem } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -55,7 +58,8 @@
       permissionsList.value = res.data.permissions || [];
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al cargar routers asignados.';
+      errorMessage.value =
+        error.detail || error.message || t('users_mgmt.router_matrix_modal.err_load');
       permissionsList.value = [];
     } finally {
       isLoading.value = false;
@@ -121,7 +125,7 @@
         permissions: permissionsList.value,
       });
 
-      successMessage.value = 'Permisos de routers actualizados exitosamente.';
+      successMessage.value = t('users_mgmt.router_matrix_modal.msg_saved');
       emit('saved', permissionsList.value);
       setTimeout(() => {
         emit('close');
@@ -129,7 +133,7 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Error al guardar los permisos de routers.';
+        error.detail || error.message || t('users_mgmt.router_matrix_modal.err_save');
     } finally {
       isSaving.value = false;
     }
@@ -165,16 +169,17 @@
       <header class="modal-header">
         <div>
           <h2 id="matrix-modal-title" class="modal-title">
-            Matriz de Asignación de Equipos MikroTik
+            {{ t('users_mgmt.router_matrix_modal.title') }}
           </h2>
           <p v-if="user" class="modal-subtitle">
-            Operador: <strong>{{ user.full_name || user.username }}</strong> ({{ user.role }})
+            {{ t('users_mgmt.router_matrix_modal.operator_label') }}
+            <strong>{{ user.full_name || user.username }}</strong> ({{ user.role }})
           </p>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal de matriz"
+          :aria-label="t('users_mgmt.router_matrix_modal.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -200,12 +205,11 @@
             />
             <span class="switch-slider" aria-hidden="true"></span>
             <span class="switch-text">
-              Acceso a todos los MikroTiks del Tenant (has_all_routers_access)
+              {{ t('users_mgmt.router_matrix_modal.master_switch_label') }}
             </span>
           </label>
           <span class="switch-help">
-            Si está activado, el operador podrá acceder a cualquier router nuevo o existente con los
-            permisos de su rol.
+            {{ t('users_mgmt.router_matrix_modal.master_switch_help') }}
           </span>
         </div>
 
@@ -217,54 +221,57 @@
               id="matrix-search"
               v-model="searchQuery"
               type="search"
-              placeholder="Buscar por nombre, rol o etiqueta..."
+              :placeholder="t('users_mgmt.router_matrix_modal.search_placeholder')"
               class="search-input"
-              aria-label="Buscar routers en la matriz"
+              :aria-label="t('users_mgmt.router_matrix_modal.search_aria')"
             />
 
             <div class="batch-buttons">
               <button type="button" class="btn-batch" @click="assignByFilter('can_read', true)">
-                + Leer Todos
+                {{ t('users_mgmt.router_matrix_modal.batch_read_all') }}
               </button>
               <button
                 type="button"
                 class="btn-batch"
                 @click="assignByFilter('can_write_layer1', true)"
               >
-                + L1 Todos
+                {{ t('users_mgmt.router_matrix_modal.batch_l1_all') }}
               </button>
               <button
                 type="button"
                 class="btn-batch"
                 @click="assignByFilter('can_execute_diagnostics', true)"
               >
-                + Diag Todos
+                {{ t('users_mgmt.router_matrix_modal.batch_diag_all') }}
               </button>
               <button type="button" class="btn-batch" @click="assignByTag('zona-norte')">
-                + Tag: zona-norte
+                {{ t('users_mgmt.router_matrix_modal.batch_tag_north') }}
               </button>
               <button type="button" class="btn-batch" @click="assignByRole('TOWER_AP')">
-                + Rol: TOWER_AP
+                {{ t('users_mgmt.router_matrix_modal.batch_role_tower') }}
               </button>
             </div>
           </div>
 
           <div class="table-scroll">
-            <table class="rg-matrix-table" aria-label="Permisos granulares por router">
+            <table
+              class="rg-matrix-table"
+              :aria-label="t('users_mgmt.router_matrix_modal.table_aria')"
+            >
               <thead>
                 <tr>
-                  <th scope="col">Router</th>
-                  <th scope="col">Rol / Tag</th>
-                  <th scope="col">Lectura</th>
-                  <th scope="col">Escritura L1</th>
-                  <th scope="col">Escritura L2</th>
-                  <th scope="col">RPC L2</th>
-                  <th scope="col">Bulk L2</th>
-                  <th scope="col">Export RSC</th>
-                  <th scope="col">Diagnóstico</th>
-                  <th scope="col">Backup</th>
-                  <th scope="col">Reboot</th>
-                  <th scope="col">Omitir M-C</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_router') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_role_tag') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_read') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_write_l1') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_write_l2') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_rpc_l2') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_bulk_l2') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_export_rsc') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_diag') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_backup') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_reboot') }}</th>
+                  <th scope="col">{{ t('users_mgmt.router_matrix_modal.th_bypass_mc') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -281,7 +288,9 @@
                       :id="`chk-read-${item.router_id}`"
                       v-model="item.can_read"
                       type="checkbox"
-                      :aria-label="`Lectura en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_read', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -289,7 +298,9 @@
                       :id="`chk-l1-${item.router_id}`"
                       v-model="item.can_write_layer1"
                       type="checkbox"
-                      :aria-label="`Escritura L1 en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_l1', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -297,7 +308,9 @@
                       :id="`chk-l2-${item.router_id}`"
                       v-model="item.can_write_layer2"
                       type="checkbox"
-                      :aria-label="`Escritura L2 en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_l2', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -305,7 +318,9 @@
                       :id="`chk-rpc-${item.router_id}`"
                       v-model="item.can_execute_l2_rpc"
                       type="checkbox"
-                      :aria-label="`RPC L2 en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_rpc', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -313,7 +328,9 @@
                       :id="`chk-bulk-${item.router_id}`"
                       v-model="item.can_bulk_edit_l2"
                       type="checkbox"
-                      :aria-label="`Bulk L2 en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_bulk', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -321,7 +338,9 @@
                       :id="`chk-export-${item.router_id}`"
                       v-model="item.can_export_l2_rsc"
                       type="checkbox"
-                      :aria-label="`Export RSC L2 en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_export', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -329,7 +348,9 @@
                       :id="`chk-diag-${item.router_id}`"
                       v-model="item.can_execute_diagnostics"
                       type="checkbox"
-                      :aria-label="`Diagnóstico en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_diag', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -337,7 +358,9 @@
                       :id="`chk-bku-${item.router_id}`"
                       v-model="item.can_trigger_backup"
                       type="checkbox"
-                      :aria-label="`Backup en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_backup', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -345,7 +368,9 @@
                       :id="`chk-reb-${item.router_id}`"
                       v-model="item.can_reboot"
                       type="checkbox"
-                      :aria-label="`Reinicio en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_reboot', { name: item.router_name })
+                      "
                     />
                   </td>
                   <td class="cell-check">
@@ -353,13 +378,17 @@
                       :id="`chk-mc-${item.router_id}`"
                       v-model="item.bypass_maker_checker"
                       type="checkbox"
-                      :aria-label="`Omitir Maker-Checker en ${item.router_name}`"
+                      :aria-label="
+                        t('users_mgmt.router_matrix_modal.aria_bypass_mc', {
+                          name: item.router_name,
+                        })
+                      "
                     />
                   </td>
                 </tr>
                 <tr v-if="filteredPermissions.length === 0">
                   <td colspan="12" class="cell-empty">
-                    No hay routers disponibles o que coincidan con la búsqueda.
+                    {{ t('users_mgmt.router_matrix_modal.empty') }}
                   </td>
                 </tr>
               </tbody>
@@ -370,10 +399,10 @@
 
       <footer class="modal-footer">
         <button type="button" class="btn-secondary" :disabled="isSaving" @click="emit('close')">
-          Cancelar
+          {{ t('common.cancel') }}
         </button>
         <button type="button" class="btn-primary" :disabled="isSaving" @click="handleSave">
-          {{ isSaving ? 'Guardando...' : 'Guardar Asignaciones' }}
+          {{ isSaving ? t('common.saving') : t('users_mgmt.router_matrix_modal.btn_save') }}
         </button>
       </footer>
     </div>

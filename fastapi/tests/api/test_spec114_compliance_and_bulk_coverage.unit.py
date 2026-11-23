@@ -235,13 +235,17 @@ async def test_compliance_templates_and_config_drift_branches() -> None:
         await check_config_drift(uuid.uuid4(), db=db, claims=claims)
     assert exc404.value.status_code == 404
 
-    # check_config_drift: export_res es str (línea 295-296)
+    # check_config_drift: export_router_rsc vía POST /export (G7)
     r_obj = _make_router(tid)
     db.execute.side_effect = [_MockResult(single=r_obj), _MockResult(single=tpl)]
     fake_client = AsyncMock()
-    fake_client.request = AsyncMock(return_value="/ip service set telnet disabled=yes")
+    fake_client.get = AsyncMock(return_value=[])
+    fake_client.post = AsyncMock(return_value={"ret": "/ip service set telnet disabled=yes"})
     fake_client.close = AsyncMock()
-    with patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, fake_client))):
+    with (
+        patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, fake_client))),
+        patch("src.mikrotik.rsc_export.asyncio.sleep", AsyncMock()),
+    ):
         drift_ok = await check_config_drift(r_obj.id, db=db, claims=claims)
     assert drift_ok.drift_detected is False
     fake_client.close.assert_awaited_once()
@@ -249,7 +253,8 @@ async def test_compliance_templates_and_config_drift_branches() -> None:
     # check_config_drift: excepción al exportar retorna 502 real sin simular drift ficticio (Spec 117)
     db.execute.side_effect = [_MockResult(single=r_obj), _MockResult(single=None)]
     fake_client_err = AsyncMock()
-    fake_client_err.request = AsyncMock(side_effect=RuntimeError("Router unreachable"))
+    fake_client_err.post = AsyncMock(side_effect=RuntimeError("Router unreachable"))
+    fake_client_err.get = AsyncMock(side_effect=RuntimeError("Router unreachable"))
     fake_client_err.close = AsyncMock()
     with (
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, fake_client_err))),
@@ -1088,12 +1093,12 @@ async def test_backups_and_approvals_missing_branches() -> None:
     client.post = AsyncMock(return_value={"ret": "*u99"})
     client.delete = AsyncMock(side_effect=RuntimeError("cleanup user err"))
     with (
-        patch("src.api.v1.backups.asyncio.sleep", AsyncMock()),
+        patch("src.mikrotik.rsc_export.asyncio.sleep", AsyncMock()),
         patch(
-            "src.api.v1.backups._read_and_cleanup_rsc_file",
+            "src.mikrotik.rsc_export._read_and_cleanup_rsc_file",
             AsyncMock(return_value="/ip address add address=1.1.1.1/32"),
         ),
-        patch("src.api.v1.backups.MikrotikRestClient") as mock_tmp_cls,
+        patch("src.mikrotik.rsc_export.MikrotikRestClient") as mock_tmp_cls,
     ):
         tmp_inst = AsyncMock()
         mock_tmp_cls.return_value = tmp_inst
@@ -1103,7 +1108,7 @@ async def test_backups_and_approvals_missing_branches() -> None:
     client.post = AsyncMock(side_effect=RuntimeError("user/add failed"))
     assert await _export_via_fresh_ephemeral_session(client, "full", "rosgrid_bk_2") == ""
 
-    with patch("src.api.v1.backups._resolve_user_group_ftp_status", AsyncMock(side_effect=RuntimeError("err"))):
+    with patch("src.mikrotik.rsc_export._resolve_user_group_ftp_status", AsyncMock(side_effect=RuntimeError("err"))):
         assert await _try_fallback_rsc_export(client, "f") == ("", None)
 
     hunks = _build_side_by_side_hunks(

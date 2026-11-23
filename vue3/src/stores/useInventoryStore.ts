@@ -113,13 +113,9 @@ export const useInventoryStore = defineStore('inventory', () => {
         return {
           ...base,
           latitude:
-            rawLat !== null && rawLat !== undefined && rawLat !== ''
-              ? Number(rawLat)
-              : undefined,
+            rawLat !== null && rawLat !== undefined && rawLat !== '' ? Number(rawLat) : undefined,
           longitude:
-            rawLng !== null && rawLng !== undefined && rawLng !== ''
-              ? Number(rawLng)
-              : undefined,
+            rawLng !== null && rawLng !== undefined && rawLng !== '' ? Number(rawLng) : undefined,
           model: item.model || item.model_name || item.board_name,
           ip_address:
             item.ip_address ||

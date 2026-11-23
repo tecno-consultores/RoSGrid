@@ -76,7 +76,9 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
 
     mockQuery = { reason: 'logged_out' };
     wrapper = mount(LoginView);
-    expect(wrapper.find('.alert-banner--warning').text()).toContain('Tu sesión autenticada ha sido cerrada de forma segura');
+    expect(wrapper.find('.alert-banner--warning').text()).toContain(
+      'Tu sesión autenticada ha sido cerrada de forma segura',
+    );
   });
 
   it('normaliza tenant slug en minúsculas y caracteres válidos', async () => {
@@ -473,8 +475,15 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
     await wrapper.find('form').trigger('submit');
     await flushPromises();
     expect(wrapper.find('.alert-banner--danger').text()).toContain(
-      'La contraseña debe tener al menos 15 caracteres.',
+      'La contraseña debe tener al menos 15 caracteres',
     );
+
+    // 2b. Contraseña 15+ sin las 4 clases STIG
+    await wrapper.find('#bootstrap-admin-pass').setValue('solominusculasquince');
+    await wrapper.find('#bootstrap-admin-pass-confirm').setValue('solominusculasquince');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.alert-banner--danger').text()).toContain('DISA STIG');
 
     // 3. Contraseñas no coinciden
     await wrapper.find('#bootstrap-admin-pass').setValue('PasswordLargo123!');
@@ -688,9 +697,9 @@ describe('LoginView.vue — Autenticación Multi-Tenant en 2 Etapas y 2FA TOTP',
 
     const wrapper = mount(LoginView);
     await flushPromises();
+    expect(wrapper.find('main#main-content.login-card').exists()).toBe(true);
     expect(wrapper.text()).toContain('Multi-Tenant Management for MikroTik RouterOS v7+ Fleets');
 
     setLocale('es');
   });
 });
-

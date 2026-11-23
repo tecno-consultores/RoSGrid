@@ -2,7 +2,7 @@
 
 > **Nota de Seguridad de Producción y Certificación QA:**  
 > En cumplimiento del estándar de endurecimiento de RoSGrid, la documentación interactiva Swagger UI (`/docs`), ReDoc (`/redoc`) y la especificación abierta OpenAPI (`/openapi.json`) están **deshabilitadas de forma estricta e inmutable en entornos productivos** (`ROSGRID_ENV=production`). Este documento constituye la especificación formal de las interfaces REST y WebSockets del sistema (**403 rutas registradas en FastAPI**, verificadas mediante `.agents/scripts/verify_no_orphan_api_endpoints.py`).  
-> Los contratos operativos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, **193 escenarios BDD activos** más 1 escenario `@ignore` de subflujo multi-tenant).
+> Los contratos operativos están certificados con la suite de pruebas BDD de caja negra de **Karate Labs** (`fastapi/test/api_test.feature`, **195 escenarios BDD activos** más 1 escenario `@ignore` de subflujo multi-tenant).
 
 ---
 
@@ -105,7 +105,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
   "tenant_slug": "master",
   "admin_username": "superadmin",
   "admin_email": "admin@empresa.com",
-  "admin_password": "ClaveSegura123!",
+  "admin_password": "ClaveSegura2026!#1",
   "admin_full_name": "Super Administrador"
 }
 ```
@@ -138,7 +138,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
   "username": "tecnico_redes",
   "email": "tecnico@isp.net",
   "full_name": "Carlos Rodríguez",
-  "password": "Password123!"
+  "password": "ClaveTecnico2026!#1"
 }
 ```
 
@@ -177,7 +177,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/auth/logout`
 
-- **Roles:** Todos los usuarios autenticados.
+- **Roles:** Todos los usuarios interactivos autenticados (excluye `SERVICE_ACCOUNT`).
 - **Salida (200):** Invalida la sesión en KeyDB y elimina la cookie.
 
 #### `POST /api/v1/auth/session-closing` *(Cierre Efímero de Pestaña/Navegador con Período de Gracia)*
@@ -238,12 +238,12 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET /api/v1/sessions/active`
 
-- **Roles:** `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `AUDITOR` (solo lectura).
 - **Salida (200):** Lista de sesiones activas en KeyDB con IP, navegador, último acceso y `session_id`.
 
 #### `DELETE /api/v1/sessions/{session_id}` *(Kill-Switch)*
 
-- **Roles:** `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`.
 - **Salida (200):** Revoca inmediatamente la sesión en KeyDB y emite señal WebSocket para expulsar al navegador cliente.
 
 ---
@@ -298,7 +298,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET /api/v1/users/{user_id}/effective-permissions`
 
-- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `AUDITOR` (solo lectura).
 - **Propósito:** Obtener la resolución consolidada de permisos en 4 niveles para un usuario específico, combinando la matriz base de su rol (`POLICY_MATRIX`), las anulaciones de rol por tenant en KeyDB (`_get_tenant_role_overrides`) y sus anulaciones individuales (`feature_flags_override`).
 - **Salida (200):**
   ```json
@@ -336,14 +336,14 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/users/change-password`
 
-- **Roles:** Todos los roles autenticados (auto-cambio de contraseña personal) o `SUPERADMIN_GLOBAL` / `TENANT_ADMIN` (reseteo administrativo a otros usuarios).
+- **Roles:** Todos los roles interactivos autenticados (auto-cambio de contraseña personal; excluye `SERVICE_ACCOUNT`) o `SUPERADMIN_GLOBAL` / `TENANT_ADMIN` (reseteo administrativo a otros usuarios).
 - **Cabeceras Obligatorias:** `Authorization: Bearer <token>`, `Idempotency-Key: <UUIDv7>`.
 - **Body (`ChangePasswordRequest`):**
   ```json
   {
     "user_id": "opcional-uuid-para-admin",
     "current_password": "clave_actual_obligatoria_si_es_auto_cambio",
-    "new_password": "nueva_clave_minimo_8_caracteres"
+    "new_password": "nueva_clave_minimo_15_caracteres"
   }
   ```
 - **Auditoría WORM:** Registra evento `USER_SECURITY` / `CHANGE_PASSWORD` en `audit_logs` con hash seguro Argon2id.
@@ -361,13 +361,13 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/inventory/routers/{router_id}/discover`
 
-- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `INVENTORY_MANAGER`.
 - **Propósito:** Ejecutar autodescubrimiento y captura criptográfica de huella SSL (TOFU) del router MikroTik. Consumido por el botón TOFU de la UI (alias equivalente: `POST /api/v1/inventory/routers/{router_id}/sync-discovery`).
 - **Salida (200):** Objeto del router con `model_name`, `ros_version`, `cpu_count`, `total_memory`, `is_reachable: true`.
 
 #### `GET /api/v1/inventory/routers`
 
-- **Roles:** Todos los roles (filtrado automáticamente por RLS y matriz de permisos por router).
+- **Roles:** Todos los roles interactivos autenticados (filtrado automáticamente por RLS y matriz de permisos por router; excluye `SERVICE_ACCOUNT`).
 - **Parámetros Query:** `status_filter` (`ONLINE`, `OFFLINE`), `role_filter`.
 - **Salida (200):**
 
@@ -388,7 +388,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/inventory/routers`
 
-- **Roles:** `TENANT_ADMIN`, `INVENTORY_MANAGER`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `INVENTORY_MANAGER`.
 - **Entrada:**
 
 ```json
@@ -407,7 +407,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/inventory/routers/{router_id}/vault/reveal` *(Step-Up Auth 2FA)*
 
-- **Roles:** `TENANT_ADMIN`, `SUPERVISOR`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN` (exclusivo; `SUPERVISOR` no autorizado).
 - **Entrada:** `{"totp_code": "654321"}`
 - **Salida (200):**
 
@@ -434,7 +434,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET /api/v1/inventory/network-roles`
 
-- **Roles:** Todos los usuarios autenticados.
+- **Roles:** Todos los usuarios interactivos autenticados (excluye `SERVICE_ACCOUNT`).
 - **Salida (200):** Catálogo unificado que incluye los roles estándar del sistema (`CORE`, `EDGE_BGP`, `WAN_BALANCER`, `BRAS_PPPOE`, `DISTRIBUTION_SWITCH`, `TOWER_AP`, `CORPORATE_CPE`) y los roles personalizados registrados por el tenant (`custom_roles`).
 
 ---
@@ -443,12 +443,12 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET /api/v1/routers/{router_id}/webfig/interfaces`
 
-- **Roles:** Lectura concedida en matriz de permisos.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`, `FIELD_TECH` (solo lectura vía `L1_OPERATIONS`; excluye `AUDITOR`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
 - **Salida (200):** Lista de interfaces físicas con estadísticas en vivo de bytes, paquetes y estado SFP DDM (`tx-power`, `rx-power`, temperatura láser).
 
 #### `POST /api/v1/routers/{router_id}/webfig/firewall/{proto}/{table_type}` *(ej. `ipv4/filter`)*
 
-- **Roles:** `SUPPORT_L3`, `SUPPORT_L2`, `TENANT_ADMIN`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1` (sujeto a Maker-Checker y permisos por router).
 - **Entrada:**
 
 ```json
@@ -466,7 +466,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/routers/{id}/webfig/interfaces/bridge`
 
-- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
+- **Roles:** `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` (sujeto a Maker-Checker y permisos por router).
 - **Protección:** **Safe Mode obligatorio (60s Dead Man's Switch)**.
 - **Entrada (`BridgeCreateRequest`, extra='forbid'):**
 
@@ -488,7 +488,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `PATCH /api/v1/routers/{id}/webfig/interfaces/bridge/{item_id}`
 
-- **Roles:** `SUPPORT_L3`, `TENANT_ADMIN` (o derivación Maker-Checker si es crítico).
+- **Roles:** `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` (o derivación Maker-Checker si es crítico).
 - **Protección:** **Safe Mode obligatorio (60s)**.
 - **Entrada (`BridgeUpdateRequest`, extra='forbid'):**
 
@@ -503,7 +503,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `POST /api/v1/routers/{id}/webfig/interfaces/bridge/ports`
 
-- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` (sujeto a Maker-Checker y permisos por router).
 - **Protección:** **Safe Mode obligatorio (60s)**.
 - **Entrada (`BridgePortCreateRequest`, extra='forbid'):**
 
@@ -522,82 +522,82 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET/POST/PATCH /api/v1/routers/{id}/webfig/layer2/resource/{ros_path}` y `PATCH/DELETE /api/v1/routers/{id}/webfig/layer2/resource/{ros_path}/{item_id}`
 
-- **Roles:** Lectura general / `can_write_layer2` en matriz de permisos para mutaciones (`POST`, `PATCH`, `DELETE`).
+- **Roles:** Lectura (`GET`): `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR` (excluye `SUPPORT_L1`, `FIELD_TECH`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SERVICE_ACCOUNT`). Mutaciones (`POST`, `PATCH`, `DELETE`): `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3` (con `can_write_layer2` o `all_r`).
 - **Descripción:** Acceso universal a cualquier recurso o colección de Capa 2 (`/certificate`, `/mpls/interface`, `/snmp/community`, `/container`, `/zerotier`, etc.) con detección automática de menús *singleton*, soporte `?proplist=` para proyección de columnas y Safe Mode de 60s. Las operaciones sobre un ítem específico (`DELETE` y `PATCH` por registro) exigen el sufijo obligatorio `/{item_id}` (por ejemplo, `*1A`).
 
 #### `GET /api/v1/routers/{id}/webfig/layer2/inspect/{ros_path}` y `GET .../rpc-catalog/{ros_path}` (Hito 27.16 — Spec 54)
 
-- **Roles:** Lectura concedida.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR` (solo lectura vía `WEBFIG_L2_UNIVERSAL`; excluye `SUPPORT_L1`, `FIELD_TECH`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
 - **Propósito:**
   - `/inspect/{ros_path}`: Invoca `POST /rest/console/inspect` (`syntax` y `completion`) con caché en KeyDB (TTL 24h) para obtener el 100% de las propiedades válidas, tipos, enumeraciones y descripciones incluso cuando el submenú tiene **0 registros**.
   - `/rpc-catalog/{ros_path}`: Devuelve el catálogo tipado de verbos RPC seguros soportados por ese submenú (`add-acme`, `sign`, `export-certificate`, `make-static`, `start`, `stop`, `run`).
 
 #### `POST /api/v1/routers/{id}/webfig/layer2/query/{ros_path}` (Hito 27.16 — Spec 54)
 
-- **Roles:** Lectura concedida.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR` (solo lectura vía `WEBFIG_L2_UNIVERSAL`; excluye `SUPPORT_L1`, `FIELD_TECH`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
 - **Propósito:** Delega el filtrado (`.query`) y la selección de columnas (`.proplist`) al motor C++ de RouterOS v7 mediante `POST /rest/{ros_path}/print`, reduciendo hasta en un 85% el payload JSON en tablas masivas.
 
 #### `POST /api/v1/routers/{id}/webfig/layer2/bulk/{ros_path}` (Hito 27.16 — Spec 54)
 
-- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3` (`can_write_layer2`).
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3` (`can_bulk_edit_l2`).
 - **Protección:** **Ventana única de Safe Mode (60s)** y bitácora WORM (`L2_BULK_MUTATION_EXECUTED`).
 - **Propósito:** Ejecuta operaciones por lote (`enable`, `disable`, `comment`, `remove`) sobre una lista de `.id` seleccionados bajo un único punto de reversión atómico en `/system/scheduler`.
 
 #### `POST /api/v1/routers/{id}/webfig/layer2/export/{ros_path}` (Hito 27.16 — Spec 54)
 
-- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR` (y `INVENTORY_MANAGER` en solo lectura).
 - **Propósito:** Exporta únicamente la sección CLI `.rsc` del submenú inspeccionado (`POST /rest/{ros_path}/export` con `compact`/`terse`) y devuelve el `unified_diff` contra la sección correspondiente del último respaldo Git en `router_backups`.
 
 #### `POST /api/v1/routers/{id}/webfig/ip/dhcp-servers`
 
-- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Protección:** **Safe Mode obligatorio (60s)**.
 - **Entrada (`DhcpServerCreateRequest`):** `{"name": "dhcp1", "interface": "bridge1", "address_pool": "pool-lan", "lease_time": "12h"}`
 - **Salida (200 / 201):** Identificador del servidor DHCP creado en RouterOS.
 
 #### `POST /api/v1/routers/{id}/webfig/ip/dhcp-server/networks`
 
-- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Protección:** **Safe Mode obligatorio (60s)**.
 - **Entrada (`DhcpNetworkCreateRequest`):** `{"address": "192.168.88.0/24", "gateway": "192.168.88.1", "dns_server": "1.1.1.1,8.8.8.8"}`
 - **Salida (200 / 201):** Red DHCP provisionada con parámetros de puerta de enlace y DNS upstream.
 
 #### `POST /api/v1/routers/{id}/webfig/ip/dhcp-clients/{item_id}/renew` y `/release`
 
-- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Propósito:** Fuerza la renegociación inmediata o liberación de la concesión DHCP en la interfaz WAN seleccionada vía comando nativo RouterOS v7 (`/ip/dhcp-client/renew` o `/release`).
 
 #### `GET /api/v1/routers/{id}/webfig/ipv6/addresses` y `POST`
 
-- **Roles:** Lectura / `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** Lectura (`GET`): `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`. Mutaciones (`POST`): `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Protección:** **Safe Mode obligatorio (60s)** en mutaciones.
 - **Entrada (`Ipv6AddressCreateRequest`):** `{"address": "2001:db8::1/64", "interface": "ether1", "advertise": true, "eui_64": false}`
 - **Salida (200 / 201):** Dirección IPv6 asignada a la interfaz con soporte SLAAC (Router Advertisements).
 
 #### `GET /api/v1/routers/{id}/webfig/ipv6/dhcp-clients` y `POST`
 
-- **Roles:** Lectura / `SUPPORT_L2`, `SUPPORT_L3`, `TENANT_ADMIN`.
+- **Roles:** Lectura (`GET`): `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`. Mutaciones (`POST`): `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`.
 - **Entrada (`Ipv6DhcpClientCreateRequest`):** `{"interface": "ether1", "request": "prefix", "pool_name": "ipv6-lan-pool", "pool_prefix_length": 64}`
 - **Propósito:** Habilita la delegación de prefijos DHCPv6 (PD) desde el proveedor WAN hacia un pool local para subdelegación a la LAN.
 
 #### `GET /api/v1/routers/{router_id}/webfig/ipv6/neighbors`
 
-- **Roles:** Lectura concedida.
+- **Roles:** `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` (vía `CONFIG_STANDARD_L1`; excluye `FIELD_TECH`, `INVENTORY_MANAGER`, `AUDITOR`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
 - **Salida (200):** Lista de vecinos descubiertos mediante protocolo NDP (`/ipv6/neighbor`) con dirección IPv6, MAC, interfaz y estado de alcanzabilidad (`reachable`, `stale`).
 
 #### Control Transaccional Safe Mode en 2 Fases (`/api/v1/routers/{router_id}/webfig/system/safemode/*`)
 
 - **`GET /api/v1/routers/{router_id}/webfig/system/safemode/status`:**
-  - **Roles:** Cualquier usuario autenticado con acceso al router.
+  - **Roles:** Cualquier rol interactivo autenticado con acceso al router (`SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`, `FIELD_TECH`, `INVENTORY_MANAGER`, `AUDITOR`, `NOC_MONITOR`; excluye `SERVICE_ACCOUNT`).
   - **Propósito:** Consulta en KeyDB si existe una sesión Safe Mode activa para el router y devuelve sus metadatos (`active`, `job_name`, `menu`, `action`, `item_id`, `summary`, `rollback_cli`, `expires_at`). Si no hay ventana activa retorna `{"active": false, "job_name": null, "remaining_seconds": 0}`.
 - **`POST /api/v1/routers/{router_id}/webfig/system/safemode/verify`:**
-  - **Roles:** Cualquier usuario autenticado con acceso al router.
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`, `FIELD_TECH` (acción `L1_OPERATIONS` con acceso al router; excluye `AUDITOR`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
   - **Propósito:** Sondea en vivo el MikroTik (sin caché) verificando `/system/identity`, la latencia (`latency_ms`), si el scheduler/script de reversión está armado (`scheduler_armed`), invalida la caché WebFig del menú mutado y retorna el elemento real actual (`live_item`).
 - **`POST /api/v1/routers/{router_id}/webfig/system/safemode/confirm`:**
-  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `INVENTORY_MANAGER`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`.
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1` (acción `L1_OPERATIONS`; excluye `INVENTORY_MANAGER`, `FIELD_TECH`, `AUDITOR`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
   - **Propósito:** Confirma definitivamente los cambios en curso eliminando los schedulers y scripts temporales `rosgrid-safemode-*` del router, limpiando el estado en KeyDB e invalidando cachés asociadas. Retorna `{"status": "CONFIRMED", "job_name": "..."}`.
 - **`POST /api/v1/routers/{router_id}/webfig/system/safemode/rollback`:**
-  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `INVENTORY_MANAGER`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1`.
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `SUPPORT_L1` (acción `L1_OPERATIONS`; excluye `INVENTORY_MANAGER`, `FIELD_TECH`, `AUDITOR`, `NOC_MONITOR`, `SERVICE_ACCOUNT`).
   - **Propósito:** Ejecuta el rollback inmediato del cambio activo en el MikroTik (al expirar el temporizador de 60s o al pulsar *Revertir Ahora* en `RgSafeModeBanner.vue`), limpia el scheduler y la sesión en KeyDB e invalida la caché WebFig afectada.
 
 ---
@@ -606,17 +606,17 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 #### `GET /api/v1/operations/approvals`
 
-- **Roles:** `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `AUDITOR`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `AUDITOR` (vista global del tenant; los demás roles autenticados ven únicamente sus propias solicitudes).
 - **Salida (200):** Lista de solicitudes pendientes (`status: PENDING`), expiradas o aprobadas con diff del cambio y justificación técnica.
 
 #### `POST /api/v1/operations/approvals/{id}/approve`
 
-- **Roles:** `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3` (Segregación: el aprobador debe ser un usuario distinto al solicitante).
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3` (Segregación: el aprobador debe ser un usuario distinto al solicitante).
 - **Salida (200):** Ejecuta la mutación almacenada utilizando Safe Mode (60s) y actualiza el estado a `APPROVED_AND_EXECUTED`.
 
 #### `GET /api/v1/routers/{id}/backups/diff`
 
-- **Roles:** `SUPPORT_L3`, `SUPPORT_L2`, `AUDITOR`.
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`, `INVENTORY_MANAGER`, `AUDITOR` (solo lectura).
 - **Parámetros Query:** `base_backup_id` (UUID), `target_backup_id` (UUID o `"LIVE"`).
 - **Salida (200):**
 
@@ -689,7 +689,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 | **16** | `rosgrid_detect_mass_outage` | NOC / Incidentes (L2) | Correlación de cortes de fibra óptica y caídas masivas en ramas PON/cajas. |
 | **17** | `rosgrid_get_l2_topology` | Topología L2 (L1) | Grafo de vecindad física MNDP/LLDP/CDP y telemetría PoE-Out por puerto. |
 | **18** | `rosgrid_check_fleet_cves` | Seguridad / CVEs (L1) | Cruce de versiones RouterOS v7 de la flota contra el catálogo híbrido MikroTik + NIST NVD v2.0. |
-| **19** | `rosgrid_get_recent_syslog` | Telemetría Syslog (L1) | Consulta los eventos recientes del RingBuffer efímero UDP 514/5514 en KeyDB. |
+| **19** | `rosgrid_get_recent_syslog` | Telemetría Syslog (L1) | Consulta los eventos recientes del RingBuffer efímero UDP 5514 en KeyDB. |
 | **20** | `rosgrid_execute_poe_aware_upgrade` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita actualización de RouterOS en orden topológico inverso PoE-Aware con Safety Stop. |
 | **21** | `rosgrid_search_mikrotik_docs` | Documentación Oficial (L1) | Búsqueda semántica en el índice oficial de MikroTik RouterOS v7 (`llms.txt`). |
 | **22** | `rosgrid_get_mikrotik_doc_topic` | Documentación Oficial (L1) | Recupera el contenido técnico de un tópico oficial en `https://manual.mikrotik.com/docs/`. |
@@ -800,7 +800,7 @@ Permite la administración global de organizaciones, control de cuotas de hardwa
 
 #### `GET /api/v1/tenants`
 
-- **Roles:** Exclusivo `SUPERADMIN_GLOBAL`.
+- **Roles:** `SUPERADMIN_GLOBAL` (todas las organizaciones) y `TENANT_ADMIN` (únicamente su propia organización).
 - **Propósito:** Listar todas las organizaciones registradas con sus cuotas de routers, usuarios activos y estado operativo.
 - **Salida (200 OK):**
 
@@ -885,7 +885,7 @@ Permite la administración global de organizaciones, control de cuotas de hardwa
 
 #### `PATCH /api/v1/tenants/{id}/features`
 
-- **Roles:** Exclusivo `SUPERADMIN_GLOBAL`.
+- **Roles:** `SUPERADMIN_GLOBAL` (modificación completa; `TENANT_ADMIN` únicamente puede enviar `onboarding_completed: true` durante el onboarding inicial de su propio tenant).
 - **Cabecera Requerida:** `Idempotency-Key: {uuid}`.
 - **Entrada:** Cualquier subconjunto de los 19 atributos del esquema anterior.
 - **Comportamiento:** Persiste en PostgreSQL, invalida la caché KeyDB y genera traza forense inmutable WORM en `audit_logs` con `event_action: "TENANT_FEATURE_FLAGS_UPDATED"`.
@@ -929,7 +929,7 @@ Permite la administración global de organizaciones, control de cuotas de hardwa
 
 - **`GET /api/v1/subscriber-devices`:** Lista abonados con filtros opcionales (`router_id`, `service_type`, `status`).
 - **`POST /api/v1/subscriber-devices`:** Registra un nuevo dispositivo de acceso.
-  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L2`, `FIELD_TECH`.
+  - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`.
   - **Cabecera:** `Idempotency-Key: {uuid}`.
   - **Entrada:**
 
@@ -1010,7 +1010,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Propósito:** Suite unificada de diagnóstico para abonado o enlace en MikroTik v7: ejecuta Ping Multi-MTU secuencial (64B, 512B, 1472B DF-bit), parsea causas forenses de desconexión en `/log` (`link down`, `peer is not responding`, `user request`, `authentication failed`) y ejecuta muestreo Torch instantáneo (Top 5 flujos activos).
 - **Feature Flag:** `isp_module_enabled`.
-- **Rol Mínimo:** `SUPPORT_L1`, `FIELD_TECH`, `NOC_MONITOR`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` (`SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `FIELD_TECH`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`; `NOC_MONITOR` excluido).
 - **Payload Entrada:**
 
   ```json
@@ -1170,13 +1170,13 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/compliance/golden-templates`
 
 - **Propósito:** Listar las plantillas maestras (*Golden Templates*) de configuración homologada del Tenant.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
 - **Respuesta (200 OK):** Array de `GoldenConfigTemplate` (`id`, `name`, `network_role`, `baseline_rsc_content`, `enforce_strict_firewall`, `enforce_ntp_dns`, etc.).
 
 ##### `POST /api/v1/compliance/golden-templates`
 
 - **Propósito:** Crear una nueva plantilla maestra de configuración para un rol de red.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Payload Entrada:**
 
   ```json
@@ -1192,7 +1192,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/compliance/config-drift/{router_id}`
 
 - **Propósito:** Comparar la configuración exportada en vivo (`/export verbose`) del router contra su plantilla maestra homologada.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
 - **Respuesta (200 OK):**
 
   ```json
@@ -1214,7 +1214,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Propósito:** Revertir la configuración del router a la plantilla homologada en 1 clic (*Auto-Revert*).
 - **Protección:** Safe Mode (60s) forzoso y registro forense inmutable WORM HMAC-SHA256.
-- **Rol Mínimo:** `TENANT_ADMIN` (sujeto a interceptor Maker-Checker en producción).
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`; sujeto a interceptor Maker-Checker en producción).
 - **Payload Entrada:**
 
   ```json
@@ -1230,13 +1230,13 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/compliance/cis-catalog`
 
 - **Propósito:** Catálogo canónico indexado de las 28 directivas de endurecimiento CIS Benchmark (12 Base + 8 ISP + 8 Empresa) con trazabilidad normativa y enlaces oficiales.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
 - **Respuesta (200 OK):** Lista de 28 directivas con `code`, `title`, `category`, `weight`, `severity`, `enabled`, `profile_target`, `standard_ref`, `standard_url`, `reference_url`, `rationale` y `remediation_cmd`.
 
 ##### `GET /api/v1/compliance/cis-audit/{router_id}`
 
 - **Propósito:** Auditar las 28 directivas de seguridad para MikroTik RouterOS v7 con recálculo dinámico ponderado únicamente sobre las directivas activas por el operador (soberanía total).
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
 - **Respuesta (200 OK):**
 
   ```json
@@ -1273,7 +1273,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `POST /api/v1/compliance/cis-audit/{router_id}/auto-harden`
 
 - **Propósito:** Auto-remediación asistida individual o global aplicando directivas CIS bajo Safe Mode transaccional de 60 segundos con reversión automática ante corte de gestión.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Payload Entrada:**
 
   ```json
@@ -1300,7 +1300,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `POST /api/v1/sdwan/spokes`
 
 - **Propósito:** Aprovisionamiento dinámico de un nuevo spoke SD-WAN WireGuard con cálculo de subred `/31` o `/30`.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Payload Entrada:**
 
   ```json
@@ -1316,29 +1316,29 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/sdwan/topology/{tenant_id}`
 
 - **Propósito:** Obtener el grafo de topología SD-WAN del tenant con estado operativo de túneles y spokes.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` (y `AUDITOR`, `NOC_MONITOR` en solo lectura).
 
 ##### `POST /api/v1/sdwan/multi-wan/failover`
 
 - **Propósito:** Desplegar política de conmutación Multi-WAN recursiva mediante scripts `netwatch` en RouterOS v7.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 #### 4.5.4 Seguridad L2 & Detección de Rogue DHCP (`/api/v1/switching`)
 
 ##### `GET /api/v1/switching/dhcp-snooping/{router_id}`
 
 - **Propósito:** Inspeccionar estado de DHCP Snooping en bridges y lista de puertos confiables/no-confiables.
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L1` (y `AUDITOR`, `NOC_MONITOR` en solo lectura; `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `GET /api/v1/switching/rogue-dhcp/alerts/{router_id}`
 
 - **Propósito:** Listar alertas de servidores DHCP no autorizados detectados en bridges del router.
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L1` (y `AUDITOR`, `NOC_MONITOR` en solo lectura; `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `POST /api/v1/switching/rogue-dhcp/isolate-port`
 
 - **Propósito:** Aislamiento inmediato en 1 clic del puerto del intruso bajo Safe Mode (60s).
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L3`.
 - **Payload Entrada:**
 
   ```json
@@ -1354,17 +1354,17 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `POST /api/v1/sla/probes/run`
 
 - **Propósito:** Ejecutar ciclo inmediato de sondeo de latencia mínima/promedio/máxima/p95/p99 y jitter hacia el carrier.
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L3`.
 
 ##### `GET /api/v1/sla/metrics/{router_id}`
 
 - **Propósito:** Listar mediciones históricas de SLA y estado de cumplimiento contractual (`COMPLIANT` / `BREACH`).
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L1` (y `AUDITOR`, `NOC_MONITOR` en solo lectura).
 
 ##### `GET /api/v1/sla/reports/export`
 
 - **Propósito:** Generar informe oficial de cumplimiento de SLA para auditoría y reclamo de penalizaciones por caída/degradación.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` (y `AUDITOR`, `NOC_MONITOR` en solo lectura).
 
 #### 4.5.6 Wi-Fi Corporativo CAPsMAN / WiFiWave2 (`/api/v1/wifi`)
 
@@ -1373,54 +1373,54 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/wifi/capsman/{router_id}/overview`
 
 - **Propósito:** Consultar el estado operativo del controlador central CAPsMAN, estado de activación, radios y APs remotos activos.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `FIELD_TECH` / `SUPPORT_L1` (y `AUDITOR` en solo lectura).
 
 ##### `POST /api/v1/wifi/capsman/{router_id}/manager/toggle`
 
 - **Propósito:** Conmutar el estado del servicio gestor CAPsMAN (`enabled=yes/no`) con certificados automáticos y Safe Mode.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Cabecera Requerida:** `Idempotency-Key: {uuid}`.
 
 ##### `GET /api/v1/wifi/capsman/{router_id}/ssids`
 
 - **Propósito:** Listar configuraciones de SSID aprovisionadas en el router en tiempo real.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `FIELD_TECH` / `SUPPORT_L1` (y `AUDITOR` en solo lectura).
 
 ##### `POST /api/v1/wifi/capsman/{router_id}/configurations`
 
 - **Propósito:** Crear una nueva configuración inalámbrica / SSID con asignación opcional de VLAN Datapath y perfil de seguridad.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Cabecera Requerida:** `Idempotency-Key: {uuid}`.
 
 ##### `PATCH /api/v1/wifi/capsman/{router_id}/configurations/{cfg_id}`
 
 - **Propósito:** Modificar parámetros de un SSID existente (nombre, VLAN, perfil de seguridad, estado deshabilitado).
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `DELETE /api/v1/wifi/capsman/{router_id}/configurations/{cfg_id}`
 
 - **Propósito:** Eliminar una configuración inalámbrica del router bajo Safe Mode (previa validación de dependencias).
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `POST /api/v1/wifi/capsman/{router_id}/security-profiles`
 
 - **Propósito:** Crear perfiles criptográficos WPA2-PSK / WPA3-SAE con soporte de roaming 802.11r/k/v.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `POST /api/v1/wifi/capsman/{router_id}/provisioning`
 
 - **Propósito:** Crear reglas de aprovisionamiento dinámico automático basadas en bandas (2.4GHz, 5GHz, 6GHz) o nombres de APs.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 
 ##### `POST /api/v1/wifi/capsman/{router_id}/reprovision`
 
 - **Propósito:** Forzar reenvío en caliente de configuraciones inalámbricas a todos los puntos de acceso remotos conectados.
-- **Rol Mínimo:** `NETWORK_ENGINEER`.
+- **Rol Mínimo:** `SUPPORT_L2`.
 
 ##### `GET /api/v1/wifi/clients/{router_id}`
 
 - **Propósito:** Telemetría en tiempo real de clientes Wi-Fi conectados con niveles de señal RSSI (dBm), SNR (dB) y estándar de conexión.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `FIELD_TECH` / `SUPPORT_L1` (y `AUDITOR` en solo lectura).
 
 ##### `DELETE /api/v1/wifi/clients/{router_id}/{client_id}`
 
@@ -1430,7 +1430,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `POST /api/v1/wifi/capsman/{router_id}/quick-setup`
 
 - **Propósito:** Asistente rápido de despliegue en 1 clic: activa el manager, crea perfiles de seguridad, genera SSIDs corporativo y de invitados (aislado en VLAN) y crea reglas de provisioning en una sola transacción protegida por Safe Mode de 60s.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Cabecera Requerida:** `Idempotency-Key: {uuid}`.
 
 ---
@@ -1446,7 +1446,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   - `source` *(opcional, string)*: Filtro por origen del boletín (`all`, `mikrotik`, `nist_nvd`). Por defecto evalúa ambas fuentes consolidadas.
 - **Auto-Sincronización Diaria y Caché de 24 Horas:** Al ingresar por primera vez en el día, si el catálogo no ha sido actualizado en las últimas 24 horas (`rg:cve:sync_meta` ausente o expirado en KeyDB), el endpoint ejecuta una sincronización automática y transparente contra los boletines remotos oficiales de MikroTik Security y NIST NVD v2.0 REST API, marcando `auto_synced: true` e inicializando el TTL de 24 horas (`86400s`). Peticiones subsiguientes en ese periodo retornan `is_cache_fresh: true` y `auto_synced: false` sin descargas redundantes.
 - **Feature Flag:** `cve_scanner_enabled`.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` / `INVENTORY_MANAGER` / `NOC_MONITOR` (solo lectura; `SUPPORT_L2`+, `AUDITOR`).
 - **Respuesta (200 OK):**
 
   ```json
@@ -1497,7 +1497,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Propósito:** Sincroniza y actualiza el catálogo local de firmas de vulnerabilidades desde los boletines oficiales de MikroTik Security (`https://mikrotik.com/supportsec`) y el conector oficial de NIST NVD REST API v2.0 (`https://services.nvd.nist.gov/rest/json/cves/2.0`).
 - **Feature Flag:** `cve_scanner_enabled`.
-- **Rol Mínimo:** `TENANT_ADMIN`.
+- **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Respuesta (200 OK):**
 
   ```json
@@ -1519,7 +1519,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Propósito:** Evaluación detallada individual de vulnerabilidades para un router específico.
 - **Feature Flag:** `cve_scanner_enabled`.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` / `INVENTORY_MANAGER` / `NOC_MONITOR` (solo lectura; `SUPPORT_L2`+, `AUDITOR`).
 
 #### 4.6.2 Topología Física Layer 2 (`/api/v1/topology/l2`)
 
@@ -1527,7 +1527,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **Propósito:** Descubrimiento y generación del grafo de interconexión física Layer 2 cruzando adyacencias MNDP/LLDP y telemetría PoE (PSE vs PD) de la flota.
 - **Feature Flag:** `l2_topology_enabled`.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` / `INVENTORY_MANAGER` / `NOC_MONITOR` (solo lectura; `SUPPORT_L2`+, `AUDITOR`).
 - **Query Params:** `refresh={bool}` (por defecto `false`, caché de 60s en KeyDB).
 - **Respuesta (200 OK):**
 
@@ -1569,16 +1569,16 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `GET /api/v1/routers/syslog/template`
 
-- **Propósito:** Genera la plantilla CLI de aprovisionamiento en RouterOS v7 para reenviar eventos syslog en formato BSD RFC 3164 hacia el puerto UDP/TCP 5514 de RoSGrid.
+- **Propósito:** Genera la plantilla CLI de aprovisionamiento en RouterOS v7 para reenviar eventos syslog en formato BSD RFC 3164 hacia el puerto UDP 5514 de RoSGrid.
 - **Feature Flag:** `syslog_collector_enabled`.
-- **Rol Mínimo:** `SUPPORT_L2`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` / `INVENTORY_MANAGER` / `NOC_MONITOR` (solo lectura; `SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`, `AUDITOR`; excluye `SERVICE_ACCOUNT`).
 - **Respuesta (200 OK):** Devuelve comandos `/system logging action add ...` listos para aplicar.
 
 ##### `GET /api/v1/routers/{router_id}/syslog`
 
 - **Propósito:** Consulta los eventos recientes de syslog almacenados en el RingBuffer circular de KeyDB (máx 500 entradas, sin persistencia en Postgres).
 - **Feature Flag:** `syslog_collector_enabled`.
-- **Rol Mínimo:** `OPERATOR`.
+- **Rol Mínimo:** `SUPPORT_L1` / `FIELD_TECH` / `INVENTORY_MANAGER` / `NOC_MONITOR` (solo lectura; `SUPPORT_L2`+, `AUDITOR`).
 - **Query Params:** `limit={int}` (1 a 500, por defecto 50).
 
 #### 4.6.4 Exportador Prometheus OpenMetrics (`/api/v1/metrics/fleet`)
@@ -1614,7 +1614,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `GET /api/v1/operations/templates/presets`
 - **Propósito:** Devuelve el catálogo inmutable de plantillas predefinidas provistas por el sistema (`CLIENTE_NTP`, `DNS_CORPORATIVO_RESILIENTE`, `SNMP_V2C_MONITOREO_NOC`, `SYSLOG_CENTRALIZADO_ROSGRID`).
-- **Roles Autorizados:** Todos los roles autenticados con acceso al módulo de operaciones.
+- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`.
 - **Respuesta (200 OK):** Array de presets con variables tipadas, pasos REST y scripts CLI correspondientes.
 
 ##### `POST /api/v1/operations/templates`
@@ -1625,7 +1625,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `POST /api/v1/operations/templates/seed-defaults`
 - **Propósito:** Sembrado explícito e idempotente de las plantillas predefinidas del sistema en la base de datos del tenant sin sobrescribir plantillas existentes.
-- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPPORT_L3`.
+- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`.
 - **Respuesta (200 OK):** `{"seeded": int, "templates": [...]}`.
 
 ##### `GET /api/v1/operations/templates/{template_id}`
@@ -1638,11 +1638,11 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `DELETE /api/v1/operations/templates/{template_id}`
 - **Propósito:** Elimina de forma segura una plantilla personalizada. Las plantillas del sistema protegen la integridad referencial de trabajos históricos.
-- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`.
+- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`.
 
 ##### `POST /api/v1/operations/bulk-jobs`
 - **Propósito:** Encola y ejecuta un trabajo de configuración masiva sobre una lista seleccionada de routers empleando una plantilla de configuración.
-- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`.
+- **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2` (con interceptor Maker-Checker automático para `SUPPORT_L2`).
 - **Payload:** `BulkJobCreateRequest` (`template_id: UUID`, `target_router_ids: list[UUID]`, `variable_values: dict`, `use_safe_mode: bool = true`, `timeout_seconds: int = 60`).
 - **Comportamiento:**
   - Sustituye de forma insensible a mayúsculas/minúsculas las variables ingresadas en cada paso REST (`_render_template_steps`).
@@ -1653,6 +1653,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `GET /api/v1/operations/bulk-jobs/{job_id}`
 - **Propósito:** Obtiene el reporte detallado router por router de la ejecución de un trabajo masivo.
 - **Respuesta (200 OK):** Detalle del trabajo incluyendo trazas de error individuales en caso de fallo.
+- **Nota de Contrato:** No existe endpoint de listado global `GET /api/v1/operations/bulk-jobs`; la consulta de estado se realiza exclusivamente por `{job_id}`.
 
 ---
 
@@ -1726,14 +1727,14 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **`POST /api/v1/system/telemetry-beacon/trigger`:**
   - **Propósito:** Fuerza un latido anónimo inmediato fail-silent hacia el portal oficial `rosgrid-web`.
-  - **Autenticación:** Requiere sesión activa de `SUPERADMIN_GLOBAL` o `TENANT_ADMIN`, cabecera `Idempotency-Key` y `X-CSRF-Token`.
+  - **Autenticación:** Requiere sesión activa exclusiva de `SUPERADMIN_GLOBAL`, cabecera `Idempotency-Key` y `X-CSRF-Token`.
   - **Respuesta (200 OK):** Detalle del latido despachado con `fleet_bucket` y estado devuelto por el receptor en el borde.
 
 ### 5.4 Paquete de Soporte y Diagnóstico 1-Click y Conector SIEM Multi-Protocolo del ISP (`Spec 72`)
 
 - **`POST /api/v1/system/diagnostics/ui-error`:**
   - **Propósito:** Registra un evento del Ring Buffer de diagnóstico del navegador (`HTTP_ERROR`, `VUE_EXCEPTION`, `UNHANDLED_REJECTION`, `API_LATENCY`, `MANUAL_NOTE`) en la cola compartida del tenant en KeyDB (`rg:diagnostics:ui_errors:{tenant_id}`) adjuntando `reported_by_username` y `reported_by_role`, y lo reenvía de forma fail-silent al SIEM del ISP si está habilitado.
-  - **Autenticación:** Abierto a cualquier operador autenticado del tenant (`SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `FIELD_TECH`, `NOC_MONITOR`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`), permitiendo capturar fallas ocurridas en las pantallas de los técnicos cuando el Admin descarga el paquete 1-Click.
+  - **Autenticación:** Abierto a cualquier rol interactivo autenticado del tenant (`SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`, `FIELD_TECH`, `INVENTORY_MANAGER`, `NOC_MONITOR`, `SUPERVISOR`, `AUDITOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`; excluye `SERVICE_ACCOUNT`), permitiendo capturar fallas ocurridas en las pantallas de los técnicos cuando el Admin descarga el paquete 1-Click.
 - **`POST /api/v1/system/diagnostics/bundle`:**
   - **Propósito:** Genera en memoria un paquete de soporte comprimido (`.zip` por defecto o `.tar.gz`) codificado en Base64 (`bundle_base64`) con sanitización automática de secretos (`redacted_secrets_count`), conteniendo `metadata.json`, `frontend/ui_errors.json`, `backend/application_logs.log` y `backend/siem_forwarder_status.json`.
   - **Autenticación:** Requiere sesión activa de `SUPERADMIN_GLOBAL` o `TENANT_ADMIN`.
@@ -1748,17 +1749,17 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 - **`GET /api/v1/system/version-check`:**
   - **Propósito:** Retorna el estado en caché de la versión instalada frente a la última release de GitHub (`rg:system:version_check` en KeyDB).
-  - **Autenticación:** Requiere sesión activa de cualquier usuario autenticado del tenant.
+  - **Autenticación:** Requiere sesión activa de cualquier rol interactivo autenticado del tenant (excluye `SERVICE_ACCOUNT`).
   - **Respuesta (200 OK):** Detalle de `current_version`, `latest_version`, `update_available`, `release_url`, `published_at` y `last_status`.
 - **`POST /api/v1/system/version-check/refresh`:**
-  - **Propósito:** Fuerza la comprobación inmediata en GitHub Releases respetando cooldown de 60s en KeyDB (`SUPERADMIN_GLOBAL` y `TENANT_ADMIN`).
-  - **Autenticación:** Requiere rol administrativo.
+  - **Propósito:** Fuerza la comprobación inmediata en GitHub Releases respetando cooldown de 60s en KeyDB (exclusivo `SUPERADMIN_GLOBAL`).
+  - **Autenticación:** Requiere sesión activa exclusiva de `SUPERADMIN_GLOBAL`.
 
 ---
 
 ## 6. Resumen de Módulos Especializados ISP, Cumplimiento Corporativo y MCP Zero-Trust
 
-> **Alcance del resumen final:** La siguiente tabla sintetiza los prefijos y rutas representativas de los módulos especializados y transversales de `fastapi/src/api/v1/` (el total completo expuesto por FastAPI es de **403 rutas registradas**, cubiertas por `193` escenarios BDD activos en `fastapi/test/api_test.feature` y validadas bidireccionalmente mediante `.agents/scripts/verify_no_orphan_api_endpoints.py`).
+> **Alcance del resumen final:** La siguiente tabla sintetiza los prefijos y rutas representativas de los módulos especializados y transversales de `fastapi/src/api/v1/` (el total completo expuesto por FastAPI es de **403 rutas registradas**, cubiertas por `195` escenarios BDD activos en `fastapi/test/api_test.feature` y validadas bidireccionalmente mediante `.agents/scripts/verify_no_orphan_api_endpoints.py`).
 
 | Prefijo / Router | Módulo (`fastapi/src/api/v1/`) | Endpoints Principales |
 | :--- | :--- | :--- |

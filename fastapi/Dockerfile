@@ -16,9 +16,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Crear usuario y grupo sin privilegios (Cumplimiento Trivy DS002)
+# Crear usuario y grupo sin privilegios (Cumplimiento Trivy DS002) y actualizar paquetes base con parches CVE
 USER root
-RUN if ! getent group 10001 >/dev/null; then groupadd -g 10001 rosgrid; fi && \
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    if ! getent group 10001 >/dev/null; then groupadd -g 10001 rosgrid; fi && \
     if ! id -u 10001 >/dev/null 2>&1; then useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin rosgrid; fi && \
     mkdir -p /var/lib/rosgrid/backups && \
     chown -R 10001:10001 /app /var/lib/rosgrid

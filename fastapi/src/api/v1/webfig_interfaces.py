@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -111,7 +112,7 @@ def _parse_cable_test(item_id: str, raw: dict[str, Any]) -> CableTestResponse:
 # ============================================================================
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_interfaces(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -144,6 +145,7 @@ async def update_interface(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica MTU, comentario o estado disabled de una interfaz bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data = payload.model_dump(exclude_unset=True)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
@@ -158,6 +160,7 @@ async def update_interface(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="L1_OPERATIONS",
     )
     if intercepted is not None:
         return intercepted
@@ -193,7 +196,7 @@ async def update_interface(
     return res
 
 
-@router.get("/ethernet")
+@router.get("/ethernet", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_ethernet(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -223,6 +226,7 @@ async def sfp_monitor(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SfpDiagnosticsResponse:
     """Diagnóstico óptico DDM para puertos SFP/SFP+ (potencias TX/RX en dBm y salud óptica)."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     async with client:
         res = await client.post("/interface/ethernet/monitor", json_data={"numbers": item_id, "once": True})
@@ -253,6 +257,7 @@ async def cable_test(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CableTestResponse:
     """Ejecuta prueba TDR de integridad de pares de cable de cobre."""
+    item_id = validate_ros_item_id(item_id)
     _, client = await get_router_and_client(router_id, claims, db, required_perm_flag="can_execute_diagnostics")
     async with client:
         res = await client.post("/interface/ethernet/cable-test", json_data={"numbers": item_id, "once": True})
@@ -260,7 +265,7 @@ async def cable_test(
         return _parse_cable_test(item_id, raw)
 
 
-@router.get("/vlan")
+@router.get("/vlan", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_vlans(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -311,6 +316,7 @@ async def create_vlan(
         request_payload=body,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -359,6 +365,7 @@ async def update_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica parámetros de una VLAN existente protegida por Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.name:
         patch_data["name"] = payload.name
@@ -386,6 +393,7 @@ async def update_vlan(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -436,6 +444,7 @@ async def delete_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una VLAN bajo Safe Mode con deshabilitación preventiva o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -479,7 +488,7 @@ async def delete_vlan(
     return res
 
 
-@router.get("/bridge")
+@router.get("/bridge", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_bridges(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -535,6 +544,7 @@ async def create_bridge(
         request_payload=body,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -583,6 +593,7 @@ async def update_bridge(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica parámetros de un Bridge bajo Safe Mode o Maker-Checker (ej. activar vlan-filtering)."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.name:
         patch_data["name"] = payload.name
@@ -610,6 +621,7 @@ async def update_bridge(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -660,6 +672,7 @@ async def delete_bridge(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz Bridge bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -703,7 +716,7 @@ async def delete_bridge(
     return res
 
 
-@router.get("/bridge/ports")
+@router.get("/bridge/ports", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_bridge_ports(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -810,6 +823,7 @@ async def update_bridge_port(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un puerto miembro del Bridge (PVID, frame-types, ingress-filtering, bridge)."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.bridge:
         patch_data["bridge"] = payload.bridge
@@ -843,6 +857,7 @@ async def update_bridge_port(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -893,6 +908,7 @@ async def delete_bridge_port(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Saca/desvincula un puerto miembro de un Bridge bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -936,7 +952,7 @@ async def delete_bridge_port(
     return res
 
 
-@router.get("/bridge/vlans")
+@router.get("/bridge/vlans", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_bridge_vlans(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -997,6 +1013,7 @@ async def create_bridge_vlan(
         request_payload=body,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1045,6 +1062,7 @@ async def update_bridge_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una entrada en la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.bridge:
         patch_data["bridge"] = payload.bridge
@@ -1072,6 +1090,7 @@ async def update_bridge_vlan(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1122,6 +1141,7 @@ async def delete_bridge_vlan(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una entrada de la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -1165,7 +1185,7 @@ async def delete_bridge_vlan(
     return res
 
 
-@router.get("/bridge/hosts")
+@router.get("/bridge/hosts", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_bridge_hosts(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1180,7 +1200,7 @@ async def list_bridge_hosts(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/interface/bridge/host", client, refresh)
 
 
-@router.get("/wireguard")
+@router.get("/wireguard", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_wireguard(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1235,6 +1255,7 @@ async def create_wireguard(
         request_payload=body,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1283,6 +1304,7 @@ async def update_wireguard(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.name:
         patch_data["name"] = payload.name
@@ -1308,6 +1330,7 @@ async def update_wireguard(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1358,6 +1381,7 @@ async def delete_wireguard(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -1401,7 +1425,7 @@ async def delete_wireguard(
     return res
 
 
-@router.get("/wireguard/peers")
+@router.get("/wireguard/peers", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_wireguard_peers(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -1465,6 +1489,7 @@ async def create_wireguard_peer(
         request_payload=body,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1513,6 +1538,7 @@ async def update_wireguard_peer(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un Peer WireGuard existente bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.interface:
         patch_data["interface"] = payload.interface
@@ -1545,6 +1571,7 @@ async def update_wireguard_peer(
         request_payload=patch_data,
         action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
         requester_justification=payload.comment,
+        action_key="CONFIG_STANDARD_L1",
     )
     if intercepted is not None:
         return intercepted
@@ -1595,6 +1622,7 @@ async def delete_wireguard_peer(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un Peer WireGuard bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     tenant_id = uuid.UUID(claims["tid"])
     redis = get_redis_client()
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
@@ -1638,7 +1666,7 @@ async def delete_wireguard_peer(
     return res
 
 
-@router.get("/wifi/registration-table")
+@router.get("/wifi/registration-table", dependencies=[Depends(require_action("L1_OPERATIONS", allow_read_only=True))])
 async def list_wifi_registrations(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),

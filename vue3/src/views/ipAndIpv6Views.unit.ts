@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useI18n } from '@/composables/useI18n';
 
 interface IpTestVm {
   actionMessage: string;
@@ -71,16 +72,17 @@ vi.mock('vue-router', () => ({
   }),
 }));
 
-vi.mock('@/composables/useI18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key,
-  }),
-}));
-
 describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
+  const { setLocale } = useI18n();
+
   beforeEach(() => {
+    setLocale('es');
     setActivePinia(createPinia());
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    setLocale('es');
   });
 
   it('IpAddressesAndDhcpView — gestiona Direcciones IP, Leases, Asistente DHCP y DNS', async () => {
@@ -89,7 +91,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*1', address: '192.168.88.1/24', network: '192.168.88.0', interface: 'bridge1', disabled: false },
+            {
+              id: '*1',
+              address: '192.168.88.1/24',
+              network: '192.168.88.0',
+              interface: 'bridge1',
+              disabled: false,
+            },
           ],
           headers: new Headers(),
         };
@@ -97,7 +105,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*l1', address: '192.168.88.50', 'mac-address': '00:11:22:33:44:55', 'host-name': 'laptop-user', dynamic: true },
+            {
+              id: '*l1',
+              address: '192.168.88.50',
+              'mac-address': '00:11:22:33:44:55',
+              'host-name': 'laptop-user',
+              dynamic: true,
+            },
           ],
           headers: new Headers(),
         };
@@ -105,7 +119,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*s1', name: 'dhcp-lan', interface: 'bridge1', 'address-pool': 'pool-lan', 'lease-time': '12h', disabled: false },
+            {
+              id: '*s1',
+              name: 'dhcp-lan',
+              interface: 'bridge1',
+              'address-pool': 'pool-lan',
+              'lease-time': '12h',
+              disabled: false,
+            },
           ],
           headers: new Headers(),
         };
@@ -113,7 +134,12 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*n1', address: '192.168.88.0/24', gateway: '192.168.88.1', 'dns-server': '8.8.8.8' },
+            {
+              id: '*n1',
+              address: '192.168.88.0/24',
+              gateway: '192.168.88.1',
+              'dns-server': '8.8.8.8',
+            },
           ],
           headers: new Headers(),
         };
@@ -121,16 +147,20 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*c1', interface: 'ether1', address: '203.0.113.5/24', gateway: '203.0.113.1', status: 'bound' },
+            {
+              id: '*c1',
+              interface: 'ether1',
+              address: '203.0.113.5/24',
+              gateway: '203.0.113.1',
+              status: 'bound',
+            },
           ],
           headers: new Headers(),
         };
       } else if (url.includes('/pools')) {
         return {
           status: 200,
-          data: [
-            { id: '*p1', name: 'pool-lan', ranges: '192.168.88.10-192.168.88.254' },
-          ],
+          data: [{ id: '*p1', name: 'pool-lan', ranges: '192.168.88.10-192.168.88.254' }],
           headers: new Headers(),
         };
       } else if (url.includes('/dns')) {
@@ -146,7 +176,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*a1', address: '192.168.88.50', 'mac-address': '00:11:22:33:44:55', interface: 'bridge1', dynamic: true },
+            {
+              id: '*a1',
+              address: '192.168.88.50',
+              'mac-address': '00:11:22:33:44:55',
+              interface: 'bridge1',
+              dynamic: true,
+            },
           ],
           headers: new Headers(),
         };
@@ -154,7 +190,11 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
       return { status: 200, data: [], headers: new Headers() };
     });
 
-    vi.spyOn(http, 'post').mockResolvedValue({ status: 200, data: { ret: '*1' }, headers: new Headers() });
+    vi.spyOn(http, 'post').mockResolvedValue({
+      status: 200,
+      data: { ret: '*1' },
+      headers: new Headers(),
+    });
     vi.spyOn(http, 'delete').mockResolvedValue({ status: 200, data: {}, headers: new Headers() });
 
     const wrapper = mount(IpAddressesAndDhcpView);
@@ -162,10 +202,15 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
 
     expect(wrapper.text()).toContain('192.168.88.1/24');
 
-    const vm = (wrapper.vm as unknown as IpTestVm);
+    const vm = wrapper.vm as unknown as IpTestVm;
 
     // 1. Asignar Dirección IP
-    vm.newAddress = { address: '10.0.0.1/24', interface: 'ether2', comment: 'DMZ', disabled: false };
+    vm.newAddress = {
+      address: '10.0.0.1/24',
+      interface: 'ether2',
+      comment: 'DMZ',
+      disabled: false,
+    };
     await vm.handleCreateAddress();
     await flushPromises();
     expect(vm.actionMessage).toContain('10.0.0.1/24');
@@ -181,7 +226,11 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     expect(vm.activeTab).toBe('dhcp-server');
 
     // Make Lease Static
-    await vm.handleMakeLeaseStatic({ id: '*l1', address: '192.168.88.50', 'mac-address': '00:11:22:33:44:55' });
+    await vm.handleMakeLeaseStatic({
+      id: '*l1',
+      address: '192.168.88.50',
+      'mac-address': '00:11:22:33:44:55',
+    });
     await flushPromises();
 
     // Delete Lease
@@ -192,7 +241,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     // Subpestaña Servidores
     vm.setDhcpSubtab('servers');
     await flushPromises();
-    vm.newServer = { name: 'dhcp-wifi', interface: 'wlan1', address_pool: 'pool-wifi', lease_time: '6h', disabled: false };
+    vm.newServer = {
+      name: 'dhcp-wifi',
+      interface: 'wlan1',
+      address_pool: 'pool-wifi',
+      lease_time: '6h',
+      disabled: false,
+    };
     await vm.handleCreateServer();
     await flushPromises();
 
@@ -203,7 +258,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     // Subpestaña Redes
     vm.setDhcpSubtab('networks');
     await flushPromises();
-    vm.newNetwork = { address: '10.10.10.0/24', gateway: '10.10.10.1', dns_server: '8.8.8.8', domain: '', comment: '' };
+    vm.newNetwork = {
+      address: '10.10.10.0/24',
+      gateway: '10.10.10.1',
+      dns_server: '8.8.8.8',
+      domain: '',
+      comment: '',
+    };
     await vm.handleCreateNetwork();
     await flushPromises();
 
@@ -218,7 +279,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     // 4. Clientes DHCP WAN
     vm.setTab('dhcp-client');
     await flushPromises();
-    vm.newClient = { interface: 'ether3', add_default_route: true, use_peer_dns: true, use_peer_ntp: true, comment: 'LTE' };
+    vm.newClient = {
+      interface: 'ether3',
+      add_default_route: true,
+      use_peer_dns: true,
+      use_peer_ntp: true,
+      comment: 'LTE',
+    };
     await vm.handleCreateClient();
     await flushPromises();
 
@@ -240,7 +307,12 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     await flushPromises();
 
     // Editar y eliminar Pool IP
-    vm.openEditPoolModal({ id: '*p1', name: 'pool-lan', ranges: '192.168.88.10-192.168.88.254', 'next-pool': '' });
+    vm.openEditPoolModal({
+      id: '*p1',
+      name: 'pool-lan',
+      ranges: '192.168.88.10-192.168.88.254',
+      'next-pool': '',
+    });
     await vm.handleUpdatePool();
     await flushPromises();
     vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
@@ -287,7 +359,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     await vm.handleCreateDnsStatic();
     await flushPromises();
 
-    vm.openEditDnsStaticModal({ id: '*dns1', name: 'router.lan', address: '192.168.88.1', ttl: '1d', disabled: false, comment: 'Local' });
+    vm.openEditDnsStaticModal({
+      id: '*dns1',
+      name: 'router.lan',
+      address: '192.168.88.1',
+      ttl: '1d',
+      disabled: false,
+      comment: 'Local',
+    });
     await vm.handleUpdateDnsStatic();
     await flushPromises();
 
@@ -297,7 +376,11 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
 
     vm.setTab('arp');
     await flushPromises();
-    await vm.handleMakeArpStatic({ address: '192.168.88.50', 'mac-address': '00:11:22:33:44:55', interface: 'bridge1' });
+    await vm.handleMakeArpStatic({
+      address: '192.168.88.50',
+      'mac-address': '00:11:22:33:44:55',
+      interface: 'bridge1',
+    });
     await flushPromises();
   });
 
@@ -307,7 +390,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*v6_1', address: '2001:db8:acad::1/64', interface: 'bridge1', advertise: true, 'eui-64': false, disabled: false },
+            {
+              id: '*v6_1',
+              address: '2001:db8:acad::1/64',
+              interface: 'bridge1',
+              advertise: true,
+              'eui-64': false,
+              disabled: false,
+            },
           ],
           headers: new Headers(),
         };
@@ -315,7 +405,15 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*v6_c1', interface: 'ether1', request: 'prefix', 'pool-name': 'pool-v6-delegated', 'pool-prefix-length': 64, prefix: '2800:bf0:80::/56', status: 'bound' },
+            {
+              id: '*v6_c1',
+              interface: 'ether1',
+              request: 'prefix',
+              'pool-name': 'pool-v6-delegated',
+              'pool-prefix-length': 64,
+              prefix: '2800:bf0:80::/56',
+              status: 'bound',
+            },
           ],
           headers: new Headers(),
         };
@@ -323,7 +421,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*v6_s1', name: 'dhcp6-lan', interface: 'bridge1', 'address-pool': 'pool-v6-delegated', 'lease-time': '24h', disabled: false },
+            {
+              id: '*v6_s1',
+              name: 'dhcp6-lan',
+              interface: 'bridge1',
+              'address-pool': 'pool-v6-delegated',
+              'lease-time': '24h',
+              disabled: false,
+            },
           ],
           headers: new Headers(),
         };
@@ -331,7 +436,12 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*v6_p1', name: 'pool-v6-static', prefix: '2001:db8:cafe::/48', 'prefix-length': 64 },
+            {
+              id: '*v6_p1',
+              name: 'pool-v6-static',
+              prefix: '2001:db8:cafe::/48',
+              'prefix-length': 64,
+            },
           ],
           headers: new Headers(),
         };
@@ -339,23 +449,31 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { id: '*neigh1', address: 'fe80::1', 'mac-address': '00:aa:bb:cc:dd:ee', interface: 'ether1', status: 'reachable' },
+            {
+              id: '*neigh1',
+              address: 'fe80::1',
+              'mac-address': '00:aa:bb:cc:dd:ee',
+              interface: 'ether1',
+              status: 'reachable',
+            },
           ],
           headers: new Headers(),
         };
       } else if (url.includes('/ipv6/nd')) {
         return {
           status: 200,
-          data: [
-            { id: '*nd1', interface: 'bridge1', 'ra-interval': '3m-10m' },
-          ],
+          data: [{ id: '*nd1', interface: 'bridge1', 'ra-interval': '3m-10m' }],
           headers: new Headers(),
         };
       }
       return { status: 200, data: [], headers: new Headers() };
     });
 
-    vi.spyOn(http, 'post').mockResolvedValue({ status: 200, data: { ret: '*1' }, headers: new Headers() });
+    vi.spyOn(http, 'post').mockResolvedValue({
+      status: 200,
+      data: { ret: '*1' },
+      headers: new Headers(),
+    });
     vi.spyOn(http, 'delete').mockResolvedValue({ status: 200, data: {}, headers: new Headers() });
 
     const wrapper = mount(Ipv6DualStackView);
@@ -363,10 +481,17 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
 
     expect(wrapper.text()).toContain('2001:db8:acad::1/64');
 
-    const vm = (wrapper.vm as unknown as IpTestVm);
+    const vm = wrapper.vm as unknown as IpTestVm;
 
     // 1. Asignar IPv6
-    vm.newAddress = { address: '2001:db8:beef::1/64', interface: 'ether2', advertise: true, eui_64: false, comment: 'DMZ IPv6', disabled: false };
+    vm.newAddress = {
+      address: '2001:db8:beef::1/64',
+      interface: 'ether2',
+      advertise: true,
+      eui_64: false,
+      comment: 'DMZ IPv6',
+      disabled: false,
+    };
     await vm.handleCreateAddress();
     await flushPromises();
     expect(vm.actionMessage).toContain('2001:db8:beef::1/64');
@@ -379,7 +504,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     // 3. DHCPv6 Client & PD
     vm.setTab('dhcp-client');
     await flushPromises();
-    vm.newClient = { interface: 'ether2', request: 'prefix', pool_name: 'pool-v6-isp2', pool_prefix_length: 64, add_default_route: true, comment: '' };
+    vm.newClient = {
+      interface: 'ether2',
+      request: 'prefix',
+      pool_name: 'pool-v6-isp2',
+      pool_prefix_length: 64,
+      add_default_route: true,
+      comment: '',
+    };
     await vm.handleCreateDhcpClient();
     await flushPromises();
 
@@ -390,7 +522,13 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     // 4. DHCPv6 Server
     vm.setTab('dhcp-server');
     await flushPromises();
-    vm.newServer = { name: 'dhcp6-dmz', interface: 'ether3', address_pool: 'pool-v6-dmz', lease_time: '12h', disabled: false };
+    vm.newServer = {
+      name: 'dhcp6-dmz',
+      interface: 'ether3',
+      address_pool: 'pool-v6-dmz',
+      lease_time: '12h',
+      disabled: false,
+    };
     await vm.handleCreateDhcpServer();
     await flushPromises();
 
@@ -425,9 +563,31 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { '.id': '*1', name: 'dhcp-anillo', interface: 'bridge-anillo', 'address-pool': 'pool-pcs', 'lease-time': '30m', disabled: 'false' },
-            { '.id': '*2', name: 'dhcp-aps', interface: 'vlan20-aps', 'address-pool': 'pool-aps', 'lease-time': '30m', disabled: 'false' },
-            { '.id': '*3', name: 'dhcp-cctv', interface: 'vlan30-cctv', 'address-pool': 'dhcp_pool2', 'lease-time': '30m', comment: 'cctv', disabled: 'false' },
+            {
+              '.id': '*1',
+              name: 'dhcp-anillo',
+              interface: 'bridge-anillo',
+              'address-pool': 'pool-pcs',
+              'lease-time': '30m',
+              disabled: 'false',
+            },
+            {
+              '.id': '*2',
+              name: 'dhcp-aps',
+              interface: 'vlan20-aps',
+              'address-pool': 'pool-aps',
+              'lease-time': '30m',
+              disabled: 'false',
+            },
+            {
+              '.id': '*3',
+              name: 'dhcp-cctv',
+              interface: 'vlan30-cctv',
+              'address-pool': 'dhcp_pool2',
+              'lease-time': '30m',
+              comment: 'cctv',
+              disabled: 'false',
+            },
           ],
           headers: new Headers(),
         };
@@ -436,7 +596,14 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         return {
           status: 200,
           data: [
-            { '.id': '*1', address: '192.168.10.0/24', gateway: '192.168.10.254', 'dns-server': '192.168.10.254', 'ntp-server': '192.168.10.254', comment: 'pc' },
+            {
+              '.id': '*1',
+              address: '192.168.10.0/24',
+              gateway: '192.168.10.254',
+              'dns-server': '192.168.10.254',
+              'ntp-server': '192.168.10.254',
+              comment: 'pc',
+            },
           ],
           headers: new Headers(),
         };
@@ -456,7 +623,7 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
     const wrapper = mount(IpAddressesAndDhcpView);
     await flushPromises();
 
-    const vm = (wrapper.vm as unknown as IpTestVm);
+    const vm = wrapper.vm as unknown as IpTestVm;
     vm.setTab('dhcp-server');
     await flushPromises();
 
@@ -496,6 +663,24 @@ describe('WebFig Layer 3: IpAddressesAndDhcpView & Ipv6DualStackView', () => {
         server: 'dhcp-anillo',
       }),
     );
+
+    wrapper.unmount();
+  });
+
+  it('IpAddressesAndDhcpView — soporta cambio de idioma en tiempo real a inglés (setLocale)', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: [], headers: new Headers() });
+
+    const wrapper = mount(IpAddressesAndDhcpView);
+    await flushPromises();
+
+    expect(wrapper.find('.view-title').text()).toContain('Módulo IP & Servicios DHCP');
+
+    setLocale('en');
+    await flushPromises();
+
+    expect(wrapper.find('.view-title').text()).toContain('IP Module & DHCP Services');
+    expect(wrapper.text()).toContain('IP Addresses');
+    expect(wrapper.text()).not.toContain('webfig.ip_dhcp.');
 
     wrapper.unmount();
   });

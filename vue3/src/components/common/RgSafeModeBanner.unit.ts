@@ -72,7 +72,9 @@ describe('RgSafeModeBanner.vue — Dead Man Switch 60s Banner & Verificación en
   it('ejecuta rollbackSafeModeChanges al pulsar #btn-safemode-rollback', async () => {
     const webFigStore = useWebFigStore();
     webFigStore.isSafeModeActive = true;
-    const rollbackSpy = vi.spyOn(webFigStore, 'rollbackSafeModeChanges').mockResolvedValue(undefined);
+    const rollbackSpy = vi
+      .spyOn(webFigStore, 'rollbackSafeModeChanges')
+      .mockResolvedValue(undefined);
 
     const wrapper = mount(RgSafeModeBanner);
     await wrapper.find('#btn-safemode-rollback').trigger('click');
@@ -145,5 +147,25 @@ describe('RgSafeModeBanner.vue — Dead Man Switch 60s Banner & Verificación en
     expect(wrapper.text()).toContain('Roll Back Now');
 
     setLocale('es');
+  });
+
+  it('renderiza safeModeError en role="alert" y captura fallos de confirmación sin unhandled rejection (M2-03)', async () => {
+    const webFigStore = useWebFigStore();
+    webFigStore.startSafeModeCountdown(60, { summary: 'Firewall rule' });
+    const confirmSpy = vi
+      .spyOn(webFigStore, 'confirmSafeModeChanges')
+      .mockImplementation(async () => {
+        webFigStore.safeModeError = 'Timeout al confirmar Safe Mode en RouterOS';
+        throw new Error('Timeout al confirmar Safe Mode en RouterOS');
+      });
+
+    const wrapper = mount(RgSafeModeBanner);
+    await wrapper.find('#btn-safemode-confirm').trigger('click');
+    await wrapper.vm.$nextTick();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const alertBox = wrapper.find('.banner-error-row[role="alert"]');
+    expect(alertBox.exists()).toBe(true);
+    expect(alertBox.text()).toContain('Timeout al confirmar Safe Mode en RouterOS');
   });
 });

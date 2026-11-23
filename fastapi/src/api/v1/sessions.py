@@ -24,6 +24,7 @@ from src.schemas.sessions import (
     ActiveSessionItem,
     ActiveSessionsListResponse,
     TerminateSessionRequest,
+    WallboardHeartbeatRequest,
 )
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
@@ -203,12 +204,12 @@ async def terminate_all_user_sessions(
 
 @router.post("/heartbeat")
 async def wallboard_session_heartbeat(
-    payload: dict[str, Any] = Body(default_factory=dict),
+    payload: WallboardHeartbeatRequest = Body(default_factory=WallboardHeartbeatRequest),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> dict[str, str]:
     """Heartbeat explícito para sesiones de monitoreo continuo NOC_MONITOR en /noc-wallboard."""
     role = str(claims.get("rol") or "")
-    view_path = str(payload.get("current_view_path") or "").strip()
+    view_path = payload.current_view_path.strip()
     if role != SystemRoleEnum.NOC_MONITOR.value or view_path != "/noc-wallboard":
         raise HTTPException(
             status_code=403,

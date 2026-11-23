@@ -6,7 +6,10 @@
   import type { WebFigDynamic } from '@/types';
   import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { FirewallRuleItem } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -51,8 +54,8 @@
     switch (props.tableType) {
       case 'nat':
         return [
-          { value: 'srcnat', label: 'srcnat (Tráfico Saliente / Masquerade)' },
-          { value: 'dstnat', label: 'dstnat (Tráfico Entrante / Port Forwarding)' },
+          { value: 'srcnat', label: t('webfig.modals.firewall_rule.chain_srcnat') },
+          { value: 'dstnat', label: t('webfig.modals.firewall_rule.chain_dstnat') },
         ];
       case 'mangle':
         return [
@@ -70,9 +73,9 @@
       case 'filter':
       default:
         return [
-          { value: 'input', label: 'input (Tráfico hacia el propio Router)' },
-          { value: 'forward', label: 'forward (Tráfico cruzando el Router)' },
-          { value: 'output', label: 'output (Tráfico originado en el Router)' },
+          { value: 'input', label: t('webfig.modals.firewall_rule.chain_input') },
+          { value: 'forward', label: t('webfig.modals.firewall_rule.chain_forward') },
+          { value: 'output', label: t('webfig.modals.firewall_rule.chain_output') },
         ];
     }
   });
@@ -82,35 +85,41 @@
     switch (props.tableType) {
       case 'nat':
         return [
-          { value: 'masquerade', label: 'masquerade (Enmascaramiento Dinámico)' },
-          { value: 'dst-nat', label: 'dst-nat (Reenvío a Servidor Interno)' },
-          { value: 'src-nat', label: 'src-nat (Traducción a IP Pública Estática)' },
-          { value: 'redirect', label: 'redirect (Redirección a Puerto Local)' },
+          { value: 'masquerade', label: t('webfig.modals.firewall_rule.act_masquerade') },
+          { value: 'dst-nat', label: t('webfig.modals.firewall_rule.act_dst_nat') },
+          { value: 'src-nat', label: t('webfig.modals.firewall_rule.act_src_nat') },
+          { value: 'redirect', label: t('webfig.modals.firewall_rule.act_redirect') },
         ];
       case 'mangle':
         return [
-          { value: 'mark-packet', label: 'mark-packet (Marcar Paquete para QoS)' },
-          { value: 'mark-connection', label: 'mark-connection (Marcar Conexión)' },
-          { value: 'mark-routing', label: 'mark-routing (Marcar para Policy Routing)' },
-          { value: 'change-mss', label: 'change-mss (Ajuste MSS TCP / VPN)' },
+          { value: 'mark-packet', label: t('webfig.modals.firewall_rule.act_mark_packet') },
+          {
+            value: 'mark-connection',
+            label: t('webfig.modals.firewall_rule.act_mark_connection'),
+          },
+          { value: 'mark-routing', label: t('webfig.modals.firewall_rule.act_mark_routing') },
+          { value: 'change-mss', label: t('webfig.modals.firewall_rule.act_change_mss') },
           { value: 'accept', label: 'accept' },
         ];
       case 'raw':
         return [
-          { value: 'drop', label: 'drop (Descarte en Silicio / Anti-DDoS)' },
+          { value: 'drop', label: t('webfig.modals.firewall_rule.act_drop_raw') },
           { value: 'accept', label: 'accept' },
-          { value: 'jump', label: 'jump (Saltar a Cadena Personalizada)' },
+          { value: 'jump', label: t('webfig.modals.firewall_rule.act_jump') },
         ];
       case 'filter':
       default:
         return [
-          { value: 'accept', label: 'accept (Permitir)' },
-          { value: 'drop', label: 'drop (Descartar Silenciosamente)' },
-          { value: 'reject', label: 'reject (Rechazar con Notificación ICMP)' },
-          { value: 'fasttrack-connection', label: 'fasttrack-connection (Aceleración L3HW)' },
-          { value: 'jump', label: 'jump (Saltar a Cadena Personalizada)' },
-          { value: 'return', label: 'return (Volver de Cadena)' },
-          { value: 'log', label: 'log (Solo Registrar en Syslog)' },
+          { value: 'accept', label: t('webfig.modals.firewall_rule.act_accept') },
+          { value: 'drop', label: t('webfig.modals.firewall_rule.act_drop') },
+          { value: 'reject', label: t('webfig.modals.firewall_rule.act_reject') },
+          {
+            value: 'fasttrack-connection',
+            label: t('webfig.modals.firewall_rule.act_fasttrack'),
+          },
+          { value: 'jump', label: t('webfig.modals.firewall_rule.act_jump') },
+          { value: 'return', label: t('webfig.modals.firewall_rule.act_return') },
+          { value: 'log', label: t('webfig.modals.firewall_rule.act_log') },
         ];
     }
   });
@@ -121,7 +130,11 @@
 
   function strField(r: WebFigDynamic | undefined, key: string, fallback = ''): string {
     const val = r?.[key];
-    return typeof val === 'string' && val.length > 0 ? val : val != null && typeof val !== 'object' ? String(val) : fallback;
+    return typeof val === 'string' && val.length > 0
+      ? val
+      : val != null && typeof val !== 'object'
+        ? String(val)
+        : fallback;
   }
 
   function applyRuleDefaults(r?: WebFigDynamic) {
@@ -146,7 +159,9 @@
     (open) => {
       if (open) {
         applyRuleDefaults(
-          props.isEditing && props.initialRule ? (props.initialRule as unknown as WebFigDynamic) : undefined,
+          props.isEditing && props.initialRule
+            ? (props.initialRule as unknown as WebFigDynamic)
+            : undefined,
         );
       }
     },
@@ -223,21 +238,27 @@
       <header class="modal-header">
         <div>
           <h3 id="rule-modal-title" class="modal-title">
-            {{ isEditing ? 'Editar Regla de Firewall' : 'Nueva Regla de Firewall' }}
-            <span class="table-badge">[{{ proto === 'ipv6' ? 'IPv6' : 'IPv4' }} / {{ tableType.toUpperCase() }}]</span>
+            {{
+              isEditing
+                ? t('webfig.modals.firewall_rule.title_edit')
+                : t('webfig.modals.firewall_rule.title_new')
+            }}
+            <span class="table-badge"
+              >[{{ proto === 'ipv6' ? 'IPv6' : 'IPv4' }} / {{ tableType.toUpperCase() }}]</span
+            >
           </h3>
           <p class="modal-subtitle">
             {{
               isMakerCheckerRole
-                ? '⏳ Esta operación quedará en espera de aprobación humana en la bandeja Maker-Checker (sin cuenta regresiva de 60s)'
-                : "Configuración atómica con protección Safe Mode (60s Dead Man's Switch)"
+                ? t('webfig.modals.firewall_rule.subtitle_mc')
+                : t('webfig.modals.firewall_rule.subtitle_safemode')
             }}
           </p>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal"
+          :aria-label="t('webfig.modals.firewall_rule.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -248,8 +269,8 @@
       <div v-if="isInputDropCritical" class="critical-warning" role="alert">
         <span class="warning-icon">⚠️</span>
         <div class="warning-text">
-          <strong>Regla Crítica de Entrada (Input Drop):</strong>
-          Puede interrumpir la conexión de RoSGrid si no permite el puerto REST/HTTPS. Se activará Safe Mode obligatorio de 60s. Si tu rol es menor a Support L3, requerirá aprobación Maker-Checker.
+          <strong>{{ t('webfig.modals.firewall_rule.critical_strong') }}</strong>
+          {{ t('webfig.modals.firewall_rule.critical_body') }}
         </div>
       </div>
 
@@ -257,7 +278,9 @@
         <div class="form-grid">
           <!-- Cadena (Chain) -->
           <div class="form-group">
-            <label for="rule-chain" class="form-label">Cadena (Chain) *</label>
+            <label for="rule-chain" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_chain')
+            }}</label>
             <select id="rule-chain" v-model="chain" class="form-select font-tabular" required>
               <option v-for="opt in chainOptions" :key="opt.value" :value="opt.value">
                 {{ opt.label }}
@@ -267,7 +290,9 @@
 
           <!-- Acción (Action) -->
           <div class="form-group">
-            <label for="rule-action" class="form-label">Acción (Action) *</label>
+            <label for="rule-action" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_action')
+            }}</label>
             <select id="rule-action" v-model="action" class="form-select font-tabular" required>
               <option v-for="opt in actionOptions" :key="opt.value" :value="opt.value">
                 {{ opt.label }}
@@ -277,9 +302,11 @@
 
           <!-- Protocolo -->
           <div class="form-group">
-            <label for="rule-protocol" class="form-label">Protocolo</label>
+            <label for="rule-protocol" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_protocol')
+            }}</label>
             <select id="rule-protocol" v-model="protocol" class="form-select font-tabular">
-              <option value="any">Cualquiera (Any)</option>
+              <option value="any">{{ t('webfig.modals.firewall_rule.opt_proto_any') }}</option>
               <option value="tcp">tcp (6)</option>
               <option value="udp">udp (17)</option>
               <option value="icmp">icmp (1)</option>
@@ -291,61 +318,79 @@
 
           <!-- Src Address -->
           <div class="form-group">
-            <label for="rule-src-addr" class="form-label">Dirección Origen (Src Address)</label>
+            <label for="rule-src-addr" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_src_addr')
+            }}</label>
             <input
               id="rule-src-addr"
               v-model="srcAddress"
               type="text"
               class="form-input font-tabular"
-              :placeholder="proto === 'ipv6' ? 'Ej: 2001:db8::/32 o fe80::/10' : 'Ej: 192.168.88.0/24 o 10.0.0.5'"
+              :placeholder="
+                proto === 'ipv6'
+                  ? t('webfig.modals.firewall_rule.ph_src_addr_v6')
+                  : t('webfig.modals.firewall_rule.ph_src_addr_v4')
+              "
             />
           </div>
 
           <!-- Dst Address -->
           <div class="form-group">
-            <label for="rule-dst-addr" class="form-label">Dirección Destino (Dst Address)</label>
+            <label for="rule-dst-addr" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_dst_addr')
+            }}</label>
             <input
               id="rule-dst-addr"
               v-model="dstAddress"
               type="text"
               class="form-input font-tabular"
-              :placeholder="proto === 'ipv6' ? 'Ej: ::/0 o 2606:4700:4700::1111' : 'Ej: 0.0.0.0/0 o 8.8.8.8'"
+              :placeholder="
+                proto === 'ipv6'
+                  ? t('webfig.modals.firewall_rule.ph_dst_addr_v6')
+                  : t('webfig.modals.firewall_rule.ph_dst_addr_v4')
+              "
             />
           </div>
 
           <!-- Dst Port (solo si proto es tcp o udp) -->
           <div class="form-group">
-            <label for="rule-dst-port" class="form-label">Puerto Destino (Dst Port)</label>
+            <label for="rule-dst-port" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_dst_port')
+            }}</label>
             <input
               id="rule-dst-port"
               v-model="dstPort"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: 80,443 o 1000-2000"
+              :placeholder="t('webfig.modals.firewall_rule.ph_dst_port')"
             />
           </div>
 
           <!-- In-Interface -->
           <div class="form-group">
-            <label for="rule-in-iface" class="form-label">Interfaz Entrada (In-Interface)</label>
+            <label for="rule-in-iface" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_in_iface')
+            }}</label>
             <input
               id="rule-in-iface"
               v-model="inInterface"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: ether1, bridge1, wan"
+              :placeholder="t('webfig.modals.firewall_rule.ph_in_iface')"
             />
           </div>
 
           <!-- Out-Interface -->
           <div class="form-group">
-            <label for="rule-out-iface" class="form-label">Interfaz Salida (Out-Interface)</label>
+            <label for="rule-out-iface" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_out_iface')
+            }}</label>
             <input
               id="rule-out-iface"
               v-model="outInterface"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: ether1, sfp-sfpplus1"
+              :placeholder="t('webfig.modals.firewall_rule.ph_out_iface')"
             />
           </div>
 
@@ -353,55 +398,64 @@
           <template v-if="action === 'src-nat' || action === 'dst-nat'">
             <div class="form-group">
               <label for="rule-to-addr" class="form-label">
-                {{ action === 'src-nat' ? 'IP Traducida (To Addresses) *' : 'IP Servidor Interno (To Addresses) *' }}
+                {{
+                  action === 'src-nat'
+                    ? t('webfig.modals.firewall_rule.lbl_to_addr_src')
+                    : t('webfig.modals.firewall_rule.lbl_to_addr_dst')
+                }}
               </label>
               <input
                 id="rule-to-addr"
                 v-model="toAddresses"
                 type="text"
                 class="form-input font-tabular"
-                placeholder="Ej: 192.168.88.50"
+                :placeholder="t('webfig.modals.firewall_rule.ph_to_addr')"
                 required
               />
             </div>
             <div class="form-group">
               <label for="rule-to-ports" class="form-label">
-                {{ action === 'src-nat' ? 'Puerto Traducido (To Ports)' : 'Puerto Interno (To Ports)' }}
+                {{
+                  action === 'src-nat'
+                    ? t('webfig.modals.firewall_rule.lbl_to_ports_src')
+                    : t('webfig.modals.firewall_rule.lbl_to_ports_dst')
+                }}
               </label>
               <input
                 id="rule-to-ports"
                 v-model="toPorts"
                 type="text"
                 class="form-input font-tabular"
-                placeholder="Ej: 80 (opcional si es idéntico)"
+                :placeholder="t('webfig.modals.firewall_rule.ph_to_ports')"
               />
             </div>
           </template>
 
           <!-- Posicionamiento place-before (solo al crear) -->
           <div v-if="!isEditing && existingRules.length > 0" class="form-group form-group--full">
-            <label for="rule-place-before" class="form-label">Posicionar Antes de la Regla (Place-Before):</label>
+            <label for="rule-place-before" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_place_before')
+            }}</label>
             <select id="rule-place-before" v-model="placeBefore" class="form-select font-tabular">
-              <option value="">Al final de la tabla (predeterminado)</option>
-              <option
-                v-for="r in existingRules"
-                :key="r.id"
-                :value="r.id"
-              >
-                Regla {{ r.id }} — [{{ r.chain }}] {{ r.action }} ({{ r.comment || 'Sin comentario' }})
+              <option value="">{{ t('webfig.modals.firewall_rule.opt_place_end') }}</option>
+              <option v-for="r in existingRules" :key="r.id" :value="r.id">
+                {{ t('webfig.modals.firewall_rule.rule_prefix') }} {{ r.id }} — [{{ r.chain }}]
+                {{ r.action }} ({{ r.comment || t('webfig.modals.firewall_rule.no_comment') }})
               </option>
             </select>
           </div>
 
           <!-- Comentario Obligatorio -->
           <div class="form-group form-group--full">
-            <label for="rule-comment" class="form-label">Comentario de Auditoría WORM *</label>
+            <label for="rule-comment" class="form-label">{{
+              t('webfig.modals.firewall_rule.lbl_comment')
+            }}</label>
             <input
               id="rule-comment"
               v-model="comment"
               type="text"
               class="form-input"
-              placeholder="Ej: Permitir acceso HTTPS desde NOC Central"
+              :placeholder="t('webfig.modals.firewall_rule.ph_comment')"
               required
             />
           </div>
@@ -410,22 +464,22 @@
           <div class="form-group form-group--full">
             <label class="checkbox-label">
               <input v-model="disabled" type="checkbox" class="form-checkbox" />
-              <span>Crear regla deshabilitada inicialmente (disabled=yes)</span>
+              <span>{{ t('webfig.modals.firewall_rule.lbl_disabled') }}</span>
             </label>
           </div>
         </div>
 
         <footer class="modal-footer">
           <button type="button" class="btn-cancel" @click="emit('close')">
-            Cancelar
+            {{ t('common.cancel') }}
           </button>
           <button type="submit" class="btn-submit">
             {{
               isMakerCheckerRole
-                ? '⏳ Enviar a Aprobación (Maker-Checker)'
+                ? t('webfig.modals.firewall_rule.btn_submit_mc')
                 : isEditing
-                  ? 'Guardar Cambios'
-                  : 'Aplicar Regla con Safe Mode'
+                  ? t('common.save_changes')
+                  : t('webfig.modals.firewall_rule.btn_submit_apply')
             }}
           </button>
         </footer>

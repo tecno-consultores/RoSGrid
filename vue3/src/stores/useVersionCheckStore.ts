@@ -52,7 +52,9 @@ export const useVersionCheckStore = defineStore('versionCheck', () => {
 
   const canSeeUpdateNotice = computed(() => {
     const role = authStore.currentRole || authStore.user?.role || '';
-    return updateAvailable.value && ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR'].includes(role);
+    return (
+      updateAvailable.value && ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR'].includes(role)
+    );
   });
 
   const canTriggerManualCheck = computed(() => {

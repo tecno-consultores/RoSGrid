@@ -7,6 +7,7 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import type { TableColumn, PppActiveSessionItem, SimpleQueueItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
@@ -49,11 +50,17 @@
   }
 
   const route = useRoute();
+  const { t } = useI18n();
   const routerId = computed(() => String(route.params.routerId || ''));
   const webFigStore = useWebFigStore();
 
   const activeTab = ref<
-    'pppoe-active' | 'ppp-secrets' | 'ppp-profiles' | 'pppoe-servers' | 'simple-queues' | 'queue-tree'
+    | 'pppoe-active'
+    | 'ppp-secrets'
+    | 'ppp-profiles'
+    | 'pppoe-servers'
+    | 'simple-queues'
+    | 'queue-tree'
   >('pppoe-active');
   const isLoading = ref(false);
   const pppSearchQuery = ref('');
@@ -155,83 +162,88 @@
     keepalive_timeout: 10,
   });
 
-  const pppColumns: TableColumn<PppActiveSessionItem>[] = [
-    { key: 'name', label: 'Usuario PPPoE', sortable: true },
-    { key: 'address', label: 'Dirección IP' },
-    { key: 'caller_id', label: 'MAC / Caller-ID' },
-    { key: 'uptime', label: 'Uptime', align: 'right' },
-    { key: 'service', label: 'Servicio', align: 'center' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+  const pppColumns = computed<TableColumn<PppActiveSessionItem>[]>(() => [
+    { key: 'name', label: t('webfig.ppp_queues.col_ppp_user'), sortable: true },
+    { key: 'address', label: t('webfig.ppp_queues.col_ip_addr') },
+    { key: 'caller_id', label: t('webfig.ppp_queues.col_caller_id') },
+    { key: 'uptime', label: t('webfig.ppp_queues.col_uptime'), align: 'right' },
+    { key: 'service', label: t('webfig.ppp_queues.col_service'), align: 'center' },
+    { key: 'actions', label: t('webfig.ppp_queues.col_actions'), align: 'center' },
+  ]);
 
-  const secretColumns: TableColumn<PppSecretItem>[] = [
-    { key: 'name', label: 'Usuario (Name)', sortable: true },
-    { key: 'service', label: 'Servicio', align: 'center' },
-    { key: 'profile', label: 'Perfil Asignado', sortable: true },
-    { key: 'local_address', label: 'IP Local (Gateway)' },
-    { key: 'remote_address', label: 'IP Remota (Cliente)' },
-    { key: 'caller_id', label: 'Candado MAC (Caller-ID)', align: 'center' },
+  const secretColumns = computed<TableColumn<PppSecretItem>[]>(() => [
+    { key: 'name', label: t('webfig.ppp_queues.col_secret_name'), sortable: true },
+    { key: 'service', label: t('webfig.ppp_queues.col_service'), align: 'center' },
+    { key: 'profile', label: t('webfig.ppp_queues.col_assigned_profile'), sortable: true },
+    { key: 'local_address', label: t('webfig.ppp_queues.col_local_ip') },
+    { key: 'remote_address', label: t('webfig.ppp_queues.col_remote_ip') },
+    { key: 'caller_id', label: t('webfig.ppp_queues.col_mac_lock'), align: 'center' },
     {
       key: 'disabled',
-      label: 'Estado',
+      label: t('webfig.ppp_queues.col_status'),
       align: 'center',
-      formatter: (row) => (row.disabled ? '🔴 Deshabilitado' : '🟢 Activo'),
+      formatter: (row) =>
+        row.disabled ? t('webfig.ppp_queues.state_disabled') : t('webfig.ppp_queues.state_active'),
     },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'comment', label: t('webfig.ppp_queues.col_comment') },
+    { key: 'actions', label: t('webfig.ppp_queues.col_actions'), align: 'center' },
+  ]);
 
-  const profileColumns: TableColumn<PppProfileItem>[] = [
-    { key: 'name', label: 'Nombre Perfil', sortable: true },
-    { key: 'local_address', label: 'Pool / IP Local' },
-    { key: 'remote_address', label: 'Pool / IP Remota' },
-    { key: 'rate_limit', label: 'Rate Limit (Límite Ancho de Banda)', align: 'center' },
-    { key: 'dns_server', label: 'Servidores DNS' },
-    { key: 'only_one', label: 'Sesión Única', align: 'center' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+  const profileColumns = computed<TableColumn<PppProfileItem>[]>(() => [
+    { key: 'name', label: t('webfig.ppp_queues.col_profile_name'), sortable: true },
+    { key: 'local_address', label: t('webfig.ppp_queues.col_local_pool') },
+    { key: 'remote_address', label: t('webfig.ppp_queues.col_remote_pool') },
+    { key: 'rate_limit', label: t('webfig.ppp_queues.col_rate_limit'), align: 'center' },
+    { key: 'dns_server', label: t('webfig.ppp_queues.col_dns_servers') },
+    { key: 'only_one', label: t('webfig.ppp_queues.col_only_one'), align: 'center' },
+    { key: 'actions', label: t('webfig.ppp_queues.col_actions'), align: 'center' },
+  ]);
 
-  const serverColumns: TableColumn<PppoeServerItem>[] = [
-    { key: 'service_name', label: 'Nombre Servicio', sortable: true },
-    { key: 'interface', label: 'Interfaz Escucha', sortable: true },
-    { key: 'default_profile', label: 'Perfil Predeterminado' },
-    { key: 'max_mtu', label: 'Max MTU', align: 'center' },
+  const serverColumns = computed<TableColumn<PppoeServerItem>[]>(() => [
+    { key: 'service_name', label: t('webfig.ppp_queues.col_service_name'), sortable: true },
+    { key: 'interface', label: t('webfig.ppp_queues.col_listen_iface'), sortable: true },
+    { key: 'default_profile', label: t('webfig.ppp_queues.col_default_profile') },
+    { key: 'max_mtu', label: t('webfig.ppp_queues.col_max_mtu'), align: 'center' },
     {
       key: 'one_session_per_host',
-      label: '1 Sesión/MAC',
+      label: t('webfig.ppp_queues.col_one_session_mac'),
       align: 'center',
-      formatter: (row) => (row.one_session_per_host !== false ? '🟢 Sí' : '⚠️ No'),
+      formatter: (row) =>
+        row.one_session_per_host !== false
+          ? t('webfig.ppp_queues.state_yes')
+          : t('webfig.ppp_queues.state_no'),
     },
     {
       key: 'keepalive_timeout',
-      label: 'Keepalive (s)',
+      label: t('webfig.ppp_queues.col_keepalive'),
       align: 'center',
       formatter: (row) =>
         row.keepalive_timeout && row.keepalive_timeout > 0
           ? `${row.keepalive_timeout}s`
-          : '⚠️ Deshabilitado',
+          : t('webfig.ppp_queues.state_ka_disabled'),
     },
     {
       key: 'disabled',
-      label: 'Estado',
+      label: t('webfig.ppp_queues.col_status'),
       align: 'center',
-      formatter: (row) => (row.disabled ? '🔴 Inactivo' : '🟢 Activo'),
+      formatter: (row) =>
+        row.disabled ? t('webfig.ppp_queues.state_inactive') : t('webfig.ppp_queues.state_active'),
     },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'actions', label: t('webfig.ppp_queues.col_actions'), align: 'center' },
+  ]);
 
-  const queueColumns: TableColumn<SimpleQueueItem>[] = [
-    { key: 'name', label: 'Nombre Cola', sortable: true },
-    { key: 'target', label: 'Target IP' },
-    { key: 'max_limit', label: 'Límite Máximo (Up/Down)', align: 'center' },
+  const queueColumns = computed<TableColumn<SimpleQueueItem>[]>(() => [
+    { key: 'name', label: t('webfig.ppp_queues.col_queue_name'), sortable: true },
+    { key: 'target', label: t('webfig.ppp_queues.col_target_ip') },
+    { key: 'max_limit', label: t('webfig.ppp_queues.col_max_limit'), align: 'center' },
     {
       key: 'traffic',
-      label: 'Consumo Acumulado',
+      label: t('webfig.ppp_queues.col_traffic'),
       align: 'right',
       formatter: (row) => `${formatBytes(row.bytes_in)} / ${formatBytes(row.bytes_out)}`,
     },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'actions', label: t('webfig.ppp_queues.col_actions'), align: 'center' },
+  ]);
 
   function formatBytes(b: number): string {
     if (b >= 1000000000) return `${(b / 1000000000).toFixed(1)} GB`;
@@ -262,7 +274,9 @@
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'pppoe-active') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/active${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ppp/active${query}`,
+        );
         const items = extractListItems(res.data);
         pppSessions.value = items.map((s: WebFigDynamic) => ({
           ...s,
@@ -274,7 +288,9 @@
           caller_id: String(s.caller_id || s['caller-id'] || ''),
         }));
       } else if (activeTab.value === 'ppp-secrets') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ppp/secrets${query}`,
+        );
         const items = extractListItems(res.data);
         pppSecrets.value = items.map((sec: WebFigDynamic) => ({
           ...sec,
@@ -286,7 +302,9 @@
           disabled: sec.disabled === 'true' || sec.disabled === true,
         }));
       } else if (activeTab.value === 'ppp-profiles') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ppp/profiles${query}`,
+        );
         const items = extractListItems(res.data);
         pppProfiles.value = items.map((prof: WebFigDynamic) => ({
           ...prof,
@@ -313,7 +331,11 @@
                 : 10;
           return {
             ...srv,
-            id: String(srv.id || srv['.id'] || `${String(srv.interface || '')}-${String(srv.service_name || srv['service-name'] || '')}`),
+            id: String(
+              srv.id ||
+                srv['.id'] ||
+                `${String(srv.interface || '')}-${String(srv.service_name || srv['service-name'] || '')}`,
+            ),
             service_name: String(srv.service_name || srv['service-name'] || ''),
             interface: String(srv.interface || ''),
             default_profile: String(srv.default_profile || srv['default-profile'] || ''),
@@ -328,13 +350,21 @@
         });
       } else if (activeTab.value === 'queue-tree') {
         const [treesRes, typesRes] = await Promise.all([
-          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/tree${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
-          http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/types${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http
+            .get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/tree${query}`)
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
+          http
+            .get<WebFigListResponse>(
+              `/api/v1/routers/${routerId.value}/webfig/queues/types${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
         queueTrees.value = extractListItems(treesRes.data);
         queueTypes.value = extractListItems(typesRes.data);
       } else {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/queues/simple${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/queues/simple${query}`,
+        );
         const items = extractListItems(res.data);
         simpleQueues.value = items.map((q: WebFigDynamic) => ({
           ...(q as unknown as SimpleQueueItem),
@@ -348,7 +378,7 @@
       }
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al cargar datos del módulo PPP.';
+      errorMessage.value = error.detail || error.message || t('webfig.ppp_queues.err_load');
       if (activeTab.value === 'pppoe-active') pppSessions.value = [];
       else if (activeTab.value === 'ppp-secrets') pppSecrets.value = [];
       else if (activeTab.value === 'ppp-profiles') pppProfiles.value = [];
@@ -366,59 +396,81 @@
         numbers: event.numbers || event.id || event.from,
         destination: event.destination || event.to || '0',
       };
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple/move`, body);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/queues/simple/move`,
+        body,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : 'Cola reordenada exitosamente en RouterOS.';
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_queue_reordered');
       await loadPppData(true);
     } catch {
-      errorMessage.value = 'Error al reordenar cola simple';
+      errorMessage.value = t('webfig.ppp_queues.err_reorder_queue');
     }
   }
 
   async function handleCreateQueueTree() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/tree`, newTreeForm.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/queues/tree`,
+        newTreeForm.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       isCreateTreeModalOpen.value = false;
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : 'Cola Tree creada exitosamente.';
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_tree_created');
       await loadPppData(true);
     } catch (err: unknown) {
-      errorMessage.value = 'Error al crear cola Tree';
+      errorMessage.value = t('webfig.ppp_queues.err_create_tree');
     }
   }
 
   async function handleDeleteQueueTree(tree: WebFigDynamic) {
-    if (!confirm(`¿Eliminar la cola Tree ${tree.name || tree.id}?`)) return;
+    if (
+      !confirm(t('webfig.ppp_queues.confirm_delete_tree', { name: String(tree.name || tree.id) }))
+    )
+      return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/tree/${tree.id || tree['.id'] || tree.name}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/queues/tree/${tree.id || tree['.id'] || tree.name}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : 'Cola Tree eliminada exitosamente.';
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_tree_deleted');
       await loadPppData(true);
     } catch {
-      errorMessage.value = 'Error al eliminar cola Tree';
+      errorMessage.value = t('webfig.ppp_queues.err_delete_tree');
     }
   }
 
   async function handleReconnectPpp(session: PppActiveSessionItem) {
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/active/${session.id}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/active/${session.id}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Sesión de ${session.name} reiniciada con éxito.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_session_reset', { name: session.name });
       setTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       loadPppData(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      actionMessage.value = err?.detail || err?.message || 'Error al reiniciar sesión';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      actionMessage.value = err?.detail || err?.message || t('webfig.ppp_queues.err_reset_session');
       setTimeout(() => {
         actionMessage.value = '';
       }, 4000);
@@ -429,11 +481,15 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets`, newSecret.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets`,
+        newSecret.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Usuario PPP "${newSecret.value.name}" creado exitosamente bajo Safe Mode.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_secret_created', { name: newSecret.value.name });
       isCreateSecretModalOpen.value = false;
       newSecret.value = {
         name: '',
@@ -448,7 +504,8 @@
       loadPppData(true);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear el secreto PPP.';
+      errorMessage.value =
+        error.detail || error.message || t('webfig.ppp_queues.err_create_secret');
     } finally {
       isLoading.value = false;
     }
@@ -458,11 +515,15 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles`, newProfile.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/profiles`,
+        newProfile.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Perfil PPP "${newProfile.value.name}" creado exitosamente.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_profile_created', { name: newProfile.value.name });
       isCreateProfileModalOpen.value = false;
       newProfile.value = {
         name: '',
@@ -475,7 +536,8 @@
       loadPppData(true);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear el perfil PPP.';
+      errorMessage.value =
+        error.detail || error.message || t('webfig.ppp_queues.err_create_profile');
     } finally {
       isLoading.value = false;
     }
@@ -491,13 +553,18 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Servidor PPPoE "${newServer.value.service_name}" activado en ${newServer.value.interface}.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_server_created', {
+            name: newServer.value.service_name,
+            iface: newServer.value.interface,
+          });
       isCreateServerModalOpen.value = false;
       loadPppData(true);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear el servidor PPPoE.';
+      errorMessage.value =
+        error.detail || error.message || t('webfig.ppp_queues.err_create_server');
     } finally {
       isLoading.value = false;
     }
@@ -522,7 +589,9 @@
         message?: string;
         response?: { data?: { detail?: string; message?: string } };
       };
-      return e.detail || e.response?.data?.detail || e.response?.data?.message || e.message || fallback;
+      return (
+        e.detail || e.response?.data?.detail || e.response?.data?.message || e.message || fallback
+      );
     }
     return fallback;
   }
@@ -537,19 +606,24 @@
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-          : 'Cola simple modificada exitosamente.';
+          ? (res?.data as { detail?: string } | undefined)?.detail ||
+            t('webfig.ppp_queues.msg_maker_checker')
+          : t('webfig.ppp_queues.msg_queue_updated');
       } else {
-        const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/queues/simple`, payload);
+        const res = await http.post(
+          `/api/v1/routers/${routerId.value}/webfig/queues/simple`,
+          payload,
+        );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-          : 'Nueva cola simple creada bajo Safe Mode.';
+          ? (res?.data as { detail?: string } | undefined)?.detail ||
+            t('webfig.ppp_queues.msg_maker_checker')
+          : t('webfig.ppp_queues.msg_queue_created');
       }
       isCreateQueueModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al persistir cola simple.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_save_queue'));
     }
   }
 
@@ -560,25 +634,30 @@
         { disabled: !queue.disabled },
       );
       if (webFigStore.handleMutationResponse(res, 60)) {
-        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+        actionMessage.value =
+          (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker');
       }
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar cola.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_toggle_queue'));
     }
   }
 
   async function handleDeleteQueue(queue: SimpleQueueItem) {
-    if (!confirm(`¿Eliminar la cola simple "${queue.name}"?`)) return;
+    if (!confirm(t('webfig.ppp_queues.confirm_delete_queue', { name: queue.name }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Cola "${queue.name}" eliminada.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_queue_deleted', { name: queue.name });
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar cola simple.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_queue'));
     }
   }
 
@@ -589,25 +668,30 @@
         { disabled: !secret.disabled },
       );
       if (webFigStore.handleMutationResponse(res, 60)) {
-        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+        actionMessage.value =
+          (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker');
       }
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar usuario PPP.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_toggle_secret'));
     }
   }
 
   async function handleDeleteSecret(secret: PppSecretItem) {
-    if (!confirm(`¿Eliminar el usuario PPP "${secret.name}"?`)) return;
+    if (!confirm(t('webfig.ppp_queues.confirm_delete_secret', { name: secret.name }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Usuario "${secret.name}" eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_secret_deleted', { name: secret.name });
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar usuario PPP.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_secret'));
     }
   }
 
@@ -651,12 +735,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Usuario PPP "${editSecretForm.value.name}" actualizado exitosamente.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_secret_updated', { name: editSecretForm.value.name });
       isEditSecretModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar usuario PPP.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_update_secret'));
     } finally {
       isLoading.value = false;
     }
@@ -686,12 +771,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Perfil PPP "${editProfileForm.value.name}" actualizado exitosamente.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_profile_updated', { name: editProfileForm.value.name });
       isEditProfileModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar perfil PPP.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_update_profile'));
     } finally {
       isLoading.value = false;
     }
@@ -727,12 +813,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Servidor PPPoE "${editServerForm.value.service_name}" actualizado exitosamente.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_server_updated', { name: editServerForm.value.service_name });
       isEditServerModalOpen.value = false;
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al actualizar servidor PPPoE.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_update_server'));
     } finally {
       isLoading.value = false;
     }
@@ -745,39 +832,47 @@
         { disabled: !srv.disabled },
       );
       if (webFigStore.handleMutationResponse(res, 60)) {
-        actionMessage.value = (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.';
+        actionMessage.value =
+          (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker');
       }
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al conmutar servidor PPPoE.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_toggle_server'));
     }
   }
 
   async function handleDeleteServer(srv: PppoeServerItem) {
-    if (!confirm(`¿Eliminar el servidor PPPoE "${srv.service_name}"?`)) return;
+    if (!confirm(t('webfig.ppp_queues.confirm_delete_server', { name: srv.service_name }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Servidor PPPoE "${srv.service_name}" eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_server_deleted', { name: srv.service_name });
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar servidor PPPoE.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_server'));
     }
   }
 
   async function handleDeleteProfile(profile: PppProfileItem) {
-    if (!confirm(`¿Eliminar el perfil PPP "${profile.name}"?`)) return;
+    if (!confirm(t('webfig.ppp_queues.confirm_delete_profile', { name: profile.name }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${profile.id}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${profile.id}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || 'Operación enviada a Maker-Checker para aprobación.'
-        : `Perfil "${profile.name}" eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail ||
+          t('webfig.ppp_queues.msg_maker_checker')
+        : t('webfig.ppp_queues.msg_profile_deleted', { name: profile.name });
       loadPppData(true);
     } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, 'Error al eliminar perfil PPP.');
+      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_profile'));
     }
   }
 
@@ -826,10 +921,9 @@
   <div class="ppp-queues-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">PPPoE & Control de Ancho de Banda (Simple Queues)</h1>
+        <h2 class="view-title">{{ t('webfig.ppp_queues.title') }}</h2>
         <p class="view-subtitle">
-          Supervisión de sesiones de abonados, usuarios PPP Secrets, perfiles y servidores PPPoE
-          MikroTik v7.
+          {{ t('webfig.ppp_queues.subtitle') }}
         </p>
       </div>
 
@@ -840,7 +934,7 @@
           class="btn-primary"
           @click="isCreateSecretModalOpen = true"
         >
-          + Crear Secreto PPP
+          {{ t('webfig.ppp_queues.btn_create_secret') }}
         </button>
         <button
           v-if="activeTab === 'ppp-profiles'"
@@ -848,7 +942,7 @@
           class="btn-primary"
           @click="isCreateProfileModalOpen = true"
         >
-          + Crear Perfil PPP
+          {{ t('webfig.ppp_queues.btn_create_profile') }}
         </button>
         <button
           v-if="activeTab === 'pppoe-servers'"
@@ -856,7 +950,7 @@
           class="btn-primary"
           @click="isCreateServerModalOpen = true"
         >
-          + Activar Servidor PPPoE
+          {{ t('webfig.ppp_queues.btn_create_server') }}
         </button>
         <button
           v-if="activeTab === 'simple-queues'"
@@ -864,7 +958,7 @@
           class="btn-primary"
           @click="openCreateQueueModal"
         >
-          + Crear Cola Simple
+          {{ t('webfig.ppp_queues.btn_create_queue') }}
         </button>
         <button
           v-if="activeTab === 'queue-tree'"
@@ -872,17 +966,17 @@
           class="btn-primary"
           @click="isCreateTreeModalOpen = true"
         >
-          + Nueva Cola Tree (HTB)
+          {{ t('webfig.ppp_queues.btn_create_tree') }}
         </button>
         <button
           id="btn-webfig-refresh"
           type="button"
           class="btn-refresh font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos PPP"
+          :aria-label="t('webfig.ppp_queues.refresh_aria')"
           @click="loadPppData(true)"
         >
-          🔄 Refrescar
+          {{ t('webfig.ppp_queues.refresh_btn') }}
         </button>
       </div>
     </header>
@@ -895,7 +989,7 @@
     </div>
 
     <!-- Navegación de Subpestañas -->
-    <nav class="subtabs-bar" role="tablist" aria-label="Módulos PPP y Colas">
+    <nav class="subtabs-bar" role="tablist" :aria-label="t('webfig.ppp_queues.subtabs_aria')">
       <button
         type="button"
         class="btn-subtab"
@@ -904,7 +998,7 @@
         :aria-selected="activeTab === 'pppoe-active'"
         @click="setTab('pppoe-active')"
       >
-        🟢 Sesiones Activas
+        {{ t('webfig.ppp_queues.tab_active') }}
       </button>
       <button
         type="button"
@@ -914,7 +1008,7 @@
         :aria-selected="activeTab === 'ppp-secrets'"
         @click="setTab('ppp-secrets')"
       >
-        🔑 Secretos / Usuarios
+        {{ t('webfig.ppp_queues.tab_secrets') }}
       </button>
       <button
         type="button"
@@ -924,7 +1018,7 @@
         :aria-selected="activeTab === 'ppp-profiles'"
         @click="setTab('ppp-profiles')"
       >
-        📋 Perfiles
+        {{ t('webfig.ppp_queues.tab_profiles') }}
       </button>
       <button
         type="button"
@@ -934,7 +1028,7 @@
         :aria-selected="activeTab === 'pppoe-servers'"
         @click="setTab('pppoe-servers')"
       >
-        📡 Servidores PPPoE
+        {{ t('webfig.ppp_queues.tab_servers') }}
       </button>
       <button
         type="button"
@@ -944,7 +1038,7 @@
         :aria-selected="activeTab === 'simple-queues'"
         @click="setTab('simple-queues')"
       >
-        ⚡ Simple Queues
+        {{ t('webfig.ppp_queues.tab_queues') }}
       </button>
       <button
         type="button"
@@ -954,7 +1048,7 @@
         :aria-selected="activeTab === 'queue-tree'"
         @click="setTab('queue-tree')"
       >
-        🌳 Queue Tree & Tipos
+        {{ t('webfig.ppp_queues.tab_queue_tree') }}
       </button>
     </nav>
 
@@ -965,18 +1059,18 @@
         <RgDataTable
           :columns="pppColumns"
           :rows="filteredPppSessions"
-          caption="Sesiones PPPoE Activas"
+          :caption="t('webfig.ppp_queues.cap_active')"
           row-key="id"
         >
           <template #actions="{ row }">
             <button
               type="button"
               class="btn-row-action btn-row-action--danger"
-              :aria-label="`Desconectar sesión PPPoE de ${row.name}`"
-              title="Desconectar / Expulsar Abonado (Kick Session)"
+              :aria-label="t('webfig.ppp_queues.kick_aria', { name: row.name })"
+              :title="t('webfig.ppp_queues.kick_title')"
               @click="handleReconnectPpp(row)"
             >
-              ⏏ Desconectar
+              {{ t('webfig.ppp_queues.kick_btn') }}
             </button>
           </template>
         </RgDataTable>
@@ -987,7 +1081,7 @@
         <RgDataTable
           :columns="secretColumns"
           :rows="pppSecrets"
-          caption="Secretos y Clientes PPP"
+          :caption="t('webfig.ppp_queues.cap_secrets')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -995,8 +1089,8 @@
               <button
                 type="button"
                 class="btn-row-action"
-                title="Editar usuario PPP"
-                :aria-label="`Editar usuario ${row.name}`"
+                :title="t('webfig.ppp_queues.edit_secret_title')"
+                :aria-label="t('webfig.ppp_queues.edit_secret_aria', { name: row.name })"
                 @click="openEditSecretModal(row)"
               >
                 ✏
@@ -1004,8 +1098,16 @@
               <button
                 type="button"
                 class="btn-row-action"
-                :title="row.disabled ? 'Habilitar usuario' : 'Deshabilitar usuario'"
-                :aria-label="row.disabled ? 'Habilitar usuario' : 'Deshabilitar usuario'"
+                :title="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_secret')
+                    : t('webfig.ppp_queues.disable_secret')
+                "
+                :aria-label="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_secret')
+                    : t('webfig.ppp_queues.disable_secret')
+                "
                 @click="handleToggleSecret(row)"
               >
                 {{ row.disabled ? '▶' : '⏸' }}
@@ -1013,8 +1115,8 @@
               <button
                 type="button"
                 class="btn-row-action btn-row-action--danger"
-                title="Eliminar usuario"
-                :aria-label="`Eliminar usuario ${row.name}`"
+                :title="t('webfig.ppp_queues.delete_secret_title')"
+                :aria-label="t('webfig.ppp_queues.delete_secret_aria', { name: row.name })"
                 @click="handleDeleteSecret(row)"
               >
                 🗑
@@ -1029,7 +1131,7 @@
         <RgDataTable
           :columns="profileColumns"
           :rows="pppProfiles"
-          caption="Perfiles de Servicio PPP"
+          :caption="t('webfig.ppp_queues.cap_profiles')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -1037,8 +1139,8 @@
               <button
                 type="button"
                 class="btn-row-action"
-                title="Editar perfil PPP"
-                :aria-label="`Editar perfil ${row.name}`"
+                :title="t('webfig.ppp_queues.edit_profile_title')"
+                :aria-label="t('webfig.ppp_queues.edit_profile_aria', { name: row.name })"
                 @click="openEditProfileModal(row)"
               >
                 ✏
@@ -1046,8 +1148,8 @@
               <button
                 type="button"
                 class="btn-row-action btn-row-action--danger"
-                title="Eliminar perfil"
-                :aria-label="`Eliminar perfil ${row.name}`"
+                :title="t('webfig.ppp_queues.delete_profile_title')"
+                :aria-label="t('webfig.ppp_queues.delete_profile_aria', { name: row.name })"
                 @click="handleDeleteProfile(row)"
               >
                 🗑
@@ -1062,7 +1164,7 @@
         <RgDataTable
           :columns="serverColumns"
           :rows="pppoeServers"
-          caption="Servidores de Autenticación PPPoE"
+          :caption="t('webfig.ppp_queues.cap_servers')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -1070,8 +1172,8 @@
               <button
                 type="button"
                 class="btn-row-action"
-                title="Editar servidor PPPoE"
-                :aria-label="`Editar servidor PPPoE ${row.service_name}`"
+                :title="t('webfig.ppp_queues.edit_server_title')"
+                :aria-label="t('webfig.ppp_queues.edit_server_aria', { name: row.service_name })"
                 @click="openEditServerModal(row)"
               >
                 ✏
@@ -1079,8 +1181,16 @@
               <button
                 type="button"
                 class="btn-row-action"
-                :title="row.disabled ? 'Habilitar servidor PPPoE' : 'Deshabilitar servidor PPPoE'"
-                :aria-label="row.disabled ? 'Habilitar servidor PPPoE' : 'Deshabilitar servidor PPPoE'"
+                :title="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_server')
+                    : t('webfig.ppp_queues.disable_server')
+                "
+                :aria-label="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_server')
+                    : t('webfig.ppp_queues.disable_server')
+                "
                 @click="handleToggleServer(row)"
               >
                 {{ row.disabled ? '▶' : '⏸' }}
@@ -1088,8 +1198,8 @@
               <button
                 type="button"
                 class="btn-row-action btn-row-action--danger"
-                title="Eliminar servidor PPPoE"
-                :aria-label="`Eliminar servidor PPPoE ${row.service_name}`"
+                :title="t('webfig.ppp_queues.delete_server_title')"
+                :aria-label="t('webfig.ppp_queues.delete_server_aria', { name: row.service_name })"
                 @click="handleDeleteServer(row)"
               >
                 🗑
@@ -1104,7 +1214,7 @@
         <RgDataTable
           :columns="queueColumns"
           :rows="simpleQueues"
-          caption="Colas de Ancho de Banda Simples"
+          :caption="t('webfig.ppp_queues.cap_queues')"
           row-key="id"
           :sortable-rows="true"
           @move-row="handleMoveSimpleQueue"
@@ -1114,8 +1224,8 @@
               <button
                 type="button"
                 class="btn-row-action"
-                title="Editar cola simple"
-                :aria-label="`Editar cola ${row.name}`"
+                :title="t('webfig.ppp_queues.edit_queue_title')"
+                :aria-label="t('webfig.ppp_queues.edit_queue_aria', { name: row.name })"
                 @click="openEditQueueModal(row)"
               >
                 ✏
@@ -1123,8 +1233,16 @@
               <button
                 type="button"
                 class="btn-row-action"
-                :title="row.disabled ? 'Habilitar cola' : 'Deshabilitar cola'"
-                :aria-label="row.disabled ? 'Habilitar cola' : 'Deshabilitar cola'"
+                :title="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_queue')
+                    : t('webfig.ppp_queues.disable_queue')
+                "
+                :aria-label="
+                  row.disabled
+                    ? t('webfig.ppp_queues.enable_queue')
+                    : t('webfig.ppp_queues.disable_queue')
+                "
                 @click="handleToggleQueue(row)"
               >
                 {{ row.disabled ? '▶' : '⏸' }}
@@ -1132,8 +1250,8 @@
               <button
                 type="button"
                 class="btn-row-action btn-row-action--danger"
-                title="Eliminar cola simple"
-                :aria-label="`Eliminar cola ${row.name}`"
+                :title="t('webfig.ppp_queues.delete_queue_title')"
+                :aria-label="t('webfig.ppp_queues.delete_queue_aria', { name: row.name })"
                 @click="handleDeleteQueue(row)"
               >
                 🗑
@@ -1145,45 +1263,60 @@
 
       <!-- Pestaña 6: Queue Tree (HTB) & Tipos -->
       <div v-else-if="activeTab === 'queue-tree'" class="font-tabular">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <div
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+          "
+        >
           <div>
-            <h3 style="margin: 0; color: #00e5ff;">🌳 Árbol de Colas Jerárquicas HTB (/queue/tree)</h3>
-            <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">Asignación de prioridades y límites de ancho de banda por marcas de paquetes (packet-mark).</p>
+            <h3 style="margin: 0; color: #00e5ff">{{ t('webfig.ppp_queues.tree_heading') }}</h3>
+            <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+              {{ t('webfig.ppp_queues.tree_subtitle') }}
+            </p>
           </div>
           <button type="button" class="btn-primary" @click="isCreateTreeModalOpen = true">
-            + Nueva Cola Tree
+            {{ t('webfig.ppp_queues.btn_new_tree') }}
           </button>
         </div>
 
-        <table class="rg-table font-tabular" style="width: 100%;">
+        <table class="rg-table font-tabular" style="width: 100%">
           <thead>
             <tr>
-              <th scope="col">Nombre</th>
-              <th scope="col">Padre (Parent)</th>
-              <th scope="col">Marca de Paquete</th>
-              <th scope="col">Limit At (Garantizado)</th>
-              <th scope="col">Max Limit (Tope)</th>
-              <th scope="col">Prioridad</th>
-              <th scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_name') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_parent') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_packet_mark') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_limit_at') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_max_limit') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.th_priority') }}</th>
+              <th scope="col">{{ t('webfig.ppp_queues.col_actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="queueTrees.length === 0">
-              <td colspan="7" class="text-center" style="padding: 1rem; color: #64748b;">No hay colas de árbol HTB configuradas en el router.</td>
+              <td colspan="7" class="text-center" style="padding: 1rem; color: #64748b">
+                {{ t('webfig.ppp_queues.tree_empty') }}
+              </td>
             </tr>
-            <tr v-for="t in queueTrees" :key="String(t.name || t['.id'] || '')">
-              <td class="font-bold text-cyan font-mono">{{ t.name }}</td>
-              <td class="font-mono">{{ t.parent }}</td>
-              <td class="font-mono text-emerald">{{ t['packet-mark'] || t.packet_mark || 'no-mark' }}</td>
-              <td class="font-mono">{{ t['limit-at'] || t.limit_at || '0' }}</td>
-              <td class="font-mono font-bold">{{ t['max-limit'] || t.max_limit || '0' }}</td>
-              <td><span class="badge-type">P{{ t.priority || 8 }}</span></td>
+            <tr v-for="tree in queueTrees" :key="String(tree.name || tree['.id'] || '')">
+              <td class="font-bold text-cyan font-mono">{{ tree.name }}</td>
+              <td class="font-mono">{{ tree.parent }}</td>
+              <td class="font-mono text-emerald">
+                {{ tree['packet-mark'] || tree.packet_mark || 'no-mark' }}
+              </td>
+              <td class="font-mono">{{ tree['limit-at'] || tree.limit_at || '0' }}</td>
+              <td class="font-mono font-bold">{{ tree['max-limit'] || tree.max_limit || '0' }}</td>
+              <td>
+                <span class="badge-type">P{{ tree.priority || 8 }}</span>
+              </td>
               <td>
                 <button
                   type="button"
                   class="btn-row-action btn-row-action--danger"
-                  title="Eliminar cola Tree"
-                  @click="handleDeleteQueueTree(t)"
+                  :title="t('webfig.ppp_queues.delete_tree_title')"
+                  @click="handleDeleteQueueTree(tree)"
                 >
                   🗑
                 </button>
@@ -1193,14 +1326,26 @@
         </table>
 
         <!-- Visualizador de Queue Types -->
-        <div style="margin-top: 1.5rem; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">📋 Tipos de Colas Disponibles (/queue/type) ({{ queueTypes.length }})</h4>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <div
+          style="
+            margin-top: 1.5rem;
+            background: rgba(15, 23, 42, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 8px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            {{ t('webfig.ppp_queues.queue_types_heading', { count: queueTypes.length }) }}
+          </h4>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
             <span
               v-for="qt in queueTypes"
               :key="String(qt.name || qt['.id'] || '')"
               class="badge-type font-mono"
-              :title="`Kind: ${qt.kind || 'default'}`"
+              :title="
+                t('webfig.ppp_queues.queue_type_title', { kind: String(qt.kind || 'default') })
+              "
             >
               {{ qt.name }} ({{ qt.kind || 'pcq' }})
             </span>
@@ -1226,30 +1371,40 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-secret-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-secret-title">Crear Secreto / Usuario PPP</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateSecretModalOpen = false">
+          <h2 id="modal-secret-title">{{ t('webfig.ppp_queues.modal_create_secret_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateSecretModalOpen = false"
+          >
             ✕
           </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateSecret">
           <div class="form-group">
-            <label for="sec-name">Nombre de Usuario:</label>
-            <input id="sec-name" v-model="newSecret.name" required placeholder="ej. usuario01" />
+            <label for="sec-name">{{ t('webfig.ppp_queues.lbl_username') }}</label>
+            <input
+              id="sec-name"
+              v-model="newSecret.name"
+              required
+              :placeholder="t('webfig.ppp_queues.ph_username')"
+            />
           </div>
           <div class="form-group">
-            <label for="sec-pwd">Contraseña:</label>
+            <label for="sec-pwd">{{ t('webfig.ppp_queues.lbl_password') }}</label>
             <input
               id="sec-pwd"
               v-model="newSecret.password"
               type="password"
               required
-              placeholder="Contraseña segura"
+              :placeholder="t('webfig.ppp_queues.ph_password')"
             />
           </div>
           <div class="form-group">
-            <label for="sec-svc">Servicio:</label>
+            <label for="sec-svc">{{ t('webfig.ppp_queues.lbl_service') }}</label>
             <select id="sec-svc" v-model="newSecret.service">
-              <option value="any">Cualquiera (any)</option>
+              <option value="any">{{ t('webfig.ppp_queues.opt_any') }}</option>
               <option value="pppoe">PPPoE</option>
               <option value="pptp">PPTP</option>
               <option value="l2tp">L2TP</option>
@@ -1257,35 +1412,43 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="sec-prof">Perfil:</label>
-            <input id="sec-prof" v-model="newSecret.profile" placeholder="ej. default" />
-          </div>
-          <div class="form-group">
-            <label for="sec-local">IP Local (Gateway Opcional):</label>
-            <input id="sec-local" v-model="newSecret.local_address" placeholder="ej. 10.10.10.1" />
-          </div>
-          <div class="form-group">
-            <label for="sec-remote">IP Remota (Cliente Opcional):</label>
+            <label for="sec-prof">{{ t('webfig.ppp_queues.lbl_profile') }}</label>
             <input
-              id="sec-remote"
-              v-model="newSecret.remote_address"
-              placeholder="ej. 10.10.10.50"
+              id="sec-prof"
+              v-model="newSecret.profile"
+              :placeholder="t('webfig.ppp_queues.ph_profile')"
             />
           </div>
           <div class="form-group">
-            <label for="sec-caller-id">Candado MAC / Caller-ID (Opcional):</label>
+            <label for="sec-local">{{ t('webfig.ppp_queues.lbl_local_ip_opt') }}</label>
+            <input
+              id="sec-local"
+              v-model="newSecret.local_address"
+              :placeholder="t('webfig.ppp_queues.ph_local_ip')"
+            />
+          </div>
+          <div class="form-group">
+            <label for="sec-remote">{{ t('webfig.ppp_queues.lbl_remote_ip_opt') }}</label>
+            <input
+              id="sec-remote"
+              v-model="newSecret.remote_address"
+              :placeholder="t('webfig.ppp_queues.ph_remote_ip')"
+            />
+          </div>
+          <div class="form-group">
+            <label for="sec-caller-id">{{ t('webfig.ppp_queues.lbl_caller_id_opt') }}</label>
             <input
               id="sec-caller-id"
               v-model="newSecret.caller_id"
-              placeholder="ej. AA:BB:CC:11:22:33"
+              :placeholder="t('webfig.ppp_queues.ph_mac')"
             />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateSecretModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Crear con Safe Mode
+              {{ t('webfig.ppp_queues.btn_create_safemode') }}
             </button>
           </footer>
         </form>
@@ -1300,41 +1463,57 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-profile-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-profile-title">Crear Perfil PPP</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateProfileModalOpen = false">
+          <h2 id="modal-profile-title">{{ t('webfig.ppp_queues.modal_create_profile_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateProfileModalOpen = false"
+          >
             ✕
           </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateProfile">
           <div class="form-group">
-            <label for="prof-name">Nombre del Perfil:</label>
-            <input id="prof-name" v-model="newProfile.name" required placeholder="ej. plan-20m" />
-          </div>
-          <div class="form-group">
-            <label for="prof-rate">Rate Limit (Subida/Bajada):</label>
-            <input id="prof-rate" v-model="newProfile.rate_limit" placeholder="ej. 10M/20M" />
-          </div>
-          <div class="form-group">
-            <label for="prof-dns">Servidores DNS:</label>
+            <label for="prof-name">{{ t('webfig.ppp_queues.lbl_profile_name') }}</label>
             <input
-              id="prof-dns"
-              v-model="newProfile.dns_server"
-              placeholder="ej. 1.1.1.1,8.8.8.8"
+              id="prof-name"
+              v-model="newProfile.name"
+              required
+              :placeholder="t('webfig.ppp_queues.ph_profile_name')"
             />
           </div>
           <div class="form-group">
-            <label for="prof-only-one">Sesión Única (Only One — Anti-Duplicidad):</label>
+            <label for="prof-rate">{{ t('webfig.ppp_queues.lbl_rate_limit') }}</label>
+            <input
+              id="prof-rate"
+              v-model="newProfile.rate_limit"
+              :placeholder="t('webfig.ppp_queues.ph_rate_limit')"
+            />
+          </div>
+          <div class="form-group">
+            <label for="prof-dns">{{ t('webfig.ppp_queues.lbl_dns_servers') }}</label>
+            <input
+              id="prof-dns"
+              v-model="newProfile.dns_server"
+              :placeholder="t('webfig.ppp_queues.ph_dns')"
+            />
+          </div>
+          <div class="form-group">
+            <label for="prof-only-one">{{ t('webfig.ppp_queues.lbl_only_one_isp') }}</label>
             <select id="prof-only-one" v-model="newProfile.only_one">
-              <option value="yes">yes (Recomendado ISP)</option>
+              <option value="yes">{{ t('webfig.ppp_queues.opt_yes_isp') }}</option>
               <option value="default">default</option>
               <option value="no">no</option>
             </select>
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateProfileModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn-primary" :disabled="isLoading">Crear Perfil</button>
+            <button type="submit" class="btn-primary" :disabled="isLoading">
+              {{ t('webfig.ppp_queues.btn_create_profile_submit') }}
+            </button>
           </footer>
         </form>
       </div>
@@ -1348,36 +1527,45 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-server-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-server-title">Activar Servidor PPPoE</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateServerModalOpen = false">
+          <h2 id="modal-server-title">{{ t('webfig.ppp_queues.modal_create_server_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateServerModalOpen = false"
+          >
             ✕
           </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateServer">
           <div class="form-group">
-            <label for="srv-name">Nombre del Servicio:</label>
+            <label for="srv-name">{{ t('webfig.ppp_queues.lbl_service_name') }}</label>
             <input
               id="srv-name"
               v-model="newServer.service_name"
               required
-              placeholder="ej. pppoe-clientes"
+              :placeholder="t('webfig.ppp_queues.ph_service_name')"
             />
           </div>
           <div class="form-group">
-            <label for="srv-iface">Interfaz Física / Bridge:</label>
+            <label for="srv-iface">{{ t('webfig.ppp_queues.lbl_iface_bridge') }}</label>
             <input
               id="srv-iface"
               v-model="newServer.interface"
               required
-              placeholder="ej. bridge1 o ether3"
+              :placeholder="t('webfig.ppp_queues.ph_iface_bridge')"
             />
           </div>
           <div class="form-group">
-            <label for="srv-prof">Perfil Predeterminado:</label>
-            <input id="srv-prof" v-model="newServer.default_profile" placeholder="ej. default" />
+            <label for="srv-prof">{{ t('webfig.ppp_queues.lbl_default_profile') }}</label>
+            <input
+              id="srv-prof"
+              v-model="newServer.default_profile"
+              :placeholder="t('webfig.ppp_queues.ph_profile')"
+            />
           </div>
           <div class="form-group">
-            <label for="srv-mtu">Max MTU:</label>
+            <label for="srv-mtu">{{ t('webfig.ppp_queues.lbl_max_mtu') }}</label>
             <input
               id="srv-mtu"
               v-model.number="newServer.max_mtu"
@@ -1387,7 +1575,7 @@
             />
           </div>
           <div class="form-group">
-            <label for="srv-keepalive">Keepalive Timeout (s) — Anti-Sesión Fantasma:</label>
+            <label for="srv-keepalive">{{ t('webfig.ppp_queues.lbl_keepalive_anti') }}</label>
             <input
               id="srv-keepalive"
               v-model.number="newServer.keepalive_timeout"
@@ -1397,21 +1585,24 @@
             />
           </div>
           <div class="form-group">
-            <label for="srv-one-session" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <label
+              for="srv-one-session"
+              style="display: flex; align-items: center; gap: 8px; cursor: pointer"
+            >
               <input
                 id="srv-one-session"
                 v-model="newServer.one_session_per_host"
                 type="checkbox"
               />
-              Una sesión por MAC (one-session-per-host = yes)
+              {{ t('webfig.ppp_queues.lbl_one_session_mac') }}
             </label>
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateServerModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Activar Servidor
+              {{ t('webfig.ppp_queues.btn_activate_server') }}
             </button>
           </footer>
         </form>
@@ -1424,24 +1615,43 @@
       class="modal-backdrop"
       @click.self="isEditSecretModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-secret-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-secret-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-secret-title">Editar Usuario / Secreto PPP ({{ editSecretForm.name }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditSecretModalOpen = false">✕</button>
+          <h2 id="modal-edit-secret-title">
+            {{ t('webfig.ppp_queues.modal_edit_secret_title', { name: editSecretForm.name }) }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditSecretModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateSecret">
           <div class="form-group">
-            <label for="edit-sec-name">Nombre de Usuario:</label>
+            <label for="edit-sec-name">{{ t('webfig.ppp_queues.lbl_username') }}</label>
             <input id="edit-sec-name" v-model="editSecretForm.name" required />
           </div>
           <div class="form-group">
-            <label for="edit-sec-pwd">Nueva Contraseña (dejar en blanco para conservar):</label>
-            <input id="edit-sec-pwd" v-model="editSecretForm.password" type="password" placeholder="Sin cambios" />
+            <label for="edit-sec-pwd">{{ t('webfig.ppp_queues.lbl_new_password_opt') }}</label>
+            <input
+              id="edit-sec-pwd"
+              v-model="editSecretForm.password"
+              type="password"
+              :placeholder="t('webfig.ppp_queues.ph_no_changes')"
+            />
           </div>
           <div class="form-group">
-            <label for="edit-sec-svc">Servicio:</label>
+            <label for="edit-sec-svc">{{ t('webfig.ppp_queues.lbl_service') }}</label>
             <select id="edit-sec-svc" v-model="editSecretForm.service">
-              <option value="any">Cualquiera (any)</option>
+              <option value="any">{{ t('webfig.ppp_queues.opt_any') }}</option>
               <option value="pppoe">PPPoE</option>
               <option value="pptp">PPTP</option>
               <option value="l2tp">L2TP</option>
@@ -1449,31 +1659,35 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="edit-sec-prof">Perfil:</label>
+            <label for="edit-sec-prof">{{ t('webfig.ppp_queues.lbl_profile') }}</label>
             <input id="edit-sec-prof" v-model="editSecretForm.profile" />
           </div>
           <div class="form-group">
-            <label for="edit-sec-local">IP Local (Gateway):</label>
+            <label for="edit-sec-local">{{ t('webfig.ppp_queues.lbl_local_ip') }}</label>
             <input id="edit-sec-local" v-model="editSecretForm.local_address" />
           </div>
           <div class="form-group">
-            <label for="edit-sec-remote">IP Remota (Cliente):</label>
+            <label for="edit-sec-remote">{{ t('webfig.ppp_queues.lbl_remote_ip') }}</label>
             <input id="edit-sec-remote" v-model="editSecretForm.remote_address" />
           </div>
           <div class="form-group">
-            <label for="edit-sec-caller-id">Candado MAC / Caller-ID (dejar vacío para liberar):</label>
-            <input id="edit-sec-caller-id" v-model="editSecretForm.caller_id" placeholder="ej. AA:BB:CC:11:22:33" />
+            <label for="edit-sec-caller-id">{{ t('webfig.ppp_queues.lbl_caller_id_clear') }}</label>
+            <input
+              id="edit-sec-caller-id"
+              v-model="editSecretForm.caller_id"
+              :placeholder="t('webfig.ppp_queues.ph_mac')"
+            />
           </div>
           <div class="form-group">
-            <label for="edit-sec-comment">Comentario:</label>
+            <label for="edit-sec-comment">{{ t('webfig.ppp_queues.lbl_comment') }}</label>
             <input id="edit-sec-comment" v-model="editSecretForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditSecretModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('webfig.ppp_queues.btn_save_changes') }}
             </button>
           </footer>
         </form>
@@ -1486,34 +1700,52 @@
       class="modal-backdrop"
       @click.self="isEditProfileModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-profile-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-profile-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-profile-title">Editar Perfil PPP ({{ editProfileForm.name }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditProfileModalOpen = false">✕</button>
+          <h2 id="modal-edit-profile-title">
+            {{ t('webfig.ppp_queues.modal_edit_profile_title', { name: editProfileForm.name }) }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditProfileModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateProfile">
           <div class="form-group">
-            <label for="edit-prof-name">Nombre del Perfil:</label>
+            <label for="edit-prof-name">{{ t('webfig.ppp_queues.lbl_profile_name') }}</label>
             <input id="edit-prof-name" v-model="editProfileForm.name" required />
           </div>
           <div class="form-group">
-            <label for="edit-prof-local">Pool / IP Local:</label>
+            <label for="edit-prof-local">{{ t('webfig.ppp_queues.lbl_local_pool') }}</label>
             <input id="edit-prof-local" v-model="editProfileForm.local_address" />
           </div>
           <div class="form-group">
-            <label for="edit-prof-remote">Pool / IP Remota:</label>
+            <label for="edit-prof-remote">{{ t('webfig.ppp_queues.lbl_remote_pool') }}</label>
             <input id="edit-prof-remote" v-model="editProfileForm.remote_address" />
           </div>
           <div class="form-group">
-            <label for="edit-prof-rate">Rate Limit (Subida/Bajada):</label>
-            <input id="edit-prof-rate" v-model="editProfileForm.rate_limit" placeholder="ej. 10M/20M" />
+            <label for="edit-prof-rate">{{ t('webfig.ppp_queues.lbl_rate_limit') }}</label>
+            <input
+              id="edit-prof-rate"
+              v-model="editProfileForm.rate_limit"
+              :placeholder="t('webfig.ppp_queues.ph_rate_limit')"
+            />
           </div>
           <div class="form-group">
-            <label for="edit-prof-dns">Servidores DNS:</label>
+            <label for="edit-prof-dns">{{ t('webfig.ppp_queues.lbl_dns_servers') }}</label>
             <input id="edit-prof-dns" v-model="editProfileForm.dns_server" />
           </div>
           <div class="form-group">
-            <label for="edit-prof-only-one">Sesión Única (Only One):</label>
+            <label for="edit-prof-only-one">{{ t('webfig.ppp_queues.lbl_only_one') }}</label>
             <select id="edit-prof-only-one" v-model="editProfileForm.only_one">
               <option value="default">default</option>
               <option value="yes">yes</option>
@@ -1522,10 +1754,10 @@
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditProfileModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('webfig.ppp_queues.btn_save_changes') }}
             </button>
           </footer>
         </form>
@@ -1538,30 +1770,52 @@
       class="modal-backdrop"
       @click.self="isEditServerModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-server-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-server-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-server-title">Editar Servidor PPPoE ({{ editServerForm.service_name }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditServerModalOpen = false">✕</button>
+          <h2 id="modal-edit-server-title">
+            {{
+              t('webfig.ppp_queues.modal_edit_server_title', { name: editServerForm.service_name })
+            }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditServerModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateServer">
           <div class="form-group">
-            <label for="edit-srv-name">Nombre del Servicio:</label>
+            <label for="edit-srv-name">{{ t('webfig.ppp_queues.lbl_service_name') }}</label>
             <input id="edit-srv-name" v-model="editServerForm.service_name" required />
           </div>
           <div class="form-group">
-            <label for="edit-srv-iface">Interfaz Física / Bridge:</label>
+            <label for="edit-srv-iface">{{ t('webfig.ppp_queues.lbl_iface_bridge') }}</label>
             <input id="edit-srv-iface" v-model="editServerForm.interface" required />
           </div>
           <div class="form-group">
-            <label for="edit-srv-prof">Perfil Predeterminado:</label>
+            <label for="edit-srv-prof">{{ t('webfig.ppp_queues.lbl_default_profile') }}</label>
             <input id="edit-srv-prof" v-model="editServerForm.default_profile" />
           </div>
           <div class="form-group">
-            <label for="edit-srv-mtu">Max MTU:</label>
-            <input id="edit-srv-mtu" v-model.number="editServerForm.max_mtu" type="number" min="1280" max="1500" />
+            <label for="edit-srv-mtu">{{ t('webfig.ppp_queues.lbl_max_mtu') }}</label>
+            <input
+              id="edit-srv-mtu"
+              v-model.number="editServerForm.max_mtu"
+              type="number"
+              min="1280"
+              max="1500"
+            />
           </div>
           <div class="form-group">
-            <label for="edit-srv-keepalive">Keepalive Timeout (s) — Anti-Sesión Fantasma:</label>
+            <label for="edit-srv-keepalive">{{ t('webfig.ppp_queues.lbl_keepalive_anti') }}</label>
             <input
               id="edit-srv-keepalive"
               v-model.number="editServerForm.keepalive_timeout"
@@ -1571,21 +1825,24 @@
             />
           </div>
           <div class="form-group">
-            <label for="edit-srv-one-session" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <label
+              for="edit-srv-one-session"
+              style="display: flex; align-items: center; gap: 8px; cursor: pointer"
+            >
               <input
                 id="edit-srv-one-session"
                 v-model="editServerForm.one_session_per_host"
                 type="checkbox"
               />
-              Una sesión por MAC (one-session-per-host = yes)
+              {{ t('webfig.ppp_queues.lbl_one_session_mac') }}
             </label>
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditServerModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('webfig.ppp_queues.btn_save_changes') }}
             </button>
           </footer>
         </form>
@@ -1600,35 +1857,60 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-tree-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-tree-title">➕ Nueva Cola HTB (Queue Tree)</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateTreeModalOpen = false">✕</button>
+          <h2 id="modal-tree-title">{{ t('webfig.ppp_queues.modal_create_tree_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateTreeModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateQueueTree">
           <div class="form-group">
-            <label for="tree-name">Nombre de la Cola *</label>
-            <input id="tree-name" v-model="newTreeForm.name" required placeholder="ej. queue-streaming" />
+            <label for="tree-name">{{ t('webfig.ppp_queues.lbl_tree_name') }}</label>
+            <input
+              id="tree-name"
+              v-model="newTreeForm.name"
+              required
+              :placeholder="t('webfig.ppp_queues.ph_tree_name')"
+            />
           </div>
           <div class="form-group">
-            <label for="tree-parent">Padre (Parent) *</label>
-            <input id="tree-parent" v-model="newTreeForm.parent" required placeholder="global / ether1" />
+            <label for="tree-parent">{{ t('webfig.ppp_queues.lbl_tree_parent') }}</label>
+            <input
+              id="tree-parent"
+              v-model="newTreeForm.parent"
+              required
+              :placeholder="t('webfig.ppp_queues.ph_tree_parent')"
+            />
           </div>
           <div class="form-group">
-            <label for="tree-pmark">Marca de Paquete (Packet Mark):</label>
-            <input id="tree-pmark" v-model="newTreeForm.packet_mark" placeholder="no-mark / streaming_pkts" />
+            <label for="tree-pmark">{{ t('webfig.ppp_queues.lbl_tree_pmark') }}</label>
+            <input
+              id="tree-pmark"
+              v-model="newTreeForm.packet_mark"
+              :placeholder="t('webfig.ppp_queues.ph_tree_pmark')"
+            />
           </div>
-          <div class="form-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <div class="form-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <div class="form-group">
-              <label for="tree-limit">Limit At (Garantizado):</label>
+              <label for="tree-limit">{{ t('webfig.ppp_queues.lbl_tree_limit') }}</label>
               <input id="tree-limit" v-model="newTreeForm.limit_at" placeholder="1M" />
             </div>
             <div class="form-group">
-              <label for="tree-max">Max Limit (Tope):</label>
+              <label for="tree-max">{{ t('webfig.ppp_queues.lbl_tree_max') }}</label>
               <input id="tree-max" v-model="newTreeForm.max_limit" placeholder="10M" />
             </div>
           </div>
           <footer class="modal-footer">
-            <button type="button" class="btn-secondary" @click="isCreateTreeModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-primary" :disabled="isLoading">Crear Cola Tree</button>
+            <button type="button" class="btn-secondary" @click="isCreateTreeModalOpen = false">
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-primary" :disabled="isLoading">
+              {{ t('webfig.ppp_queues.btn_create_tree_submit') }}
+            </button>
           </footer>
         </form>
       </div>

@@ -154,10 +154,9 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
 
   function connectEventsWebSocket(wsUrl?: string): void {
     if (typeof window === 'undefined') return;
-    if (
-      socket &&
-      (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
-    ) {
+    const wsOpen = typeof WebSocket !== 'undefined' ? (WebSocket.OPEN ?? 1) : 1;
+    const wsConnecting = typeof WebSocket !== 'undefined' ? (WebSocket.CONNECTING ?? 0) : 0;
+    if (socket && (socket.readyState === wsOpen || socket.readyState === wsConnecting)) {
       return;
     }
 
@@ -185,8 +184,7 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
         }
         // Reintento con backoff exponencial y jitter
         const delayMs =
-          Math.min(30000, 1000 * Math.pow(2, reconnectAttempts)) +
-          Math.floor(Math.random() * 500);
+          Math.min(30000, 1000 * Math.pow(2, reconnectAttempts)) + Math.floor(Math.random() * 500);
         reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);

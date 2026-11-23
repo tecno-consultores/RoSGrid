@@ -606,7 +606,8 @@ async def test_tenant_features_endpoints(
         assert res_patch.status_code == 200, f"res_patch failed: {res_patch.status_code} - {res_patch.text}"
         data_patch = res_patch.json()
         assert data_patch["isp_module_enabled"] is False
-        assert data_patch["bgp_looking_glass_enabled"] is True
+        assert data_patch["bgp_looking_glass_enabled"] is False
+        assert data_patch["sla_tracker_enabled"] is False
         assert data_patch["rogue_dhcp_enabled"] is False
         assert data_patch["mass_outage_threshold"] == 25
         assert data_patch["default_locale"] == "en"

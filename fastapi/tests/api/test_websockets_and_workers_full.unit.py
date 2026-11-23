@@ -648,7 +648,7 @@ async def test_runner_orchestrator_main() -> None:
 
     # main() entrypoint
     with (
-        patch("asyncio.run") as mock_run,
+        patch("asyncio.run", side_effect=lambda coro: coro.close()) as mock_run,
     ):
         main()
         mock_run.assert_called_once()

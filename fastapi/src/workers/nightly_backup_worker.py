@@ -13,10 +13,10 @@ from typing import Any
 from sqlalchemy import desc, select
 from sqlalchemy.orm import selectinload
 
-from src.api.v1.backups import export_router_rsc
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
 from src.db.session import async_session_maker
+from src.mikrotik.rsc_export import export_router_rsc
 from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
 from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import Router, RouterAdminStateEnum
@@ -111,7 +111,7 @@ async def _backup_single_router_isolated(
     from src.db.session import set_tenant_context
 
     async with async_session_maker() as r_session:
-        is_real = type(r_session) is AsyncSession
+        is_real = isinstance(r_session, AsyncSession)
         if is_real:
             await set_tenant_context(r_session, tenant_id, is_superadmin=False)
         reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == router_id)
@@ -138,7 +138,7 @@ async def run_nightly_backup_cycle() -> None:
 
     logger.info("Iniciando ronda de respaldos nocturnos deduplicados...")
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, None, is_superadmin=True)
         stmt = (
             select(Router)
@@ -157,7 +157,7 @@ async def run_nightly_backup_cycle() -> None:
         await _backup_single_router_isolated(r_id, t_id, fallback_r)
 
     async with async_session_maker() as purge_session:
-        if type(purge_session) is AsyncSession:
+        if isinstance(purge_session, AsyncSession):
             await set_tenant_context(purge_session, None, is_superadmin=True)
         purged_count = await _purge_expired_backups(purge_session)
         await purge_session.commit()

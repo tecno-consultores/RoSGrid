@@ -115,6 +115,7 @@ async def test_golden_templates_listing_and_creation(
     sample_tenant_id: uuid.UUID, sample_claims: dict[str, str]
 ) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     # List when empty returns canonical default baselines
     db.execute.return_value = MockDbResult([])
     defaults = await list_golden_templates(db=db, claims=sample_claims)
@@ -166,12 +167,16 @@ async def test_check_config_drift_identifies_unauthorized_changes(
     ]
 
     mock_client = AsyncMock()
-    # Simulate active config with unauthorized telnet enabled
-    mock_client.request.return_value = {
-        "script": "/ip service set telnet disabled=no\n/ip service set ftp disabled=yes\n/ip firewall filter add chain=input action=accept"
+    # Simulate active config with unauthorized telnet enabled via RouterOS v7 POST /export
+    mock_client.get.return_value = []
+    mock_client.post.return_value = {
+        "ret": "/ip service set telnet disabled=no\n/ip service set ftp disabled=yes\n/ip firewall filter add chain=input action=accept"
     }
 
-    with patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)):
+    with (
+        patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)),
+        patch("src.mikrotik.rsc_export.asyncio.sleep", AsyncMock()),
+    ):
         res = await check_config_drift(router_id=router_id, db=db, claims=sample_claims)
         assert res.drift_detected is True
         assert res.router_name == "Edge-Router-01"
@@ -280,6 +285,7 @@ async def test_provision_sdwan_spoke_and_topology(
     sample_tenant_id: uuid.UUID, sample_claims: dict[str, str], mock_request: MagicMock
 ) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     hub_id = uuid.uuid4()
     spoke_id = uuid.uuid4()
 
@@ -307,9 +313,39 @@ async def test_provision_sdwan_spoke_and_topology(
     mock_audit_entry = MagicMock()
     mock_audit_entry.id = uuid.uuid4()
 
-    with patch(
-        "src.api.v1.sdwan.write_audit_log", make_asserting_audit_mock(return_value=mock_audit_entry)
-    ) as mock_sdwan_audit1:
+    hub_client = AsyncMock()
+    hub_client.get.side_effect = [
+        [],  # /interface/wireguard (missing -> PUT creates)
+        [],  # /ip/address
+        [],  # /interface/wireguard/peers
+    ]
+    hub_client.put.return_value = {".id": "*W1", "public-key": "HubWgRealPubKey111111111111111111111111111="}
+    hub_client.close = AsyncMock()
+
+    spoke_client = AsyncMock()
+    spoke_client.get.side_effect = [
+        [],  # /interface/wireguard
+        [],  # /ip/address
+        [],  # /interface/wireguard/peers
+    ]
+    spoke_client.put.return_value = {".id": "*W2", "public-key": "SpokeWgRealPubKey2222222222222222222222222="}
+    spoke_client.close = AsyncMock()
+
+    async def _fake_router_client(rid: uuid.UUID, *args: Any, **kwargs: Any) -> tuple[Router, AsyncMock]:
+        if rid == hub_id:
+            return hub_router, hub_client
+        return spoke_router, spoke_client
+
+    async def _run_coro(client: Any, menu: str, action: str, coro_fn: Any, **kw: Any) -> Any:
+        return await coro_fn()
+
+    with (
+        patch("src.api.v1.sdwan.get_router_and_client", side_effect=_fake_router_client),
+        patch("src.api.v1.sdwan.execute_safe_mutation", AsyncMock(side_effect=_run_coro)),
+        patch(
+            "src.api.v1.sdwan.write_audit_log", make_asserting_audit_mock(return_value=mock_audit_entry)
+        ) as mock_sdwan_audit1,
+    ):
         req = SdwanProvisionSpokeRequest(
             hub_router_id=hub_id,
             spoke_router_id=spoke_id,
@@ -321,10 +357,16 @@ async def test_provision_sdwan_spoke_and_topology(
         assert tunnel_res.spoke_name == "Maracaibo-Branch"
         assert tunnel_res.status == "ACTIVE"
         assert tunnel_res.routing_protocol == "BGP"
+        assert tunnel_res.spoke_public_key == "SpokeWgRealPubKey2222222222222222222222222="
+        assert tunnel_res.rx_bytes == 0
+        assert tunnel_res.tx_bytes == 0
+        assert tunnel_res.latency_ms == 0.0
         db.add.assert_called_once()
         mock_sdwan_audit1.assert_awaited_once()
+        hub_client.close.assert_awaited_once()
+        spoke_client.close.assert_awaited_once()
 
-    # Topology query
+    # Topology query with live WireGuard peers & ICMP ping
     tunnel_obj = SdwanSpokeTunnel(
         id=uuid.uuid4(),
         tenant_id=sample_tenant_id,
@@ -334,7 +376,7 @@ async def test_provision_sdwan_spoke_and_topology(
         interface_name="wg-sdwan0",
         allocated_subnet="10.250.0.0/31",
         hub_endpoint="200.1.1.1:51820",
-        spoke_public_key="k3YMockWireGuardPublicKey==",
+        spoke_public_key="SpokeWgRealPubKey2222222222222222222222222=",
         routing_protocol="BGP",
         multi_wan_failover_enabled=True,
         status="ACTIVE",
@@ -343,11 +385,30 @@ async def test_provision_sdwan_spoke_and_topology(
     )
     db.execute.side_effect = [
         MockDbResult([tunnel_obj]),
-        MockDbResult([hub_router, spoke_router]),
+        MockDbResult([hub_router]),
     ]
-    topo = await get_sdwan_topology(tenant_id=sample_tenant_id, db=db, claims=sample_claims)
+    topo_hub_client = AsyncMock()
+    topo_hub_client.get.return_value = [
+        {
+            ".id": "*P1",
+            "interface": "wg-sdwan0",
+            "public-key": "SpokeWgRealPubKey2222222222222222222222222=",
+            "rx": "987654",
+            "tx": "1234567",
+            "last-handshake": "15s",
+        }
+    ]
+    topo_hub_client.post.return_value = [{"time": "6ms400us", "packet-loss": "0"}]
+    topo_hub_client.close = AsyncMock()
+    with patch("src.api.v1.sdwan.get_router_and_client", AsyncMock(return_value=(hub_router, topo_hub_client))):
+        topo = await get_sdwan_topology(tenant_id=sample_tenant_id, db=db, claims=sample_claims)
     assert topo.total_spokes == 1
+    assert topo.active_spokes == 1
     assert len(topo.tunnels) == 1
+    assert topo.tunnels[0].rx_bytes == 987654
+    assert topo.tunnels[0].tx_bytes == 1234567
+    assert topo.tunnels[0].latency_ms == 6.4
+    topo_hub_client.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -562,6 +623,7 @@ async def test_rogue_dhcp_detection_and_port_isolation(
 @pytest.mark.asyncio
 async def test_sla_metrics_query_and_probe_trigger(sample_tenant_id: uuid.UUID, sample_claims: dict[str, str]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     router_id = uuid.uuid4()
     mock_router = Router(
         id=router_id,
@@ -752,6 +814,7 @@ async def test_get_sla_metrics_empty_returns_zero_synthetic_data(
 @pytest.mark.asyncio
 async def test_capsman_overview_ssids_and_clients(sample_tenant_id: uuid.UUID, sample_claims: dict[str, str]) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     router_id = uuid.uuid4()
     mock_router = Router(
         id=router_id,
@@ -903,8 +966,30 @@ async def test_cis_1_8_bruteforce_remediation_and_audit_reactivity(
         mock_redis.sadd.assert_called_once()
         mock_cis_audit.assert_awaited_once()
 
-    # Re-auditoría reactiva: con reglas presentes en el router o en KeyDB
+    # Re-auditoría reactiva: la telemetría viva manda sobre KeyDB; si faltan reglas en firewall debe seguir en False
     mock_redis.smembers.return_value = {b"CIS-1.8"}
+    with (
+        patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)),
+        patch("src.api.v1.compliance.get_redis_client", return_value=mock_redis),
+    ):
+        stale_audit = await run_cis_audit(router_id=router_id, db=db, claims=sample_claims)
+        cis18_stale = next(d for d in stale_audit.directives if d.code == "CIS-1.8")
+        assert cis18_stale.passed is False
+
+    # Re-auditoría reactiva con reglas CIS-1.8 presentes en la telemetría viva del firewall
+    async def _re_audit_get(path: str, *args: object, **kwargs: object) -> list[dict[str, object]] | dict[str, object]:
+        if path == "/ip/firewall/filter":
+            return [{"chain": "input", "action": "drop", "src-address-list": "ssh_blacklist", "comment": "CIS-1.8"}]
+        if path == "/ip/service":
+            return [
+                {"name": "telnet", "disabled": True},
+                {"name": "ftp", "disabled": True},
+                {"name": "www", "disabled": True},
+                {"name": "api", "disabled": True},
+            ]
+        return []
+
+    mock_client.get.side_effect = _re_audit_get
     with (
         patch("src.api.v1.compliance.get_router_and_client", return_value=(mock_router, mock_client)),
         patch("src.api.v1.compliance.get_redis_client", return_value=mock_redis),

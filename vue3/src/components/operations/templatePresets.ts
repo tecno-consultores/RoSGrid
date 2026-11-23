@@ -207,8 +207,7 @@ export const PREDEFINED_TEMPLATES: PredefinedTemplate[] = [
           topics: 'interface,warning,critical',
           action: ROSGRID_SYSLOG_ACTION,
         },
-        cli_command:
-          '/system logging add topics=interface,warning,critical action="rosgridsyslog"',
+        cli_command: '/system logging add topics=interface,warning,critical action="rosgridsyslog"',
       },
       {
         method: 'PUT',

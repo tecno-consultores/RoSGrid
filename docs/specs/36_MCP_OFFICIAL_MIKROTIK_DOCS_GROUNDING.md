@@ -215,10 +215,10 @@ Se diseñará el servicio asíncrono `MikrotikDocsService` con las siguientes re
 ## 6. Integración en el Endpoint MCP (`fastapi/src/api/v1/mcp.py`)
 
 1. **Ampliación de `_MCP_TOOLS`:**
-   - Se registran las definiciones de `rosgrid_search_mikrotik_docs` y `rosgrid_get_mikrotik_doc_topic` en la lista devuelta por `tools/list` (llegando a 22 tools en total).
+   - Se registran las definiciones de `rosgrid_search_mikrotik_docs` y `rosgrid_get_mikrotik_doc_topic` en la lista devuelta por `tools/list` (ampliada posteriormente a 23 tools en Spec 72).
 2. **Ampliación del Dispatcher `_execute_mcp_tool`:**
    - Incorporación de los manejadores `_mcp_search_mikrotik_docs` y `_mcp_get_mikrotik_doc_topic`.
-   - Estas dos herramientas de consulta **no requieren `router_id`**, pero sí exigen autenticación válida `SERVICE_ACCOUNT` o administrativa, y aplican el contador de *Rate-Limiting* en KeyDB (`ROSGRID_MCP_RATE_LIMIT_PER_MIN`).
+   - Estas dos herramientas de consulta **no requieren `router_id`**, pero sí exigen autenticación válida `SERVICE_ACCOUNT` (`scope: "mcp_only"` y lista blanca CIDR), y aplican el contador de *Rate-Limiting* en KeyDB (`ROSGRID_MCP_RATE_LIMIT_PER_MIN`).
 
 ---
 

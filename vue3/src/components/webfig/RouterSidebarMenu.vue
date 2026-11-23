@@ -32,10 +32,25 @@
   );
 
   const layer2Catalog = ref<Layer2CatalogItem[]>([
-    { ros_path: 'mpls/interface', title: 'MPLS Interfaces', category: 'MPLS & VPLS', is_singleton: false },
+    {
+      ros_path: 'mpls/interface',
+      title: 'MPLS Interfaces',
+      category: 'MPLS & VPLS',
+      is_singleton: false,
+    },
     { ros_path: 'mpls/ldp', title: 'LDP Instance', category: 'MPLS & VPLS', is_singleton: false },
-    { ros_path: 'interface/vpls', title: 'VPLS Tunnels', category: 'MPLS & VPLS', is_singleton: false },
-    { ros_path: 'certificate', title: 'Certificates', category: 'Certificates & Security', is_singleton: false },
+    {
+      ros_path: 'interface/vpls',
+      title: 'VPLS Tunnels',
+      category: 'MPLS & VPLS',
+      is_singleton: false,
+    },
+    {
+      ros_path: 'certificate',
+      title: 'Certificates',
+      category: 'Certificates & Security',
+      is_singleton: false,
+    },
     { ros_path: 'snmp', title: 'SNMP Settings', category: 'SNMP & Management', is_singleton: true },
     {
       ros_path: 'snmp/community',
@@ -172,7 +187,9 @@
           <button
             type="button"
             class="nav-item"
-            :class="{ 'nav-item--active': route.path.includes('/ip') && !route.path.includes('/ipv6') }"
+            :class="{
+              'nav-item--active': route.path.includes('/ip') && !route.path.includes('/ipv6'),
+            }"
             @click="navigateTo('ip')"
           >
             <span class="item-icon">🔢</span>

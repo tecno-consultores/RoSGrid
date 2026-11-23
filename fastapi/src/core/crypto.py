@@ -6,7 +6,7 @@ import base64
 import os
 
 from argon2 import PasswordHasher, Type
-from argon2.exceptions import VerificationError, VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -71,7 +71,7 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
     try:
         return _PASSWORD_HASHER.verify(hashed, password)
-    except (VerifyMismatchError, VerificationError):
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
 

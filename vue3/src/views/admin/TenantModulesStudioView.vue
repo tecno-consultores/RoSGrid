@@ -47,7 +47,9 @@
       }
 
       // 2. Cargar features del tenant
-      const featRes = await http.get<TenantFeatureFlags>(`/api/v1/tenants/${tenantId.value}/features`);
+      const featRes = await http.get<TenantFeatureFlags>(
+        `/api/v1/tenants/${tenantId.value}/features`,
+      );
       tenantFeatures.value = { ...defaultTenantFeatures, ...(featRes.data || {}) };
     } catch {
       errorMessage.value = 'No se pudieron cargar los datos y capacidades de la empresa.';
@@ -78,7 +80,10 @@
         saveSuccessMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const apiErr = err as { data?: { detail?: string | Array<{ msg?: string; loc?: string[] }> }; message?: string };
+      const apiErr = err as {
+        data?: { detail?: string | Array<{ msg?: string; loc?: string[] }> };
+        message?: string;
+      };
       const detailMsg = apiErr?.data?.detail;
       if (typeof detailMsg === 'string') {
         errorMessage.value = `Error al guardar: ${detailMsg}`;
@@ -118,9 +123,7 @@
         {{ t('tenants_mgmt.studio_title', 'Estudio de Módulos y Capacidades de Organización') }}
       </h1>
       <div class="breadcrumbs">
-        <router-link to="/admin/tenants" class="breadcrumb-link">
-          Empresas (Tenants)
-        </router-link>
+        <router-link to="/admin/tenants" class="breadcrumb-link"> Empresas (Tenants) </router-link>
         <span class="breadcrumb-sep">❯</span>
         <span class="breadcrumb-current">{{ currentTenant?.name || tenantId }}</span>
         <span class="breadcrumb-sep">❯</span>
@@ -182,7 +185,12 @@
       <p>{{ t('tenants_mgmt.studio_loading', 'Cargando capacidades de la empresa...') }}</p>
     </div>
 
-    <div v-else class="studio-main-content" role="region" aria-label="Configuración de módulos de la organización">
+    <div
+      v-else
+      class="studio-main-content"
+      role="region"
+      aria-label="Configuración de módulos de la organización"
+    >
       <h2 class="sr-only">
         {{
           activeTab === 'matrix'

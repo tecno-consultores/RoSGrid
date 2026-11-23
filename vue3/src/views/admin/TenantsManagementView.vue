@@ -5,8 +5,9 @@
   /* eslint-disable security/detect-object-injection */
   import { ref, onMounted } from 'vue';
   import { useRouter } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { validateStigPassword } from '@/utils/passwordPolicy';
   import type { TenantItem } from '@/types';
   import { useAuthStore } from '@/stores/useAuthStore';
 
@@ -21,6 +22,7 @@
   // Modal de Crear Empresa
   const isCreateModalOpen = ref(false);
   const isCreating = ref(false);
+  const createTenantError = ref('');
   const newTenant = ref({
     slug: '',
     name: '',
@@ -203,8 +205,17 @@
   }
 
   async function handleCreateTenant() {
-    isCreating.value = true;
+    createTenantError.value = '';
     errorMessage.value = '';
+    const pwCheck = validateStigPassword(newTenant.value.admin_password);
+    if (!pwCheck.valid) {
+      const msg = t(pwCheck.reasonKey, pwCheck.fallbackMessage);
+      createTenantError.value = msg;
+      errorMessage.value = msg;
+      return;
+    }
+
+    isCreating.value = true;
     try {
       const payload = {
         ...newTenant.value,
@@ -220,10 +231,7 @@
         hq_latitude: Number(newTenant.value.hq_latitude) || 10.4806,
         hq_longitude: Number(newTenant.value.hq_longitude) || -66.9036,
       };
-      const res = await http.post<TenantItem | { tenant: TenantItem }>(
-        '/api/v1/tenants',
-        payload,
-      );
+      const res = await http.post<TenantItem | { tenant: TenantItem }>('/api/v1/tenants', payload);
       const created =
         res.data && 'tenant' in res.data && res.data.tenant
           ? res.data.tenant
@@ -252,8 +260,9 @@
         hq_longitude: -66.9036,
       };
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear la empresa.';
+      const msg = extractApiErrorMessage(err, 'Error al crear la empresa.');
+      createTenantError.value = msg;
+      errorMessage.value = msg;
     } finally {
       isCreating.value = false;
     }
@@ -334,9 +343,16 @@
   <div class="tenants-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">{{ t('tenants_mgmt.title', 'Administración de Empresas (Multi-Tenant)') }}</h1>
+        <h1 class="view-title">
+          {{ t('tenants_mgmt.title', 'Administración de Empresas (Multi-Tenant)') }}
+        </h1>
         <p class="view-subtitle">
-          {{ t('tenants_mgmt.subtitle', 'Gestión de organizaciones, cuotas de hardware MikroTik y suspensión de Tenants.') }}
+          {{
+            t(
+              'tenants_mgmt.subtitle',
+              'Gestión de organizaciones, cuotas de hardware MikroTik y suspensión de Tenants.',
+            )
+          }}
         </p>
       </div>
       <button
@@ -344,7 +360,10 @@
         id="btn-open-create-tenant"
         type="button"
         class="btn-create"
-        @click="isCreateModalOpen = true"
+        @click="
+          createTenantError = '';
+          isCreateModalOpen = true;
+        "
       >
         {{ t('tenants_mgmt.btn_register_tenant', '+ Registrar Empresa') }}
       </button>
@@ -363,9 +382,17 @@
           </span>
         </div>
         <p class="beacon-card__meta">
-          Instance ID (HMAC-SHA256): <code class="beacon-mono">{{ beaconStatus?.instance_id || 'anónimo' }}</code> |
-          Flota: <strong class="beacon-fleet">{{ beaconStatus?.router_count ?? beaconStatus?.fleet_bucket ?? '0' }} routers ({{ beaconStatus?.fleet_bucket || '0' }})</strong> |
-          Último Latido: <span class="beacon-timestamp">{{ formatBeaconTimestamp(beaconStatus?.last_sent_at || beaconStatus?.last_heartbeat_at) }}</span>
+          Instance ID (HMAC-SHA256):
+          <code class="beacon-mono">{{ beaconStatus?.instance_id || 'anónimo' }}</code> | Flota:
+          <strong class="beacon-fleet"
+            >{{ beaconStatus?.router_count ?? beaconStatus?.fleet_bucket ?? '0' }} routers ({{
+              beaconStatus?.fleet_bucket || '0'
+            }})</strong
+          >
+          | Último Latido:
+          <span class="beacon-timestamp">{{
+            formatBeaconTimestamp(beaconStatus?.last_sent_at || beaconStatus?.last_heartbeat_at)
+          }}</span>
         </p>
       </div>
       <button
@@ -442,7 +469,9 @@
                   }"
                 ></div>
               </div>
-              <span class="quota-text">{{ tenant.active_users_count ?? 0 }} / {{ tenant.max_users_quota }}</span>
+              <span class="quota-text"
+                >{{ tenant.active_users_count ?? 0 }} / {{ tenant.max_users_quota }}</span
+              >
             </td>
             <td class="cell-safemode">{{ tenant.default_safemode_seconds }}s</td>
             <td class="col-actions">
@@ -474,7 +503,11 @@
                 :class="{ 'btn-action--danger': tenant.status === 'ACTIVE' }"
                 @click="toggleSuspendTenant(tenant)"
               >
-                {{ tenant.status === 'ACTIVE' ? t('tenants_mgmt.btn_suspend_tenant', 'Suspender') : t('tenants_mgmt.btn_activate_tenant', 'Reactivar') }}
+                {{
+                  tenant.status === 'ACTIVE'
+                    ? t('tenants_mgmt.btn_suspend_tenant', 'Suspender')
+                    : t('tenants_mgmt.btn_activate_tenant', 'Reactivar')
+                }}
               </button>
             </td>
           </tr>
@@ -506,6 +539,9 @@
         </header>
 
         <form class="modal-form" @submit.prevent="handleCreateTenant">
+          <div v-if="createTenantError" class="banner banner--error" role="alert">
+            {{ createTenantError }}
+          </div>
           <div class="form-row">
             <div class="form-group">
               <label for="tenant-name" class="form-label">Nombre Comercial *</label>
@@ -604,12 +640,19 @@
               </div>
             </div>
             <div class="form-group">
-              <label for="admin-pass" class="form-label">Contraseña Temporal *</label>
+              <label for="admin-pass" class="form-label">{{
+                t(
+                  'tenants_mgmt.lbl_admin_temp_pass_min15',
+                  'Contraseña Temporal (Mín. 15 car., STIG) *',
+                )
+              }}</label>
               <input
                 id="admin-pass"
                 v-model="newTenant.admin_password"
                 type="password"
                 required
+                minlength="15"
+                placeholder="•••••••••••••••"
                 class="form-input"
               />
             </div>
@@ -649,7 +692,7 @@
               id="btn-tenant-capture-gps"
               type="button"
               class="btn-gps"
-              style="margin-top: var(--rg-space-2);"
+              style="margin-top: var(--rg-space-2)"
               :disabled="isCapturingGps"
               @click="captureBrowserGps('create')"
             >
@@ -676,7 +719,12 @@
       class="rg-modal-backdrop"
       @click.self="isEditModalOpen = false"
     >
-      <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="modal-edit-tenant-title">
+      <div
+        class="rg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-edit-tenant-title"
+      >
         <header class="modal-header">
           <h2 id="modal-edit-tenant-title" class="modal-title">
             {{ t('tenants_mgmt.modal_edit_title', 'Editar Organización y Cuotas') }}
@@ -815,7 +863,7 @@
               id="btn-tenant-capture-gps-edit"
               type="button"
               class="btn-gps"
-              style="margin-top: var(--rg-space-2);"
+              style="margin-top: var(--rg-space-2)"
               :disabled="isCapturingGps"
               @click="captureBrowserGps('edit')"
             >
@@ -844,7 +892,6 @@
         </form>
       </div>
     </div>
-
   </div>
 </template>
 
@@ -885,7 +932,9 @@
     padding: 10px 18px;
     font-weight: 700;
     cursor: pointer;
-    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    transition:
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
   }
 
   .btn-create:hover {
@@ -1311,7 +1360,9 @@
     font-size: var(--rg-font-sm, 0.875rem);
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    transition:
+      background 0.15s ease,
+      border-color 0.15s ease;
   }
 
   .btn-gps:hover:not(:disabled) {

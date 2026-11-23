@@ -14,16 +14,25 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Optional
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.datastructures import FormData
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
+from src.api.deps import (
+    get_client_ip,
+    get_current_user_claims,
+    parse_csv_commit_json_payload,
+    require_action,
+    require_feature,
+    require_roles,
+    resolve_claim_actor,
+)
 from src.api.v1.webfig_common import _check_router_permission, _create_client_from_vault
 from src.core.audit import write_audit_log
+from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum, Tenant
@@ -412,7 +421,7 @@ def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
             return _create_client_from_vault(r, tenant_id)
         except Exception as e:
             logger.warning(f"No se pudieron descifrar credenciales de bóveda para {r.display_name}: {e}")
-    host = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+    host = extract_host_from_target(r.api_base_url)
     return MikrotikRestClient(host=host, port=r.api_port, username="admin", password="")
 
 
@@ -760,7 +769,7 @@ async def simulate_subscribers_from_dhcp(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=uuid.UUID(str(claims["sub"])),
-        actor_username=str(claims.get("username", "system")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "system"),
         actor_role=claims.get("rol"),
         actor_ip=get_client_ip(request),
         event_category="NETWORK",
@@ -1376,7 +1385,7 @@ async def _load_subscriber_csv_context(
         if r.ros_identity:
             routers_by_key[r.ros_identity.strip().lower()] = r
         if r.api_base_url:
-            clean_ip = r.api_base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+            clean_ip = extract_host_from_target(r.api_base_url)
             routers_by_key[clean_ip.strip().lower()] = r
 
     b_res = await db.execute(select(OpticalBox).where(OpticalBox.tenant_id == tenant_id))
@@ -1405,9 +1414,12 @@ async def import_subscribers_csv_dry_run(
 ) -> SubscriberCsvDryRunResponse:
     """Paso 1: Validación en seco de archivo CSV para carga masiva de clientes (máximo 500 filas)."""
     tenant_id = get_tenant_id(claims)
-    content = await file.read()
+    try:
+        content = await file.read()
+    finally:
+        await file.close()
     if len(content) > 2 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 2 MB")
+        raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
     try:
         decoded = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -1470,10 +1482,16 @@ async def import_subscribers_csv_commit(
 
     if "multipart/form-data" in content_type:
         form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
-        content = await upload.read()
+        try:
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(status_code=400, detail="Debe proporcionar un archivo CSV en el campo 'file'")
+            content = await upload.read()
+        finally:
+            if isinstance(form, FormData):
+                await form.close()
+        if len(content) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="El archivo excede el tamaño máximo permitido de 2 MB")
         try:
             decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
@@ -1482,6 +1500,8 @@ async def import_subscribers_csv_commit(
         seen_ep: set[tuple[uuid.UUID, str]] = set()
         seen_sn: set[str] = set()
         for idx, row in enumerate(reader, start=2):
+            if idx > 501:
+                raise HTTPException(status_code=400, detail="El archivo excede el límite de 500 filas")
             p = _validate_subscriber_csv_row(
                 row,
                 idx,
@@ -1495,8 +1515,7 @@ async def import_subscribers_csv_commit(
             if p.is_valid:
                 valid_rows.append(p)
     else:
-        body = await request.json()
-        payload = SubscriberCsvCommitRequest.model_validate(body)
+        payload = await parse_csv_commit_json_payload(request, SubscriberCsvCommitRequest)
         valid_rows = [r for r in payload.rows if r.is_valid]
 
     if not valid_rows:
@@ -1537,13 +1556,25 @@ async def import_subscribers_csv_commit(
 
         has_coords = item.latitude is not None and item.longitude is not None
         status_enum = CustomerServiceStatusEnum(item.service_status)
+        resolved_ipv4_id: uuid.UUID | None = None
+        if item.assigned_ipv4:
+            resolved_ipv4_id = await _resolve_or_create_subscriber_ipv4(
+                db=db,
+                tenant_id=tenant_id,
+                router_id=matched_router.id,
+                raw_ipv4=item.assigned_ipv4,
+                mac_address=item.onu_mac_address,
+                description=f"Abonado FTTH {item.endpoint_identifier}",
+            )
 
         sub = SubscriberDevice(
+            id=uuid.uuid4(),
             tenant_id=tenant_id,
             router_id=matched_router.id,
             service_type=CustomerServiceTypeEnum.DHCP if item.assigned_ipv4 else CustomerServiceTypeEnum.PPPOE,
             auth_backend=AuthBackendEnum.LOCAL_SECRET,
             endpoint_identifier=item.endpoint_identifier,
+            ipv4_address_id=resolved_ipv4_id,
             onu_mode=ONUModeEnum.ROUTER,
             onu_mac_address=item.onu_mac_address,
             device_serial=item.onu_serial_number,
@@ -1999,7 +2030,7 @@ async def _probe_extended_diagnostics(
     ping_ok: bool,
     latency_ms: Optional[Decimal],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    gateway_host = urlparse(str(router_url or "")).hostname or str(router_url or "")
+    gateway_host = extract_host_from_target(router_url)
     gateway_result = {
         "status": "PASS" if ping_ok else "FAIL",
         "latency_ms": latency_ms,
@@ -2158,7 +2189,9 @@ async def ping_subscriber_device_live(
             ),
         )
 
-    tech_name = str(claims.get("full_name") or claims.get("username") or claims.get("sub", "Técnico"))
+    tech_name = str(claims.get("full_name") or "").strip() or resolve_claim_actor(
+        claims, str(claims.get("sub", "Técnico"))
+    )
 
     # 3. Análisis de Causa Raíz (RCA estilo Zabbix): Si el router padre está caído, suprime ping
     rc = await DiagnosticGovernor.check_root_cause_router_health(tenant_id, r.id, r.display_name)
@@ -2225,7 +2258,7 @@ async def ping_subscriber_device_live(
     )
 
     if extended and ping_failed:
-        gw_host = urlparse(str(r.api_base_url or "")).hostname or str(r.api_base_url or "")
+        gw_host = extract_host_from_target(r.api_base_url)
         gateway_result = {"status": "ERROR", "latency_ms": None, "target": gw_host}
         internet_result = {"status": "ERROR", "latency_ms": None, "target": "1.1.1.1"}
         dns_result = {"status": "ERROR", "domain": "system-dns", "resolved_ip": None}

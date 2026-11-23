@@ -10,10 +10,18 @@ const VALID_DENSITIES = new Set<TableDensityMode>(['auto', 'compact', 'comfortab
 
 function getSafeStorage(): Storage | null {
   try {
-    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
+    if (
+      typeof window !== 'undefined' &&
+      window.localStorage &&
+      typeof window.localStorage.getItem === 'function'
+    ) {
       return window.localStorage;
     }
-    if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+    if (
+      typeof localStorage !== 'undefined' &&
+      localStorage &&
+      typeof localStorage.getItem === 'function'
+    ) {
       return localStorage;
     }
   } catch {

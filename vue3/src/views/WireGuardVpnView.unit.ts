@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, h, KeepAlive, ref } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import WireGuardVpnView from './WireGuardVpnView.vue';
 import { http } from '@/api/httpClient';
 import { useWebFigStore } from '@/stores/useWebFigStore';
+import { useI18n } from '@/composables/useI18n';
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -24,6 +25,11 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
+    useI18n().setLocale('es');
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
   });
 
   it('carga interfaces y peers WireGuard normalizando campos MikroTik y ejecuta CRUD completo', async () => {
@@ -88,7 +94,9 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
     expect(wrapper.text()).toContain('iface-pub-key-xyz');
 
     // Crear interfaz WireGuard via modal
-    const createIfaceBtn = wrapper.findAll('button').find((b) => b.text().includes('Crear Interfaz WireGuard'));
+    const createIfaceBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Crear Interfaz WireGuard'));
     expect(createIfaceBtn).toBeDefined();
     await createIfaceBtn!.trigger('click');
     await wrapper.find('#wg-name').setValue('wg-branch');
@@ -110,7 +118,9 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
     expect(wrapper.text()).toContain('peer-pub-key-123');
     expect(wrapper.text()).toContain('10.250.0.10/32');
 
-    const addPeerBtn = wrapper.findAll('button').find((b) => b.text().includes('Agregar Peer WireGuard'));
+    const addPeerBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Agregar Peer WireGuard'));
     await addPeerBtn!.trigger('click');
     await wrapper.find('#peer-pubkey').setValue('new-peer-key-456=');
     await wrapper.find('form').trigger('submit.prevent');
@@ -165,27 +175,35 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
     const initialCalls = getSpy.mock.calls.length;
 
     // Mientras está activa, rosgrid:webfig-refresh recarga
-    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    window.dispatchEvent(
+      new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }),
+    );
     await flushPromises();
     expect(getSpy.mock.calls.length).toBe(initialCalls + 1);
 
     // Desactivar en KeepAlive debe remover listener
     showWg.value = false;
     await flushPromises();
-    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    window.dispatchEvent(
+      new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }),
+    );
     await flushPromises();
     expect(getSpy.mock.calls.length).toBe(initialCalls + 1);
 
     // Reactivar en KeepAlive debe volver a enlazar exactamente 1 listener
     showWg.value = true;
     await flushPromises();
-    window.dispatchEvent(new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }));
+    window.dispatchEvent(
+      new CustomEvent('rosgrid:webfig-refresh', { detail: { forceRefresh: true } }),
+    );
     await flushPromises();
     expect(getSpy.mock.calls.length).toBe(initialCalls + 2);
 
     // Simular 202 Maker-Checker al crear interfaz
     const wgComp = wrapper.findComponent(WireGuardVpnView);
-    const createBtn = wgComp.findAll('button').find((b) => b.text().includes('Crear Interfaz WireGuard'));
+    const createBtn = wgComp
+      .findAll('button')
+      .find((b) => b.text().includes('Crear Interfaz WireGuard'));
     await createBtn!.trigger('click');
     await wgComp.find('#wg-name').setValue('wg-mc');
     await wgComp.find('form').trigger('submit.prevent');
@@ -193,5 +211,23 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
 
     expect(spyMc).toHaveBeenCalled();
     expect(wgComp.text()).toContain('Aprobación requerida por Supervisor');
+  });
+
+  it('traduce la vista WireGuard al inglés al activar setLocale("en")', async () => {
+    useI18n().setLocale('en');
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(WireGuardVpnView);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Modern WireGuard VPN (RouterOS v7)');
+    expect(wrapper.text()).toContain('Tunnel Interfaces');
+    expect(wrapper.text()).toContain('Peers & Public Keys');
+    expect(wrapper.text()).toContain('+ Create WireGuard Interface');
+    wrapper.unmount();
   });
 });

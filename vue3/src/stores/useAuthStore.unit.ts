@@ -83,9 +83,14 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(auth.hasCapability('READ_DASHBOARD')).toBe(true);
     expect(auth.hasCapability('WRITE_CONFIG')).toBe(false);
 
-    auth.setAuth({ ...sampleUser, role: 'SECURITY_OFFICER' });
-    expect(auth.hasCapability('SECURITY_AUDIT')).toBe(true);
+    auth.setAuth({ ...sampleUser, role: 'FIELD_TECH' });
+    expect(auth.hasCapability('APPLY_CONFIG')).toBe(true);
     expect(auth.hasCapability('ADMIN_DELETE')).toBe(false);
+
+    auth.setAuth({ ...sampleUser, role: 'SERVICE_ACCOUNT' });
+    expect(auth.hasCapability('READ_LOGS')).toBe(false);
+    expect(auth.hasCapability('APPLY_CONFIG')).toBe(false);
+    expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS', false)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'INVENTORY_MANAGER' });
     expect(auth.hasCapability('INVENTORY_EDIT')).toBe(true);
@@ -340,5 +345,101 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(auth.csrfToken).toBeNull();
     expect(auth.sessionId).toBeNull();
     expect(inventory.routers).toEqual([]);
+  });
+
+  it('deniega SERVICE_ACCOUNT en canUseUserFeature y hasCapability incluso con overrides ALLOW (Spec 118)', () => {
+    const auth = useAuthStore();
+    auth.setAuth({
+      ...sampleUser,
+      role: 'SERVICE_ACCOUNT',
+      feature_flags_override: {
+        LIVE_DIAGNOSTICS: 'ALLOW',
+        VIEW_OSM_MAP_NOC_CHARTS: 'READ_ONLY',
+        CONFIG_STANDARD_L1: 'MAKER_CHECKER',
+        READ_DASHBOARD: 'ALLOW',
+      },
+    });
+
+    expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS', false)).toBe(false);
+    expect(auth.canUseUserFeature('VIEW_OSM_MAP_NOC_CHARTS', false)).toBe(false);
+    expect(auth.canUseUserFeature('CONFIG_STANDARD_L1', true)).toBe(false);
+    expect(auth.hasCapability('READ_DASHBOARD')).toBe(false);
+    expect(auth.hasCapability('LIVE_DIAGNOSTICS')).toBe(false);
+  });
+
+  it('respeta feature_flags_override en hasCapability para roles humanos no superadmin (Spec 118)', () => {
+    const auth = useAuthStore();
+
+    // TENANT_ADMIN con override DENY -> bloqueado; sin override -> permitido
+    auth.setAuth({
+      ...sampleUser,
+      role: 'TENANT_ADMIN',
+      feature_flags_override: {
+        BULK_ACTIONS_UPGRADE_ROS: 'DENY',
+      },
+    });
+    expect(auth.hasCapability('BULK_ACTIONS_UPGRADE_ROS')).toBe(false);
+    expect(auth.hasCapability('USER_MANAGEMENT')).toBe(true);
+
+    // NOC_MONITOR con override ALLOW -> permitido; con DENY -> bloqueado
+    auth.setAuth({
+      ...sampleUser,
+      role: 'NOC_MONITOR',
+      feature_flags_override: {
+        READ_DASHBOARD: 'DENY',
+        WRITE_TOPOLOGY: 'ALLOW',
+      },
+    });
+    expect(auth.hasCapability('READ_DASHBOARD')).toBe(false);
+    expect(auth.hasCapability('WRITE_TOPOLOGY')).toBe(true);
+
+    // SUPERADMIN_GLOBAL conserva bypass consistente con canUseUserFeature / Backend
+    auth.setAuth({
+      ...sampleUser,
+      role: 'SUPERADMIN_GLOBAL',
+      feature_flags_override: {
+        BULK_ACTIONS_UPGRADE_ROS: 'DENY',
+      },
+    });
+    expect(auth.hasCapability('BULK_ACTIONS_UPGRADE_ROS')).toBe(true);
+    expect(auth.canUseUserFeature('BULK_ACTIONS_UPGRADE_ROS', false)).toBe(true);
+  });
+
+  it('switchTenant cambia el tenant activo, notifica evento y retorna false ante respuesta vacía o error', async () => {
+    const auth = useAuthStore();
+    auth.setAuth(sampleUser, 'csrf-1', 'sid-1');
+    const { http } = await import('@/api/httpClient');
+    const switchEventSpy = vi.fn();
+    window.addEventListener('rosgrid:tenant-switched', switchEventSpy);
+
+    const switchedUser: UserInfo = {
+      ...sampleUser,
+      tenant_id: 'tenant-new',
+      tenant_slug: 'fibra-sur',
+    };
+
+    const postSpy = vi
+      .spyOn(http, 'post')
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: { session_id: 'sid-2', user: switchedUser, csrf_token: 'csrf-2' },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: {},
+      })
+      .mockRejectedValueOnce(new Error('Switch forbidden'));
+
+    expect(await auth.switchTenant('tenant-new')).toBe(true);
+    expect(auth.tenantSlug).toBe('fibra-sur');
+    expect(switchEventSpy).toHaveBeenCalledOnce();
+
+    expect(await auth.switchTenant('tenant-empty')).toBe(false);
+    expect(await auth.switchTenant('tenant-err')).toBe(false);
+
+    window.removeEventListener('rosgrid:tenant-switched', switchEventSpy);
+    postSpy.mockRestore();
   });
 });

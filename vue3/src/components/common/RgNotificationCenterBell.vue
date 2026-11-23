@@ -122,8 +122,14 @@
     try {
       const prefix = storageKeyPrefix.value;
       localStorage.setItem(`${prefix}_last_read`, lastReadIso.value);
-      localStorage.setItem(`${prefix}_acked`, JSON.stringify(Array.from(ackedKeys.value).slice(-100)));
-      localStorage.setItem(`${prefix}_read_keys`, JSON.stringify(Array.from(readKeys.value).slice(-200)));
+      localStorage.setItem(
+        `${prefix}_acked`,
+        JSON.stringify(Array.from(ackedKeys.value).slice(-100)),
+      );
+      localStorage.setItem(
+        `${prefix}_read_keys`,
+        JSON.stringify(Array.from(readKeys.value).slice(-200)),
+      );
       localStorage.setItem(`${prefix}_sound`, String(soundEnabled.value));
       localStorage.setItem(`${prefix}_snooze_until`, String(snoozedUntilMs.value));
     } catch {
@@ -146,7 +152,9 @@
 
   function playTacticalTone(priority: 'P1' | 'P2'): void {
     if (!soundEnabled.value || isSnoozed.value || typeof window === 'undefined') return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     try {
       if (!sharedAudioCtx) {
@@ -186,7 +194,9 @@
       );
       pendingApprovals.value = awaiting.map((item) => ({
         id: String(item.id || ''),
-        summary: String(item.justification || item.summary || 'Operación crítica pendiente de 4 ojos'),
+        summary: String(
+          item.justification || item.summary || 'Operación crítica pendiente de 4 ojos',
+        ),
         router_id: String(item.router_id || ''),
         router_name: String(item.router_name || item.summary || 'Router MikroTik'),
         requested_by: String(item.requested_by || ''),
@@ -239,7 +249,9 @@
     }
   }
 
-  function createRouterNotification(r: (typeof inventoryStore.routers)[number]): TacticalNotificationItem | null {
+  function createRouterNotification(
+    r: (typeof inventoryStore.routers)[number],
+  ): TacticalNotificationItem | null {
     if (r.admin_state === 'MAINTENANCE') {
       const dedupKey = `router-maint:${r.id}`;
       const timestamp = r.last_seen_at || new Date().toISOString();
@@ -250,7 +262,10 @@
         priority: 'P3',
         icon: '🛠️',
         title: `${r.display_name} (${r.ip_address})`,
-        subtitle: t('notifications.router_in_maintenance', 'Equipo en ventana de mantenimiento activa (alertas silenciadas)'),
+        subtitle: t(
+          'notifications.router_in_maintenance',
+          'Equipo en ventana de mantenimiento activa (alertas silenciadas)',
+        ),
         timestamp,
         repeatCount: 1,
         targetPath: '/inventory/maintenance-windows',
@@ -273,7 +288,10 @@
         priority: 'P1',
         icon: '🚨',
         title: `${r.display_name} (${r.ip_address}) — OFFLINE`,
-        subtitle: t('notifications.router_unreachable', 'Pérdida de conectividad REST/ICMP detectada'),
+        subtitle: t(
+          'notifications.router_unreachable',
+          'Pérdida de conectividad REST/ICMP detectada',
+        ),
         timestamp,
         repeatCount: 1,
         targetPath: '/noc-wallboard',
@@ -284,8 +302,7 @@
     }
 
     const isTofu =
-      r.last_reachability_status === 'TOFU_ALERT' ||
-      r.ssl_trust_status === 'FINGERPRINT_MISMATCH';
+      r.last_reachability_status === 'TOFU_ALERT' || r.ssl_trust_status === 'FINGERPRINT_MISMATCH';
     if (isTofu) {
       const dedupKey = `router-tofu:${r.id}`;
       const timestamp = r.last_seen_at || new Date().toISOString();
@@ -296,7 +313,10 @@
         priority: 'P1',
         icon: '🔐',
         title: `${r.display_name} — ${t('notifications.tofu_alert', 'Alerta TOFU SSL')}`,
-        subtitle: t('notifications.tofu_mismatch', 'Discrepancia de certificado TLS SHA-256 detectada'),
+        subtitle: t(
+          'notifications.tofu_mismatch',
+          'Discrepancia de certificado TLS SHA-256 detectada',
+        ),
         timestamp,
         repeatCount: 1,
         targetPath: '/inventory',
@@ -438,7 +458,10 @@
     }
   }
 
-  function compareNotificationItems(a: TacticalNotificationItem, b: TacticalNotificationItem): number {
+  function compareNotificationItems(
+    a: TacticalNotificationItem,
+    b: TacticalNotificationItem,
+  ): number {
     if (a.requiresAction !== b.requiresAction) {
       return a.requiresAction ? -1 : 1;
     }
@@ -449,12 +472,15 @@
     return b.timestamp.localeCompare(a.timestamp);
   }
 
-  function populateReleaseUpdateNotification(itemsMap: Map<string, TacticalNotificationItem>): void {
+  function populateReleaseUpdateNotification(
+    itemsMap: Map<string, TacticalNotificationItem>,
+  ): void {
     if (!versionStore.canSeeUpdateNotice || !versionStore.latestVersion) {
       return;
     }
     const dedupKey = `release:${versionStore.latestVersion}`;
-    const timestamp = versionStore.publishedAt || versionStore.lastCheckedAt || new Date().toISOString();
+    const timestamp =
+      versionStore.publishedAt || versionStore.lastCheckedAt || new Date().toISOString();
     itemsMap.set(dedupKey, {
       id: dedupKey,
       dedupKey,
@@ -489,12 +515,15 @@
     allNotifications.value.filter((item) => item.requiresAction),
   );
 
-  const unreadInformationalCount = computed(() =>
-    allNotifications.value.filter((item) => !item.requiresAction && !item.isRead).length,
+  const unreadInformationalCount = computed(
+    () => allNotifications.value.filter((item) => !item.requiresAction && !item.isRead).length,
   );
 
-  const unreadTotalCount = computed(() =>
-    allNotifications.value.filter((item) => !item.isRead || (item.requiresAction && !item.approvalId)).length,
+  const unreadTotalCount = computed(
+    () =>
+      allNotifications.value.filter(
+        (item) => !item.isRead || (item.requiresAction && !item.approvalId),
+      ).length,
   );
 
   const highestActivePriority = computed<'P1' | 'P2' | 'P3' | 'NONE'>(() => {
@@ -535,7 +564,10 @@
       if (typeof nocStore.setPendingApprovalsCount === 'function') {
         nocStore.setPendingApprovalsCount(pendingApprovals.value.length);
       }
-      liveAnnouncerText.value = t('notifications.approved_inline_sr', 'Solicitud aprobada correctamente');
+      liveAnnouncerText.value = t(
+        'notifications.approved_inline_sr',
+        'Solicitud aprobada correctamente',
+      );
       broadcastStateSync();
     } catch {
       // Si requiere inspección adicional, redirigir a la bandeja Maker-Checker
@@ -600,7 +632,10 @@
     savePersistedPrefs();
     broadcastStateSync();
     isOpen.value = false;
-    if (item.externalUrl && item.externalUrl.startsWith('https://github.com/tecno-consultores/RoSGrid/')) {
+    if (
+      item.externalUrl &&
+      item.externalUrl.startsWith('https://github.com/tecno-consultores/RoSGrid/')
+    ) {
       if (typeof window !== 'undefined') {
         window.open(item.externalUrl, '_blank', 'noopener,noreferrer');
       }
@@ -670,7 +705,8 @@
     () => actionRequiredItems.value.length,
     (count, prevCount) => {
       if (typeof document !== 'undefined') {
-        const cleanTitle = document.title.replace(/^\(\d+\)\s*🔔\s*/, '') || baseDocumentTitle.value;
+        const cleanTitle =
+          document.title.replace(/^\(\d+\)\s*🔔\s*/, '') || baseDocumentTitle.value;
         document.title = count > 0 ? `(${count}) 🔔 ${cleanTitle}` : cleanTitle;
       }
       if (count > (prevCount || 0)) {
@@ -806,7 +842,8 @@
             🔔 {{ t('notifications.panel_title', 'Centro de Notificaciones') }}
           </h2>
           <span v-if="actionRequiredItems.length > 0" class="notif-pending-pill">
-            {{ actionRequiredItems.length }} {{ t('notifications.require_attention', 'requieren atención') }}
+            {{ actionRequiredItems.length }}
+            {{ t('notifications.require_attention', 'requieren atención') }}
           </span>
         </div>
 
@@ -842,7 +879,12 @@
             type="button"
             class="btn-notif-ctrl"
             :class="{ 'btn-notif-ctrl--active': isSnoozed }"
-            :title="t('notifications.snooze_30m_title', 'Silenciar alertas visuales y sonoras por 30 minutos')"
+            :title="
+              t(
+                'notifications.snooze_30m_title',
+                'Silenciar alertas visuales y sonoras por 30 minutos',
+              )
+            "
             @click="toggleSnooze30m"
           >
             {{ isSnoozed ? '🔕 30m' : '🕒 30m' }}
@@ -905,7 +947,12 @@
           {{ t('notifications.empty_title', 'Todo al día en tu organización') }}
         </p>
         <p class="notif-empty-sub">
-          {{ t('notifications.empty_sub', 'No hay aprobaciones pendientes ni alertas activas sin atender.') }}
+          {{
+            t(
+              'notifications.empty_sub',
+              'No hay aprobaciones pendientes ni alertas activas sin atender.',
+            )
+          }}
         </p>
       </div>
 
@@ -928,11 +975,7 @@
 
           <div class="notif-row-body">
             <div class="notif-row-top">
-              <span
-                v-if="!item.isRead"
-                class="notif-row-unread-dot"
-                aria-hidden="true"
-              ></span>
+              <span v-if="!item.isRead" class="notif-row-unread-dot" aria-hidden="true"></span>
               <span class="notif-row-title">{{ item.title }}</span>
               <span v-if="item.repeatCount > 1" class="notif-repeat-badge">
                 ×{{ item.repeatCount }}
@@ -1243,7 +1286,11 @@
   }
 
   .notif-row--read {
-    opacity: 0.72;
+    opacity: 0.88;
+  }
+
+  .notif-row--read .notif-row-time {
+    color: var(--rg-text-secondary, #cbd5e1);
   }
 
   .notif-row-unread-dot {

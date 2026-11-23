@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-"""Cliente HTTP asíncrono para la REST API de RouterOS v7+ con soporte TOFU y fallback de credenciales."""
+"""Cliente HTTP asíncrono para la REST API de RouterOS v7+ con pool compartido y soporte TOFU."""
 
+import asyncio
 import logging
+import unicodedata
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -85,6 +89,42 @@ class _TOFUNetworkBackend:
         return getattr(self._inner, name)
 
 
+@dataclass
+class _PooledTargetClient:
+    """Entrada del pool compartido por destino (event loop, base_url, verify_key)."""
+
+    loop: asyncio.AbstractEventLoop
+    client: httpx.AsyncClient
+    semaphore: asyncio.Semaphore
+    expected_fp: str | None = None
+
+
+_SHARED_CLIENT_POOL: dict[tuple[int, str, str], _PooledTargetClient] = {}
+_PER_TARGET_CONCURRENCY = 4
+
+
+def _verify_der_against_fingerprint(der_cert: bytes, expected_fp: str | None) -> None:
+    if not expected_fp:
+        return
+    evaluate_ssl_fingerprint(
+        observed_fp=compute_der_sha256_fingerprint(der_cert),
+        pinned_fp=expected_fp,
+        trust_status=SSLTrustStatus.TRUSTED_PINNED.value,
+    )
+
+
+def _prune_stale_pool_entries(current_loop: asyncio.AbstractEventLoop) -> None:
+    stale_keys = [
+        key
+        for key, entry in _SHARED_CLIENT_POOL.items()
+        if entry.loop.is_closed() or entry.client.is_closed or entry.loop is not current_loop
+    ]
+    for key in stale_keys:
+        entry = _SHARED_CLIENT_POOL.get(key)
+        if entry and (entry.loop.is_closed() or entry.client.is_closed):
+            _SHARED_CLIENT_POOL.pop(key, None)
+
+
 class MikrotikRestClient:
     """Cliente HTTP asíncrono optimizado para RouterOS v7.13+ REST API (/rest/*)."""
 
@@ -110,6 +150,8 @@ class MikrotikRestClient:
         self._ssl_verified = False
         self._observed_fingerprint: str | None = None
         self._client: httpx.AsyncClient | None = None
+        self._pool_entry: _PooledTargetClient | None = None
+        self._owns_client = True
         self.tenant_id: Any = None
         self.router_id: Any = None
 
@@ -120,6 +162,9 @@ class MikrotikRestClient:
 
     def _build_url(self, endpoint: str) -> str:
         clean_endpoint = endpoint.strip("/")
+        raw_path = unquote(unicodedata.normalize("NFKC", clean_endpoint.split("?", 1)[0].split("#", 1)[0]))
+        if "\\" in raw_path or "//" in raw_path or any(seg in {".", ".."} for seg in raw_path.split("/") if seg):
+            raise ValueError(f"Endpoint RouterOS REST inválido o sospechoso: '{endpoint}'")
         return f"{self._get_base_url()}/{clean_endpoint}"
 
     async def ensure_ssl_verified(self) -> str | None:
@@ -131,7 +176,7 @@ class MikrotikRestClient:
         observed = await extract_peer_ssl_fingerprint(
             host=self.host,
             port=self.port,
-            timeout=self.timeout,
+            timeout=min(self.timeout, 4.0),
         )
         trust_status = (
             SSLTrustStatus.TRUSTED_PINNED.value if self.ssl_pinned_fingerprint else SSLTrustStatus.PENDING_TOFU.value
@@ -156,24 +201,69 @@ class MikrotikRestClient:
             trust_status=SSLTrustStatus.TRUSTED_PINNED.value,
         )
 
+    def _pool_verify_key(self) -> str:
+        if not self.use_ssl:
+            return "plain"
+        return self._observed_fingerprint or self.ssl_pinned_fingerprint or "tofu"
+
+    def _build_pooled_httpx_client(self, entry_holder: list[_PooledTargetClient]) -> httpx.AsyncClient:
+        ssl_ctx = create_tofu_ssl_context() if self.use_ssl else None
+        limits = httpx.Limits(max_keepalive_connections=20, max_connections=100, keepalive_expiry=60.0)
+        transport = httpx.AsyncHTTPTransport(verify=ssl_ctx if ssl_ctx else False, limits=limits)
+        pool = getattr(transport, "_pool", None)
+        inner_backend = getattr(pool, "_network_backend", None)
+        if self.use_ssl and pool is not None and inner_backend is not None:
+
+            def _verify_cb(der_cert: bytes) -> None:
+                fp = entry_holder[0].expected_fp if entry_holder else None
+                _verify_der_against_fingerprint(der_cert, fp)
+
+            pool._network_backend = _TOFUNetworkBackend(inner_backend, _verify_cb)
+        return httpx.AsyncClient(
+            transport=transport,
+            timeout=httpx.Timeout(self.timeout),
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+        )
+
+    def _get_or_create_pool_entry(self) -> _PooledTargetClient:
+        loop = asyncio.get_running_loop()
+        _prune_stale_pool_entries(loop)
+        verify_key = self._pool_verify_key()
+        pool_key = (id(loop), self._get_base_url(), verify_key)
+        expected_fp = self._observed_fingerprint or self.ssl_pinned_fingerprint
+        existing = _SHARED_CLIENT_POOL.get(pool_key)
+        if existing is not None and existing.loop is loop and not existing.client.is_closed:
+            if expected_fp and not existing.expected_fp:
+                existing.expected_fp = expected_fp
+            return existing
+        entry_holder: list[_PooledTargetClient] = []
+        http_client = self._build_pooled_httpx_client(entry_holder)
+        entry = _PooledTargetClient(
+            loop=loop,
+            client=http_client,
+            semaphore=asyncio.Semaphore(_PER_TARGET_CONCURRENCY),
+            expected_fp=expected_fp,
+        )
+        entry_holder.append(entry)
+        _SHARED_CLIENT_POOL[pool_key] = entry
+        return entry
+
+    async def _get_client_and_semaphore(self) -> tuple[httpx.AsyncClient, asyncio.Semaphore | None]:
+        if self._client is not None and not self._client.is_closed:
+            sem = self._pool_entry.semaphore if self._pool_entry is not None else None
+            return self._client, sem
+        entry = self._get_or_create_pool_entry()
+        self._client = entry.client
+        self._pool_entry = entry
+        self._owns_client = False
+        return entry.client, entry.semaphore
+
     async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            ssl_ctx = create_tofu_ssl_context() if self.use_ssl else None
-            limits = httpx.Limits(max_keepalive_connections=20, max_connections=100, keepalive_expiry=60.0)
-            transport = httpx.AsyncHTTPTransport(verify=ssl_ctx if ssl_ctx else False, limits=limits)
-            pool = getattr(transport, "_pool", None)
-            inner_backend = getattr(pool, "_network_backend", None)
-            if self.use_ssl and pool is not None and inner_backend is not None:
-                pool._network_backend = _TOFUNetworkBackend(inner_backend, self._verify_der_bytes)
-            self._client = httpx.AsyncClient(
-                transport=transport,
-                timeout=httpx.Timeout(self.timeout),
-                headers={
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                },
-            )
-        return self._client
+        client, _ = await self._get_client_and_semaphore()
+        return client
 
     def _parse_response_body(self, response: httpx.Response) -> Any:
         if response.status_code == 204 or not response.content:
@@ -221,7 +311,7 @@ class MikrotikRestClient:
         if self.use_ssl and (self._client is None or self._client.is_closed):
             self._ssl_verified = False
             await self.ensure_ssl_verified()
-        client = await self._get_client()
+        client, sem = await self._get_client_and_semaphore()
         auth = httpx.BasicAuth(username=self.username, password=password)
         effective_timeout = timeout if timeout is not None else self.timeout
         try:
@@ -234,7 +324,11 @@ class MikrotikRestClient:
             }
             if timeout is not None:
                 req_kwargs["timeout"] = effective_timeout
-            resp = await client.request(**req_kwargs)
+            if sem is not None:
+                async with sem:
+                    resp = await client.request(**req_kwargs)
+            else:
+                resp = await client.request(**req_kwargs)
             self._verify_response_stream_der(resp)
             return resp
         except httpx.TimeoutException as exc:
@@ -356,10 +450,12 @@ class MikrotikRestClient:
         return await self.request("POST", endpoint, json_data=json_data)
 
     async def close(self) -> None:
-        """Cierra el cliente HTTP subyacente y libera recursos."""
-        if self._client is not None and not self._client.is_closed:
-            await self._client.aclose()
+        """Libera la referencia al cliente HTTP (cierra el handle si no es compartido)."""
+        if self._client is not None:
+            if self._owns_client and not self._client.is_closed:
+                await self._client.aclose()
             self._client = None
+            self._pool_entry = None
 
     async def __aenter__(self) -> "MikrotikRestClient":
         return self
@@ -369,5 +465,27 @@ class MikrotikRestClient:
 
 
 async def close_all_mikrotik_clients() -> None:
-    """Cierra cualquier cliente o pool activo de RouterOS en el ciclo de vida del proceso."""
-    pass
+    """Cierra los clientes httpx compartidos del loop actual (y purga entradas ya cerradas)."""
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+
+    keys_to_remove = [
+        key
+        for key, entry in list(_SHARED_CLIENT_POOL.items())
+        if (running_loop is not None and entry.loop is running_loop) or entry.loop.is_closed() or entry.client.is_closed
+    ]
+    for key in keys_to_remove:
+        entry = _SHARED_CLIENT_POOL.pop(key, None)
+        if (
+            entry is not None
+            and running_loop is not None
+            and entry.loop is running_loop
+            and not entry.loop.is_closed()
+            and not entry.client.is_closed
+        ):
+            try:
+                await entry.client.aclose()
+            except Exception:
+                pass

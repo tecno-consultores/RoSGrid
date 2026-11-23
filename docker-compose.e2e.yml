@@ -134,6 +134,7 @@ services:
           - mikrotik-mock-2
           - mikrotik-mock-3
           - mikrotik-mock-4
+          - mikrotik-mock-chr
 
   rosgrid-api:
     image: sinfallas/rosgrid-backend:local-test
@@ -314,6 +315,48 @@ services:
       - ./vue3/test:/app/src/test/java/examples/test:ro
       - ./scripts/e2e/SequentialUiTest.java:/app/src/test/java/examples/ExamplesTest.java:ro
     command: ["bash", "-c", "echo 'Contenedor Karate UI listo para ejecución secuencial CDP.'; sleep infinity"]
+    networks:
+      - rosgrid_e2e_net
+
+  karatelabs-api:
+    image: sinfallas/karatelabs:1.5.1
+    # Nota: no se fuerza user non-root porque /root/.m2 tiene permisos 0700 (dependencias Maven offline) y /app/target es propiedad de root en la imagen base.
+    container_name: rosgrid_e2e_karate_api
+    hostname: karatelabs-api
+    pull_policy: if_not_present
+    profiles:
+      - api-e2e
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 1.5
+    depends_on:
+      rosgrid-api:
+        condition: service_healthy
+      rosgrid-e2e-seeder:
+        condition: service_completed_successfully
+      mikrotik-mock:
+        condition: service_healthy
+    environment:
+      API_BASE_URL: "http://rosgrid-api:8000"
+      E2E_ADMIN_USERNAME: "e2e_superadmin"
+      E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
+      E2E_TENANT_SLUG: "isp-demo"
+      E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}" # secret-scan-ignore
+      E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
+      KARATE_TAGS: "${KARATE_TAGS:-~@ignore}"
+    volumes:
+      - ./fastapi/e2e:/app/src/test/java/examples/e2e:ro
+      - ./fastapi/test:/app/src/test/java/examples/test:ro
+    command:
+      [
+        "sh",
+        "-c",
+        "mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/r1_r2_opaque_audit.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000 && mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/v130_tier1_4_gaps.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000",
+      ]
     networks:
       - rosgrid_e2e_net
 

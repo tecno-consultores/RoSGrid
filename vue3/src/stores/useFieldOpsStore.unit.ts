@@ -282,4 +282,42 @@ describe('useFieldOpsStore — Operaciones de Campo y Detección de Cortes', () 
     expect(errIncidents).toEqual([]);
     expect(store.error).toBe('Falla enlace OLT');
   });
+
+  it('registerSubscriberDevice agrega dispositivo recién registrado y pingSubscriberLive actualiza isVerifying', async () => {
+    const store = useFieldOpsStore();
+    const createdDevice = {
+      id: 'dev-new-01',
+      tenant_id: 't-1',
+      router_id: 'r-01',
+      endpoint_identifier: 'PPPOE-CLI-01',
+      service_type: 'PPPOE',
+      operational_status: 'ONLINE' as const,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const pingRes = {
+      device_id: 'dev-new-01',
+      last_reachability_status: 'REACHABLE',
+      ping_latency_ms: 2.3,
+      packet_loss_pct: 0,
+      message: 'Ping ICMP OK',
+    };
+
+    vi.mocked(http.post)
+      .mockResolvedValueOnce({ status: 201, headers: new Headers(), data: createdDevice })
+      .mockResolvedValueOnce({ status: 200, headers: new Headers(), data: pingRes });
+
+    const dev = await store.registerSubscriberDevice({
+      router_id: 'r-01',
+      endpoint_identifier: 'PPPOE-CLI-01',
+      service_type: 'PPPOE',
+    });
+    expect(dev.id).toBe('dev-new-01');
+    expect(store.recentInstallations[0].id).toBe('dev-new-01');
+
+    const ping = await store.pingSubscriberLive('dev-new-01', true, true);
+    expect(ping.last_reachability_status).toBe('REACHABLE');
+    expect(ping.ping_latency_ms).toBe(2.3);
+    expect(store.isVerifying).toBe(false);
+  });
 });

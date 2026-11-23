@@ -15,10 +15,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.v1.inventory_helpers import discover_hardware, inspect_router_syslog_config
-from src.api.v1.maintenance import purge_expired_maintenance_windows
 from src.db.session import async_session_maker
 from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.discovery import discover_hardware, inspect_router_syslog_config
 from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
 from src.models.inventory import MaintenanceWindow, Router, RouterAdminStateEnum, RouterTag, SSLTrustStatusEnum
@@ -27,6 +26,7 @@ from src.redis_layer.zero_metrics_monitor import (
     evaluate_router_monitoring_cycle,
     write_monitoring_state_pipeline,
 )
+from src.services.maintenance import purge_expired_maintenance_windows
 from src.services.telemetry_multiplexer import normalize_health_payload
 
 logger = logging.getLogger(__name__)
@@ -296,14 +296,14 @@ async def _load_router_eval_context(
     from src.db.session import set_tenant_context
 
     async with async_session_maker() as r_session:
-        if type(r_session) is AsyncSession:
+        if isinstance(r_session, AsyncSession):
             await set_tenant_context(r_session, t_id, is_superadmin=False)
         reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == r_id)
         reloaded = (await r_session.execute(reload_stmt)).scalar_one_or_none()
         r_target = reloaded if reloaded is not None else fallback_r
         in_maint = await _check_router_in_maintenance(r_session, t_id, r_id)
         snapshot = _snapshot_router_sync_fields(r_target)
-        if type(r_session) is AsyncSession:
+        if isinstance(r_session, AsyncSession):
             r_session.expunge_all()
         return r_target, in_maint, snapshot
 
@@ -318,7 +318,7 @@ async def _persist_router_eval_delta(
     if not delta:
         return
     async with async_session_maker() as w_session:
-        if type(w_session) is AsyncSession:
+        if isinstance(w_session, AsyncSession):
             await set_tenant_context(w_session, t_id, is_superadmin=False)
         row = (await w_session.execute(select(Router).where(Router.id == r_id))).scalar_one_or_none()
         if row is not None:
@@ -333,7 +333,7 @@ async def run_health_monitor_cycle() -> None:
 
     redis = get_redis_client()
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, None, is_superadmin=True)
         stmt = (
             select(Router)

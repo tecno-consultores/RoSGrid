@@ -13,6 +13,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.core.dispatch_security import validate_ros_item_id_value
+
 
 class StrictBaseModel(BaseModel):
     """Modelo base con restricción estricta de atributos adicionales (extra='forbid')."""
@@ -84,6 +86,9 @@ class ConfigDriftRevertResponse(BaseModel):
     executed_safemode: bool
     audit_log_id: str
     remediation_summary: str
+    applied_commands: int = 0
+    skipped_commands: int = 0
+    unsupported_commands: list[str] = Field(default_factory=list)
 
 
 # ============================================================================
@@ -196,7 +201,7 @@ class CisAuditResponse(BaseModel):
     audited_at: str
 
 
-_BACKUP_PASSWORD_RE = re.compile(r"^[A-Za-z0-9._!@#%^&*+=:-]{16,64}$")
+_SAFE_ROUTER_SECRET_RE = re.compile(r"^[A-Za-z0-9._!@#%^&*+=:-]{16,64}$")
 
 
 class CisAutoHardenRequest(StrictBaseModel):
@@ -207,15 +212,16 @@ class CisAutoHardenRequest(StrictBaseModel):
     router_id: uuid.UUID
     directive_codes_to_apply: list[str] | None = None
     backup_encryption_password: str | None = Field(default=None, min_length=16, max_length=64)
+    ospf_auth_key: str | None = Field(default=None, min_length=16, max_length=64)
 
-    @field_validator("backup_encryption_password")
+    @field_validator("backup_encryption_password", "ospf_auth_key")
     @classmethod
-    def _validate_backup_password(cls, value: str | None) -> str | None:
+    def _validate_safe_router_secret(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if not _BACKUP_PASSWORD_RE.match(value):
+        if not _SAFE_ROUTER_SECRET_RE.match(value):
             raise ValueError(
-                "La contraseña de respaldo debe tener entre 16 y 64 caracteres seguros sin espacios ni comillas/metacaracteres CLI."
+                "El secreto/contraseña debe tener entre 16 y 64 caracteres seguros sin espacios ni comillas/metacaracteres CLI."
             )
         return value
 
@@ -230,6 +236,7 @@ class CisAutoHardenResponse(BaseModel):
     remediation_script: str
     audit_log_id: str
     generated_backup_password: str | None = None
+    generated_ospf_auth_key: str | None = None
 
 
 class CisPolicyRule(BaseModel):
@@ -316,6 +323,11 @@ class RogueDhcpIsolatePortRequest(StrictBaseModel):
     router_id: uuid.UUID
     interface_name: str = Field(..., max_length=64)
     reason: str | None = Field(None, max_length=255)
+
+    @field_validator("interface_name")
+    @classmethod
+    def _validate_interface_name(cls, value: str) -> str:
+        return validate_ros_item_id_value(value, field_name="interface_name")
 
 
 class RogueDhcpIsolatePortResponse(BaseModel):

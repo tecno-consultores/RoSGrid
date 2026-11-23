@@ -521,6 +521,21 @@ def fake_unit_rbac_db_session(request: pytest.FixtureRequest, monkeypatch: pytes
     monkeypatch.setattr("src.db.session.async_session_maker", lambda: _DummySessionCtx())
 
 
+@pytest.fixture(autouse=True)
+async def _dispose_unit_db_engine(request: pytest.FixtureRequest) -> AsyncGenerator[None]:
+    yield
+    if request.node.get_closest_marker("integration") is not None:
+        return
+    try:
+        from src.db.session import engine
+        from src.redis_layer.client import close_redis_client
+
+        await close_redis_client()
+        await engine.dispose()
+    except Exception:
+        pass
+
+
 @pytest.fixture
 async def async_client() -> AsyncGenerator[AsyncClient]:
     transport = ASGITransport(app=app)

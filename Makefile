@@ -12,7 +12,7 @@ help:
 	@echo "  make test-frontend - Ejecuta pruebas unitarias Vitest en Docker"
 	@echo "  make qa-integration - Ejecuta pruebas de integración PostgreSQL RLS y Alembic en Docker"
 	@echo "  make qa-ui-smoke   - Ejecuta la suite @smoke Karate UI BDD contra el stack full-stack y sidecar Chromium CDP"
-	@echo "  make qa-ui         - Ejecuta los 133 escenarios Karate UI BDD contra el stack full-stack y sidecar Chromium CDP"
+	@echo "  make qa-ui         - Ejecuta los 134 escenarios Karate UI BDD contra el stack full-stack y sidecar Chromium CDP"
 	@echo "  make smoke-fleet   - Ejecuta Smoke Test de Flota Real (Negative Invariants) en Docker"
 	@echo "  make lint          - Ejecuta linters y chequeo de tipos (ruff, mypy, vue-tsc, eslint)"
 	@echo "  make certify       - Ejecuta el gate de certificación 11X (.agents/scripts/certify_task_completion.sh)"
@@ -43,7 +43,7 @@ qa-ui-smoke:
 	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; cleanup; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml up -d --wait ui-prod chrome-sidecar; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml run --rm -T -e KARATE_TAGS="@smoke" karatelabs-ui mvn -B test -Dkarate.tags="@smoke"'
 
 qa-ui:
-	@echo "🧪 [QA UI] Ejecutando suite completa Karate UI BDD (133/133) contra stack full-stack + Chromium CDP..."
+	@echo "🧪 [QA UI] Ejecutando suite completa Karate UI BDD (134/134) contra stack full-stack + Chromium CDP..."
 	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; cleanup; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml up -d --wait ui-prod chrome-sidecar; QA_UID=$$(id -u) QA_GID=$$(id -g) docker compose -f docker-compose.e2e.yml run --rm -T -e KARATE_TAGS="~@ignore" karatelabs-ui mvn -B test -Dkarate.tags="~@ignore"'
 
 smoke-fleet:
@@ -56,7 +56,7 @@ lint:
 	@echo "🔍 [Lint] Ejecutando ruff, mypy, vue-tsc y eslint..."
 	@docker run --rm --entrypoint ruff -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
 	@docker run --rm --entrypoint ruff -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test format --check --no-cache src/ tests/
-	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --cache-dir=/tmp/mypy src/
+	@docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v $(CURDIR)/fastapi:/app -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --strict --cache-dir=/tmp/mypy src/
 	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PNPM_HOME=/tmp/pnpm -e pnpm_config_store_dir=/tmp/.pnpm-store -v $(CURDIR)/vue3:/app -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] || pnpm install --frozen-lockfile; npx vue-tsc --noEmit && npx eslint src --ext .ts,.vue --max-warnings 0"
 
 certify:

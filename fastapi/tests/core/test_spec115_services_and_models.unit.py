@@ -25,6 +25,7 @@ from src.core.ssrf import (
     is_safe_outbound_url_async,
     is_safe_smtp_target_async,
     verify_router_host_ssrf,
+    verify_router_host_ssrf_async,
 )
 from src.main import _is_dev_environment, _verify_metrics_scrape_token, create_app
 from src.mikrotik.client import MikrotikRestClient, _TOFUStreamWrapper
@@ -47,6 +48,7 @@ from src.models.ipam import FiberCutIncident, IPAMAddress, IPAMPrefix, IPAMVrf, 
 from src.redis_layer.zero_metrics_monitor import write_monitoring_state_pipeline
 from src.schemas.cve import CveItem
 from src.schemas.diagnostics_siem import DiagnosticBundleRequest, SiemForwarderConfigUpdateRequest
+from src.schemas.inventory import validate_router_target_url
 from src.services.cve_matcher import (
     _merge_single_nvd_cve,
     _parse_mikrotik_rss,
@@ -137,7 +139,54 @@ async def test_ssrf_tunnels_fail_closed_and_router_host_validation(monkeypatch: 
 
     with pytest.raises(ValueError, match="infraestructura interna"):
         verify_router_host_ssrf("rosgrid-db")
+    with pytest.raises(ValueError, match="loopback"):
+        verify_router_host_ssrf("[64:ff9b::127.0.0.1]", resolve_dns=False)
+    assert await is_safe_outbound_url_async("https://[64:ff9b::1]/hook", allow_private_cidrs=[]) is False
     verify_router_host_ssrf("10.20.30.40", resolve_dns=False)
+
+    # Regresión Challenger 2: túneles IPv6 embebidos y 0.0.0.0/8 bloqueados como destino router
+    blocked_router_targets = [
+        "[64:ff9b:1::127.0.0.1]",
+        "[::ffff:0:127.0.0.1]",
+        "[64:ff9b::1]",
+        "0.0.0.1",
+        "[::127.0.0.1]",
+        "[::169.254.169.254]",
+    ]
+    for target_host in blocked_router_targets:
+        with pytest.raises(ValueError, match="no permitid"):
+            verify_router_host_ssrf(target_host, resolve_dns=False)
+        with pytest.raises(ValueError, match="no permitid"):
+            await verify_router_host_ssrf_async(target_host, resolve_dns=False)
+        with pytest.raises(ValueError, match="no permitid"):
+            validate_router_target_url(f"https://{target_host}:443")
+
+    # IPs privadas, CGNAT y túneles IPv6 hacia RFC1918/CGNAT siguen permitidos para routers
+    allowed_router_targets = [
+        "10.0.0.1",
+        "192.168.88.1",
+        "172.16.0.1",
+        "100.64.0.1",
+        "[64:ff9b::10.0.0.1]",
+        "[64:ff9b:1::10.0.0.1]",
+        "[::ffff:0:10.0.0.1]",
+        "[64:ff9b::100.64.0.1]",
+    ]
+    for allowed_host in allowed_router_targets:
+        verify_router_host_ssrf(allowed_host, resolve_dns=False)
+        await verify_router_host_ssrf_async(allowed_host, resolve_dns=False)
+
+    # Saliente estricto: allowlist de prefijos de traducción nunca habilita loopback/0.0.0.0/8 ni privadas por defecto
+    broad_tunnel_cidrs = ["64:ff9b::/96", "64:ff9b:1::/48", "::ffff:0:0:0/96", "0.0.0.0/8"]
+    for blocked_url in (
+        "https://[64:ff9b:1::127.0.0.1]/hook",
+        "https://[::ffff:0:127.0.0.1]/hook",
+        "https://[64:ff9b::1]/hook",
+        "https://0.0.0.1/hook",
+    ):
+        assert await is_safe_outbound_url_async(blocked_url, allow_private_cidrs=broad_tunnel_cidrs) is False
+    assert await is_safe_outbound_url_async("https://10.0.0.1/hook", allow_private_cidrs=[]) is False
+    assert await is_safe_outbound_url_async("https://100.64.0.1/hook", allow_private_cidrs=[]) is False
 
 
 @pytest.mark.asyncio

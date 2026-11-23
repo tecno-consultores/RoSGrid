@@ -11,12 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.api.deps import get_current_user_claims, require_action
-from src.api.v1.webfig_common import _create_client_from_vault
+from src.api.v1.webfig_common import _check_router_permission, _create_client_from_vault
 from src.db.session import get_tenant_db_session
-from src.models.core import Tenant
+from src.models.core import SystemRoleEnum, Tenant, UserRouterPermission
 from src.models.inventory import Router
 from src.schemas.topology_l2 import L2TopologyResponse
 from src.services.topology_l2 import (
+    _normalize_interface_name,
     get_cached_topology,
     process_topology_graph,
     save_cached_topology,
@@ -62,11 +63,15 @@ async def _fetch_router_poe(
         async with client:
             res = await client.get("interface/ethernet/poe")
             if isinstance(res, list):
-                return {str(item.get("name", item.get(".id", ""))): item for item in res if isinstance(item, dict)}
+                return {
+                    _normalize_interface_name(str(item.get("name", item.get(".id", "")))): item
+                    for item in res
+                    if isinstance(item, dict)
+                }
             res_eth = await client.get("interface/ethernet")
             if isinstance(res_eth, list):
                 return {
-                    str(item.get("name", item.get(".id", ""))): item
+                    _normalize_interface_name(str(item.get("name", item.get(".id", "")))): item
                     for item in res_eth
                     if isinstance(item, dict) and "poe-out" in item
                 }
@@ -126,17 +131,39 @@ async def get_layer2_topology(
         raise HTTPException(status_code=404, detail="Tenant no encontrado")
     _check_topology_feature(tenant)
 
-    if not refresh:
+    if router_id is not None and claims.get("sub"):
+        await _check_router_permission(db, tenant_id, uuid.UUID(str(claims["sub"])), router_id, claims)
+
+    role = claims.get("rol")
+    has_all = bool(claims.get("all_r", False)) or role in {
+        SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        SystemRoleEnum.TENANT_ADMIN.value,
+    }
+    allowed_router_ids: set[uuid.UUID] | None = None
+    if not has_all and claims.get("sub"):
+        perm_res = await db.execute(
+            select(UserRouterPermission.router_id).where(
+                UserRouterPermission.tenant_id == tenant_id,
+                UserRouterPermission.user_id == uuid.UUID(str(claims["sub"])),
+                UserRouterPermission.can_read.is_(True),
+            )
+        )
+        allowed_router_ids = set(perm_res.scalars().all())
+
+    if not refresh and has_all:
         cached = await get_cached_topology(tenant_id)
         if cached:
             return _filter_topology_by_router(cached, router_id)
 
     query = select(Router).options(selectinload(Router.vault)).where(Router.tenant_id == tenant_id)
+    if allowed_router_ids is not None:
+        query = query.where(Router.id.in_(allowed_router_ids))
     result = await db.execute(query)
     routers = list(result.scalars().all())
 
     neighbors_map, poe_map = await _collect_live_topology_data(tenant_id, routers)
     topology = process_topology_graph(routers, neighbors_map, poe_map)
-    await save_cached_topology(tenant_id, topology)
+    if has_all:
+        await save_cached_topology(tenant_id, topology)
 
     return _filter_topology_by_router(topology, router_id)

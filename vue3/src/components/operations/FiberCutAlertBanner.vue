@@ -4,7 +4,9 @@
 <script setup lang="ts">
   import { onMounted, ref } from 'vue';
   import { useFieldOpsStore } from '@/stores/useFieldOpsStore';
+  import { useI18n } from '@/composables/useI18n';
 
+  const { t } = useI18n();
   const fieldStore = useFieldOpsStore();
   const isChecking = ref(false);
 
@@ -33,18 +35,24 @@
 
       <div class="banner-content">
         <div class="banner-title-row">
-          <span class="banner-tag">ALERTA CRÍTICA GPON / FIBRA</span>
+          <span class="banner-tag">{{ t('mass_outage.fiber_cut_banner.tag') }}</span>
           <span class="banner-timestamp">{{ new Date(inc.detected_at).toLocaleTimeString() }}</span>
         </div>
         <h2 class="banner-headline">{{ inc.incident_summary }}</h2>
         <div class="banner-details">
           <span
-            >Puerto PON: <strong>{{ inc.pon_port }}</strong></span
+            >{{ t('mass_outage.fiber_cut_banner.pon_port') }}
+            <strong>{{ inc.pon_port }}</strong></span
           >
           <span v-if="inc.optical_box"
-            >Caja / NAP: <strong>{{ inc.optical_box }}</strong></span
+            >{{ t('mass_outage.fiber_cut_banner.optical_box') }}
+            <strong>{{ inc.optical_box }}</strong></span
           >
-          <span class="badge-affected">Abonados Afectados: {{ inc.affected_onus_count }}</span>
+          <span class="badge-affected">{{
+            t('mass_outage.fiber_cut_banner.affected_subscribers', {
+              count: inc.affected_onus_count,
+            })
+          }}</span>
         </div>
       </div>
 
@@ -55,7 +63,7 @@
           :disabled="isChecking"
           @click="handleManualDetection"
         >
-          🔄 Re-verificar
+          {{ t('mass_outage.fiber_cut_banner.btn_recheck') }}
         </button>
       </div>
     </div>

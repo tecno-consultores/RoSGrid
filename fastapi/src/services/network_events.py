@@ -18,31 +18,6 @@ from src.redis_layer.client import get_redis_client
 
 logger = logging.getLogger(__name__)
 
-_BLOCKED_OUTBOUND_HOSTS = {
-    "localhost",
-    "localhost.localdomain",
-    "127.0.0.1",
-    "::1",
-    "0.0.0.0",  # nosec B104
-    "169.254.169.254",
-    "metadata.google.internal",
-    "localtest.me",
-    "rosgrid-db",
-    "rosgrid_db",
-    "rosgrid-redis",
-    "rosgrid_redis",
-    "rosgrid-api",
-    "rosgrid_api",
-    "rosgrid-worker",
-    "rosgrid_worker",
-    "rosgrid-frontend",
-    "rosgrid_frontend",
-    "db",
-    "redis",
-    "keydb",
-    "postgres",
-}
-
 
 def is_safe_outbound_service_url(
     url: str,

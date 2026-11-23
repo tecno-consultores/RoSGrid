@@ -40,7 +40,7 @@ flowchart TD
 | **2/6** | **Despliegue Sintético** | Limpieza de huérfanos y arranque de PostgreSQL 17, KeyDB, FastAPI API, Worker y Nginx UI con `docker-compose.prod.local.yml`. | Contenedores creados e iniciados sin conflicto de puertos. |
 | **3/6** | **Healthchecks** | Sondeo activo con `docker inspect` hasta 45 intentos de PostgreSQL 17, KeyDB, FastAPI y `rosgrid-worker`. | Los cuatro servicios reportan estado `healthy`. |
 | **4/6** | **Pruebas Sintéticas y Hardening** | Ejecución de `test_production_boot_smoke.py` (`--no-dev`), consultas `curl` a `/health`, `/metrics` (`401` sin token y `200` con `Bearer`), `/api/v1/auth/bootstrap-status`, bundle servido en `/` (UI Nginx), **validación de proxy inverso Nginx** (`http://127.0.0.1:${UI_PORT}/api/...`), **ocultamiento estricto de Swagger/OpenAPI** (`/docs` y `/openapi.json` = HTTP 404) y **prueba negativa de autenticación** (`/api/v1/auth/me` sin token = HTTP 401). | 125 submódulos importados sin dependencias dev, HTTP 200 en endpoints operativos (`/metrics` con `Bearer`), HTTP 404 en Swagger, HTTP 401 en llamadas no autenticadas (`/metrics` y `/api/v1/auth/me`) y bundle Nginx servido con cabeceras de seguridad. |
-| **5/6** | **Aprovisionamiento E2E, MCP y Contratos Front-Back** | Ejecución de `crear_admin.py`, consulta de transición a `is_bootstrapped: true`, emisión de token MCP y validación en `/api/v1/auth/me`. **Invocación JSON-RPC 2.0 a `POST /api/v1/mcp`** (`tools/list`). Ejecución de **`validar_comunicacion_front_back.py`** (28 contratos de rutas y funciones de la UI contra FastAPI y RouterOS real). | Super Admin creado con 2FA, token Bearer validado en KeyDB, motor JSON-RPC 2.0 respondiendo catálogo de tools y 100% de éxito (28/28) en rutas UI-API. |
+| **5/6** | **Aprovisionamiento E2E, MCP y Contratos Front-Back** | Ejecución de `crear_admin.py`, consulta de transición a `is_bootstrapped: true`, emisión de token MCP y validación en `/api/v1/auth/me`. **Invocación JSON-RPC 2.0 a `POST /api/v1/mcp`** (`tools/list`). Ejecución de **`validar_comunicacion_front_back.py`** (suite Front-Back con 76 verificaciones de rutas y funciones de la UI contra FastAPI y RouterOS real). | Super Admin creado con 2FA, token Bearer validado en KeyDB, motor JSON-RPC 2.0 respondiendo catálogo de tools y 100% de éxito (76 verificaciones) en rutas UI-API. |
 | **6/6** | **Cierre, Aislamiento y Limpieza** | Inspección de logs en `rosgrid_api_local` y `rosgrid_worker_local` en busca de `Traceback`, **verificación de aislamiento de puertos internos** (5432 y 6379 inaccesibles desde el host) y purga de volúmenes con `docker compose down -v` (o modo interactivo con `-k`). | 0 excepciones no controladas en logs, puertos internos protegidos y host limpio. |
 
 ---
@@ -92,7 +92,7 @@ El stack permanece ACTIVO (--keep-alive) para tu inspección interactiva:
   • Endpoint MCP IA:       http://localhost:8000/api/v1/mcp (JSON-RPC 2.0)
   • Organización (Slug):   isp-local
   • Usuario Super Admin:   admin_local
-  • Contraseña:            ClaveSegura123!
+  • Contraseña Efímera:    <generada dinámicamente (mín. 15 caracteres STIG)>
 ------------------------------------------------------------------------------
 Para apagar el stack y liberar los recursos cuando termines, ejecuta:
   docker compose -f docker-compose.prod.local.yml down -v
@@ -134,7 +134,7 @@ sequenceDiagram
     Build->>Pipeline: Paso 0: Ejecutar compuerta local obligatoria
     Pipeline->>Stack: Despliegue sintético de PostgreSQL + KeyDB + API + Nginx
     Stack->>Pipeline: Healthchecks Healthy (4/4 servicios)
-    Pipeline->>Stack: Smoke test (125 módulos) + 28 contratos UI-API
+    Pipeline->>Stack: Smoke test (125 módulos) + Suite Front-Back (76 verificaciones UI-API)
     alt Fallo en pruebas o contratos
         Pipeline-->>Build: Salida con código 1 (Error crítico)
         Build-->>Dev: ❌ Compilación abortada: No se publica en Docker Hub
@@ -208,7 +208,7 @@ docker volume prune -f
 
 ## 7. Suite Automatizada de Validación Front-Back (`validar_comunicacion_front_back.py`)
 
-Para certificar que **todas** las rutas, formularios y vistas de la interfaz Vue 3 se comunican contractualmente sin errores con el backend FastAPI y con la flota MikroTik real, RoSGrid incluye una suite de **28 bloques contractuales (77 aserciones HTTP E2E)** de integración en `fastapi/scripts/validar_comunicacion_front_back.py`.
+Para certificar que **todas** las rutas, formularios y vistas de la interfaz Vue 3 se comunican contractualmente sin errores con el backend FastAPI y con la flota MikroTik real, RoSGrid incluye la **Suite Front-Back (76 verificaciones HTTP E2E)** de integración en `fastapi/scripts/validar_comunicacion_front_back.py`.
 
 ### 7.1 Ejecución en Contenedor (Regla Cero)
 
@@ -216,7 +216,7 @@ Para certificar que **todas** las rutas, formularios y vistas de la interfaz Vue
 docker exec -i rosgrid_api_local python3 /app/scripts/validar_comunicacion_front_back.py
 ```
 
-### 7.2 Catálogo de Bloques de Integración Cubiertos (28 Contratos / 77 Aserciones)
+### 7.2 Catálogo de Bloques de Integración Cubiertos (Suite Front-Back — 76 Verificaciones)
 
 1. **Infraestructura Base:** Liveness de Nginx (`/`), cabeceras CSP con soporte de mapas OpenStreetMap y `/health` de FastAPI.
 2. **Autenticación y Ciclo de Vida:** `/api/v1/auth/bootstrap-status`, login de Superadmin con TOTP 2FA y perfil `/api/v1/auth/me`.

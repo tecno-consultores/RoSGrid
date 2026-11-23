@@ -5,15 +5,18 @@
 import asyncio
 import hmac
 import logging
+import math
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, ORJSONResponse
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
 
@@ -30,6 +33,7 @@ from src.mikrotik.client import (
     MikrotikClientError,
     MikrotikConnectionError,
     MikrotikTimeoutError,
+    close_all_mikrotik_clients,
 )
 from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.redis_layer.client import close_redis_client, get_redis_client
@@ -43,6 +47,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
         yield
     finally:
+        try:
+            await close_all_mikrotik_clients()
+        except Exception:
+            pass
         await close_redis_client()
         try:
             await engine.dispose()
@@ -167,6 +175,29 @@ def _setup_cors(app: FastAPI) -> None:
 _is_dev_environment = is_dev_environment
 
 
+def _sanitize_validation_errors(value: Any) -> Any:
+    """Garantiza serialización JSON RFC 8259 en detalles de RequestValidationError."""
+    if isinstance(value, dict):
+        return {str(k): _sanitize_validation_errors(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_sanitize_validation_errors(item) for item in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, Decimal):
+        return float(value) if value.is_finite() else str(value)
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    if isinstance(value, BaseException):
+        return str(value)
+    if isinstance(value, (str, int, bool)) or value is None:
+        return value
+    try:
+        encoded = jsonable_encoder(value)
+    except Exception:
+        return str(value)
+    return _sanitize_validation_errors(encoded) if encoded is not value else str(value)
+
+
 def _verify_metrics_scrape_token(authorization: str | None = Header(default=None)) -> None:
     """Protege /metrics con ROSGRID_PROMETHEUS_SCRAPE_TOKEN cuando esté definido o fuera de dev/test."""
     expected_token = settings.ROSGRID_PROMETHEUS_SCRAPE_TOKEN
@@ -198,7 +229,6 @@ def create_app() -> FastAPI:
         title="RoSGrid API",
         version=settings.VERSION,
         description="Plataforma Centralizada Multi-Tenant para Flotas MikroTik RouterOS v7+ (GPL-3.0-only)",
-        default_response_class=ORJSONResponse,
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
         openapi_url="/openapi.json" if is_dev else None,
@@ -238,12 +268,12 @@ def create_app() -> FastAPI:
                 exc.errors(),
             )
             return JSONResponse(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 content={"detail": "Los datos proporcionados no cumplen con los requisitos de validación."},
             )
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content={"detail": exc.errors()},
+            status_code=422,
+            content={"detail": _sanitize_validation_errors(exc.errors())},
         )
 
     @app.exception_handler(MikrotikClientError)

@@ -211,7 +211,7 @@ gantt
 ### Hitos de la Migración
 
 1. **Hito M1 (Laboratorio y Pre-Build):** Validar la compilación del lockfile `uv.lock` contra Python 3.15 en una rama aislada (`feature/python-3.15-upgrade`).
-2. **Hito M2 (Certificación QA 11X):** Ejecutar los 399 tests iniciales de migración (ampliados a **868 pruebas unitarias + 2 de integración RLS** en `v1.3.0` con **`95.03%`** de cobertura y **193** escenarios BDD Karate API) dentro del contenedor efímero `sinfallas/base-python-uv:3.15`. Criterio de aceptación: **100% PASSED**.
+2. **Hito M2 (Certificación QA 11X):** Ejecutar los 399 tests iniciales de migración (ampliados a **908 pruebas unitarias + 2 de integración RLS** en `v1.3.0` con **`95.03%`** de cobertura y **195** escenarios BDD Karate API más **149** escenarios E2E opacos Tier 1–4) dentro del contenedor efímero `sinfallas/base-python-uv:3.15`. Criterio de aceptación: **100% PASSED**.
 3. **Hito M3 (Pruebas de Carga y Concurrencia):** Ejecutar pruebas de estrés de telemetría y llamadas masivas a la REST API de MikroTik con el modo Free-Threading activo para certificar ausencia de fugas de memoria o condiciones de carrera (*race conditions*).
 4. **Hito M4 (Publicación Multi-Arch):** Compilar mediante `build.sh` para arquitecturas `linux/amd64` y `linux/arm64`.
 

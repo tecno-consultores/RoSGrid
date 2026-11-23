@@ -4,13 +4,25 @@
 <script setup lang="ts">
   /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-duplicate-string */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
+  import {
+    ref,
+    computed,
+    watch,
+    onMounted,
+    onBeforeUnmount,
+    onActivated,
+    onDeactivated,
+  } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn, FirewallRuleItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import RgFirewallRuleModal from '@/components/webfig/RgFirewallRuleModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
+
+  const { t } = useI18n();
 
   const route = useRoute();
   const router = useRouter();
@@ -18,7 +30,10 @@
   const webFigStore = useWebFigStore();
 
   const activeProto = ref<'ip' | 'ipv6'>(
-    String((route as { query?: Record<string, string> })?.query?.proto || '').toLowerCase() === 'ipv6' ? 'ipv6' : 'ip',
+    String((route as { query?: Record<string, string> })?.query?.proto || '').toLowerCase() ===
+      'ipv6'
+      ? 'ipv6'
+      : 'ip',
   );
   const activeTab = ref<'filter' | 'nat' | 'mangle' | 'raw' | 'address-list' | 'connections'>(
     'filter',
@@ -88,22 +103,22 @@
     auto_filter: true,
   });
 
-  const columns: TableColumn<FirewallRuleItem>[] = [
-    { key: 'chain', label: 'Cadena', sortable: true },
-    { key: 'action', label: 'Acción', sortable: true },
+  const columns = computed<TableColumn<FirewallRuleItem>[]>(() => [
+    { key: 'chain', label: t('webfig.firewall.col_chain'), sortable: true },
+    { key: 'action', label: t('webfig.firewall.col_action'), sortable: true },
     { key: 'src_address', label: 'Src Address' },
     { key: 'dst_address', label: 'Dst Address' },
     { key: 'protocol', label: 'Proto' },
     { key: 'dst_port', label: 'Dst Port' },
     {
       key: 'traffic',
-      label: 'Bytes / Paquetes',
+      label: t('webfig.firewall.col_traffic'),
       align: 'right',
       formatter: (row) => `${formatBytes(row.bytes)} (${row.packets} pkts)`,
     },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'comment', label: t('webfig.firewall.col_comment') },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
   function formatBytes(bytes: number): string {
     if (bytes >= 1000000000) return `${(bytes / 1000000000).toFixed(2)} GB`;
@@ -115,23 +130,23 @@
   const computedColumns = computed<TableColumn<FirewallRuleItem>[]>(() => {
     if (activeTab.value === 'address-list') {
       return [
-        { key: 'chain', label: 'Nombre Lista', sortable: true },
-        { key: 'action', label: 'Dirección IP / Red', sortable: true },
-        { key: 'comment', label: 'Comentario / Timeout' },
-        { key: 'actions', label: 'Acciones', align: 'center' },
+        { key: 'chain', label: t('webfig.firewall.col_list_name'), sortable: true },
+        { key: 'action', label: t('webfig.firewall.col_ip_network'), sortable: true },
+        { key: 'comment', label: t('webfig.firewall.col_comment_timeout') },
+        { key: 'actions', label: t('common.actions'), align: 'center' },
       ];
     }
     if (activeTab.value === 'connections') {
       return [
-        { key: 'protocol', label: 'Protocolo', sortable: true },
-        { key: 'src_address', label: 'Origen (Src)' },
-        { key: 'dst_address', label: 'Destino (Dst)' },
-        { key: 'chain', label: 'Estado TCP' },
+        { key: 'protocol', label: t('webfig.firewall.col_protocol'), sortable: true },
+        { key: 'src_address', label: t('webfig.firewall.col_src') },
+        { key: 'dst_address', label: t('webfig.firewall.col_dst') },
+        { key: 'chain', label: t('webfig.firewall.col_tcp_state') },
         { key: 'comment', label: 'Timeout' },
-        { key: 'actions', label: 'Acciones', align: 'center' },
+        { key: 'actions', label: t('common.actions'), align: 'center' },
       ];
     }
-    return columns;
+    return columns.value;
   });
 
   const filteredRules = computed(() => {
@@ -189,12 +204,17 @@
         invalid: item.invalid === true || item.invalid === 'true',
       }));
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       if (rulesList.value.length === 0) {
         rulesList.value = [];
       }
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al cargar las reglas de firewall.';
+        e?.detail || e?.response?.data?.detail || e?.message || t('webfig.firewall.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -261,8 +281,8 @@
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || 'Solicitud de Address-List en espera de aprobación en Maker-Checker.'
-          : 'Entrada de Address-List actualizada exitosamente.';
+          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_address_list')
+          : t('webfig.firewall.msg_al_updated');
       } else {
         res = await http.post(
           `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/address-lists`,
@@ -275,22 +295,31 @@
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || 'Solicitud de Address-List en espera de aprobación en Maker-Checker.'
-          : 'Entrada agregada a Address-List exitosamente.';
+          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_address_list')
+          : t('webfig.firewall.msg_al_added');
       }
       isAddressListModalOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al guardar entrada en Address-List.';
+        e?.detail || e?.response?.data?.detail || e?.message || t('webfig.firewall.err_save_al');
     }
   }
 
   function handleDuplicateRule(rule: FirewallRuleItem) {
     isEditingRule.value = false;
-    selectedRule.value = { ...rule, id: '', comment: `${rule.comment || ''} (Copia)` };
+    selectedRule.value = {
+      ...rule,
+      id: '',
+      comment: `${rule.comment || ''} (${t('webfig.firewall.copy_suffix')})`,
+    };
     isRuleModalOpen.value = true;
   }
 
@@ -307,8 +336,8 @@
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en la bandeja Maker-Checker.'
-          : 'Regla modificada exitosamente con Safe Mode activo.';
+          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic')
+          : t('webfig.firewall.msg_rule_updated');
       } else {
         res = await http.post(
           `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}`,
@@ -316,16 +345,21 @@
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
         actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en la bandeja Maker-Checker.'
-          : 'Nueva regla creada exitosamente bajo Safe Mode.';
+          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic')
+          : t('webfig.firewall.msg_rule_created');
       }
       isRuleModalOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al persistir la regla de firewall.';
+        e?.detail || e?.response?.data?.detail || e?.message || t('webfig.firewall.err_save_rule');
     }
   }
 
@@ -338,21 +372,58 @@
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       if (intercepted) {
         actionMessage.value =
-          (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en la bandeja Maker-Checker.';
+          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic');
       }
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al conmutar estado de la regla.';
+        e?.detail ||
+        e?.response?.data?.detail ||
+        e?.message ||
+        t('webfig.firewall.err_toggle_rule');
     }
   }
 
-  async function handleDeleteRule(rule: FirewallRuleItem) {
-    if (!confirm(`¿Eliminar la regla ${rule.id} [${rule.chain}] ${rule.action}?`)) {
-      return;
+  type FirewallPendingConfirm =
+    { kind: 'delete-rule'; rule: FirewallRuleItem } | { kind: 'reset-counters' };
+
+  const pendingConfirm = ref<FirewallPendingConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  const confirmModalTitle = computed(() => {
+    if (!pendingConfirm.value) return '';
+    return pendingConfirm.value.kind === 'delete-rule'
+      ? t('webfig.firewall.confirm_delete_rule_title')
+      : t('webfig.firewall.confirm_reset_counters_title');
+  });
+
+  const confirmModalMessage = computed(() => {
+    const item = pendingConfirm.value;
+    if (!item) return '';
+    if (item.kind === 'delete-rule') {
+      return t('webfig.firewall.confirm_delete_rule_msg', {
+        id: item.rule.id,
+        chain: item.rule.chain,
+        action: item.rule.action,
+      });
     }
+    return t('webfig.firewall.confirm_reset_counters_msg', {
+      table: activeTab.value.toUpperCase(),
+    });
+  });
+
+  function handleDeleteRule(rule: FirewallRuleItem) {
+    pendingConfirm.value = { kind: 'delete-rule', rule };
+  }
+
+  async function executeDeleteRule(rule: FirewallRuleItem) {
     try {
       const deleteUrl =
         activeTab.value === 'connections'
@@ -364,36 +435,69 @@
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       if (intercepted) {
         actionMessage.value =
-          (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en la bandeja Maker-Checker.';
+          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic');
       } else {
-        actionMessage.value = 'Regla eliminada exitosamente.';
+        actionMessage.value = t('webfig.firewall.msg_rule_deleted');
       }
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al eliminar la regla de firewall.';
+        e?.detail ||
+        e?.response?.data?.detail ||
+        e?.message ||
+        t('webfig.firewall.err_delete_rule');
     }
   }
 
-  async function handleResetCounters() {
-    if (!confirm(`¿Resetear a cero los contadores de paquetes y bytes de la tabla ${activeTab.value.toUpperCase()}?`)) {
-      return;
-    }
+  function handleResetCounters() {
+    pendingConfirm.value = { kind: 'reset-counters' };
+  }
+
+  async function executeResetCounters() {
     isResetting.value = true;
     try {
       await http.post(
         `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/reset-counters`,
       );
-      actionMessage.value = 'Contadores de tráfico reiniciados a cero.';
+      actionMessage.value = t('webfig.firewall.msg_counters_reset');
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const e = rawE as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || 'Error al reiniciar contadores.';
+        e?.detail ||
+        e?.response?.data?.detail ||
+        e?.message ||
+        t('webfig.firewall.err_reset_counters');
     } finally {
       isResetting.value = false;
+    }
+  }
+
+  async function confirmPendingAction() {
+    const item = pendingConfirm.value;
+    if (!item) return;
+    isConfirmBusy.value = true;
+    try {
+      if (item.kind === 'delete-rule') {
+        await executeDeleteRule(item.rule);
+      } else {
+        await executeResetCounters();
+      }
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
     }
   }
 
@@ -420,9 +524,16 @@
       webFigStore.handleMutationResponse(res, 60);
     } catch (rawErr: unknown) {
       rulesList.value = previousOrder;
-      const err = rawErr as { detail?: string; message?: string; response?: { data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        response?: { data?: { detail?: string; message?: string } };
+      };
       errorMessage.value =
-        err?.detail || err?.response?.data?.detail || err?.message || 'Error al reordenar la regla de firewall.';
+        err?.detail ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        t('webfig.firewall.err_reorder');
     } finally {
       isMoving.value = false;
     }
@@ -431,29 +542,36 @@
   async function handleExecuteMasquerade() {
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`,
-        {
-          chain: 'srcnat',
-          out_interface: masqueradeWan.value,
-          action: 'masquerade',
-          comment: 'NAT Masquerade RoSGrid Wizard',
-        },
-      );
+      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`, {
+        chain: 'srcnat',
+        out_interface: masqueradeWan.value,
+        action: 'masquerade',
+        comment: 'NAT Masquerade RoSGrid Wizard',
+      });
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       if (intercepted) {
         actionMessage.value =
-          (res.data as { detail?: string })?.detail || 'Solicitud Masquerade en espera de aprobación humana en Maker-Checker.';
+          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_masquerade');
       } else {
-        actionMessage.value = `Regla Masquerade creada para salida WAN en ${masqueradeWan.value}.`;
+        actionMessage.value = t('webfig.firewall.msg_masquerade_created', {
+          iface: masqueradeWan.value,
+        });
       }
       isMasqueradeWizardOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
-        err?.detail || err?.response?.data?.detail || err?.message || 'Error al crear regla Masquerade.';
+        err?.detail ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        t('webfig.firewall.err_masquerade');
     }
   }
 
@@ -461,58 +579,59 @@
     errorMessage.value = '';
     try {
       // 1. Regla Dst-NAT
-      const resNat = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`,
-        {
-          chain: 'dstnat',
-          in_interface: portForward.value.in_interface,
-          protocol: portForward.value.protocol,
-          dst_port: String(portForward.value.dst_port),
-          action: 'dst-nat',
-          to_addresses: portForward.value.to_addresses,
-          to_ports: String(portForward.value.to_ports),
-          comment: `Port Forward :${portForward.value.dst_port} -> ${portForward.value.to_addresses}:${portForward.value.to_ports}`,
-        },
-      );
+      const resNat = await http.post(`/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`, {
+        chain: 'dstnat',
+        in_interface: portForward.value.in_interface,
+        protocol: portForward.value.protocol,
+        dst_port: String(portForward.value.dst_port),
+        action: 'dst-nat',
+        to_addresses: portForward.value.to_addresses,
+        to_ports: String(portForward.value.to_ports),
+        comment: `Port Forward :${portForward.value.dst_port} -> ${portForward.value.to_addresses}:${portForward.value.to_ports}`,
+      });
 
       // 2. Regla opcional en Filter forward
       let resFilter: { status: number; data: WebFigDynamic } | null = null;
       if (portForward.value.auto_filter) {
-        resFilter = await http.post(
-          `/api/v1/routers/${routerId.value}/webfig/firewall/ip/filter`,
-          {
-            chain: 'forward',
-            dst_address: portForward.value.to_addresses,
-            protocol: portForward.value.protocol,
-            dst_port: String(portForward.value.to_ports),
-            action: 'accept',
-            comment: `Permitir Port Forward a ${portForward.value.to_addresses}:${portForward.value.to_ports}`,
-          },
-        );
+        resFilter = await http.post(`/api/v1/routers/${routerId.value}/webfig/firewall/ip/filter`, {
+          chain: 'forward',
+          dst_address: portForward.value.to_addresses,
+          protocol: portForward.value.protocol,
+          dst_port: String(portForward.value.to_ports),
+          action: 'accept',
+          comment: `Permitir Port Forward a ${portForward.value.to_addresses}:${portForward.value.to_ports}`,
+        });
       }
 
       if (isInterceptedResponse(resNat) || isInterceptedResponse(resFilter)) {
         webFigStore.notifyMakerCheckerPending(
-          (resNat.data as { detail?: string })?.detail ||
-            'Solicitud de Port Forwarding en espera de aprobación humana en Maker-Checker.',
+          (resNat.data as { detail?: string })?.detail || t('webfig.firewall.mc_port_forward'),
         );
         actionMessage.value =
-          (resNat.data as { detail?: string })?.detail ||
-          'Solicitud de Port Forwarding en espera de aprobación humana en Maker-Checker.';
+          (resNat.data as { detail?: string })?.detail || t('webfig.firewall.mc_port_forward');
       } else {
         webFigStore.startSafeModeCountdown(60);
-        actionMessage.value = `Redirección de puertos :${portForward.value.dst_port} -> ${portForward.value.to_addresses}:${portForward.value.to_ports} completada con éxito.`;
+        actionMessage.value = t('webfig.firewall.msg_port_forward_created', {
+          extPort: portForward.value.dst_port,
+          ip: portForward.value.to_addresses,
+          intPort: portForward.value.to_ports,
+        });
       }
       isPortForwardWizardOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
       errorMessage.value =
         err?.detail ||
         err?.response?.data?.detail ||
         err?.message ||
-        'Error al ejecutar asistente de Port Forwarding.';
+        t('webfig.firewall.err_port_forward');
     }
   }
 
@@ -558,26 +677,40 @@
     <!-- Alertas informativas / de error -->
     <div v-if="actionMessage" class="feedback-banner feedback-banner--success" role="status">
       <span>✅ {{ actionMessage }}</span>
-      <button type="button" class="btn-dismiss" aria-label="Cerrar" @click="actionMessage = ''">✕</button>
+      <button
+        type="button"
+        class="btn-dismiss"
+        :aria-label="t('common.close')"
+        @click="actionMessage = ''"
+      >
+        ✕
+      </button>
     </div>
     <div v-if="errorMessage" class="feedback-banner feedback-banner--error" role="alert">
       <span>⚠️ {{ errorMessage }}</span>
-      <button type="button" class="btn-dismiss" aria-label="Cerrar" @click="errorMessage = ''">✕</button>
+      <button
+        type="button"
+        class="btn-dismiss"
+        :aria-label="t('common.close')"
+        @click="errorMessage = ''"
+      >
+        ✕
+      </button>
     </div>
 
     <header class="view-header">
       <div class="header-top-row">
         <div>
           <h2 class="view-title">
-            Firewall RouterOS v7 & Filtrado de Paquetes ({{ activeProto === 'ipv6' ? 'IPv6' : 'IPv4' }})
+            {{ t('webfig.firewall.title', { proto: activeProto === 'ipv6' ? 'IPv6' : 'IPv4' }) }}
           </h2>
           <p class="view-subtitle">
-            Reglas ordenadas con protección Safe Mode (60s Rollback) y barras de tráfico en vivo
+            {{ t('webfig.firewall.subtitle') }}
           </p>
         </div>
 
         <!-- Conmutador de Pila IPv4 / IPv6 -->
-        <div class="proto-switcher" role="group" aria-label="Pila de protocolo de Firewall">
+        <div class="proto-switcher" role="group" :aria-label="t('webfig.firewall.proto_aria')">
           <button
             id="btn-fw-proto-ip"
             type="button"
@@ -603,7 +736,7 @@
 
       <div class="header-controls-row">
         <!-- Pestañas de Tablas de Firewall (Fijas a la izquierda — Zero CLS) -->
-        <nav class="subtabs-bar" role="tablist" aria-label="Tablas de Firewall">
+        <nav class="subtabs-bar" role="tablist" :aria-label="t('webfig.firewall.tables_aria')">
           <button
             v-for="tab in [
               { id: 'filter', label: 'Filter Rules' },
@@ -650,10 +783,10 @@
             type="button"
             class="btn-secondary-action font-tabular"
             :disabled="isLoading"
-            aria-label="Refrescar datos directamente desde el router MikroTik"
+            :aria-label="t('webfig.firewall.aria_refresh')"
             @click="loadFirewallRules(true)"
           >
-            {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+            {{ isLoading ? `🔄 ${t('webfig.firewall.refreshing')}` : `🔄 ${t('common.refresh')}` }}
           </button>
           <button
             type="button"
@@ -661,15 +794,25 @@
             :disabled="isResetting"
             @click="handleResetCounters"
           >
-            🔄 Reset Contadores
+            🔄 {{ t('webfig.firewall.btn_reset_counters') }}
           </button>
           <button
-            v-if="activeTab === 'filter' || activeTab === 'nat' || activeTab === 'mangle' || activeTab === 'raw' || activeTab === 'address-list'"
+            v-if="
+              activeTab === 'filter' ||
+              activeTab === 'nat' ||
+              activeTab === 'mangle' ||
+              activeTab === 'raw' ||
+              activeTab === 'address-list'
+            "
             type="button"
             class="btn-primary-action"
             @click="openCreateRuleModal"
           >
-            {{ activeTab === 'address-list' ? '+ Agregar a Address-List' : '+ Nueva Regla' }}
+            {{
+              activeTab === 'address-list'
+                ? t('webfig.firewall.btn_add_al')
+                : t('webfig.firewall.btn_new_rule')
+            }}
           </button>
         </div>
       </div>
@@ -678,9 +821,11 @@
     <!-- Filtro rápido por Cadena (Chain) -->
     <div v-if="activeTab !== 'address-list' && activeTab !== 'connections'" class="filter-toolbar">
       <div class="filter-item">
-        <label for="filter-chain-select" class="filter-label">Filtrar por Cadena:</label>
+        <label for="filter-chain-select" class="filter-label">{{
+          t('webfig.firewall.filter_chain_label')
+        }}</label>
         <select id="filter-chain-select" v-model="chainFilter" class="filter-select font-tabular">
-          <option value="all">Todas las Cadenas (All)</option>
+          <option value="all">{{ t('webfig.firewall.all_chains') }}</option>
           <option value="input">input</option>
           <option value="forward">forward</option>
           <option value="output">output</option>
@@ -694,8 +839,8 @@
       <div class="reorder-info">
         <span class="info-icon">💡</span>
         <span
-          >Arrastra filas o usa <strong>Alt + ↑ / Alt + ↓</strong> para reordenar con Safe
-          Mode.</span
+          >{{ t('webfig.firewall.reorder_hint_prefix') }} <strong>Alt + ↑ / Alt + ↓</strong>
+          {{ t('webfig.firewall.reorder_hint_suffix') }}</span
         >
       </div>
     </div>
@@ -706,7 +851,7 @@
         :columns="computedColumns"
         :rows="filteredRules"
         :sortable-rows="activeTab !== 'address-list' && activeTab !== 'connections'"
-        caption="Reglas de Firewall RouterOS"
+        :caption="t('webfig.firewall.table_caption')"
         row-key="id"
         @reorder="handleReorder"
       >
@@ -715,8 +860,8 @@
             <button
               type="button"
               class="btn-table-action"
-              title="Editar regla"
-              aria-label="Editar regla"
+              :title="t('webfig.firewall.act_edit_rule')"
+              :aria-label="t('webfig.firewall.act_edit_rule')"
               @click="openEditRuleModal(row as FirewallRuleItem)"
             >
               ✏
@@ -724,8 +869,16 @@
             <button
               type="button"
               class="btn-table-action"
-              :title="(row as FirewallRuleItem).disabled ? 'Habilitar regla' : 'Deshabilitar regla'"
-              :aria-label="(row as FirewallRuleItem).disabled ? 'Habilitar regla' : 'Deshabilitar regla'"
+              :title="
+                (row as FirewallRuleItem).disabled
+                  ? t('webfig.firewall.act_enable_rule')
+                  : t('webfig.firewall.act_disable_rule')
+              "
+              :aria-label="
+                (row as FirewallRuleItem).disabled
+                  ? t('webfig.firewall.act_enable_rule')
+                  : t('webfig.firewall.act_disable_rule')
+              "
               @click="handleToggleRule(row as FirewallRuleItem)"
             >
               {{ (row as FirewallRuleItem).disabled ? '▶' : '⏸' }}
@@ -733,8 +886,8 @@
             <button
               type="button"
               class="btn-table-action"
-              title="Duplicar regla"
-              aria-label="Duplicar regla"
+              :title="t('webfig.firewall.act_duplicate_rule')"
+              :aria-label="t('webfig.firewall.act_duplicate_rule')"
               @click="handleDuplicateRule(row as FirewallRuleItem)"
             >
               📋
@@ -742,8 +895,8 @@
             <button
               type="button"
               class="btn-table-action btn-table-action--danger"
-              title="Eliminar regla"
-              aria-label="Eliminar regla"
+              :title="t('webfig.firewall.act_delete_rule')"
+              :aria-label="t('webfig.firewall.act_delete_rule')"
               @click="handleDeleteRule(row as FirewallRuleItem)"
             >
               🗑
@@ -755,7 +908,12 @@
 
     <!-- Modal Táctico de Creación/Edición -->
     <RgFirewallRuleModal
-      v-if="activeTab === 'filter' || activeTab === 'nat' || activeTab === 'mangle' || activeTab === 'raw'"
+      v-if="
+        activeTab === 'filter' ||
+        activeTab === 'nat' ||
+        activeTab === 'mangle' ||
+        activeTab === 'raw'
+      "
       :is-open="isRuleModalOpen"
       :is-editing="isEditingRule"
       :table-type="activeTab"
@@ -770,28 +928,64 @@
     <div v-if="isAddressListModalOpen" class="modal-backdrop">
       <div class="modal-window">
         <h3 class="modal-title">
-          {{ isEditingAddressList ? '✏️ Editar Entrada de Address-List' : '+ Agregar a Address-List' }}
+          {{
+            isEditingAddressList
+              ? `✏️ ${t('webfig.firewall.modal_edit_al_title')}`
+              : t('webfig.firewall.btn_add_al')
+          }}
         </h3>
         <form @submit.prevent="handleSaveAddressList">
           <div class="form-group">
-            <label for="al-list">Nombre de la Lista (List)</label>
-            <input id="al-list" v-model="addressListForm.list" type="text" class="form-input" required />
+            <label for="al-list">{{ t('webfig.firewall.lbl_al_list') }}</label>
+            <input
+              id="al-list"
+              v-model="addressListForm.list"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="al-addr">Dirección IP / Prefijo CIDR / Dominio</label>
-            <input id="al-addr" v-model="addressListForm.address" type="text" class="form-input font-mono" placeholder="192.168.88.10 o 10.0.0.0/24" required />
+            <label for="al-addr">{{ t('webfig.firewall.lbl_al_addr') }}</label>
+            <input
+              id="al-addr"
+              v-model="addressListForm.address"
+              type="text"
+              class="form-input font-mono"
+              placeholder="192.168.88.10 o 10.0.0.0/24"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="al-timeout">Timeout Opcional (ej. 1d o 02:00:00)</label>
-            <input id="al-timeout" v-model="addressListForm.timeout" type="text" class="form-input font-mono" placeholder="Permanente si queda vacío" />
+            <label for="al-timeout">{{ t('webfig.firewall.lbl_al_timeout') }}</label>
+            <input
+              id="al-timeout"
+              v-model="addressListForm.timeout"
+              type="text"
+              class="form-input font-mono"
+              :placeholder="t('webfig.firewall.ph_al_timeout')"
+            />
           </div>
           <div class="form-group">
-            <label for="al-comment">Comentario</label>
-            <input id="al-comment" v-model="addressListForm.comment" type="text" class="form-input" />
+            <label for="al-comment">{{ t('webfig.firewall.col_comment') }}</label>
+            <input
+              id="al-comment"
+              v-model="addressListForm.comment"
+              type="text"
+              class="form-input"
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-secondary-action" @click="isAddressListModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-primary-action">Guardar en Address-List</button>
+            <button
+              type="button"
+              class="btn-secondary-action"
+              @click="isAddressListModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-primary-action">
+              {{ t('webfig.firewall.btn_save_al') }}
+            </button>
           </div>
         </form>
       </div>
@@ -800,18 +994,33 @@
     <!-- Wizard Masquerade -->
     <div v-if="isMasqueradeWizardOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h3 class="modal-title">🧙‍♂️ Asistente de Salida a Internet (Masquerade)</h3>
+        <h3 class="modal-title">🧙‍♂️ {{ t('webfig.firewall.wizard_masq_title') }}</h3>
         <p class="modal-desc text-muted">
-          Crea la regla de enmascaramiento NAT necesaria para que los equipos de la LAN salgan a Internet.
+          {{ t('webfig.firewall.wizard_masq_desc') }}
         </p>
         <form @submit.prevent="handleExecuteMasquerade">
           <div class="form-group">
-            <label for="masq-wan">Interfaz WAN de Salida (Out-Interface)</label>
-            <input id="masq-wan" v-model="masqueradeWan" type="text" class="form-input" placeholder="ether1" required />
+            <label for="masq-wan">{{ t('webfig.firewall.lbl_masq_wan') }}</label>
+            <input
+              id="masq-wan"
+              v-model="masqueradeWan"
+              type="text"
+              class="form-input"
+              placeholder="ether1"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-secondary-action" @click="isMasqueradeWizardOpen = false">Cancelar</button>
-            <button type="submit" class="btn-primary-action">Crear Regla Masquerade</button>
+            <button
+              type="button"
+              class="btn-secondary-action"
+              @click="isMasqueradeWizardOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-primary-action">
+              {{ t('webfig.firewall.btn_create_masq') }}
+            </button>
           </div>
         </form>
       </div>
@@ -820,51 +1029,99 @@
     <!-- Wizard Port Forwarding -->
     <div v-if="isPortForwardWizardOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h3 class="modal-title">🧙‍♂️ Asistente de Apertura de Puertos (Port Forwarding)</h3>
+        <h3 class="modal-title">🧙‍♂️ {{ t('webfig.firewall.wizard_pf_title') }}</h3>
         <p class="modal-desc text-muted">
-          Publica servidores locales hacia Internet mapeando puertos externos hacia la IP interna con Safe Mode.
+          {{ t('webfig.firewall.wizard_pf_desc') }}
         </p>
         <form @submit.prevent="handleExecutePortForward">
           <div class="form-group">
-            <label for="pf-wan">Interfaz WAN de Entrada (In-Interface)</label>
-            <input id="pf-wan" v-model="portForward.in_interface" type="text" class="form-input" placeholder="ether1" required />
+            <label for="pf-wan">{{ t('webfig.firewall.lbl_pf_wan') }}</label>
+            <input
+              id="pf-wan"
+              v-model="portForward.in_interface"
+              type="text"
+              class="form-input"
+              placeholder="ether1"
+              required
+            />
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label for="pf-proto">Protocolo</label>
+              <label for="pf-proto">{{ t('webfig.firewall.col_protocol') }}</label>
               <select id="pf-proto" v-model="portForward.protocol" class="form-input">
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
               </select>
             </div>
             <div class="form-group">
-              <label for="pf-ext-port">Puerto Externo</label>
-              <input id="pf-ext-port" v-model="portForward.dst_port" type="number" class="form-input font-mono" min="1" max="65535" required />
+              <label for="pf-ext-port">{{ t('webfig.firewall.lbl_pf_ext_port') }}</label>
+              <input
+                id="pf-ext-port"
+                v-model="portForward.dst_port"
+                type="number"
+                class="form-input font-mono"
+                min="1"
+                max="65535"
+                required
+              />
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label for="pf-int-ip">IP Interna del Servidor</label>
-              <input id="pf-int-ip" v-model="portForward.to_addresses" type="text" class="form-input font-mono" placeholder="192.168.88.50" required />
+              <label for="pf-int-ip">{{ t('webfig.firewall.lbl_pf_int_ip') }}</label>
+              <input
+                id="pf-int-ip"
+                v-model="portForward.to_addresses"
+                type="text"
+                class="form-input font-mono"
+                placeholder="192.168.88.50"
+                required
+              />
             </div>
             <div class="form-group">
-              <label for="pf-int-port">Puerto Interno</label>
-              <input id="pf-int-port" v-model="portForward.to_ports" type="number" class="form-input font-mono" min="1" max="65535" required />
+              <label for="pf-int-port">{{ t('webfig.firewall.lbl_pf_int_port') }}</label>
+              <input
+                id="pf-int-port"
+                v-model="portForward.to_ports"
+                type="number"
+                class="form-input font-mono"
+                min="1"
+                max="65535"
+                required
+              />
             </div>
           </div>
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="portForward.auto_filter" type="checkbox" />
-              Crear automáticamente regla de permiso en Filter Forward
+              {{ t('webfig.firewall.lbl_pf_auto_filter') }}
             </label>
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-secondary-action" @click="isPortForwardWizardOpen = false">Cancelar</button>
-            <button type="submit" class="btn-primary-action">Crear Port Forwarding</button>
+            <button
+              type="button"
+              class="btn-secondary-action"
+              @click="isPortForwardWizardOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-primary-action">
+              {{ t('webfig.firewall.btn_create_pf') }}
+            </button>
           </div>
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="confirmModalTitle"
+      :message="confirmModalMessage"
+      :variant="pendingConfirm?.kind === 'delete-rule' ? 'danger' : 'warning'"
+      :is-busy="isConfirmBusy"
+      @confirm="confirmPendingAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 

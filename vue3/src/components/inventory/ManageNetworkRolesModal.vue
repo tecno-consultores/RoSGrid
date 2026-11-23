@@ -4,6 +4,9 @@
 <script setup lang="ts">
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -57,35 +60,45 @@
     const cleanName = newRoleName.value.trim().toUpperCase();
 
     if (!cleanName) {
-      errorMessage.value = 'El nombre del rol es obligatorio.';
+      errorMessage.value = t('inventory.network_roles_modal.err_name_required');
       return;
     }
     if (cleanName.length < 2 || cleanName.length > 64) {
-      errorMessage.value = 'El nombre del rol debe tener entre 2 y 64 caracteres.';
+      errorMessage.value = t('inventory.network_roles_modal.err_name_length');
       return;
     }
     if (standardRoles.includes(cleanName) || customRoleNames.value.includes(cleanName)) {
-      errorMessage.value = `El rol "${cleanName}" ya existe en el sistema.`;
+      errorMessage.value = t('inventory.network_roles_modal.err_already_exists', {
+        name: cleanName,
+      });
       return;
     }
 
     try {
       isSubmitting.value = true;
       await inventoryStore.createCustomRole(cleanName, newRoleDesc.value.trim());
-      successMessage.value = `Rol "${cleanName}" creado exitosamente.`;
+      successMessage.value = t('inventory.network_roles_modal.msg_created', { name: cleanName });
       newRoleName.value = '';
       newRoleDesc.value = '';
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       errorMessage.value =
-        err?.detail || err?.response?.data?.detail || err?.message || 'Error al guardar el rol de red.';
+        err?.detail ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        t('inventory.network_roles_modal.err_save');
     } finally {
       isSubmitting.value = false;
     }
   }
 
   async function handleDeleteRole(roleName: string) {
-    if (!confirm(`¿Estás seguro de eliminar el rol personalizado "${roleName}"?`)) {
+    if (!confirm(t('inventory.network_roles_modal.confirm_delete', { name: roleName }))) {
       return;
     }
 
@@ -95,11 +108,19 @@
     try {
       isSubmitting.value = true;
       await inventoryStore.deleteCustomRole(roleName);
-      successMessage.value = `Rol "${roleName}" eliminado correctamente.`;
+      successMessage.value = t('inventory.network_roles_modal.msg_deleted', { name: roleName });
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       errorMessage.value =
-        err?.detail || err?.response?.data?.detail || err?.message || 'Error al eliminar el rol.';
+        err?.detail ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        t('inventory.network_roles_modal.err_delete');
     } finally {
       isSubmitting.value = false;
     }
@@ -145,12 +166,12 @@
       <div class="modal-header">
         <h2 id="manage-roles-title" class="modal-title">
           <span class="icon" aria-hidden="true">🏷️</span>
-          Personalización de Roles de Red
+          {{ t('inventory.network_roles_modal.title') }}
         </h2>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar ventana de roles"
+          :aria-label="t('inventory.network_roles_modal.close_aria')"
           @click="handleClose"
         >
           ✕
@@ -159,9 +180,7 @@
 
       <div class="modal-body">
         <p class="modal-description">
-          Define y administra los roles de red disponibles para clasificar los routers MikroTik de
-          tu organización. Los roles estándar son globales; los roles personalizados aplican a tu
-          empresa.
+          {{ t('inventory.network_roles_modal.description') }}
         </p>
 
         <!-- Feedback de operaciones -->
@@ -180,14 +199,15 @@
           <div class="form-row">
             <div class="form-group flex-2">
               <label for="new-role-input" class="form-label">
-                Nuevo Rol de Red: <span class="required">*</span>
+                {{ t('inventory.network_roles_modal.lbl_new_role') }}
+                <span class="required">*</span>
               </label>
               <input
                 id="new-role-input"
                 v-model="newRoleName"
                 type="text"
                 class="form-control"
-                placeholder="Ej. IOT_GATEWAY, BACKHAUL_RADIO"
+                :placeholder="t('inventory.network_roles_modal.ph_new_role')"
                 maxlength="64"
                 :disabled="isSubmitting"
                 @input="formatRoleInput(($event.target as HTMLInputElement).value)"
@@ -195,13 +215,15 @@
             </div>
 
             <div class="form-group flex-3">
-              <label for="new-role-desc" class="form-label">Descripción Opcional:</label>
+              <label for="new-role-desc" class="form-label">{{
+                t('inventory.network_roles_modal.lbl_optional_desc')
+              }}</label>
               <input
                 id="new-role-desc"
                 v-model="newRoleDesc"
                 type="text"
                 class="form-control"
-                placeholder="Ej. Enlaces de radio troncales MikroTik"
+                :placeholder="t('inventory.network_roles_modal.ph_optional_desc')"
                 maxlength="255"
                 :disabled="isSubmitting"
               />
@@ -214,17 +236,23 @@
                 class="btn-primary"
                 :disabled="isSubmitting || !newRoleName.trim()"
               >
-                {{ isSubmitting ? 'Guardando...' : '+ Crear Rol' }}
+                {{
+                  isSubmitting ? t('common.saving') : t('inventory.network_roles_modal.btn_create')
+                }}
               </button>
             </div>
           </div>
-          <span class="help-text">Se normaliza automáticamente en MAYÚSCULAS_CON_GUIONES</span>
+          <span class="help-text">{{ t('inventory.network_roles_modal.help_text') }}</span>
         </form>
 
         <!-- Listado de roles actuales -->
         <div class="roles-section">
           <h3 class="section-title">
-            Roles de Red Disponibles ({{ inventoryStore.networkRoles.length }})
+            {{
+              t('inventory.network_roles_modal.section_title', {
+                count: inventoryStore.networkRoles.length,
+              })
+            }}
           </h3>
 
           <div class="roles-grid">
@@ -240,7 +268,11 @@
                   class="role-badge"
                   :class="customRoleNames.includes(role) ? 'badge-custom' : 'badge-standard'"
                 >
-                  {{ customRoleNames.includes(role) ? 'Personalizado' : 'Estándar' }}
+                  {{
+                    customRoleNames.includes(role)
+                      ? t('inventory.network_roles_modal.badge_custom')
+                      : t('inventory.network_roles_modal.badge_standard')
+                  }}
                 </span>
               </div>
 
@@ -248,20 +280,22 @@
                 <span v-if="customRoleNames.includes(role)" class="role-desc-text">
                   {{
                     inventoryStore.customRoles.find((c) => c.role_name === role)?.description ||
-                    'Rol de empresa'
+                    t('inventory.network_roles_modal.desc_company_role')
                   }}
                 </span>
-                <span v-else class="role-desc-text system-desc"> Rol de arquitectura base </span>
+                <span v-else class="role-desc-text system-desc">
+                  {{ t('inventory.network_roles_modal.desc_base_role') }}
+                </span>
 
                 <button
                   v-if="customRoleNames.includes(role)"
                   type="button"
                   class="btn-delete-role"
-                  title="Eliminar este rol personalizado"
+                  :title="t('inventory.network_roles_modal.btn_delete_title')"
                   :disabled="isSubmitting"
                   @click="handleDeleteRole(role)"
                 >
-                  🗑️ Eliminar
+                  {{ t('inventory.network_roles_modal.btn_delete') }}
                 </button>
               </div>
             </div>
@@ -270,7 +304,9 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn-secondary" @click="handleClose">Cerrar</button>
+        <button type="button" class="btn-secondary" @click="handleClose">
+          {{ t('common.close') }}
+        </button>
       </div>
     </div>
   </div>

@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RgFeatureFlagsGrid from './RgFeatureFlagsGrid.vue';
 import { defaultTenantFeatures } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 
 describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arquetipos', () => {
+  const { setLocale } = useI18n();
+
+  beforeEach(() => {
+    setLocale('es');
+  });
+
+  afterEach(() => {
+    setLocale('es');
+  });
   it('renderiza los 4 cuadrantes tácticos y los 4 arquetipos en 1 clic', () => {
     const wrapper = mount(RgFeatureFlagsGrid, {
       props: {
@@ -178,5 +188,23 @@ describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arq
     await btnSave.trigger('click');
 
     expect(wrapper.emitted('save')).toBeTruthy();
+  });
+
+  it('traduce cuadrantes y arquetipos al cambiar a inglés (setLocale)', async () => {
+    setLocale('en');
+    const wrapper = mount(RgFeatureFlagsGrid, {
+      props: {
+        modelValue: { ...defaultTenantFeatures },
+      },
+      global: {
+        stubs: {
+          'router-link': true,
+        },
+      },
+    });
+
+    expect(wrapper.text()).toContain('Corporate Mode');
+    expect(wrapper.text()).toContain('Save Capabilities');
+    expect(wrapper.text()).not.toContain('tenants_mgmt.feature_flags_grid.');
   });
 });

@@ -17,9 +17,7 @@ describe('useLayer2ColumnProfiles composable (Spec 54 — 27.16.7)', () => {
   it('genera la clave normalizada por tenant y ruta RouterOS', () => {
     const { getStorageKey } = useLayer2ColumnProfiles();
     expect(getStorageKey('/certificate/', 'acme')).toBe('rg_l2_cols:acme:certificate');
-    expect(getStorageKey('ip/dhcp-server/lease')).toBe(
-      'rg_l2_cols:default:ip/dhcp-server/lease',
-    );
+    expect(getStorageKey('ip/dhcp-server/lease')).toBe('rg_l2_cols:default:ip/dhcp-server/lease');
   });
 
   it('guarda, carga y limpia perfiles de columnas en almacenamiento persistente', () => {

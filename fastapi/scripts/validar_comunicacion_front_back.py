@@ -66,7 +66,7 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
     from sqlalchemy import select
 
     from src.api.v1.auth import create_jwt_access_token
-    from src.db.session import async_session_maker
+    from src.db.session import async_session_maker, set_tenant_context
     from src.models.core import Tenant, User
     from src.redis_layer.sessions import create_session
 
@@ -75,6 +75,7 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
     target_tenant_slug = "isp-local"
 
     async with async_session_maker() as session:
+        await set_tenant_context(session, None, is_superadmin=True)
         u_res = await session.execute(select(User).where(User.username == DEFAULT_ADMIN_USER))
         target_user = u_res.scalar_one_or_none()
         if not target_user:
@@ -142,7 +143,9 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
     return (access_token or "", target_tenant_slug)
 
 
-async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[str, str]) -> str | None:
+async def verify_core_resources(
+    client: httpx.AsyncClient, auth_headers: dict[str, str]
+) -> tuple[str | None, str | None]:
     """Valida los recursos principales: /auth/me, inventario, sesiones, auditoría, ventanas, usuarios, plantillas y approvals."""
     # 3. GET /api/v1/auth/me
     try:
@@ -275,9 +278,10 @@ async def verify_core_resources(client: httpx.AsyncClient, auth_headers: dict[st
         unique_sn = f"SN{rand_hex.upper()}X"
         unique_name = f"Router-Test-{rand_hex}"
         unique_ip = f"https://192.168.{int(rand_hex[:2], 16) % 250 + 1}.{int(rand_hex[2:4], 16) % 250 + 1}"
+        csv_pass = f"EphemeralRosPass_{rand_hex}!"
         csv_content = (
             "display_name,api_base_url,api_port,api_username,api_password,network_role,admin_state,physical_location,latitude,longitude,serial_number\n"
-            f"{unique_name},{unique_ip},443,admin,clave123,L1,PRODUCTION,Nodo Central,10.25,-68.01,{unique_sn}\n"
+            f"{unique_name},{unique_ip},443,admin,{csv_pass},L1,PRODUCTION,Nodo Central,10.25,-68.01,{unique_sn}\n"
         )
         files = {"file": ("routers.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
         csv_headers = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
@@ -375,7 +379,7 @@ async def verify_user_lifecycle_and_maker_checker(
         "username": f"qa_{rnd_user}",
         "email": f"qa_{rnd_user}@isp-local.com",
         "full_name": f"Operador QA {rnd_user}",
-        "password": "Password123!",
+        "password": f"QaEphemeralPass{rnd_user}!",
     }
     test_operator_id = None
     try:
@@ -504,7 +508,7 @@ async def verify_router_specific_endpoints(
             disc_data = r_disc.json()
             board = disc_data.get("board_name") or disc_data.get("model_name") or "MikroTik"
             log_test(
-                f"POST /api/v1/routers/{router_id}/discover (Botón TOFU UI)",
+                f"POST /api/v1/inventory/routers/{router_id}/discover (Botón TOFU UI)",
                 True,
                 f"HTTP {r_disc.status_code} (Hardware: {board})",
             )
@@ -569,11 +573,12 @@ async def verify_router_specific_endpoints(
         from sqlalchemy import select
 
         from src.api.v1.auth import create_jwt_access_token
-        from src.db.session import async_session_maker
+        from src.db.session import async_session_maker, set_tenant_context
         from src.models.core import SystemRoleEnum, Tenant, User
         from src.redis_layer.sessions import create_session
 
         async with async_session_maker() as session:
+            await set_tenant_context(session, None, is_superadmin=True)
             u_res = await session.execute(select(User).where(User.role != SystemRoleEnum.SUPERADMIN_GLOBAL).limit(1))
             any_u = u_res.scalar_one_or_none()
             if any_u is None:

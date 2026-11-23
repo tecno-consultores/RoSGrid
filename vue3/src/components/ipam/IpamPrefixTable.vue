@@ -4,8 +4,10 @@
 <script setup lang="ts">
   import { onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { IPAMPrefix, IPFamily, IPPrefixRole } from '@/types';
 
+  const { t } = useI18n();
   const ipamStore = useIpamStore();
 
   const emit = defineEmits<{
@@ -79,7 +81,7 @@
       nextAvailableResult.value = await ipamStore.getNextAvailable(pfx.id);
       nextAvailableModalOpen.value = true;
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al obtener recurso libre'));
+      alert(getErrorMessage(err, t('ipam.prefix_table.err_next_available')));
     }
   }
 
@@ -102,7 +104,7 @@
       newPrefix.value.prefix = '';
       newPrefix.value.description = '';
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al registrar prefijo'));
+      alert(getErrorMessage(err, t('ipam.prefix_table.err_create_prefix')));
     }
   }
 
@@ -116,12 +118,15 @@
       const res = await ipamStore.syncAllMikrotikIpam();
       syncFeedbackMessage.value =
         res.message ||
-        `✅ Sincronizados ${res.synced_prefixes} prefijos/pools y ${res.synced_ips} IPs en la flota.`;
+        t('ipam.prefix_table.msg_sync_fleet', {
+          prefixes: res.synced_prefixes,
+          ips: res.synced_ips,
+        });
       setTimeout(() => {
         syncFeedbackMessage.value = null;
       }, 7000);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al sincronizar flota MikroTik'));
+      alert(getErrorMessage(err, t('ipam.prefix_table.err_sync_fleet')));
     } finally {
       isSyncingFleet.value = false;
     }
@@ -153,21 +158,26 @@
   }
 </script>
 
-
 <template>
   <div class="ipam-prefix-table-container">
     <!-- Barra de herramientas táctica -->
     <header class="ipam-toolbar">
       <div class="toolbar-left">
         <h2 class="ipam-title">
-          <span class="icon" aria-hidden="true">🌐</span> GESTOR IPAM DUAL-STACK
+          <span class="icon" aria-hidden="true">🌐</span> {{ t('ipam.prefix_table.title') }}
         </h2>
-        <span class="prefix-count-badge">{{ ipamStore.filteredPrefixes.length }} Prefijos</span>
+        <span class="prefix-count-badge">{{
+          t('ipam.prefix_table.prefix_count', { count: ipamStore.filteredPrefixes.length })
+        }}</span>
       </div>
 
       <div class="toolbar-filters">
-        <select v-model="ipamStore.selectedVrfId" class="rg-select" aria-label="Filtrar por VRF">
-          <option :value="null">Todas las VRFs</option>
+        <select
+          v-model="ipamStore.selectedVrfId"
+          class="rg-select"
+          :aria-label="t('ipam.prefix_table.aria_filter_vrf')"
+        >
+          <option :value="null">{{ t('ipam.prefix_table.opt_all_vrfs') }}</option>
           <option v-for="vrf in ipamStore.vrfs" :key="vrf.id" :value="vrf.id">
             VRF: {{ vrf.name }}
           </option>
@@ -176,19 +186,19 @@
         <select
           v-model="ipamStore.filterFamily"
           class="rg-select"
-          aria-label="Filtrar por Familia IP"
+          :aria-label="t('ipam.prefix_table.aria_filter_family')"
         >
-          <option :value="null">IPv4 & IPv6</option>
-          <option value="IPv4">Solo IPv4</option>
-          <option value="IPv6">Solo IPv6</option>
+          <option :value="null">{{ t('ipam.prefix_table.opt_all_families') }}</option>
+          <option value="IPv4">{{ t('ipam.prefix_table.opt_only_v4') }}</option>
+          <option value="IPv6">{{ t('ipam.prefix_table.opt_only_v6') }}</option>
         </select>
 
         <input
           v-model="ipamStore.searchQuery"
           type="search"
           class="rg-search-input"
-          placeholder="Buscar prefijo, CIDR o descripción..."
-          aria-label="Buscar prefijos"
+          :placeholder="t('ipam.prefix_table.ph_search')"
+          :aria-label="t('ipam.prefix_table.aria_search')"
         />
       </div>
 
@@ -197,27 +207,27 @@
           type="button"
           class="btn-rg btn-rg--cyan"
           :disabled="isSyncingFleet"
-          aria-label="Sincronizar pools y DHCP de la flota"
+          :aria-label="t('ipam.prefix_table.aria_sync_fleet')"
           @click="handleSyncFleet"
         >
-          <span v-if="isSyncingFleet">⏳ Sincronizando...</span>
-          <span v-else>🔄 Sincronizar Flota (DHCP)</span>
+          <span v-if="isSyncingFleet">{{ t('ipam.prefix_table.syncing') }}</span>
+          <span v-else>{{ t('ipam.prefix_table.btn_sync_fleet') }}</span>
         </button>
         <button
           type="button"
           class="btn-rg btn-rg--cyan"
-          aria-label="Añadir nuevo prefijo"
+          :aria-label="t('ipam.prefix_table.aria_add_prefix')"
           @click="newPrefixModalOpen = true"
         >
-          ➕ Nuevo Bloque / Subred
+          {{ t('ipam.prefix_table.btn_add_prefix') }}
         </button>
         <button
           type="button"
           class="btn-rg btn-rg--purple"
-          aria-label="Gestor IPv6 Corporativo"
+          :aria-label="t('ipam.prefix_table.aria_corp_v6')"
           @click="emit('open-corporate-modal')"
         >
-          🏢 IPv6 Corporativo (/48)
+          {{ t('ipam.prefix_table.btn_corp_v6') }}
         </button>
       </div>
     </header>
@@ -229,34 +239,36 @@
 
     <!-- Tabla de Prefijos -->
     <div class="table-scroll-wrapper">
-      <table class="rg-table" aria-label="Listado de Prefijos IPAM">
+      <table class="rg-table" :aria-label="t('ipam.prefix_table.table_aria')">
         <thead>
           <tr>
-            <th scope="col">Prefijo CIDR & Rango</th>
-            <th scope="col">Familia</th>
-            <th scope="col">Rol Operativo</th>
-            <th scope="col">Utilización</th>
-            <th scope="col">Subred Hija /56</th>
-            <th scope="col">Descripción</th>
-            <th scope="col" class="th-actions">Acciones Tácticas</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_cidr') }}</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_family') }}</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_role') }}</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_utilization') }}</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_child_subnet') }}</th>
+            <th scope="col">{{ t('ipam.prefix_table.th_description') }}</th>
+            <th scope="col" class="th-actions">{{ t('ipam.prefix_table.th_actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="ipamStore.filteredPrefixes.length === 0">
             <td colspan="7" class="empty-state-cell">
-              No se encontraron prefijos que coincidan con los filtros seleccionados.
+              {{ t('ipam.prefix_table.empty_msg') }}
             </td>
           </tr>
           <tr v-for="pfx in ipamStore.filteredPrefixes" :key="pfx.id" class="table-row">
             <td class="td-prefix">
               <div class="prefix-header-line">
                 <span class="cidr-badge">{{ pfx.prefix }}</span>
-                <span v-if="pfx.is_pool" class="pool-tag" title="Pool Dinámico PPPoE/DHCP">POOL</span>
+                <span v-if="pfx.is_pool" class="pool-tag" :title="t('ipam.prefix_table.pool_title')"
+                  >POOL</span
+                >
               </div>
               <div
                 v-if="extractPoolRange(pfx)"
                 class="range-subtext"
-                :title="`Rango de direcciones asignables: ${extractPoolRange(pfx)}`"
+                :title="t('ipam.prefix_table.range_title', { range: extractPoolRange(pfx) || '' })"
               >
                 <span class="range-icon" aria-hidden="true">🎯</span>
                 <span class="range-val">{{ extractPoolRange(pfx) }}</span>
@@ -277,7 +289,10 @@
               <span class="role-badge">{{ pfx.role }}</span>
             </td>
             <td class="td-utilization">
-              <div class="utilization-bar-wrapper" :title="`${pfx.utilization_pct}% utilizado`">
+              <div
+                class="utilization-bar-wrapper"
+                :title="t('ipam.prefix_table.util_title', { pct: pfx.utilization_pct })"
+              >
                 <div
                   class="utilization-bar-fill"
                   :style="{
@@ -294,24 +309,24 @@
               </span>
               <span v-else class="text-muted">—</span>
             </td>
-            <td class="td-desc">{{ pfx.description || 'Sin notas' }}</td>
+            <td class="td-desc">{{ pfx.description || t('ipam.prefix_table.no_notes') }}</td>
             <td class="td-actions">
               <button
                 type="button"
                 class="btn-cell btn-cell--free"
-                title="Calcular siguiente IP o subred libre"
+                :title="t('ipam.prefix_table.btn_next_title')"
                 @click="handleGetNextAvailable(pfx)"
               >
-                ⚡ Siguiente Libre
+                {{ t('ipam.prefix_table.btn_next_label') }}
               </button>
               <button
                 v-if="pfx.ip_family === 'IPv4'"
                 type="button"
                 class="btn-cell btn-cell--grid"
-                title="Ver matriz de IPs libres y ocupadas"
+                :title="t('ipam.prefix_table.btn_grid_title')"
                 @click="emit('open-ip-grid', pfx)"
               >
-                🔲 Matriz IPs
+                {{ t('ipam.prefix_table.btn_grid_label') }}
               </button>
             </td>
           </tr>
@@ -330,11 +345,11 @@
     >
       <div class="rg-modal">
         <header class="modal-header">
-          <h3 id="modal-pfx-title">Registrar Nuevo Prefijo IPAM</h3>
+          <h3 id="modal-pfx-title">{{ t('ipam.prefix_table.modal_new_title') }}</h3>
           <button
             type="button"
             class="btn-close"
-            aria-label="Cerrar modal"
+            :aria-label="t('ipam.prefix_table.aria_close_modal')"
             @click="newPrefixModalOpen = false"
           >
             ✕
@@ -342,9 +357,8 @@
         </header>
 
         <form class="modal-body" @submit.prevent="handleCreatePrefix">
-
           <div class="form-group">
-            <label for="pfx-vrf">VRF de Enrutamiento</label>
+            <label for="pfx-vrf">{{ t('ipam.prefix_table.lbl_vrf') }}</label>
             <select id="pfx-vrf" v-model="newPrefix.vrf_id" class="rg-input" required>
               <option v-for="vrf in ipamStore.vrfs" :key="vrf.id" :value="vrf.id">
                 {{ vrf.name }} {{ vrf.route_distinguisher ? `(${vrf.route_distinguisher})` : '' }}
@@ -354,7 +368,7 @@
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="pfx-cidr">Prefijo CIDR (ej: 100.64.10.0/24 o 2803:cafe::/32)</label>
+              <label for="pfx-cidr">{{ t('ipam.prefix_table.lbl_cidr') }}</label>
               <input
                 id="pfx-cidr"
                 v-model="newPrefix.prefix"
@@ -365,7 +379,7 @@
               />
             </div>
             <div class="form-group w-30">
-              <label for="pfx-family">Familia IP</label>
+              <label for="pfx-family">{{ t('ipam.prefix_table.lbl_family') }}</label>
               <select id="pfx-family" v-model="newPrefix.ip_family" class="rg-input">
                 <option value="IPv4">IPv4</option>
                 <option value="IPv6">IPv6</option>
@@ -375,19 +389,27 @@
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="pfx-role">Rol Operativo</label>
+              <label for="pfx-role">{{ t('ipam.prefix_table.lbl_role') }}</label>
               <select id="pfx-role" v-model="newPrefix.role" class="rg-input">
-                <option value="CUSTOMER_RESIDENTIAL">CUSTOMER_RESIDENTIAL (Hogares / PyMEs)</option>
-                <option value="CUSTOMER_CORPORATE">CUSTOMER_CORPORATE (Empresas)</option>
-                <option value="CGNAT">CGNAT (Carrier Grade NAT)</option>
-                <option value="PUBLIC_DYNAMIC">PUBLIC_DYNAMIC (Pools Públicos Dinámicos)</option>
-                <option value="PUBLIC_STATIC">PUBLIC_STATIC (IPs Fijas Públicas)</option>
-                <option value="INFRA_P2P">INFRA_P2P (Enlaces Punto a Punto /30)</option>
-                <option value="LOOPBACK">LOOPBACK (Gestión de Routers)</option>
+                <option value="CUSTOMER_RESIDENTIAL">
+                  {{ t('ipam.prefix_table.role_residential') }}
+                </option>
+                <option value="CUSTOMER_CORPORATE">
+                  {{ t('ipam.prefix_table.role_corporate') }}
+                </option>
+                <option value="CGNAT">{{ t('ipam.prefix_table.role_cgnat') }}</option>
+                <option value="PUBLIC_DYNAMIC">
+                  {{ t('ipam.prefix_table.role_public_dynamic') }}
+                </option>
+                <option value="PUBLIC_STATIC">
+                  {{ t('ipam.prefix_table.role_public_static') }}
+                </option>
+                <option value="INFRA_P2P">{{ t('ipam.prefix_table.role_infra_p2p') }}</option>
+                <option value="LOOPBACK">{{ t('ipam.prefix_table.role_loopback') }}</option>
               </select>
             </div>
             <div v-if="newPrefix.ip_family === 'IPv6'" class="form-group w-30">
-              <label for="pfx-child-len">Delegación /X</label>
+              <label for="pfx-child-len">{{ t('ipam.prefix_table.lbl_delegation') }}</label>
               <input
                 id="pfx-child-len"
                 v-model.number="newPrefix.default_child_prefix_len"
@@ -402,18 +424,18 @@
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="newPrefix.is_pool" type="checkbox" />
-              <span>Marcar como Pool Dinámico para PPPoE / DHCP</span>
+              <span>{{ t('ipam.prefix_table.lbl_is_pool') }}</span>
             </label>
           </div>
 
           <div class="form-group">
-            <label for="pfx-desc">Descripción / Observaciones</label>
+            <label for="pfx-desc">{{ t('ipam.prefix_table.lbl_desc_notes') }}</label>
             <input
               id="pfx-desc"
               v-model="newPrefix.description"
               type="text"
               class="rg-input"
-              placeholder="Ej: Prefijo asignado a OLT Centro Pon 1"
+              :placeholder="t('ipam.prefix_table.ph_desc_notes')"
             />
           </div>
 
@@ -423,9 +445,11 @@
               class="btn-rg btn-rg--secondary"
               @click="newPrefixModalOpen = false"
             >
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn-rg btn-rg--cyan">Guardar en IPAM</button>
+            <button type="submit" class="btn-rg btn-rg--cyan">
+              {{ t('ipam.prefix_table.btn_save_ipam') }}
+            </button>
           </footer>
         </form>
       </div>
@@ -442,19 +466,31 @@
     >
       <div class="rg-modal rg-modal--sm">
         <header class="modal-header">
-          <h3 id="next-avail-modal-title">⚡ Recurso Libre Asignado</h3>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="nextAvailableModalOpen = false">✕</button>
+          <h3 id="next-avail-modal-title">{{ t('ipam.prefix_table.modal_next_title') }}</h3>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="nextAvailableModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <div class="modal-body text-center">
           <p class="recurso-label">
-            {{ nextAvailableResult.is_subnet ? 'Subred Delegada' : 'Dirección IP' }} Disponible:
+            {{
+              nextAvailableResult.is_subnet
+                ? t('ipam.prefix_table.next_avail_subnet')
+                : t('ipam.prefix_table.next_avail_ip')
+            }}
+            {{ t('ipam.prefix_table.next_avail_suffix') }}
           </p>
           <div class="recurso-highlight">{{ nextAvailableResult.next_available }}</div>
           <p class="recurso-msg">{{ nextAvailableResult.message }}</p>
         </div>
         <footer class="modal-footer justify-center">
           <button type="button" class="btn-rg btn-rg--cyan" @click="nextAvailableModalOpen = false">
-            Entendido
+            {{ t('ipam.prefix_table.btn_understood') }}
           </button>
         </footer>
       </div>
@@ -663,7 +699,6 @@
     margin-left: 0.5rem;
     font-weight: bold;
   }
-
 
   .family-badge {
     font-size: 0.75rem;

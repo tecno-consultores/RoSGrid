@@ -4,10 +4,13 @@
 import logging
 import uuid
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, TypeVar
 
 import jwt
+import orjson
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ValidationError
 
 from src.core.config import settings
 from src.models.core import SystemRoleEnum
@@ -347,14 +350,58 @@ def require_action(
     return _action_checker
 
 
+def resolve_claim_actor(claims: dict[str, Any], fallback: str = "operator") -> str:
+    """Extrae el username legible del actor desde claims JWT ignorando valores en blanco."""
+    pref = str(claims.get("preferred_username") or "").strip()
+    uname = str(claims.get("username") or "").strip()
+    return pref or uname or fallback
+
+
 def build_audit_actor(claims: dict[str, Any], request: Any = None) -> dict[str, Any]:
     """Construye el diccionario de actor WORM evitando UUID crudo en actor_username."""
     from src.core.audit import audit_actor_from_claims
 
     actor = audit_actor_from_claims(claims, request)
-    preferred = str(claims.get("preferred_username") or claims.get("username") or "").strip()
+    preferred = resolve_claim_actor(claims, "")
     if preferred:
         actor["actor_username"] = preferred
     elif str(actor.get("actor_username") or "").strip() == str(claims.get("sub") or "").strip():
         actor["actor_username"] = "operator"
     return actor
+
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+async def parse_strict_json_object(request: Request) -> dict[str, Any]:
+    """Parsea el cuerpo JSON siguiendo estrictamente RFC 8259 (rechaza NaN/Infinity y cuerpos no-objeto)."""
+    try:
+        body = orjson.loads(await request.body())
+    except (orjson.JSONDecodeError, ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="JSON inválido o malformado.",
+        ) from exc
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="El cuerpo JSON debe ser un objeto válido.",
+        )
+    return body
+
+
+async def parse_csv_commit_json_payload(
+    request: Request,
+    model_cls: type[_ModelT],
+    *,
+    max_rows: int = 500,
+) -> _ModelT:
+    """Parsea y valida payloads JSON de commit CSV bajo RFC 8259 y límite de lote."""
+    body = await parse_strict_json_object(request)
+    raw_rows = body.get("rows")
+    if isinstance(raw_rows, list) and len(raw_rows) > max_rows:
+        raise HTTPException(status_code=400, detail=f"El lote excede el límite de {max_rows} filas")
+    try:
+        return model_cls.model_validate(body)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc

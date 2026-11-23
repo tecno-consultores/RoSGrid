@@ -45,15 +45,16 @@ _RING_HANDLER_INSTALLED: bool = False
 
 _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:Set-)?Cookie\s*:\s*)[^|\r\n]+"), r"\1[REDACTED]"),
     (
         re.compile(
-            r'(?i)("(?:password|passwd|secret|api_key|apikey|auth_token|access_token|refresh_token|private_key|master_vault_key|jwt_secret_key|csrf_hmac_secret)"\s*:\s*")[^"]*(")'
+            r'(?i)("(?:password|passwd|passphrase|api_password|new_password|current_password|totp_code|totp_secret|secret|vault_secret|backup_encryption_password|ospf_auth_key|preshared_key|wpa_key|api_key|apikey|auth_token|access_token|refresh_token|private_key|master_vault_key|jwt_secret_key|csrf_hmac_secret|cookie|set-cookie|(?:__Host-)?rg_at|(?:__Host-)?rg_rt)"\s*:\s*")[^"]*(")'
         ),
         r"\1[REDACTED]\2",
     ),
     (
         re.compile(
-            r"(?i)((?:password|passwd|secret|api_key|apikey|auth_token|access_token|refresh_token|private_key|ROSGRID_MASTER_VAULT_KEY|ROSGRID_JWT_SECRET_KEY|ROSGRID_CSRF_HMAC_SECRET)\s*=\s*)[^\s,;\"']+"
+            r"(?i)((?:password|passwd|passphrase|api_password|new_password|current_password|totp_code|totp_secret|secret|vault_secret|backup_encryption_password|ospf_auth_key|preshared_key|wpa_key|api_key|apikey|auth_token|access_token|refresh_token|private_key|(?:__Host-)?rg_at|(?:__Host-)?rg_rt|ROSGRID_MASTER_VAULT_KEY|ROSGRID_JWT_SECRET_KEY|ROSGRID_CSRF_HMAC_SECRET)\s*=\s*)[^\s,;\"'|]+"
         ),
         r"\1[REDACTED]",
     ),

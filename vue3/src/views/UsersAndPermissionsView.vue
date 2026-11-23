@@ -5,9 +5,10 @@
   /* eslint-disable sonarjs/cognitive-complexity */
   import { ref, computed, onMounted, defineAsyncComponent, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { validateStigPassword } from '@/utils/passwordPolicy';
   import type { SystemRole, UserManagementItem, McpTokenResponse } from '@/types';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
   import ChangePasswordModal from '@/components/common/ChangePasswordModal.vue';
@@ -193,7 +194,8 @@
       await loadUsers();
     } catch (err: unknown) {
       const error = err as { detail?: string; message?: string };
-      errorMessage.value = error.detail || error.message || 'Error al reasignar empresa del usuario.';
+      errorMessage.value =
+        error.detail || error.message || 'Error al reasignar empresa del usuario.';
     } finally {
       isAssigningTenant.value = false;
     }
@@ -432,7 +434,11 @@
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const error = err as { detail?: string; response?: { data?: { detail?: string } }; message?: string };
+      const error = err as {
+        detail?: string;
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
       errorMessage.value =
         error.detail ||
         error.response?.data?.detail ||
@@ -488,9 +494,21 @@
     isMatrixModalOpen.value = true;
   }
 
+  const createUserError = ref('');
+
   async function handleCreateUser() {
-    isCreating.value = true;
+    createUserError.value = '';
     errorMessage.value = '';
+
+    const pwCheck = validateStigPassword(newUser.value.password);
+    if (!pwCheck.valid) {
+      const msg = t(pwCheck.reasonKey, pwCheck.fallbackMessage);
+      createUserError.value = msg;
+      errorMessage.value = msg;
+      return;
+    }
+
+    isCreating.value = true;
 
     const cidrList = newUser.value.allowed_cidr_list
       ? newUser.value.allowed_cidr_list
@@ -541,22 +559,9 @@
       };
       await loadUsers();
     } catch (err: unknown) {
-      const error = err as {
-        detail?: string;
-        message?: string;
-        data?: { detail?: string | Array<{ msg: string }> };
-      };
-      let detailStr = '';
-      if (typeof error.data?.detail === 'string') {
-        detailStr = error.data.detail;
-      } else if (Array.isArray(error.data?.detail)) {
-        detailStr = error.data.detail.map((d) => d.msg).join(', ');
-      } else if (error.detail) {
-        detailStr = error.detail;
-      } else if (error.message) {
-        detailStr = error.message;
-      }
-      errorMessage.value = detailStr || 'Error al crear el operador.';
+      const msg = extractApiErrorMessage(err, 'Error al crear el operador.');
+      createUserError.value = msg;
+      errorMessage.value = msg;
     } finally {
       isCreating.value = false;
     }
@@ -573,9 +578,16 @@
   <div class="users-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">{{ t('users_mgmt.title', 'Gestión de Usuarios y Roles RBAC (11 Roles)') }}</h1>
+        <h1 class="view-title">
+          {{ t('users_mgmt.title', 'Gestión de Usuarios y Roles RBAC (11 Roles)') }}
+        </h1>
         <p class="view-subtitle">
-          {{ t('users_mgmt.subtitle', 'Control de acceso técnico, definición de permisos por rol, reinicio de 2FA y matriz de routers.') }}
+          {{
+            t(
+              'users_mgmt.subtitle',
+              'Control de acceso técnico, definición de permisos por rol, reinicio de 2FA y matriz de routers.',
+            )
+          }}
         </p>
       </div>
 
@@ -597,7 +609,14 @@
           }}
         </button>
 
-        <button type="button" class="btn-create" @click="isCreateUserModalOpen = true">
+        <button
+          type="button"
+          class="btn-create"
+          @click="
+            createUserError = '';
+            isCreateUserModalOpen = true;
+          "
+        >
           {{ t('users_mgmt.btn_create_user', '+ Nuevo Operador') }}
         </button>
       </div>
@@ -631,7 +650,9 @@
         @click="selectTab('roles')"
       >
         <span class="tab-btn-icon" aria-hidden="true">🛡️</span>
-        <span class="tab-btn-text">{{ t('users_mgmt.tab_roles', 'Perfiles & Matriz de Permisos') }}</span>
+        <span class="tab-btn-text">{{
+          t('users_mgmt.tab_roles', 'Perfiles & Matriz de Permisos')
+        }}</span>
         <span class="tab-btn-badge tab-btn-badge--cyan">11 Roles</span>
       </button>
 
@@ -646,7 +667,9 @@
         @click="selectTab('sessions')"
       >
         <span class="tab-btn-icon" aria-hidden="true">🛑</span>
-        <span class="tab-btn-text">{{ t('users_mgmt.tab_sessions', 'Sesiones & Kill-Switch') }}</span>
+        <span class="tab-btn-text">{{
+          t('users_mgmt.tab_sessions', 'Sesiones & Kill-Switch')
+        }}</span>
       </button>
     </div>
 
@@ -667,7 +690,9 @@
       <!-- Barra de Filtros Accesibles -->
       <div class="filters-bar">
         <div class="filter-item">
-          <label for="filter-search" class="filter-label">{{ t('inventory.filter_search_label', 'Buscar Operador:') }}</label>
+          <label for="filter-search" class="filter-label">{{
+            t('inventory.filter_search_label', 'Buscar Operador:')
+          }}</label>
           <input
             id="filter-search"
             v-model="searchFilter"
@@ -678,7 +703,9 @@
         </div>
 
         <div class="filter-item">
-          <label for="filter-role" class="filter-label">{{ t('users_mgmt.filter_role', 'Rol RBAC:') }}</label>
+          <label for="filter-role" class="filter-label">{{
+            t('users_mgmt.filter_role', 'Rol RBAC:')
+          }}</label>
           <select id="filter-role" v-model="roleFilter" class="filter-select">
             <option value="ALL">{{ t('users_mgmt.all_roles_11', 'Todos los Roles (11)') }}</option>
             <option v-for="r in availableRoles" :key="r" :value="r">{{ r }}</option>
@@ -686,7 +713,9 @@
         </div>
 
         <div class="filter-item">
-          <label for="filter-status" class="filter-label">{{ t('users_mgmt.filter_status', 'Estado:') }}</label>
+          <label for="filter-status" class="filter-label">{{
+            t('users_mgmt.filter_status', 'Estado:')
+          }}</label>
           <select id="filter-status" v-model="statusFilter" class="filter-select">
             <option value="ALL">{{ t('users_mgmt.all_statuses', 'Todos los Estados') }}</option>
             <option value="ACTIVE">{{ t('users_mgmt.status_active', 'Activos') }}</option>
@@ -734,7 +763,11 @@
                     'badge-2fa--pending': !u.totp_enabled,
                   }"
                 >
-                  {{ u.totp_enabled ? t('users_mgmt.status_active_check', '✓ Activo') : t('users_mgmt.status_pending', 'Pendiente') }}
+                  {{
+                    u.totp_enabled
+                      ? t('users_mgmt.status_active_check', '✓ Activo')
+                      : t('users_mgmt.status_pending', 'Pendiente')
+                  }}
                 </span>
               </td>
               <td>
@@ -743,7 +776,9 @@
                 </span>
                 <span v-else class="badge-access badge-access--custom">
                   {{
-                    u.assigned_router_ids ? `${u.assigned_router_ids.length} ${t('common.routers', 'equipos')}` : t('users_mgmt.by_matrix', 'Por Matriz')
+                    u.assigned_router_ids
+                      ? `${u.assigned_router_ids.length} ${t('common.routers', 'equipos')}`
+                      : t('users_mgmt.by_matrix', 'Por Matriz')
                   }}
                 </span>
               </td>
@@ -756,7 +791,13 @@
                     'badge-status--disabled': !u.is_active && u.totp_enabled,
                   }"
                 >
-                  {{ u.is_active ? t('users_mgmt.status_enabled', 'Habilitado') : !u.totp_enabled ? t('users_mgmt.status_pending_wait', '⏳ Pendiente') : t('users_mgmt.status_blocked', 'Bloqueado') }}
+                  {{
+                    u.is_active
+                      ? t('users_mgmt.status_enabled', 'Habilitado')
+                      : !u.totp_enabled
+                        ? t('users_mgmt.status_pending_wait', '⏳ Pendiente')
+                        : t('users_mgmt.status_blocked', 'Bloqueado')
+                  }}
                 </span>
               </td>
               <td class="col-actions">
@@ -833,12 +874,7 @@
                   </button>
 
                   <button
-                    v-if="
-                      isWriteAuthorized &&
-                      (u.role === 'SERVICE_ACCOUNT' ||
-                        u.role === 'TENANT_ADMIN' ||
-                        u.role === 'SUPERADMIN_GLOBAL')
-                    "
+                    v-if="isWriteAuthorized && u.role === 'SERVICE_ACCOUNT'"
                     type="button"
                     class="btn-mcp"
                     aria-label="Generar Token de Acceso MCP para agentes IA"
@@ -850,7 +886,9 @@
               </td>
             </tr>
             <tr v-if="filteredUsers.length === 0 && !isLoading">
-              <td colspan="7" class="cell-empty">{{ t('users_mgmt.no_users_match', 'No se encontraron usuarios coincidentes.') }}</td>
+              <td colspan="7" class="cell-empty">
+                {{ t('users_mgmt.no_users_match', 'No se encontraron usuarios coincidentes.') }}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -898,6 +936,9 @@
         </header>
 
         <form class="modal-form" @submit.prevent="handleCreateUser">
+          <div v-if="createUserError" class="banner banner--error" role="alert">
+            {{ createUserError }}
+          </div>
           <div class="form-row">
             <div class="form-group">
               <label for="u-username" class="form-label">Username *</label>
@@ -934,16 +975,16 @@
               />
             </div>
             <div class="form-group">
-              <label for="u-password" class="form-label"
-                >Contraseña Temporal (Mínimo 8 car.) *</label
-              >
+              <label for="u-password" class="form-label">{{
+                t('users_mgmt.lbl_temp_pass_min15', 'Contraseña Temporal (Mín. 15 car., STIG) *')
+              }}</label>
               <input
                 id="u-password"
                 v-model="newUser.password"
                 type="password"
                 required
-                minlength="8"
-                placeholder="••••••••"
+                minlength="15"
+                placeholder="•••••••••••••••"
                 class="form-input"
               />
             </div>
@@ -1177,8 +1218,9 @@
         <form class="modal-form" @submit.prevent="handleReassignTenant">
           <p class="modal-desc">
             Selecciona la empresa (Tenant) a la que pertenecerá el operador
-            <strong>{{ targetUserForTenant.full_name || targetUserForTenant.username }}</strong>.
-            Al transferir un usuario a otra empresa, sus permisos sobre routers de la empresa anterior se revocan automáticamente.
+            <strong>{{ targetUserForTenant.full_name || targetUserForTenant.username }}</strong
+            >. Al transferir un usuario a otra empresa, sus permisos sobre routers de la empresa
+            anterior se revocan automáticamente.
           </p>
 
           <div class="form-group">
@@ -1205,7 +1247,9 @@
           </div>
 
           <div class="form-group">
-            <label for="assign-user-role-select" class="form-label">Rol en la Empresa Destino *</label>
+            <label for="assign-user-role-select" class="form-label"
+              >Rol en la Empresa Destino *</label
+            >
             <select
               id="assign-user-role-select"
               v-model="reassignTenantForm.role"
@@ -1565,7 +1609,9 @@
     font-size: 0.75rem;
     cursor: pointer;
     margin-right: 6px;
-    transition: background-color 0.15s, color 0.15s;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
   }
 
   .btn-flags:hover {
@@ -1593,7 +1639,9 @@
     font-size: 0.75rem;
     cursor: pointer;
     margin-right: 6px;
-    transition: background-color 0.15s, color 0.15s;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
   }
 
   .btn-change-password:hover {
@@ -1610,7 +1658,9 @@
     font-size: 0.75rem;
     cursor: pointer;
     margin-right: 6px;
-    transition: background-color 0.15s, color 0.15s;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
   }
 
   .btn-mcp:hover {

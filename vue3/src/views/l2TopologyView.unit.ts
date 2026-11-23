@@ -91,9 +91,17 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
 
     vi.spyOn(http, 'get').mockImplementation((url: string) => {
       if (url.includes('/api/v1/topology/l2')) {
-        return Promise.resolve({ data: sampleTopology, status: 200, headers: new Headers() } as unknown as ApiResponse);
+        return Promise.resolve({
+          data: sampleTopology,
+          status: 200,
+          headers: new Headers(),
+        } as unknown as ApiResponse);
       }
-      return Promise.resolve({ data: {}, status: 200, headers: new Headers() } as unknown as ApiResponse);
+      return Promise.resolve({
+        data: {},
+        status: 200,
+        headers: new Headers(),
+      } as unknown as ApiResponse);
     });
   });
 

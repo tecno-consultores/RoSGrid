@@ -107,7 +107,7 @@ Por ley innegociable del Estándar 11X (`docs/specs/qa-11x/AI_MASTER_PROMPT.md` 
 
 1. **Aislamiento Multi-Tenant y Seguridad Split-Credential:**
    - Login en 2 pasos (`tenant_slug` + credenciales Argon2id + 2FA TOTP obligatorio).
-   - Emisión de cookies `__Host-rg_at` y `__Host-rg_rt` (`HttpOnly; Secure; SameSite=Strict`) + protección `X-CSRF-Token` (HMAC-SHA256).
+   - Emisión de cookies `__Host-rg_at` (`Path=/`) y `__Secure-rg_rt` (`Path=/api/v1/auth/refresh`) (`HttpOnly; Secure; SameSite=Strict`) + protección `X-CSRF-Token` (HMAC-SHA256).
    - Políticas PostgreSQL *Row-Level Security (RLS)* activas en todas las tablas del dominio.
 2. **Matriz RBAC (11 Roles), Segmentación por Equipo y Kill-Switch en Tiempo Real:**
    - Evaluación declarativa de los 11 perfiles cruzada con `user_router_permissions`.

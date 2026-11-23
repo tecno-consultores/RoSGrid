@@ -81,9 +81,17 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
     vi.spyOn(http, 'get').mockImplementation((url: string) => {
       if (url.includes('/api/v1/inventory/cves')) {
-        return Promise.resolve({ data: sampleCveSummary, status: 200, headers: new Headers() } as unknown as ApiResponse);
+        return Promise.resolve({
+          data: sampleCveSummary,
+          status: 200,
+          headers: new Headers(),
+        } as unknown as ApiResponse);
       }
-      return Promise.resolve({ data: {}, status: 200, headers: new Headers() } as unknown as ApiResponse);
+      return Promise.resolve({
+        data: {},
+        status: 200,
+        headers: new Headers(),
+      } as unknown as ApiResponse);
     });
 
     vi.spyOn(http, 'post').mockImplementation((url: string) => {
@@ -96,9 +104,17 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
           message:
             'Catálogo de CVEs actualizado exitosamente desde MikroTik Security (https://mikrotik.com/supportsec y https://nvd.nist.gov/vuln/search?keyword=mikrotik&resultType=records) con 23 boletines oficiales.',
         };
-        return Promise.resolve({ data: syncRes, status: 200, headers: new Headers() } as unknown as ApiResponse);
+        return Promise.resolve({
+          data: syncRes,
+          status: 200,
+          headers: new Headers(),
+        } as unknown as ApiResponse);
       }
-      return Promise.resolve({ data: {}, status: 200, headers: new Headers() } as unknown as ApiResponse);
+      return Promise.resolve({
+        data: {},
+        status: 200,
+        headers: new Headers(),
+      } as unknown as ApiResponse);
     });
   });
 
@@ -276,7 +292,11 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
         ...sampleCveSummary,
         auto_synced: true,
       };
-      return Promise.resolve({ data: autoSyncSummary, status: 200, headers: new Headers() } as unknown as ApiResponse);
+      return Promise.resolve({
+        data: autoSyncSummary,
+        status: 200,
+        headers: new Headers(),
+      } as unknown as ApiResponse);
     });
 
     const wrapper = mount(FleetCveMatrix);
@@ -285,7 +305,8 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
 
     const banner = wrapper.find('.banner-success');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('sincronizados automáticamente al ingresar por primera vez en el día');
+    expect(banner.text()).toContain(
+      'sincronizados automáticamente al ingresar por primera vez en el día',
+    );
   });
 });
-

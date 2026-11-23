@@ -67,7 +67,28 @@ async def _resolve_or_provision_service_account(
     )
 
     stmt = select(User).where(User.username == username)
-    user = (await session.execute(stmt)).scalar_one_or_none()
+    user_res = await session.execute(stmt)
+    raw_rows = user_res.scalars().all()
+    if isinstance(raw_rows, (list, tuple)):
+        matched_users = list(raw_rows)
+        if len(matched_users) > 1:
+            if not tenant_slug:
+                print(
+                    f"[ERROR] Existen múltiples usuarios '{username}' en distintas organizaciones; especifique --tenant-slug.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            t_obj = (
+                await session.execute(select(Tenant).where(Tenant.slug == tenant_slug.strip().lower()))
+            ).scalar_one_or_none()
+            if not t_obj:
+                print(f"[ERROR] Organización '{tenant_slug}' no encontrada.", file=sys.stderr)
+                sys.exit(1)
+            user = next((u for u in matched_users if u.tenant_id == t_obj.id), None)
+        else:
+            user = matched_users[0] if matched_users else None
+    else:
+        user = user_res.scalar_one_or_none()
 
     if user:
         tenant = (await session.execute(select(Tenant).where(Tenant.id == user.tenant_id))).scalar_one_or_none()
@@ -91,13 +112,15 @@ async def _resolve_or_provision_service_account(
             )
             svc_user = (await session.execute(svc_stmt)).scalar_one_or_none()
             if not svc_user:
+                svc_pwd_hash = hash_password(secrets.token_urlsafe(24))
                 svc_user = User(
                     id=uuid.uuid4(),
                     tenant_id=tenant.id,
                     username=svc_username,
                     email=f"{svc_username}@{tenant.slug}.local",
                     full_name=f"MCP Service Account ({svc_username})",
-                    password_hash=hash_password(secrets.token_urlsafe(24)),
+                    password_hash=svc_pwd_hash,
+                    password_history_hashes=[svc_pwd_hash],
                     role=SystemRoleEnum.SERVICE_ACCOUNT,
                     is_active=True,
                     is_locked=False,
@@ -127,13 +150,15 @@ async def _resolve_or_provision_service_account(
             f"[INFO] Aprovisionando cuenta SERVICE_ACCOUNT '{username}' en organización '{tenant.slug}'...",
             file=sys.stderr,
         )
+        pwd_hash = hash_password(secrets.token_urlsafe(24))
         user = User(
             id=uuid.uuid4(),
             tenant_id=tenant.id,
             username=username,
             email=f"{username}@{tenant.slug}.local",
             full_name=f"MCP Service Account ({username})",
-            password_hash=hash_password(secrets.token_urlsafe(24)),
+            password_hash=pwd_hash,
+            password_history_hashes=[pwd_hash],
             role=SystemRoleEnum.SERVICE_ACCOUNT,
             is_active=True,
             is_locked=False,
@@ -180,6 +205,7 @@ async def generate_mcp_token(
     )
 
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    exp_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + ttl_seconds))
     active_sess_key = f"rg:{user.tenant_id}:active_sessions"
     user_sess_key = f"rg:{user.tenant_id}:user_sessions:{user.id}"
 
@@ -192,6 +218,8 @@ async def generate_mcp_token(
         "tenant_id": str(user.tenant_id),
         "created_at": now_iso,
         "last_activity_at": now_iso,
+        "idle_timeout_seconds": "0",
+        "expires_at": exp_iso,
         "ip_address": allowed_ip,
         "ip": allowed_ip,
         "user_agent": "RoSGrid-MCP-Daemon/1.0",
@@ -199,11 +227,14 @@ async def generate_mcp_token(
         "issued_by_username": "CLI (Terminal)",
         "allowed_cidr_list": json.dumps(user.allowed_cidr_list),
     }
+    current_active_ttl = await redis.ttl(active_sess_key) if hasattr(redis, "ttl") else -2
     pipe = redis.pipeline()
     pipe.hset(sess_key, mapping=mapping)  # type: ignore[arg-type]
     pipe.expire(sess_key, ttl_seconds)
     pipe.set(f"rg:sess_idx:{session_id}", str(user.tenant_id), ex=ttl_seconds)
     pipe.zadd(active_sess_key, {session_id: float(now)})
+    if not isinstance(current_active_ttl, int) or current_active_ttl < ttl_seconds:
+        pipe.expire(active_sess_key, ttl_seconds)
     pipe.sadd(user_sess_key, session_id)
     pipe.expire(user_sess_key, ttl_seconds)
     await pipe.execute()

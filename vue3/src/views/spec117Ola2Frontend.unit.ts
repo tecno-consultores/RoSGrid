@@ -45,8 +45,6 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
     vi.restoreAllMocks();
     mockRouteState.params = { routerId: 'r-ola2-1', rosPath: 'system/identity' };
     mockRouteState.query = {};
-    window.confirm = vi.fn(() => true);
-    window.alert = vi.fn();
   });
 
   afterEach(() => {
@@ -68,7 +66,9 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
       syncRawToSteps: () => void;
     };
     vm.rawJsonMode = true;
-    vm.rawJsonText = JSON.stringify([{ method: 'PATCH', endpoint: '/ip/dns', payload: { servers: '{{ dns }}' } }]);
+    vm.rawJsonText = JSON.stringify([
+      { method: 'PATCH', endpoint: '/ip/dns', payload: { servers: '{{ dns }}' } },
+    ]);
     expect(() => {
       vm.syncRawToSteps();
       vm.updatePreview();
@@ -121,7 +121,9 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
     wrapper.unmount();
     resolveSubs({
       status: 200,
-      data: [{ id: 'sub-real-1', endpoint_identifier: 'cli-real', last_reachability_status: 'ONLINE' }],
+      data: [
+        { id: 'sub-real-1', endpoint_identifier: 'cli-real', last_reachability_status: 'ONLINE' },
+      ],
       headers: new Headers(),
     });
     await flushPromises();
@@ -169,12 +171,18 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
     vi.spyOn(http, 'post').mockRejectedValueOnce({ detail: 'RouterOS move error' });
 
     const wrapper = mount(FirewallRulesView, {
-      global: { stubs: { RgDataTable: true, RgFirewallRuleModal: true, RgTableActionsToolbar: true } },
+      global: {
+        stubs: { RgDataTable: true, RgFirewallRuleModal: true, RgTableActionsToolbar: true },
+      },
     });
     await flushPromises();
     const vm = wrapper.vm as unknown as {
       rulesList: Array<{ id: string }>;
-      handleReorder: (e: { fromIndex: number; toIndex: number; row: { id: string } }) => Promise<void>;
+      handleReorder: (e: {
+        fromIndex: number;
+        toIndex: number;
+        row: { id: string };
+      }) => Promise<void>;
       errorMessage: string;
     };
     await vm.handleReorder({ fromIndex: 0, toIndex: 1, row: vm.rulesList[0] });
@@ -199,8 +207,14 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
   });
 
   it('NocWallboardView — envía heartbeat a /api/v1/sessions/heartbeat solo para NOC_MONITOR', async () => {
-    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: { items: [] }, headers: new Headers() });
-    const postSpy = vi.spyOn(http, 'post').mockResolvedValue({ status: 200, data: { status: 'alive' }, headers: new Headers() });
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { items: [] },
+      headers: new Headers(),
+    });
+    const postSpy = vi
+      .spyOn(http, 'post')
+      .mockResolvedValue({ status: 200, data: { status: 'alive' }, headers: new Headers() });
 
     const authStore = useAuthStore();
     authStore.setAuth({
@@ -217,7 +231,9 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
       global: { stubs: { UnifiedNetworkMap: true, L2TopologyView: true } },
     });
     await flushPromises();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/sessions/heartbeat', { current_view_path: '/noc-wallboard' });
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/sessions/heartbeat', {
+      current_view_path: '/noc-wallboard',
+    });
     wNoc.unmount();
 
     postSpy.mockClear();
@@ -245,7 +261,15 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
 
     const compWrapper = mount(EnterpriseComplianceView);
     const invWrapper = mount(RouterInventoryView, {
-      global: { stubs: { RgDataTable: true, OsmRouterMap: true, CsvOnboardingWizardModal: true, VaultRevealModal: true, ManageNetworkRolesModal: true } },
+      global: {
+        stubs: {
+          RgDataTable: true,
+          OsmRouterMap: true,
+          CsvOnboardingWizardModal: true,
+          VaultRevealModal: true,
+          ManageNetworkRolesModal: true,
+        },
+      },
     });
     await flushPromises();
 
@@ -262,7 +286,11 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
     const mcResponse = {
       status: 202,
       isMakerCheckerIntercepted: true,
-      data: { status: 'INTERCEPTED_FOR_APPROVAL', approval_request_id: 'app-mc-1', detail: 'En cola Maker-Checker' },
+      data: {
+        status: 'INTERCEPTED_FOR_APPROVAL',
+        approval_request_id: 'app-mc-1',
+        detail: 'En cola Maker-Checker',
+      },
       headers: new Headers(),
     };
     vi.spyOn(http, 'post').mockResolvedValue(mcResponse);
@@ -287,7 +315,9 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
     wV6.unmount();
 
     webFigStore.dismissMakerCheckerPending();
-    const wPpp = mount(PppAndQueuesView, { global: { stubs: { RgDataTable: true, RgSimpleQueueModal: true } } });
+    const wPpp = mount(PppAndQueuesView, {
+      global: { stubs: { RgDataTable: true, RgSimpleQueueModal: true } },
+    });
     await flushPromises();
     await (wPpp.vm as unknown as { handleCreateSecret: () => Promise<void> }).handleCreateSecret();
     expect(webFigStore.isMakerCheckerPending).toBe(true);
@@ -296,12 +326,23 @@ describe('Spec 117 Ola 2 — Confiabilidad, Telemetría Real, Safe Mode y Fail-C
 
     webFigStore.dismissMakerCheckerPending();
     const wL2 = mount(DynamicLayer2ResourceView, {
-      global: { stubs: { RgDataTable: true, RgLayer2RpcActionModal: true, RgLayer2QueryBuilder: true, RgLayer2RscExportDiffModal: true } },
+      global: {
+        stubs: {
+          RgDataTable: true,
+          RgLayer2RpcActionModal: true,
+          RgLayer2QueryBuilder: true,
+          RgLayer2RscExportDiffModal: true,
+        },
+      },
     });
     await flushPromises();
     await (
       wL2.vm as unknown as {
-        handleExecuteRpcAction: (p: { action: string; params: Record<string, unknown>; requires_safe_mode: boolean }) => Promise<void>;
+        handleExecuteRpcAction: (p: {
+          action: string;
+          params: Record<string, unknown>;
+          requires_safe_mode: boolean;
+        }) => Promise<void>;
       }
     ).handleExecuteRpcAction({ action: 'sign', params: {}, requires_safe_mode: true });
     expect(webFigStore.isMakerCheckerPending).toBe(true);

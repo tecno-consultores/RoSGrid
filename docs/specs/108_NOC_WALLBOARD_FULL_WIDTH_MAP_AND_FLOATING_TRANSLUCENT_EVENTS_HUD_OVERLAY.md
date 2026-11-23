@@ -11,7 +11,7 @@
 En **`NocWallboardView.vue` (`/wallboard`)**, el cuerpo principal (`.wallboard-body`) dividía la pantalla en dos columnas rígidas (`grid-template-columns: 55% 45%`), haciendo que la lista de eventos ocupara casi la mitad del televisor o monitor con un fondo negro opaco (`#090d16`), y reduciendo el Mapa Geográfico / Grafo L2 a solo el `55%` del espacio disponible.
 
 Siguiendo el patrón de **HUD Flotante Semitransparente (*Stream Overlay*)**:
-1. **Lienzo al 100% (`width: 100%; height: 100%`):** El Mapa Geográfico (`UnifiedNetworkMap.vue`) o el Grafo L2 (`L2TopologyView.vue`) pasa a ocupar el **100% del ancho y alto** de `.wallboard-body`.
+1. **Lienzo al 100% (`width: 100%; height: 100%`):** El Mapa Geográfico (`UnifiedNetworkMap.vue`) o el Grafo L2 (`L2TopologyView.vue`, que también opera de forma independiente en `/topology/l2` bajo `l2_topology_enabled`) pasa a ocupar el **100% del ancho y alto** de `.wallboard-body`.
 2. **Cinta de Eventos Críticos Flotante a la Derecha con Fondo Semitransparente Oscuro (`.wallboard-events-overlay`):**
    - Flota sobre el costado derecho del mapa (`position: absolute; top: 62px; right: 16px; bottom: 16px; width: 370px; z-index: 850;`), justo debajo de la barra superior de controles del mapa (`Todos los Estados` / `🎯 Centrar Red`) para no tapar ningún botón de filtro.
    - Utiliza un fondo oscuro **semitransparente** (no completamente transparente): `background: rgba(3, 7, 18, 0.72)` con `backdrop-filter: blur(8px)`, y cada evento individual (`.event-item`) utiliza una cápsula semitransparente (`background: rgba(15, 23, 42, 0.78)`) con textos blancos/cian de alto contraste (`#f8fafc` / `#e2e8f0`) para preservar legibilidad WCAG 2.1 AA mientras deja ver el mapa detrás.

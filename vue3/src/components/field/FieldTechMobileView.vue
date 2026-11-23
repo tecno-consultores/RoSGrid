@@ -5,7 +5,7 @@
   import type { WebFigDynamic } from '@/types';
   import { computed, onMounted, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, ApiError, extractApiErrorMessage } from '@/api/httpClient';
   import { useFieldOpsStore } from '@/stores/useFieldOpsStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useAuthStore } from '@/stores/useAuthStore';
@@ -90,6 +90,41 @@
   // Alertas / Feedback
   const actionMessage = ref<string | null>(null);
   const actionStatus = ref<'success' | 'error'>('success');
+  const certifyError = ref<string | null>(null);
+  const isCertifying = ref(false);
+
+  const selectedTargetDev = computed(
+    () =>
+      selectedSubscriberForDiag.value ||
+      fieldStore.recentInstallations.find((d) => d.id === diagTargetId.value) ||
+      fieldStore.recentInstallations[0] ||
+      null,
+  );
+
+  const activeCustomerServiceId = computed(
+    () => diagTargetId.value || selectedTargetDev.value?.id || '',
+  );
+
+  const matchingOrder = computed(
+    () =>
+      fieldStore.orders.find(
+        (o) =>
+          activeCustomerServiceId.value && o.customer_service_id === activeCustomerServiceId.value,
+      ) || null,
+  );
+
+  const isOrderCertified = computed(() =>
+    Boolean(
+      matchingOrder.value &&
+      (matchingOrder.value.status === 'CERTIFIED' ||
+        (typeof matchingOrder.value.customer_signature_svg === 'string' &&
+          matchingOrder.value.customer_signature_svg.trim().length > 0)),
+    ),
+  );
+
+  watch(diagTargetId, () => {
+    certifyError.value = null;
+  });
 
   // Inicialización de datos
   onMounted(async () => {
@@ -108,6 +143,7 @@
       inventoryStore.fetchRouters(),
       fieldStore.fetchOpticalBoxes(),
       fieldStore.fetchRecentInstallations(),
+      fieldStore.fetchOrders(),
     ]);
 
     // Preseleccionar primer router si existe y sincronizar coordenadas si aún son las por defecto
@@ -148,7 +184,10 @@
   // Captura GPS
   function handleCaptureGps() {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      alert('Geolocalización no soportada en este dispositivo.');
+      showMessage(
+        t('field_tech.err_gps_unsupported', 'Geolocalización no soportada en este dispositivo.'),
+        'error',
+      );
       return;
     }
     isLocating.value = true;
@@ -200,7 +239,10 @@
   }
 
   function formatNormalizedMac(raw: string): string {
-    const hex = raw.trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+    const hex = raw
+      .trim()
+      .toUpperCase()
+      .replace(/[^0-9A-F]/g, '');
     if (hex.length === 12) {
       return hex.match(/.{1,2}/g)?.join(':') || raw.trim().toUpperCase();
     }
@@ -356,7 +398,10 @@
         longitude: Number(customerForm.value.longitude),
       });
 
-      showMessage(`Cliente FTTH ${dev.customer_code || dev.endpoint_identifier} registrado exitosamente.`, 'success');
+      showMessage(
+        `Cliente FTTH ${dev.customer_code || dev.endpoint_identifier} registrado exitosamente.`,
+        'success',
+      );
       selectedSubscriberForDiag.value = dev;
       diagTargetId.value = dev.id;
       activeTab.value = 'diagnostics';
@@ -384,7 +429,12 @@
     try {
       const res = await fieldStore.pingSubscriberLive(devId, force, extended);
       pingResult.value = {
-        status: res.status === 'ROOT_CAUSE_SUPPRESSED' ? 'ROOT_CAUSE_SUPPRESSED' : (res.last_reachability_status === 'ONLINE' ? 'ONLINE' : 'OFFLINE'),
+        status:
+          res.status === 'ROOT_CAUSE_SUPPRESSED'
+            ? 'ROOT_CAUSE_SUPPRESSED'
+            : res.last_reachability_status === 'ONLINE'
+              ? 'ONLINE'
+              : 'OFFLINE',
         latency_ms: res.ping_latency_ms,
         packet_loss: res.packet_loss_pct,
         message: res.message,
@@ -398,7 +448,11 @@
         mtu_test: res.mtu_test,
       };
       sessionStatus.value = 'ACTIVE';
-      mtuTestResult.value = res.mtu_test ? (res.mtu_test.status === 'PASS' ? 'PASS' : 'FAIL') : 'PASS';
+      mtuTestResult.value = res.mtu_test
+        ? res.mtu_test.status === 'PASS'
+          ? 'PASS'
+          : 'FAIL'
+        : 'PASS';
       const label = extended ? 'Diagnóstico 360° completado' : 'Test Ping completado';
       showMessage(`${label} exitosamente.`, 'success');
     } catch (err: unknown) {
@@ -429,8 +483,10 @@
       return;
     }
     const dev = selectedSubscriberForDiag.value;
-    const routerId = dev?.router_id || (inventoryStore.routers[0]?.id || '00000000-0000-0000-0000-000000000001');
-    const targetIp = (dev as WebFigDynamic)?.assigned_ipv4 || (dev as WebFigDynamic)?.onu_ip || '100.64.0.2';
+    const routerId =
+      dev?.router_id || inventoryStore.routers[0]?.id || '00000000-0000-0000-0000-000000000001';
+    const targetIp =
+      (dev as WebFigDynamic)?.assigned_ipv4 || (dev as WebFigDynamic)?.onu_ip || '100.64.0.2';
 
     isPinging.value = true;
     pingResult.value = null;
@@ -447,7 +503,12 @@
       });
       const data = res.data;
       pingResult.value = {
-        status: data?.overall_health === 'OPTIMAL' ? 'ONLINE' : (data?.overall_health === 'DEGRADED' ? 'ONLINE' : 'OFFLINE'),
+        status:
+          data?.overall_health === 'OPTIMAL'
+            ? 'ONLINE'
+            : data?.overall_health === 'DEGRADED'
+              ? 'ONLINE'
+              : 'OFFLINE',
         latency_ms: data?.ping_64?.avg_rtt_ms || 15.2,
         packet_loss: data?.ping_64?.packet_loss_pct || 0,
         message: `Diagnóstico 360° Completado: Estado ${data?.overall_health || 'OPTIMAL'}. MTU 1472: ${data?.ping_1472?.packet_loss_pct === 0 ? 'OK' : 'Pérdida'}. Desconexiones detectadas: ${data?.disconnection_logs?.length || 0}.`,
@@ -457,7 +518,10 @@
       mtuTestResult.value = data?.ping_1472?.packet_loss_pct === 0 ? 'PASS' : 'FAIL';
       showMessage('Diagnóstico 360° Integral completado con éxito.', 'success');
     } catch (err: unknown) {
-      showMessage((err as Error)?.message || 'Error al ejecutar diagnóstico 360° en el endpoint', 'error');
+      showMessage(
+        (err as Error)?.message || 'Error al ejecutar diagnóstico 360° en el endpoint',
+        'error',
+      );
     } finally {
       isPinging.value = false;
     }
@@ -471,7 +535,10 @@
       selectedSubscriberForDiag.value = found;
     }
     activeTab.value = 'diagnostics';
-    showMessage(`Abonado seleccionado desde mapa: ${found?.endpoint_identifier || subId}`, 'success');
+    showMessage(
+      `Abonado seleccionado desde mapa: ${found?.endpoint_identifier || subId}`,
+      'success',
+    );
   }
 
   // Canvas de Firma
@@ -518,23 +585,66 @@
     hasDrawnSignature.value = false;
   }
 
-  async function handleCertifyInstallation() {
-    if (!hasDrawnSignature.value) {
-      showMessage(
-        t('field_tech.err_signature_required', 'Se requiere la firma táctil para certificar la entrega'),
-        'error',
+  function validateBeforeCertify(): string | null {
+    if (isOrderCertified.value) {
+      return t(
+        'field_tech.err_already_certified',
+        'Esta orden ya se encuentra certificada y sellada en auditoría WORM (409 Conflict).',
       );
+    }
+    if (!hasDrawnSignature.value) {
+      return t(
+        'field_tech.err_signature_required',
+        'Se requiere la firma táctil para certificar la entrega',
+      );
+    }
+    if (!matchingOrder.value?.id && !activeCustomerServiceId.value) {
+      return t(
+        'field_tech.err_no_target_selected',
+        'Seleccione un abonado u orden de campo válida antes de certificar la instalación.',
+      );
+    }
+    return null;
+  }
+
+  function resolveCertifyErrorMessage(err: unknown): string {
+    const status = err instanceof ApiError ? err.status : (err as { status?: number })?.status;
+    if (status === 409) {
+      void fieldStore.fetchOrders();
+      return extractApiErrorMessage(
+        err,
+        t(
+          'field_tech.err_already_certified',
+          'Esta orden ya se encuentra certificada y sellada en auditoría WORM (409 Conflict).',
+        ),
+      );
+    }
+    if (status === 422) {
+      return extractApiErrorMessage(
+        err,
+        t(
+          'field_tech.err_invalid_signature_svg',
+          'La firma digital o los datos de certificación fueron rechazados por validación de seguridad (422).',
+        ),
+      );
+    }
+    return extractApiErrorMessage(
+      err,
+      t('field_tech.err_certify_generic', 'Error al certificar instalación en auditoría WORM'),
+    );
+  }
+
+  async function handleCertifyInstallation() {
+    certifyError.value = null;
+    const validationMsg = validateBeforeCertify();
+    if (validationMsg) {
+      certifyError.value = validationMsg;
+      showMessage(validationMsg, 'error');
       return;
     }
-    const targetDev =
-      selectedSubscriberForDiag.value ||
-      fieldStore.recentInstallations.find((d) => d.id === diagTargetId.value) ||
-      fieldStore.recentInstallations[0] ||
-      null;
-    const customerServiceId = diagTargetId.value || targetDev?.id;
-    const matchingOrder = fieldStore.orders.find(
-      (o) => customerServiceId && o.customer_service_id === customerServiceId,
-    );
+    const targetDev = selectedTargetDev.value;
+    const customerServiceId = activeCustomerServiceId.value;
+    const order = matchingOrder.value;
     const sigDataUrl =
       signatureCanvas.value && typeof signatureCanvas.value.toDataURL === 'function'
         ? signatureCanvas.value.toDataURL('image/png')
@@ -545,20 +655,19 @@
       customerForm.value.device_serial.trim() ||
       'ONU-CERTIFIED';
 
+    isCertifying.value = true;
     try {
-      if (matchingOrder?.id || customerServiceId) {
-        await fieldStore.certifyInstallation({
-          order_id: matchingOrder?.id,
-          customer_service_id: customerServiceId,
-          onu_scanned_serial: serialVal,
-          onu_scanned_mac:
-            targetDev?.onu_mac_address || customerForm.value.onu_mac_address.trim() || undefined,
-          tech_latitude: techGps.value?.lat ?? customerForm.value.latitude,
-          tech_longitude: techGps.value?.lng ?? customerForm.value.longitude,
-          customer_signature_svg: sigDataUrl,
-          notes: 'Certificación en campo con firma táctil',
-        });
-      }
+      await fieldStore.certifyInstallation({
+        order_id: order?.id,
+        customer_service_id: customerServiceId || undefined,
+        onu_scanned_serial: serialVal,
+        onu_scanned_mac:
+          targetDev?.onu_mac_address || customerForm.value.onu_mac_address.trim() || undefined,
+        tech_latitude: techGps.value?.lat ?? customerForm.value.latitude,
+        tech_longitude: techGps.value?.lng ?? customerForm.value.longitude,
+        customer_signature_svg: sigDataUrl,
+        notes: 'Certificación en campo con firma táctil',
+      });
       showMessage(
         t(
           'field_tech.msg_certified_success',
@@ -567,14 +676,18 @@
         'success',
       );
     } catch (err: unknown) {
-      const msg = (err as Error)?.message || 'Error al certificar instalación en auditoría WORM';
+      const msg = resolveCertifyErrorMessage(err);
+      certifyError.value = msg;
       showMessage(msg, 'error');
+    } finally {
+      isCertifying.value = false;
     }
   }
 
   function handleSelectRecentDev(dev: SubscriberDeviceItem) {
     selectedSubscriberForDiag.value = dev;
     diagTargetId.value = dev.id;
+    certifyError.value = null;
     activeTab.value = 'diagnostics';
   }
 </script>
@@ -634,7 +747,14 @@
         role="alert"
       >
         <span>{{ actionStatus === 'success' ? '⚡' : '⚠️' }} {{ actionMessage }}</span>
-        <button type="button" class="btn-close-msg" aria-label="Cerrar" @click="actionMessage = null">✕</button>
+        <button
+          type="button"
+          class="btn-close-msg"
+          aria-label="Cerrar"
+          @click="actionMessage = null"
+        >
+          ✕
+        </button>
       </div>
 
       <!-- Pestañas de Acción Táctica -->
@@ -674,34 +794,51 @@
       </nav>
 
       <!-- Contenedor Principal de la Pestaña Activa -->
-      <div class="field-tab-content" role="region" aria-label="Contenido de pestaña de operaciones de campo">
+      <div
+        class="field-tab-content"
+        role="region"
+        aria-label="Contenido de pestaña de operaciones de campo"
+      >
         <!-- ========================================== -->
         <!-- TAB 1: REGISTRAR CAJA NAP                  -->
         <!-- ========================================== -->
         <section v-if="activeTab === 'nap'" class="tab-pane" aria-labelledby="tab-btn-nap">
           <div class="pane-grid">
             <div class="card-form">
-              <h2 class="form-title">📦 {{ t('field_tech.nap_form_title', 'Registrar Nueva Caja de Distribución Óptica (NAP)') }}</h2>
+              <h2 class="form-title">
+                📦
+                {{
+                  t(
+                    'field_tech.nap_form_title',
+                    'Registrar Nueva Caja de Distribución Óptica (NAP)',
+                  )
+                }}
+              </h2>
               <p class="form-desc">
-                {{ t('field_tech.nap_form_desc', 'Geolocalice la caja y configure su capacidad de splitters para permitir altas de clientes.') }}
+                {{
+                  t(
+                    'field_tech.nap_form_desc',
+                    'Geolocalice la caja y configure su capacidad de splitters para permitir altas de clientes.',
+                  )
+                }}
               </p>
 
               <form class="form-body" @submit.prevent="handleCreateNap">
                 <div class="form-row">
                   <div class="form-group flex-1">
-                    <label for="nap-router-select">{{ t('field_tech.nap_router_label', 'Router Asignador / Sede *') }}</label>
+                    <label for="nap-router-select">{{
+                      t('field_tech.nap_router_label', 'Router Asignador / Sede *')
+                    }}</label>
                     <select
                       id="nap-router-select"
                       v-model="napForm.router_id"
                       class="rg-input"
                       required
                     >
-                      <option value="" disabled>{{ t('field_tech.nap_router_placeholder', 'Seleccione un router...') }}</option>
-                      <option
-                        v-for="r in inventoryStore.routers"
-                        :key="r.id"
-                        :value="r.id"
-                      >
+                      <option value="" disabled>
+                        {{ t('field_tech.nap_router_placeholder', 'Seleccione un router...') }}
+                      </option>
+                      <option v-for="r in inventoryStore.routers" :key="r.id" :value="r.id">
                         {{ r.display_name }} ({{ r.ip_address }})
                       </option>
                     </select>
@@ -727,21 +864,30 @@
                       <button
                         type="button"
                         :class="['btn-toggle', { active: napForm.capacity_ports === 8 }]"
-                        @click="napForm.capacity_ports = 8; napForm.splitter_ratio = '1:8'"
+                        @click="
+                          napForm.capacity_ports = 8;
+                          napForm.splitter_ratio = '1:8';
+                        "
                       >
                         {{ t('field_tech.ports_8', '8 Puertos') }}
                       </button>
                       <button
                         type="button"
                         :class="['btn-toggle', { active: napForm.capacity_ports === 16 }]"
-                        @click="napForm.capacity_ports = 16; napForm.splitter_ratio = '1:16'"
+                        @click="
+                          napForm.capacity_ports = 16;
+                          napForm.splitter_ratio = '1:16';
+                        "
                       >
                         {{ t('field_tech.ports_16', '16 Puertos') }}
                       </button>
                       <button
                         type="button"
                         :class="['btn-toggle', { active: napForm.capacity_ports === 24 }]"
-                        @click="napForm.capacity_ports = 24; napForm.splitter_ratio = '1:24'"
+                        @click="
+                          napForm.capacity_ports = 24;
+                          napForm.splitter_ratio = '1:24';
+                        "
                       >
                         {{ t('field_tech.ports_24') }}
                       </button>
@@ -750,7 +896,11 @@
 
                   <div class="form-group flex-1">
                     <label for="nap-splitter-ratio">{{ t('field_tech.splitter') }}</label>
-                    <select id="nap-splitter-ratio" v-model="napForm.splitter_ratio" class="rg-input">
+                    <select
+                      id="nap-splitter-ratio"
+                      v-model="napForm.splitter_ratio"
+                      class="rg-input"
+                    >
                       <option value="1:8">{{ t('field_tech.splitter_symmetric_8') }}</option>
                       <option value="1:16">{{ t('field_tech.splitter_symmetric_16') }}</option>
                       <option value="1:24">{{ t('field_tech.splitter_symmetric_24') }}</option>
@@ -762,10 +912,16 @@
                 <div class="form-row">
                   <div class="form-group flex-1">
                     <label for="nap-type-select">{{ t('field_tech.installation_type') }}</label>
-                    <select id="nap-type-select" v-model="napForm.installation_type" class="rg-input">
+                    <select
+                      id="nap-type-select"
+                      v-model="napForm.installation_type"
+                      class="rg-input"
+                    >
                       <option value="POSTE">{{ t('field_tech.installation_pole') }}</option>
                       <option value="FACHADA">{{ t('field_tech.installation_facade') }}</option>
-                      <option value="CAMARA_SUBTERRANEA">{{ t('field_tech.installation_underground') }}</option>
+                      <option value="CAMARA_SUBTERRANEA">
+                        {{ t('field_tech.installation_underground') }}
+                      </option>
                     </select>
                   </div>
 
@@ -788,7 +944,12 @@
                     v-model="napForm.physical_location"
                     type="text"
                     class="rg-input"
-                    :placeholder="t('field_tech.nap_location_placeholder', 'Ej: Av. Bolívar Poste Eléctrico #14 frente a FarmaCentro')"
+                    :placeholder="
+                      t(
+                        'field_tech.nap_location_placeholder',
+                        'Ej: Av. Bolívar Poste Eléctrico #14 frente a FarmaCentro',
+                      )
+                    "
                   />
                 </div>
 
@@ -834,25 +995,47 @@
 
             <!-- Listado de Cajas Registradas -->
             <div class="card-list">
-              <h3 class="list-title">{{ t('field_tech.nap_deployed_list_title', 'Cajas NAP Desplegadas') }} ({{ fieldStore.opticalBoxes.length }})</h3>
+              <h3 class="list-title">
+                {{ t('field_tech.nap_deployed_list_title', 'Cajas NAP Desplegadas') }} ({{
+                  fieldStore.opticalBoxes.length
+                }})
+              </h3>
               <div v-if="fieldStore.opticalBoxes.length === 0" class="empty-hint">
-                {{ t('field_tech.nap_empty_hint', 'No hay cajas NAP registradas aún. Registre la primera caja a la izquierda.') }}
+                {{
+                  t(
+                    'field_tech.nap_empty_hint',
+                    'No hay cajas NAP registradas aún. Registre la primera caja a la izquierda.',
+                  )
+                }}
               </div>
               <div v-else class="boxes-scrollable">
                 <article
                   v-for="b in fieldStore.opticalBoxes"
                   :key="b.id"
                   class="box-mini-card"
-                  @click="customerForm.optical_box_id = b.id; activeTab = 'customer'"
+                  @click="
+                    customerForm.optical_box_id = b.id;
+                    activeTab = 'customer';
+                  "
                 >
                   <div class="box-mini-header">
                     <span class="box-badge font-mono">{{ b.box_code }}</span>
-                    <span class="box-capacity-tag">{{ b.capacity_ports }}p ({{ b.splitter_ratio }})</span>
+                    <span class="box-capacity-tag"
+                      >{{ b.capacity_ports }}p ({{ b.splitter_ratio }})</span
+                    >
                   </div>
-                  <p class="box-location">{{ b.physical_location || t('field_tech.nap_unspecified_location', 'Ubicación sin especificar') }}</p>
+                  <p class="box-location">
+                    {{
+                      b.physical_location ||
+                      t('field_tech.nap_unspecified_location', 'Ubicación sin especificar')
+                    }}
+                  </p>
                   <div class="box-mini-footer">
                     <span class="font-mono text-cyan">{{ b.input_power_dbm ?? '--' }} dBm Pin</span>
-                    <span class="text-subtle font-mono">{{ Number(b.latitude).toFixed(4) }}, {{ Number(b.longitude).toFixed(4) }}</span>
+                    <span class="text-subtle font-mono"
+                      >{{ Number(b.latitude).toFixed(4) }},
+                      {{ Number(b.longitude).toFixed(4) }}</span
+                    >
                   </div>
                 </article>
               </div>
@@ -863,18 +1046,32 @@
         <!-- ========================================== -->
         <!-- TAB 2: REGISTRAR NUEVO CLIENTE FTTH        -->
         <!-- ========================================== -->
-        <section v-else-if="activeTab === 'customer'" class="tab-pane" aria-labelledby="tab-btn-customer">
+        <section
+          v-else-if="activeTab === 'customer'"
+          class="tab-pane"
+          aria-labelledby="tab-btn-customer"
+        >
           <div class="pane-grid">
             <div class="card-form">
-              <h2 class="form-title">🔌 {{ t('field_tech.cust_form_title', 'Registrar y Aprovisionar Nuevo Cliente FTTH') }}</h2>
+              <h2 class="form-title">
+                🔌
+                {{ t('field_tech.cust_form_title', 'Registrar y Aprovisionar Nuevo Cliente FTTH') }}
+              </h2>
               <p class="form-desc">
-                {{ t('field_tech.cust_form_desc', 'Asocie la ONU al puerto disponible de la Caja NAP y valide la potencia óptica recibida en domicilio.') }}
+                {{
+                  t(
+                    'field_tech.cust_form_desc',
+                    'Asocie la ONU al puerto disponible de la Caja NAP y valide la potencia óptica recibida en domicilio.',
+                  )
+                }}
               </p>
 
               <form class="form-body" @submit.prevent="handleRegisterCustomer">
                 <div class="form-row">
                   <div class="form-group flex-1">
-                    <label for="cust-service-id">{{ t('field_tech.subscriber_service_id') }} *</label>
+                    <label for="cust-service-id"
+                      >{{ t('field_tech.subscriber_service_id') }} *</label
+                    >
                     <input
                       id="cust-service-id"
                       v-model="customerForm.endpoint_identifier"
@@ -893,13 +1090,12 @@
                       class="rg-input"
                       required
                     >
-                      <option value="" disabled>{{ t('field_tech.cust_nap_placeholder', 'Seleccione una caja NAP...') }}</option>
-                      <option
-                        v-for="b in fieldStore.opticalBoxes"
-                        :key="b.id"
-                        :value="b.id"
-                      >
-                        {{ b.box_code }} ({{ b.capacity_ports }}p - {{ b.physical_location || 'NAP' }})
+                      <option value="" disabled>
+                        {{ t('field_tech.cust_nap_placeholder', 'Seleccione una caja NAP...') }}
+                      </option>
+                      <option v-for="b in fieldStore.opticalBoxes" :key="b.id" :value="b.id">
+                        {{ b.box_code }} ({{ b.capacity_ports }}p -
+                        {{ b.physical_location || 'NAP' }})
                       </option>
                     </select>
                   </div>
@@ -915,18 +1111,28 @@
                       required
                     >
                       <option
-                        v-for="p in (selectedNapBox ? selectedNapBox.capacity_ports : 16)"
+                        v-for="p in selectedNapBox ? selectedNapBox.capacity_ports : 16"
                         :key="p"
                         :value="p"
                         :disabled="isNapPortOccupied(p)"
                       >
-                        {{ t('field_tech.port_label', 'Puerto') }} {{ p }}{{ isNapPortOccupied(p) ? ` (${t('field_tech.port_occupied', 'Ocupado')})` : '' }}
+                        {{ t('field_tech.port_label', 'Puerto') }} {{ p
+                        }}{{
+                          isNapPortOccupied(p)
+                            ? ` (${t('field_tech.port_occupied', 'Ocupado')})`
+                            : ''
+                        }}
                       </option>
                     </select>
                   </div>
 
                   <div class="form-group flex-1">
-                    <label for="cust-onu-mac">{{ t('field_tech.cust_onu_mac_label', 'MAC WAN de la ONU (Para Reserva DHCP / PPPoE en NOC) *') }}</label>
+                    <label for="cust-onu-mac">{{
+                      t(
+                        'field_tech.cust_onu_mac_label',
+                        'MAC WAN de la ONU (Para Reserva DHCP / PPPoE en NOC) *',
+                      )
+                    }}</label>
                     <div class="input-with-btn">
                       <input
                         id="cust-onu-mac"
@@ -961,7 +1167,10 @@
                   </div>
 
                   <div class="form-group flex-1">
-                    <label for="cust-onu-serial">{{ t('field_tech.serial_onu_label') }} {{ t('field_tech.optional_inventory', '(Opcional — Inventario)') }}</label>
+                    <label for="cust-onu-serial"
+                      >{{ t('field_tech.serial_onu_label') }}
+                      {{ t('field_tech.optional_inventory', '(Opcional — Inventario)') }}</label
+                    >
                     <div class="input-with-btn">
                       <input
                         id="cust-onu-serial"
@@ -988,8 +1197,12 @@
                   <div class="meter-header">
                     <label for="cust-rx-power">{{ t('field_tech.rx_optical_power') }} *</label>
                     <span class="power-status-badge">
-                      <span v-if="opticalRxSeverity === 'optimal'">{{ t('field_tech.optical_optimal') }}</span>
-                      <span v-else-if="opticalRxSeverity === 'warning'">{{ t('field_tech.optical_warning') }}</span>
+                      <span v-if="opticalRxSeverity === 'optimal'">{{
+                        t('field_tech.optical_optimal')
+                      }}</span>
+                      <span v-else-if="opticalRxSeverity === 'warning'">{{
+                        t('field_tech.optical_warning')
+                      }}</span>
                       <span v-else>{{ t('field_tech.optical_critical') }}</span>
                     </span>
                   </div>
@@ -1005,9 +1218,24 @@
                     <span class="unit-tag font-mono">dBm</span>
                   </div>
                   <p class="meter-advice">
-                    <span v-if="opticalRxSeverity === 'optimal'">{{ t('field_tech.optical_advice_optimal', 'El nivel de luz se encuentra en el rango de máxima estabilidad y cero jitter.') }}</span>
-                    <span v-else-if="opticalRxSeverity === 'warning'">{{ t('field_tech.optical_advice_warning', 'Atenuación elevada. Verifique curvatura del cable drop o limpieza del conector SC/APC.') }}</span>
-                    <span v-else>{{ t('field_tech.optical_advice_critical', 'Riesgo inminente de desconexión o pérdida de tramas FEC. Requiere re-fusionar el drop.') }}</span>
+                    <span v-if="opticalRxSeverity === 'optimal'">{{
+                      t(
+                        'field_tech.optical_advice_optimal',
+                        'El nivel de luz se encuentra en el rango de máxima estabilidad y cero jitter.',
+                      )
+                    }}</span>
+                    <span v-else-if="opticalRxSeverity === 'warning'">{{
+                      t(
+                        'field_tech.optical_advice_warning',
+                        'Atenuación elevada. Verifique curvatura del cable drop o limpieza del conector SC/APC.',
+                      )
+                    }}</span>
+                    <span v-else>{{
+                      t(
+                        'field_tech.optical_advice_critical',
+                        'Riesgo inminente de desconexión o pérdida de tramas FEC. Requiere re-fusionar el drop.',
+                      )
+                    }}</span>
                   </p>
                 </div>
 
@@ -1026,7 +1254,9 @@
                 <!-- Coordenadas Domicilio -->
                 <div class="coords-box">
                   <div class="coords-header">
-                    <span>{{ t('field_tech.home_coords_title', 'Coordenadas del Domicilio') }}</span>
+                    <span>{{
+                      t('field_tech.home_coords_title', 'Coordenadas del Domicilio')
+                    }}</span>
                     <button
                       type="button"
                       class="btn-touch-xs btn-touch--cyan"
@@ -1082,21 +1312,34 @@
 
             <!-- Previsualización de la Caja NAP Seleccionada -->
             <div class="card-list">
-              <h3 class="list-title">{{ t('field_tech.nap_detail_title', 'Detalle de la Caja NAP') }}</h3>
+              <h3 class="list-title">
+                {{ t('field_tech.nap_detail_title', 'Detalle de la Caja NAP') }}
+              </h3>
               <div v-if="!selectedNapBox" class="empty-hint">
-                {{ t('field_tech.nap_detail_empty', 'Seleccione una Caja NAP en el formulario para inspeccionar sus puertos y capacidad.') }}
+                {{
+                  t(
+                    'field_tech.nap_detail_empty',
+                    'Seleccione una Caja NAP en el formulario para inspeccionar sus puertos y capacidad.',
+                  )
+                }}
               </div>
               <div v-else class="nap-detail-view">
                 <div class="nap-summary">
                   <h4 class="font-mono text-cyan">{{ selectedNapBox.box_code }}</h4>
                   <p>{{ selectedNapBox.physical_location || 'Sin dirección física registrada' }}</p>
                   <p class="font-mono text-subtle">
-                    Splitter {{ selectedNapBox.splitter_ratio }} • Potencia Entrada: {{ selectedNapBox.input_power_dbm ?? '--' }} dBm
+                    Splitter {{ selectedNapBox.splitter_ratio }} • Potencia Entrada:
+                    {{ selectedNapBox.input_power_dbm ?? '--' }} dBm
                   </p>
                 </div>
 
                 <div class="nap-matrix-preview">
-                  <h5>{{ t('field_tech.nap_port_matrix_title', 'Matriz de Puertos') }} ({{ selectedNapBox.capacity_ports }} {{ t('field_tech.ports_24', 'Puertos') }})</h5>
+                  <h5>
+                    {{ t('field_tech.nap_port_matrix_title', 'Matriz de Puertos') }} ({{
+                      selectedNapBox.capacity_ports
+                    }}
+                    {{ t('field_tech.ports_24', 'Puertos') }})
+                  </h5>
                   <div class="ports-grid">
                     <button
                       v-for="p in selectedNapBox.capacity_ports"
@@ -1110,7 +1353,9 @@
                           occupied: isNapPortOccupied(p),
                         },
                       ]"
-                      :title="isNapPortOccupied(p) ? `Puerto ${p} ocupado` : `Seleccionar Puerto ${p}`"
+                      :title="
+                        isNapPortOccupied(p) ? `Puerto ${p} ocupado` : `Seleccionar Puerto ${p}`
+                      "
                       @click="customerForm.optical_box_port = p"
                     >
                       <span class="port-num">{{ p }}</span>
@@ -1125,29 +1370,45 @@
         <!-- ========================================== -->
         <!-- TAB 3: DIAGNÓSTICOS Y CERTIFICACIÓN        -->
         <!-- ========================================== -->
-        <section v-else-if="activeTab === 'diagnostics'" class="tab-pane" aria-labelledby="tab-btn-diagnostics">
+        <section
+          v-else-if="activeTab === 'diagnostics'"
+          class="tab-pane"
+          aria-labelledby="tab-btn-diagnostics"
+        >
           <div class="pane-grid">
             <div class="card-form">
-              <h2 class="form-title">⚡ {{ t('field_tech.diag_form_title', 'Diagnóstico en Tiempo Real y Certificación 1-Click') }}</h2>
+              <h2 class="form-title">
+                ⚡
+                {{
+                  t(
+                    'field_tech.diag_form_title',
+                    'Diagnóstico en Tiempo Real y Certificación 1-Click',
+                  )
+                }}
+              </h2>
               <p class="form-desc">
-                {{ t('field_tech.diag_form_desc', 'Verifique conectividad ICMP, salto de gateway, salida a internet y resolución DNS desde el router MikroTik.') }}
+                {{
+                  t(
+                    'field_tech.diag_form_desc',
+                    'Verifique conectividad ICMP, salto de gateway, salida a internet y resolución DNS desde el router MikroTik.',
+                  )
+                }}
               </p>
 
               <div class="diag-action-bar">
                 <div class="form-group flex-1">
-                  <label for="diag-target-select">{{ t('field_tech.diag_select_subscriber') }}</label>
-                  <select
-                    id="diag-target-select"
-                    v-model="diagTargetId"
-                    class="rg-input font-mono"
-                  >
+                  <label for="diag-target-select">{{
+                    t('field_tech.diag_select_subscriber')
+                  }}</label>
+                  <select id="diag-target-select" v-model="diagTargetId" class="rg-input font-mono">
                     <option value="" disabled>{{ t('field_tech.diag_select_placeholder') }}</option>
                     <option
                       v-for="dev in fieldStore.recentInstallations"
                       :key="dev.id"
                       :value="dev.id"
                     >
-                      {{ dev.customer_code || dev.endpoint_identifier }} - {{ dev.onu_serial_number || dev.device_serial }}
+                      {{ dev.customer_code || dev.endpoint_identifier }} -
+                      {{ dev.onu_serial_number || dev.device_serial }}
                     </option>
                   </select>
                 </div>
@@ -1159,7 +1420,9 @@
                     :disabled="isPinging || !diagTargetId"
                     @click="handleRun1ClickPing(false, false)"
                   >
-                    <span v-if="isPinging">{{ t('field_tech.btn_testing_ping', '⏳ Probando...') }}</span>
+                    <span v-if="isPinging">{{
+                      t('field_tech.btn_testing_ping', '⏳ Probando...')
+                    }}</span>
                     <span v-else>{{ t('field_tech.btn_ping_1click', '⚡ Ping 1-Click') }}</span>
                   </button>
                   <button
@@ -1168,8 +1431,12 @@
                     :disabled="isPinging || !diagTargetId"
                     @click="handleRun1ClickPing(false, true)"
                   >
-                    <span v-if="isPinging">{{ t('field_tech.btn_diagnosing', '⏳ Diagnosticando...') }}</span>
-                    <span v-else>{{ t('field_tech.btn_quick_diag', '🌐 Diagnóstico Rápido') }}</span>
+                    <span v-if="isPinging">{{
+                      t('field_tech.btn_diagnosing', '⏳ Diagnosticando...')
+                    }}</span>
+                    <span v-else>{{
+                      t('field_tech.btn_quick_diag', '🌐 Diagnóstico Rápido')
+                    }}</span>
                   </button>
                   <button
                     id="btn-run-diagnostics-360"
@@ -1178,16 +1445,27 @@
                     :disabled="isPinging || !diagTargetId"
                     @click="handleRunEndpoint360Diagnostics"
                   >
-                    <span v-if="isPinging">{{ t('field_tech.btn_running_360', '⏳ Ejecutando 360°...') }}</span>
-                    <span v-else>{{ t('field_tech.btn_diag_360', '🩺 Diagnóstico 360° Integral (MTU+Logs+Torch)') }}</span>
+                    <span v-if="isPinging">{{
+                      t('field_tech.btn_running_360', '⏳ Ejecutando 360°...')
+                    }}</span>
+                    <span v-else>{{
+                      t('field_tech.btn_diag_360', '🩺 Diagnóstico 360° Integral (MTU+Logs+Torch)')
+                    }}</span>
                   </button>
                 </div>
               </div>
 
               <!-- Aviso de Lock de otra cuadrilla con opción de Forzar Prueba (Instrucción de NOC) -->
-              <div v-if="pingResult?.operational_lock?.is_locked_by_other" class="lock-override-banner">
+              <div
+                v-if="pingResult?.operational_lock?.is_locked_by_other"
+                class="lock-override-banner"
+              >
                 <div class="lock-override-text">
-                  <span>👥 <strong>Atención en Curso:</strong> El técnico {{ pingResult.operational_lock.technician_name }} ya atendió este servicio hace {{ pingResult.operational_lock.minutes_ago }}m.</span>
+                  <span
+                    >👥 <strong>Atención en Curso:</strong> El técnico
+                    {{ pingResult.operational_lock.technician_name }} ya atendió este servicio hace
+                    {{ pingResult.operational_lock.minutes_ago }}m.</span
+                  >
                 </div>
                 <button
                   type="button"
@@ -1200,12 +1478,22 @@
               </div>
 
               <!-- Resultados de Conectividad en Vivo -->
-              <div v-if="pingResult" class="ping-results-card" :class="`ping--${pingResult.status.toLowerCase()}`">
+              <div
+                v-if="pingResult"
+                class="ping-results-card"
+                :class="`ping--${pingResult.status.toLowerCase()}`"
+              >
                 <div class="ping-card-header">
                   <span class="status-pill">{{ pingResult.status }}</span>
-                  <span v-if="pingResult.is_cached" class="ping-cache-badge">⚡ Caché Anti-Saturación ({{ pingResult.cache_ttl_remaining }}s)</span>
+                  <span v-if="pingResult.is_cached" class="ping-cache-badge"
+                    >⚡ Caché Anti-Saturación ({{ pingResult.cache_ttl_remaining }}s)</span
+                  >
                   <span class="latency-readout font-mono">
-                    {{ pingResult.latency_ms !== undefined ? `${pingResult.latency_ms} ms` : 'Timeout' }}
+                    {{
+                      pingResult.latency_ms !== undefined
+                        ? `${pingResult.latency_ms} ms`
+                        : 'Timeout'
+                    }}
                   </span>
                 </div>
                 <p class="ping-msg font-mono">{{ pingResult.message }}</p>
@@ -1213,25 +1501,46 @@
                 <div class="diagnostics-subgrid">
                   <div class="diag-metric-box">
                     <span class="metric-label">Sesión RouterOS v7</span>
-                    <span class="metric-val text-green">{{ sessionStatus || 'Verificando...' }}</span>
+                    <span class="metric-val text-green">{{
+                      sessionStatus || 'Verificando...'
+                    }}</span>
                   </div>
                   <div class="diag-metric-box">
                     <span class="metric-label">MTU 1500 DF Pass</span>
-                    <span class="metric-val" :class="mtuTestResult === 'PASS' ? 'text-green' : 'text-red'">
+                    <span
+                      class="metric-val"
+                      :class="mtuTestResult === 'PASS' ? 'text-green' : 'text-red'"
+                    >
                       {{ mtuTestResult || 'En espera' }}
                     </span>
                   </div>
                   <div v-if="pingResult.gateway_ping" class="diag-metric-box">
                     <span class="metric-label">Gateway ({{ pingResult.gateway_ping.target }})</span>
-                    <span class="metric-val text-green">{{ pingResult.gateway_ping.status }} ({{ pingResult.gateway_ping.latency_ms }} ms)</span>
+                    <span class="metric-val text-green"
+                      >{{ pingResult.gateway_ping.status }} ({{
+                        pingResult.gateway_ping.latency_ms
+                      }}
+                      ms)</span
+                    >
                   </div>
                   <div v-if="pingResult.internet_ping" class="diag-metric-box">
-                    <span class="metric-label">Internet WAN ({{ pingResult.internet_ping.target }})</span>
-                    <span class="metric-val text-green">{{ pingResult.internet_ping.status }} ({{ pingResult.internet_ping.latency_ms }} ms)</span>
+                    <span class="metric-label"
+                      >Internet WAN ({{ pingResult.internet_ping.target }})</span
+                    >
+                    <span class="metric-val text-green"
+                      >{{ pingResult.internet_ping.status }} ({{
+                        pingResult.internet_ping.latency_ms
+                      }}
+                      ms)</span
+                    >
                   </div>
                   <div v-if="pingResult.dns_check" class="diag-metric-box">
                     <span class="metric-label">DNS ({{ pingResult.dns_check.domain }})</span>
-                    <span class="metric-val text-green">{{ pingResult.dns_check.status }} ({{ pingResult.dns_check.resolved_ip }})</span>
+                    <span class="metric-val text-green"
+                      >{{ pingResult.dns_check.status }} ({{
+                        pingResult.dns_check.resolved_ip
+                      }})</span
+                    >
                   </div>
                 </div>
               </div>
@@ -1239,8 +1548,15 @@
               <!-- Canvas Táctil de Firma de Conformidad -->
               <div class="signature-section">
                 <div class="sig-header">
-                  <label class="sig-title">✍️ {{ t('field_tech.client_signature') }}</label>
-                  <button type="button" class="btn-touch-xs btn-touch--orange" @click="clearSignature">
+                  <label for="signature-canvas" class="sig-title"
+                    >✍️ {{ t('field_tech.client_signature') }}</label
+                  >
+                  <button
+                    type="button"
+                    class="btn-touch-xs btn-touch--orange"
+                    :disabled="isOrderCertified || isCertifying"
+                    @click="clearSignature"
+                  >
                     🗑️ {{ t('field_tech.clear_signature') }}
                   </button>
                 </div>
@@ -1252,6 +1568,8 @@
                     width="480"
                     height="160"
                     class="signature-pad"
+                    role="img"
+                    :aria-label="t('field_tech.client_signature')"
                     @mousedown="startDrawing"
                     @mousemove="draw"
                     @mouseup="stopDrawing"
@@ -1260,47 +1578,101 @@
                     @touchend.prevent="stopDrawing"
                   />
                   <div v-if="!hasDrawnSignature" class="signature-watermark" aria-hidden="true">
-                    <span>{{ t('field_tech.signature_watermark', 'Dibujar rúbrica de conformidad aquí con el dedo o stylus') }}</span>
+                    <span>{{
+                      t(
+                        'field_tech.signature_watermark',
+                        'Dibujar rúbrica de conformidad aquí con el dedo o stylus',
+                      )
+                    }}</span>
                   </div>
+                </div>
+
+                <div
+                  v-if="isOrderCertified"
+                  class="feedback-banner feedback--success"
+                  role="status"
+                >
+                  <span>
+                    🔒
+                    {{
+                      t(
+                        'field_tech.msg_worm_locked',
+                        'Orden certificada y sellada en auditoría WORM. No admite recertificación.',
+                      )
+                    }}
+                  </span>
+                </div>
+
+                <div v-if="certifyError" class="feedback-banner feedback--error" role="alert">
+                  <span>⚠️ {{ certifyError }}</span>
                 </div>
 
                 <button
                   id="btn-certify-order"
                   type="button"
                   class="btn-touch btn-touch--purple w-full submit-btn"
+                  :disabled="isOrderCertified || isCertifying"
                   @click="handleCertifyInstallation"
                 >
-                  {{ t('field_tech.certify_submit') }}
+                  {{
+                    isOrderCertified
+                      ? t('field_tech.btn_already_certified', '🔒 Orden Certificada (WORM)')
+                      : isCertifying
+                        ? t('field_tech.btn_certifying', '⏳ Certificando...')
+                        : t('field_tech.certify_submit')
+                  }}
                 </button>
               </div>
             </div>
 
             <!-- Historial de Altas Recientes del Técnico -->
             <div class="card-list">
-              <h3 class="list-title">{{ t('field_tech.recent_activity') }} ({{ fieldStore.recentInstallations.length }})</h3>
+              <h3 class="list-title">
+                {{ t('field_tech.recent_activity') }} ({{ fieldStore.recentInstallations.length }})
+              </h3>
               <div v-if="fieldStore.recentInstallations.length === 0" class="empty-hint">
-                {{ t('field_tech.recent_empty_hint', 'No hay instalaciones recientes registradas en este turno.') }}
+                {{
+                  t(
+                    'field_tech.recent_empty_hint',
+                    'No hay instalaciones recientes registradas en este turno.',
+                  )
+                }}
               </div>
               <div v-else class="boxes-scrollable">
                 <article
                   v-for="inst in fieldStore.recentInstallations"
                   :key="inst.id"
                   class="box-mini-card"
+                  role="button"
+                  tabindex="0"
                   @click="handleSelectRecentDev(inst)"
+                  @keydown.enter="handleSelectRecentDev(inst)"
+                  @keydown.space.prevent="handleSelectRecentDev(inst)"
                 >
                   <div class="box-mini-header">
-                    <span class="box-badge font-mono">{{ inst.customer_code || inst.endpoint_identifier }}</span>
+                    <span class="box-badge font-mono">{{
+                      inst.customer_code || inst.endpoint_identifier
+                    }}</span>
                     <span
                       class="status-pill-sm"
-                      :class="inst.last_reachability_status === 'ONLINE' ? 'pill--green' : 'pill--gray'"
+                      :class="
+                        inst.last_reachability_status === 'ONLINE' ? 'pill--green' : 'pill--gray'
+                      "
                     >
                       {{ inst.last_reachability_status || 'REGISTRADO' }}
                     </span>
                   </div>
-                  <p class="font-mono text-cyan">{{ inst.onu_serial_number || inst.device_serial }}</p>
+                  <p class="font-mono text-cyan">
+                    {{ inst.onu_serial_number || inst.device_serial }}
+                  </p>
                   <div class="box-mini-footer">
-                    <span>{{ t('field_tech.port_label', 'Puerto') }} {{ inst.optical_box_port ?? '1' }}</span>
-                    <span class="text-subtle font-mono">{{ inst.rx_optical_power_dbm ?? '--' }} dBm Rx</span>
+                    <span
+                      >{{ t('field_tech.port_label', 'Puerto') }}
+                      {{ inst.optical_box_port ?? '1' }}</span
+                    >
+                    <span class="text-subtle font-mono"
+                      >{{ inst.rx_optical_power_dbm ?? '--' }} dBm Rx</span
+                    >
                   </div>
                 </article>
               </div>
@@ -1311,11 +1683,22 @@
         <!-- ========================================== -->
         <!-- TAB 4: MAPA DE RED UNIFICADO (ZONA TÉCNICA) -->
         <!-- ========================================== -->
-        <section v-else-if="activeTab === 'map'" class="tab-pane tab-pane-map" aria-labelledby="tab-btn-map">
+        <section
+          v-else-if="activeTab === 'map'"
+          class="tab-pane tab-pane-map"
+          aria-labelledby="tab-btn-map"
+        >
           <div class="map-tab-header">
-            <h2 class="form-title">🗺️ {{ t('field_tech.map_form_title', 'Mapa de Zona & Topología FTTH') }}</h2>
+            <h2 class="form-title">
+              🗺️ {{ t('field_tech.map_form_title', 'Mapa de Zona & Topología FTTH') }}
+            </h2>
             <p class="form-desc">
-              {{ t('field_tech.map_form_desc', 'Visualice clientes y cajas NAP de su zona. Seleccione un abonado para diagnosticarlo. Los routers de cabecera muestran telemetría con acceso WebFig restringido.') }}
+              {{
+                t(
+                  'field_tech.map_form_desc',
+                  'Visualice clientes y cajas NAP de su zona. Seleccione un abonado para diagnosticarlo. Los routers de cabecera muestran telemetría con acceso WebFig restringido.',
+                )
+              }}
             </p>
           </div>
           <div class="map-embedded-container">
@@ -1340,11 +1723,17 @@
     width: 100%;
     max-width: 1440px;
     margin: 0 auto;
-    background: #090e17;
-    color: #f1f5f9;
+    background: var(--rg-bg-canvas);
+    color: var(--rg-text-primary);
     min-height: 100vh;
     padding: 1.25rem;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family:
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      Roboto,
+      sans-serif;
   }
 
   .non-isp-blocker {
@@ -1355,7 +1744,7 @@
   }
 
   .blocker-card {
-    background: #111927;
+    background: var(--rg-bg-surface);
     border: 1px solid rgba(0, 243, 255, 0.3);
     border-radius: 8px;
     padding: 2.5rem;
@@ -1513,14 +1902,16 @@
     }
   }
 
-  .card-form, .card-list {
+  .card-form,
+  .card-list {
     background: #111927;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     padding: 1.5rem;
   }
 
-  .form-title, .list-title {
+  .form-title,
+  .list-title {
     font-size: 1.1rem;
     font-weight: 700;
     margin-top: 0;

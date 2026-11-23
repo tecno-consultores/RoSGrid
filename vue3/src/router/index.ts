@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { createRouter, createWebHistory, type RouteRecordRaw, type RouteLocationNormalized } from 'vue-router';
+import {
+  createRouter,
+  createWebHistory,
+  type RouteRecordRaw,
+  type RouteLocationNormalized,
+  type RouteLocationRaw,
+} from 'vue-router';
 import type { SystemRole, TenantFeatureFlags } from '@/types';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useWebFigStore } from '@/stores/useWebFigStore';
@@ -51,6 +57,8 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Matriz de Vulnerabilidades CVE — RoSGrid',
       titleKey: 'routes.cve_matrix',
+      requiredFeature: 'cve_scanner_enabled',
+      requiredAction: 'TOPOLOGY_L2_CVE_SYSLOG_MCP',
     },
   },
   {
@@ -248,7 +256,23 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Bandeja Maker-Checker — RoSGrid',
       titleKey: 'routes.approvals',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1', 'FIELD_TECH', 'AUDITOR'],
+      requiredFeature: 'enforce_maker_checker',
+      requiredAnyActionRules: [
+        { action: 'APPROVE_MAKER_CHECKER', requireWrite: false },
+        { action: 'CONFIG_STANDARD_L1', requireWrite: true },
+        { action: 'REBOOT_SHUTDOWN', requireWrite: true },
+      ],
+      actionBypassRoles: ['AUDITOR'],
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'AUDITOR',
+      ],
     },
   },
   {
@@ -260,6 +284,16 @@ const routes: RouteRecordRaw[] = [
       title: 'Respaldos y Comparador Diff — RoSGrid',
       titleKey: 'routes.diff_backups',
       requiredFeature: 'nightly_backups_enabled',
+      requiredAction: 'MANUAL_BACKUP_DIFF_GIT',
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'INVENTORY_MANAGER',
+        'AUDITOR',
+      ],
     },
   },
   {
@@ -270,6 +304,7 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Operaciones Masivas y Actualizaciones — RoSGrid',
       titleKey: 'routes.bulk_ops',
+      requiredAction: 'BULK_ACTIONS_UPGRADE_ROS',
       allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2'],
     },
   },
@@ -292,7 +327,8 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Consola Forense WORM — RoSGrid',
       titleKey: 'routes.audit_logs',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'],
+      requiredAction: 'AUDIT_LOGS_QUERY',
     },
   },
   {
@@ -336,7 +372,8 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Usuarios y Matriz RBAC — RoSGrid',
       titleKey: 'routes.users_rbac',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
+      requiredAction: 'USER_MANAGEMENT',
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'],
     },
   },
   {
@@ -348,7 +385,8 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Sesiones Activas y Kill-Switch — RoSGrid',
       titleKey: 'routes.active_sessions',
-      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR', 'SECURITY_OFFICER'],
+      allowedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'],
+      requiredAction: 'VIEW_ACTIVE_SESSIONS_KILLSWITCH',
     },
   },
   {
@@ -359,6 +397,18 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'IPAM Dual-Stack Universal & Clientes — RoSGrid',
       titleKey: 'routes.ipam',
+      requiredAction: 'IPAM_VRFS_PREFIXES_MGMT',
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'INVENTORY_MANAGER',
+        'AUDITOR',
+      ],
     },
   },
   {
@@ -370,6 +420,18 @@ const routes: RouteRecordRaw[] = [
       requiredFeature: 'isp_module_enabled',
       title: 'Operaciones de Campo & Toolkit — RoSGrid',
       titleKey: 'routes.field_ops',
+      requiredAction: 'FIELD_OPS_OPTICAL_NAP_MGMT',
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'INVENTORY_MANAGER',
+        'AUDITOR',
+      ],
     },
   },
   {
@@ -380,6 +442,18 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Mapa de Red & Clientes — RoSGrid',
       titleKey: 'routes.subscribers_map',
+      requiredFeature: 'isp_module_enabled',
+      requiredAction: 'SUBSCRIBERS_QOS_PROVISIONING',
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'AUDITOR',
+      ],
     },
   },
   {
@@ -391,6 +465,13 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Gestión de Flota & Cumplimiento Normativo — RoSGrid',
       titleKey: 'routes.enterprise_compliance',
+      requiredAnyActions: [
+        'ENTERPRISE_CIS_DRIFT_COMPLIANCE',
+        'ENTERPRISE_SDWAN_SLA_ROGUEDHCP',
+        'TOPOLOGY_L2_CVE_SYSLOG_MCP',
+        'AUDIT_LOGS_QUERY',
+        'WIFI_CAPSMAN_PROVISIONING',
+      ],
     },
   },
   {
@@ -402,6 +483,20 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
       title: 'Topología Física Layer 2 — RoSGrid',
       titleKey: 'routes.l2_topology',
+      requiredFeature: 'l2_topology_enabled',
+      requiredAction: 'TOPOLOGY_L2_CVE_SYSLOG_MCP',
+      allowedRoles: [
+        'SUPERADMIN_GLOBAL',
+        'TENANT_ADMIN',
+        'SUPERVISOR',
+        'SUPPORT_L3',
+        'SUPPORT_L2',
+        'SUPPORT_L1',
+        'FIELD_TECH',
+        'INVENTORY_MANAGER',
+        'AUDITOR',
+        'NOC_MONITOR',
+      ],
     },
   },
   {
@@ -491,6 +586,87 @@ if (typeof window !== 'undefined') {
   });
 }
 
+interface RouteActionRule {
+  action: string;
+  requireWrite?: boolean;
+}
+
+const FORCED_LOGOUT_REASONS = new Set([
+  'session_expired',
+  'session_revoked',
+  'killed_by_admin',
+  'SESSION_KILLED',
+  'unauthorized',
+]);
+
+function shouldClearSessionOnLogin(to: RouteLocationNormalized, isAuthenticated: boolean): boolean {
+  return (
+    to.path === '/login' &&
+    typeof to.query.reason === 'string' &&
+    FORCED_LOGOUT_REASONS.has(to.query.reason) &&
+    isAuthenticated
+  );
+}
+
+function hasRouteActionAccess(
+  to: RouteLocationNormalized,
+  role: SystemRole | null,
+  authStore: ReturnType<typeof useAuthStore>,
+): boolean {
+  const bypassRoles = to.meta.actionBypassRoles as SystemRole[] | undefined;
+  if (role && bypassRoles?.includes(role)) {
+    return true;
+  }
+
+  const requiredAction = to.meta.requiredAction as string | undefined;
+  if (requiredAction && !authStore.canUseUserFeature(requiredAction, false)) {
+    return false;
+  }
+
+  const requiredAnyActions = to.meta.requiredAnyActions as string[] | undefined;
+  if (
+    requiredAnyActions &&
+    !requiredAnyActions.some((action) => authStore.canUseUserFeature(action, false))
+  ) {
+    return false;
+  }
+
+  const requiredAnyActionRules = to.meta.requiredAnyActionRules as RouteActionRule[] | undefined;
+  return (
+    !requiredAnyActionRules ||
+    requiredAnyActionRules.some((rule) =>
+      authStore.canUseUserFeature(rule.action, Boolean(rule.requireWrite)),
+    )
+  );
+}
+
+function resolveRbacRedirect(
+  to: RouteLocationNormalized,
+  role: SystemRole | null,
+  authStore: ReturnType<typeof useAuthStore>,
+): RouteLocationRaw | null {
+  if (role === 'NOC_MONITOR' && to.path !== '/noc-wallboard') {
+    return { path: '/noc-wallboard' };
+  }
+
+  const fallbackPath = role === 'NOC_MONITOR' ? '/noc-wallboard' : '/inventory';
+  if (to.path === fallbackPath) {
+    return null;
+  }
+
+  const allowed = to.meta.allowedRoles as SystemRole[] | undefined;
+  if (allowed && (!role || !allowed.includes(role))) {
+    return { path: fallbackPath };
+  }
+
+  const requiredFeature = to.meta.requiredFeature as keyof TenantFeatureFlags | undefined;
+  if (requiredFeature && !authStore.isFeatureEnabled(requiredFeature)) {
+    return { path: fallbackPath };
+  }
+
+  return hasRouteActionAccess(to, role, authStore) ? null : { path: fallbackPath };
+}
+
 router.beforeEach((to, _from, next) => {
   // 1. Actualización de título para WCAG 2.1 AA, SEO y Contexto de Router Multi-Pestaña (Hito 27.15)
   updateDocumentTitleWithRouterContext(to);
@@ -499,19 +675,7 @@ router.beforeEach((to, _from, next) => {
   const requiresAuth = to.meta.requiresAuth !== false;
 
   // 2. Control de autenticación y prevención de bucle infinito en expiración de sesión
-  const forcedLogoutReasons = new Set([
-    'session_expired',
-    'session_revoked',
-    'killed_by_admin',
-    'SESSION_KILLED',
-    'unauthorized',
-  ]);
-  if (
-    to.path === '/login' &&
-    typeof to.query.reason === 'string' &&
-    forcedLogoutReasons.has(to.query.reason) &&
-    authStore.isAuthenticated
-  ) {
+  if (shouldClearSessionOnLogin(to, authStore.isAuthenticated)) {
     authStore.clearAuth();
   }
 
@@ -519,29 +683,25 @@ router.beforeEach((to, _from, next) => {
     return next({ path: '/login', query: { redirect: to.fullPath } });
   }
 
+  const role = authStore.currentRole || authStore.user?.role || null;
+
+  // 2b. Fail-closed para cuentas de servicio MCP-only (nunca operan la UI)
+  if (authStore.isAuthenticated && role === 'SERVICE_ACCOUNT') {
+    authStore.clearAuth();
+    return next({ path: '/login', query: { reason: 'unauthorized' } });
+  }
+
   if (to.path === '/login' && authStore.isAuthenticated) {
-    return next({ path: '/inventory' });
+    return next({ path: role === 'NOC_MONITOR' ? '/noc-wallboard' : '/inventory' });
   }
 
-  // 3. Reglas especiales RBAC por rol
-  const role = authStore.currentRole;
-  if (role === 'NOC_MONITOR' && to.path !== '/noc-wallboard') {
-    return next({ path: '/noc-wallboard' });
+  // 3–6. Reglas RBAC por rol, allowedRoles, feature flags y POLICY_MATRIX
+  const rbacRedirect = resolveRbacRedirect(to, role, authStore);
+  if (rbacRedirect) {
+    return next(rbacRedirect);
   }
 
-  // 4. Verificación de allowedRoles declarados en la ruta
-  const allowed = to.meta.allowedRoles as SystemRole[] | undefined;
-  if (allowed && (!role || !allowed.includes(role))) {
-    return next({ path: '/inventory' });
-  }
-
-  // 5. Verificación de flags de características del Tenant (Subtarea 16.4)
-  const requiredFeature = to.meta.requiredFeature as keyof TenantFeatureFlags | undefined;
-  if (requiredFeature && !authStore.isFeatureEnabled(requiredFeature)) {
-    return next({ path: '/inventory' });
-  }
-
-  // 6. Sincronización automática de pestañas de WebFig
+  // 7. Sincronización automática de pestañas de WebFig
   syncWebFigTab(to);
 
   next();

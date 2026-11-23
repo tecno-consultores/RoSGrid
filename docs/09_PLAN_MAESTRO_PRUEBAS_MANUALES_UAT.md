@@ -21,7 +21,7 @@ flowchart TD
     subgraph "Fase Previa: Certificación Automatizada"
         Unit["Unit Tests & Mutación (>=95%)"]
         Lint["Linters & Typecheck (Grado A)"]
-        Contract["Contratos UI-API (28/28)"]
+        Contract["Contratos UI-API (76 verificaciones)"]
         A11y["Axe-Core / WCAG 2.1 AA (0 errores)"]
         Unit --> Gate1{"Gate Automatizado"}
         Lint --> Gate1
@@ -116,7 +116,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-17** | Intercepción de Acción Crítica (HTTP 202) | Usuario con rol `OPERATOR_RW` | 1. Intentar reiniciar router o borrar regla de firewall crítica. | La acción no se ejecuta de inmediato; el sistema responde HTTP 202 Accepted y genera solicitud en bandeja de aprobaciones. |
+| **UAT-17** | Intercepción de Acción Crítica (HTTP 202) | Usuario con rol `SUPPORT_L2` | 1. Intentar reiniciar router o borrar regla de firewall crítica. | La acción no se ejecuta de inmediato; el sistema responde HTTP 202 Accepted y genera solicitud en bandeja de aprobaciones. |
 | **UAT-18** | Aprobación con Diff Visual | Usuario con rol `TENANT_ADMIN` | 1. Abrir *Bandeja de Aprobaciones*. 2. Inspeccionar solicitud pendiente con el visor Diff. 3. Presionar *Aprobar*. | El cambio se aplica en el MikroTik, el operador solicitante recibe notificación y se genera registro inmutable en `audit_logs`. |
 | **UAT-19** | Rechazo con Justificación | Solicitud pendiente en bandeja | 1. Presionar *Rechazar* e ingresar motivo: *"IP en conflicto con subred corporativa"*. | La solicitud pasa a estado *Rechazada*, no se aplica ningún cambio en el router y se notifica al operador. |
 
@@ -154,7 +154,7 @@ flowchart TD
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-26** | Solicitud de Auto-Registro Web | Sistema inicializado y toggle activo | 1. En la pantalla de login, hacer clic en *"Solicitar acceso de operador"*. 2. Completar formulario con nombre, username, email y contraseña. 3. Enviar solicitud. | Mensaje de éxito indicando que la solicitud está en estado `PENDING_APPROVAL`. Intento de login posterior arroja HTTP 403 (*"Cuenta pendiente de aprobación"*). |
-| **UAT-27** | Aprobación de Cuenta por Superadmin | Solicitud pendiente en el sistema | 1. Superadmin inicia sesión e ingresa a *Usuarios y Permisos*. 2. Localiza al usuario en la pestaña *Solicitudes Pendientes*. 3. Asigna rol (ej. `OPERATOR_RW`) y hace clic en *Aprobar*. | El usuario pasa a estado activo, se habilita el acceso y se audita el evento con inmutabilidad WORM. |
+| **UAT-27** | Aprobación de Cuenta por Superadmin | Solicitud pendiente en el sistema | 1. Superadmin inicia sesión e ingresa a *Usuarios y Permisos*. 2. Localiza al usuario en la pestaña *Solicitudes Pendientes*. 3. Asigna rol (ej. `SUPPORT_L2`) y hace clic en *Aprobar*. | El usuario pasa a estado activo, se habilita el acceso y se audita el evento con inmutabilidad WORM. |
 | **UAT-28** | Rechazo y Toggle de Registro | Solicitud pendiente | 1. En *Solicitudes Pendientes*, hacer clic en *Rechazar*. 2. En la barra superior, desactivar el switch *Permitir Nuevos Registros*. | La solicitud se descarta de forma segura. El formulario de login oculta el enlace de registro y cualquier intento directo vía API responde HTTP 403 (*"El auto-registro está deshabilitado"*). |
 
 ---
@@ -249,7 +249,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-51** | Creación de Perfil Técnico de Ancho de Banda | Rol `ADMIN` o `OPERATOR` | 1. Ir a configuración de QoS/Colas. 2. Crear perfil *"100M/50M-Burst"*: Up 50M, Down 100M, Burst Up 75M, Burst Down 150M, Burst Time 8s, Prioridad 3. 3. Guardar. | Se crea el registro en `bandwidth_profiles` sin referencias a precios ni facturación, listo para aplicarse a Simple Queues o PCQ. |
+| **UAT-51** | Creación de Perfil Técnico de Ancho de Banda | Rol `TENANT_ADMIN` o `SUPPORT_L2` | 1. Ir a configuración de QoS/Colas. 2. Crear perfil *"100M/50M-Burst"*: Up 50M, Down 100M, Burst Up 75M, Burst Down 150M, Burst Time 8s, Prioridad 3. 3. Guardar. | Se crea el registro en `bandwidth_profiles` sin referencias a precios ni facturación, listo para aplicarse a Simple Queues o PCQ. |
 | **UAT-52** | Aislamiento Técnico Idempotente de Equipo | Equipo activo en MikroTik | 1. Enviar `POST /api/v1/network-services/{id}/isolate` con cabecera `Idempotency-Key: {uuid}`. 2. Repetir la misma petición con la misma llave. | En la 1ra petición la IP entra en la Address List `AISLADOS_TECNICO` o limita a 64k. La 2da petición retorna HTTP 200 `{ status: "ALREADY_ISOLATED" }` sin mutaciones dobles. |
 | **UAT-53** | Restauración Inmediata de Servicio | Equipo en estado aislado | 1. Enviar `POST /api/v1/network-services/{id}/restore` con `Idempotency-Key`. | La IP se remueve de la lista de bloqueo y su cola vuelve a los límites nominales en milisegundos sin reiniciar la sesión física. |
 | **UAT-54** | Despacho de Webhook Firmado con HMAC | URL de webhook configurada | 1. Ejecutar acción de aislamiento o cambio de perfil. 2. Inspeccionar servidor receptor de webhooks. | El servidor receptor recibe `HTTP POST` con cabecera `X-RoSGrid-Signature: sha256=...` validable mediante la clave secreta compartida. |

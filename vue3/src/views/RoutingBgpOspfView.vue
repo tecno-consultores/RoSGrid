@@ -8,8 +8,12 @@
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn, BgpSessionItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
+
+  const { t } = useI18n();
 
   interface OspfNeighborItem extends Record<string, unknown> {
     id: string;
@@ -68,7 +72,11 @@
 
   // Modales
   const isFilterModalOpen = ref(false);
-  const newFilter = ref({ chain: 'bgp-in', rule: 'if (dst == 10.0.0.0/8) { accept; }', disabled: false });
+  const newFilter = ref({
+    chain: 'bgp-in',
+    rule: 'if (dst == 10.0.0.0/8) { accept; }',
+    disabled: false,
+  });
 
   // Modales
   const isRouteModalOpen = ref(false);
@@ -134,28 +142,28 @@
     comment: '',
   });
 
-  const bgpColumns: TableColumn<BgpSessionItem>[] = [
-    { key: 'name', label: 'Sesión BGP', sortable: true },
+  const bgpColumns = computed<TableColumn<BgpSessionItem>[]>(() => [
+    { key: 'name', label: t('webfig.routing.col_bgp_session'), sortable: true },
     { key: 'remote_address', label: 'Remote IP' },
     { key: 'remote_as', label: 'Remote AS', align: 'center' },
     {
       key: 'state',
-      label: 'Estado',
-      formatter: (row) => row.state ? row.state.toUpperCase() : 'UNKNOWN',
+      label: t('common.status'),
+      formatter: (row) => (row.state ? row.state.toUpperCase() : 'UNKNOWN'),
     },
-    { key: 'prefixes_received', label: 'Prefijos RX', align: 'right' },
+    { key: 'prefixes_received', label: t('webfig.routing.col_prefixes_rx'), align: 'right' },
     { key: 'uptime', label: 'Uptime', align: 'right' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
-  const ospfColumns: TableColumn<OspfNeighborItem>[] = [
-    { key: 'instance', label: 'Instancia' },
+  const ospfColumns = computed<TableColumn<OspfNeighborItem>[]>(() => [
+    { key: 'instance', label: t('webfig.routing.col_instance') },
     { key: 'router_id', label: 'Router ID' },
-    { key: 'address', label: 'Dirección IP' },
-    { key: 'interface', label: 'Interfaz' },
-    { key: 'state', label: 'Estado', align: 'center' },
-    { key: 'priority', label: 'Prioridad', align: 'center' },
-  ];
+    { key: 'address', label: t('webfig.routing.col_ip_addr') },
+    { key: 'interface', label: t('webfig.routing.col_interface') },
+    { key: 'state', label: t('common.status'), align: 'center' },
+    { key: 'priority', label: t('webfig.routing.col_priority'), align: 'center' },
+  ]);
 
   async function loadRoutingData(forceRefresh = false) {
     isLoading.value = true;
@@ -164,27 +172,56 @@
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'bgp') {
         const [res, tplRes, advRes] = await Promise.all([
-          http.get<BgpSessionItem[] | { sessions?: BgpSessionItem[]; peers?: BgpSessionItem[]; items?: BgpSessionItem[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/sessions${query}`),
-          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/templates${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
-          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/advertisements${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<
+            | BgpSessionItem[]
+            | { sessions?: BgpSessionItem[]; peers?: BgpSessionItem[]; items?: BgpSessionItem[] }
+          >(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/sessions${query}`),
+          http
+            .get<WebFigDynamic[]>(
+              `/api/v1/routers/${routerId.value}/webfig/routing/bgp/templates${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
+          http
+            .get<WebFigDynamic[]>(
+              `/api/v1/routers/${routerId.value}/webfig/routing/bgp/advertisements${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
         const data = res.data;
-        bgpSessions.value = Array.isArray(data) ? data : data?.sessions || data?.peers || data?.items || [];
+        bgpSessions.value = Array.isArray(data)
+          ? data
+          : data?.sessions || data?.peers || data?.items || [];
         bgpTemplates.value = Array.isArray(tplRes.data) ? tplRes.data : [];
         bgpAdvertisements.value = Array.isArray(advRes.data) ? advRes.data : [];
       } else if (activeTab.value === 'ospf') {
         const [res, instRes, areasRes, ifTplRes] = await Promise.all([
-          http.get<OspfNeighborItem[] | { items?: OspfNeighborItem[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/neighbors${query}`),
-          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/instances${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
-          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/areas${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
-          http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/ospf/interface-templates${query}`).catch(() => ({ data: [] as WebFigDynamic[] })),
+          http.get<OspfNeighborItem[] | { items?: OspfNeighborItem[] }>(
+            `/api/v1/routers/${routerId.value}/webfig/routing/ospf/neighbors${query}`,
+          ),
+          http
+            .get<WebFigDynamic[]>(
+              `/api/v1/routers/${routerId.value}/webfig/routing/ospf/instances${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
+          http
+            .get<WebFigDynamic[]>(
+              `/api/v1/routers/${routerId.value}/webfig/routing/ospf/areas${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
+          http
+            .get<WebFigDynamic[]>(
+              `/api/v1/routers/${routerId.value}/webfig/routing/ospf/interface-templates${query}`,
+            )
+            .catch(() => ({ data: [] as WebFigDynamic[] })),
         ]);
         ospfNeighbors.value = Array.isArray(res.data) ? res.data : res.data?.items || [];
         ospfInstances.value = Array.isArray(instRes.data) ? instRes.data : [];
         ospfAreas.value = Array.isArray(areasRes.data) ? areasRes.data : [];
         ospfInterfaceTemplates.value = Array.isArray(ifTplRes.data) ? ifTplRes.data : [];
       } else if (activeTab.value === 'routes') {
-        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/ip/routes${query}`);
+        const res = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
+          `/api/v1/routers/${routerId.value}/webfig/ip/routes${query}`,
+        );
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         staticRoutes.value = items.map((r: WebFigDynamic) => ({
           ...r,
@@ -199,20 +236,33 @@
           dynamic: r.dynamic === 'true' || r.dynamic === true,
         }));
       } else if (activeTab.value === 'policy-routing') {
-        const resT = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/tables${query}`);
+        const resT = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
+          `/api/v1/routers/${routerId.value}/webfig/routing/tables${query}`,
+        );
         routingTables.value = Array.isArray(resT.data) ? resT.data : resT.data?.items || [];
-        const resR = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(`/api/v1/routers/${routerId.value}/webfig/routing/rules${query}`);
+        const resR = await http.get<WebFigDynamic[] | { items?: WebFigDynamic[] }>(
+          `/api/v1/routers/${routerId.value}/webfig/routing/rules${query}`,
+        );
         routingRules.value = Array.isArray(resR.data) ? resR.data : resR.data?.items || [];
       } else if (activeTab.value === 'filters') {
-        const resF = await http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules${query}`);
+        const resF = await http.get<WebFigDynamic[]>(
+          `/api/v1/routers/${routerId.value}/webfig/routing/filters/rules${query}`,
+        );
         routingFilters.value = Array.isArray(resF.data) ? resF.data : [];
       } else if (activeTab.value === 'bfd') {
-        const resBfd = await http.get<WebFigDynamic[]>(`/api/v1/routers/${routerId.value}/webfig/routing/bfd/sessions${query}`);
+        const resBfd = await http.get<WebFigDynamic[]>(
+          `/api/v1/routers/${routerId.value}/webfig/routing/bfd/sessions${query}`,
+        );
         bfdSessions.value = Array.isArray(resBfd.data) ? resBfd.data : [];
       }
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al cargar datos de enrutamiento.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.routing.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -229,8 +279,13 @@
       );
       lgRouteResult.value = res.data;
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || 'Error al consultar Looking Glass de ruta';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || t('webfig.routing.err_lg_route');
     } finally {
       isLgLoading.value = false;
     }
@@ -246,32 +301,89 @@
       );
       lgAdvResult.value = res.data;
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || 'Error al consultar Looking Glass de prefijos anunciados';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || t('webfig.routing.err_lg_adv');
     } finally {
       isLgLoading.value = false;
     }
   }
 
+  type RoutingPendingConfirm =
+    | { kind: 'delete-filter'; ruleId: string }
+    | { kind: 'delete-route'; route: StaticRouteItem }
+    | { kind: 'delete-bgp'; peer: WebFigDynamic }
+    | { kind: 'delete-table'; tbl: WebFigDynamic }
+    | { kind: 'delete-rule'; rule: WebFigDynamic };
+
+  const pendingConfirm = ref<RoutingPendingConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  const confirmModalTitle = computed(() => {
+    const kind = pendingConfirm.value?.kind;
+    if (kind === 'delete-filter') return t('webfig.routing.confirm_delete_filter_title');
+    if (kind === 'delete-route') return t('webfig.routing.confirm_delete_route_title');
+    if (kind === 'delete-bgp') return t('webfig.routing.confirm_delete_bgp_title');
+    if (kind === 'delete-table') return t('webfig.routing.confirm_delete_table_title');
+    if (kind === 'delete-rule') return t('webfig.routing.confirm_delete_pbr_title');
+    return '';
+  });
+
+  const confirmModalMessage = computed(() => {
+    const item = pendingConfirm.value;
+    if (!item) return '';
+    if (item.kind === 'delete-filter') return t('webfig.routing.confirm_delete_filter_msg');
+    if (item.kind === 'delete-route') {
+      return t('webfig.routing.confirm_delete_route_msg', { dst: item.route.dst_address });
+    }
+    if (item.kind === 'delete-bgp') {
+      return t('webfig.routing.confirm_delete_bgp_msg', { name: String(item.peer.name || '') });
+    }
+    if (item.kind === 'delete-table') {
+      return t('webfig.routing.confirm_delete_table_msg', { name: String(item.tbl.name || '') });
+    }
+    return t('webfig.routing.confirm_delete_pbr_msg', { table: String(item.rule.table || '') });
+  });
+
   async function handleCreateFilterRule() {
     try {
-      await http.post(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules`, newFilter.value);
+      await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/routing/filters/rules`,
+        newFilter.value,
+      );
       isFilterModalOpen.value = false;
       await loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || 'Error al crear regla de filtro de ruteo';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || t('webfig.routing.err_create_filter');
     }
   }
 
-  async function handleDeleteFilterRule(ruleId: string) {
-    if (!confirm('¿Eliminar esta regla de filtro de ruteo?')) return;
+  function handleDeleteFilterRule(ruleId: string) {
+    pendingConfirm.value = { kind: 'delete-filter', ruleId };
+  }
+
+  async function executeDeleteFilterRule(ruleId: string) {
     try {
       await http.delete(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules/${ruleId}`);
       await loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || 'Error al eliminar regla de filtro';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || t('webfig.routing.err_delete_filter');
     }
   }
 
@@ -283,20 +395,26 @@
         gateway: newRoute.value.gateway,
         distance: Number(newRoute.value.distance),
         routing_table: newRoute.value.routing_table,
-        check_gateway: newRoute.value.check_gateway !== 'none' ? newRoute.value.check_gateway : undefined,
+        check_gateway:
+          newRoute.value.check_gateway !== 'none' ? newRoute.value.check_gateway : undefined,
         comment: newRoute.value.comment || undefined,
         disabled: newRoute.value.disabled,
       });
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en Maker-Checker.'
-        : `Ruta hacia ${newRoute.value.dst_address} creada con éxito.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+        : t('webfig.routing.msg_route_created', { dst: newRoute.value.dst_address });
       isRouteModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || err?.message || 'Error al crear ruta estática.';
+      errorMessage.value = err?.detail || err?.message || t('webfig.routing.err_create_route');
     }
   }
 
@@ -308,25 +426,38 @@
       webFigStore.handleMutationResponse(res, 60);
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al conmutar ruta.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_toggle_route');
     }
   }
 
-  async function handleDeleteRoute(r: StaticRouteItem) {
-    if (!confirm(`¿Eliminar la ruta hacia ${r.dst_address}?`)) return;
+  function handleDeleteRoute(r: StaticRouteItem) {
+    pendingConfirm.value = { kind: 'delete-route', route: r };
+  }
+
+  async function executeDeleteRoute(r: StaticRouteItem) {
     try {
       const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/routes/${r.id}`);
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en Maker-Checker.'
-        : `Ruta hacia ${r.dst_address} eliminada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+        : t('webfig.routing.msg_route_deleted', { dst: r.dst_address });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al eliminar ruta.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_delete_route');
     }
   }
 
@@ -353,21 +484,29 @@
           gateway: editRouteForm.value.gateway,
           distance: Number(editRouteForm.value.distance),
           routing_table: editRouteForm.value.routing_table,
-          check_gateway: editRouteForm.value.check_gateway !== 'none' ? editRouteForm.value.check_gateway : undefined,
+          check_gateway:
+            editRouteForm.value.check_gateway !== 'none'
+              ? editRouteForm.value.check_gateway
+              : undefined,
           comment: editRouteForm.value.comment,
           disabled: editRouteForm.value.disabled,
         },
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud en espera de aprobación humana en Maker-Checker.'
-        : `Ruta hacia ${editRouteForm.value.dst_address} actualizada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+        : t('webfig.routing.msg_route_updated', { dst: editRouteForm.value.dst_address });
       isEditRouteModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al actualizar ruta.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_update_route');
     }
   }
 
@@ -395,32 +534,45 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud BGP en espera de aprobación humana en Maker-Checker.'
-        : `Conexión BGP "${editBgpForm.value.name}" actualizada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp')
+        : t('webfig.routing.msg_bgp_updated', { name: editBgpForm.value.name });
       isEditBgpModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al actualizar conexión BGP.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_update_bgp');
     }
   }
 
-  async function handleDeleteBgpConnection(peer: WebFigDynamic) {
-    if (!confirm(`¿Eliminar la conexión BGP "${peer.name}"?`)) return;
+  function handleDeleteBgpConnection(peer: WebFigDynamic) {
+    pendingConfirm.value = { kind: 'delete-bgp', peer };
+  }
+
+  async function executeDeleteBgpConnection(peer: WebFigDynamic) {
     try {
       const res = await http.delete(
         `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(String(peer.id || peer['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud BGP en espera de aprobación humana en Maker-Checker.'
-        : `Conexión BGP "${peer.name}" eliminada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp')
+        : t('webfig.routing.msg_bgp_deleted', { name: String(peer.name || '') });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al eliminar conexión BGP.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_delete_bgp');
     }
   }
 
@@ -443,32 +595,45 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud FIB en espera de aprobación humana en Maker-Checker.'
-        : `Tabla FIB "${editTableForm.value.name}" actualizada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib')
+        : t('webfig.routing.msg_table_updated', { name: editTableForm.value.name });
       isEditTableModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al actualizar tabla FIB.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_update_table');
     }
   }
 
-  async function handleDeleteTable(tbl: WebFigDynamic) {
-    if (!confirm(`¿Eliminar la tabla FIB "${tbl.name}"?`)) return;
+  function handleDeleteTable(tbl: WebFigDynamic) {
+    pendingConfirm.value = { kind: 'delete-table', tbl };
+  }
+
+  async function executeDeleteTable(tbl: WebFigDynamic) {
     try {
       const res = await http.delete(
         `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(String(tbl.id || tbl['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud FIB en espera de aprobación humana en Maker-Checker.'
-        : `Tabla FIB "${tbl.name}" eliminada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib')
+        : t('webfig.routing.msg_table_deleted', { name: String(tbl.name || '') });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al eliminar tabla FIB.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_delete_table');
     }
   }
 
@@ -493,90 +658,143 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud PBR en espera de aprobación humana en Maker-Checker.'
-        : `Regla PBR actualizada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr')
+        : t('webfig.routing.msg_pbr_updated');
       isEditRuleModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al actualizar regla PBR.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_update_pbr');
     }
   }
 
-  async function handleDeleteRule(rule: WebFigDynamic) {
-    if (!confirm(`¿Eliminar la regla PBR hacia tabla "${rule.table}"?`)) return;
+  function handleDeleteRule(rule: WebFigDynamic) {
+    pendingConfirm.value = { kind: 'delete-rule', rule };
+  }
+
+  async function executeDeleteRule(rule: WebFigDynamic) {
     try {
       const res = await http.delete(
         `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(String(rule.id || rule['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud PBR en espera de aprobación humana en Maker-Checker.'
-        : `Regla PBR eliminada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr')
+        : t('webfig.routing.msg_pbr_deleted');
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al eliminar regla PBR.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_delete_pbr');
+    }
+  }
+
+  async function confirmPendingAction() {
+    const item = pendingConfirm.value;
+    if (!item) return;
+    isConfirmBusy.value = true;
+    try {
+      if (item.kind === 'delete-filter') await executeDeleteFilterRule(item.ruleId);
+      else if (item.kind === 'delete-route') await executeDeleteRoute(item.route);
+      else if (item.kind === 'delete-bgp') await executeDeleteBgpConnection(item.peer);
+      else if (item.kind === 'delete-table') await executeDeleteTable(item.tbl);
+      else await executeDeleteRule(item.rule);
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
     }
   }
 
   // --- Operaciones BGP Connections ---
   async function handleCreateBgpConnection() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections`, {
-        name: newBgp.value.name,
-        remote_address: newBgp.value.remote_address,
-        remote_as: Number(newBgp.value.remote_as),
-        local_as: Number(newBgp.value.local_as),
-        templates: newBgp.value.templates,
-        connect: newBgp.value.connect,
-        listen: newBgp.value.listen,
-      });
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections`,
+        {
+          name: newBgp.value.name,
+          remote_address: newBgp.value.remote_address,
+          remote_as: Number(newBgp.value.remote_as),
+          local_as: Number(newBgp.value.local_as),
+          templates: newBgp.value.templates,
+          connect: newBgp.value.connect,
+          listen: newBgp.value.listen,
+        },
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de conexión BGP en espera de aprobación humana en Maker-Checker.'
-        : `Conexión BGP "${newBgp.value.name}" configurada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp_create')
+        : t('webfig.routing.msg_bgp_created', { name: newBgp.value.name });
       isBgpModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al crear conexión BGP.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_create_bgp');
     }
   }
 
   // --- Operaciones Policy Routing ---
   async function handleCreateTable() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/routing/tables`, newTable.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/routing/tables`,
+        newTable.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de tabla FIB en espera de aprobación humana en Maker-Checker.'
-        : `Tabla de enrutamiento FIB "${newTable.value.name}" creada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib_create')
+        : t('webfig.routing.msg_table_created', { name: newTable.value.name });
       isTableModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al crear tabla FIB.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_create_table');
     }
   }
 
   async function handleCreateRule() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/routing/rules`, newRule.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/routing/rules`,
+        newRule.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de regla PBR en espera de aprobación humana en Maker-Checker.'
-        : `Regla de enrutamiento PBR creada.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr_create')
+        : t('webfig.routing.msg_pbr_created');
       isRuleModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
       webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || 'Error al crear regla PBR.';
+      errorMessage.value = err?.detail || t('webfig.routing.err_create_pbr');
     }
   }
 
@@ -621,9 +839,9 @@
   <div class="routing-view">
     <header class="view-header">
       <div>
-        <h2 class="view-title">🌐 Routing v7 — Protocolos BGP, OSPF, Rutas y PBR</h2>
+        <h2 class="view-title">🌐 {{ t('webfig.routing.title') }}</h2>
         <p class="view-subtitle">
-          Supervisión de sesiones de tránsito BGP, adyacencias OSPF, rutas estáticas Dual-Stack y balanceo Multi-WAN
+          {{ t('webfig.routing.subtitle') }}
         </p>
       </div>
 
@@ -634,7 +852,7 @@
           class="btn-tactical btn-cyan"
           @click="isRouteModalOpen = true"
         >
-          + Nueva Ruta Estática
+          {{ t('webfig.routing.btn_new_route') }}
         </button>
 
         <button
@@ -643,7 +861,7 @@
           class="btn-tactical btn-cyan"
           @click="isBgpModalOpen = true"
         >
-          + Nueva Conexión BGP
+          {{ t('webfig.routing.btn_new_bgp') }}
         </button>
 
         <button
@@ -652,7 +870,7 @@
           class="btn-tactical btn-cyan"
           @click="isTableModalOpen = true"
         >
-          + Crear Tabla FIB
+          {{ t('webfig.routing.btn_new_table') }}
         </button>
 
         <button
@@ -661,7 +879,7 @@
           class="btn-tactical btn-outline"
           @click="isRuleModalOpen = true"
         >
-          + Crear Regla PBR
+          {{ t('webfig.routing.btn_new_pbr') }}
         </button>
 
         <button
@@ -670,7 +888,7 @@
           class="btn-tactical btn-cyan"
           @click="isFilterModalOpen = true"
         >
-          + Nueva Regla de Filtro
+          {{ t('webfig.routing.btn_new_filter') }}
         </button>
 
         <button
@@ -678,23 +896,23 @@
           type="button"
           class="btn-tactical btn-outline font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.routing.aria_refresh')"
           @click="loadRoutingData(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? `🔄 ${t('webfig.routing.refreshing')}` : `🔄 ${t('common.refresh')}` }}
         </button>
       </div>
 
       <!-- Pestañas de Routing -->
-      <nav class="subtabs-bar" role="tablist" aria-label="Módulos de Routing v7">
+      <nav class="subtabs-bar" role="tablist" :aria-label="t('webfig.routing.tabs_aria')">
         <button
           v-for="tab in [
-            { id: 'bgp', label: 'BGP v7 Sessions & Looking Glass' },
-            { id: 'ospf', label: 'OSPF v7 (Instancias / Áreas / Vecinos)' },
-            { id: 'routes', label: 'Rutas Estáticas' },
-            { id: 'policy-routing', label: 'Policy Routing (PBR)' },
-            { id: 'filters', label: '🛡️ Filtros de Ruteo' },
-            { id: 'bfd', label: '⚡ Sesiones BFD' },
+            { id: 'bgp', label: t('webfig.routing.tab_bgp') },
+            { id: 'ospf', label: t('webfig.routing.tab_ospf') },
+            { id: 'routes', label: t('webfig.routing.tab_routes') },
+            { id: 'policy-routing', label: t('webfig.routing.tab_pbr') },
+            { id: 'filters', label: `🛡️ ${t('webfig.routing.tab_filters')}` },
+            { id: 'bfd', label: `⚡ ${t('webfig.routing.tab_bfd')}` },
           ]"
           :key="tab.id"
           type="button"
@@ -725,7 +943,7 @@
       <RgDataTable
         :columns="bgpColumns"
         :rows="bgpSessions"
-        caption="Sesiones de Enrutamiento BGP v7"
+        :caption="t('webfig.routing.cap_bgp')"
         row-key="id"
       >
         <template #actions="{ row }">
@@ -733,7 +951,7 @@
             <button
               type="button"
               class="btn-icon"
-              title="Editar Conexión BGP"
+              :title="t('webfig.routing.act_edit_bgp')"
               @click="openEditBgpModal(row)"
             >
               ✏️
@@ -741,7 +959,7 @@
             <button
               type="button"
               class="btn-icon btn-danger"
-              title="Eliminar Conexión BGP"
+              :title="t('webfig.routing.act_delete_bgp')"
               @click="handleDeleteBgpConnection(row)"
             >
               🗑
@@ -751,24 +969,51 @@
       </RgDataTable>
 
       <!-- Panel Interactivo Looking Glass BGP -->
-      <div class="looking-glass-panel" style="margin-top: 1.5rem; background: rgba(14, 23, 42, 0.6); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 8px; padding: 1.25rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 8px;">
+      <div
+        class="looking-glass-panel"
+        style="
+          margin-top: 1.5rem;
+          background: rgba(14, 23, 42, 0.6);
+          border: 1px solid rgba(0, 229, 255, 0.2);
+          border-radius: 8px;
+          padding: 1.25rem;
+        "
+      >
+        <div
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.75rem;
+            flex-wrap: wrap;
+            gap: 8px;
+          "
+        >
           <div>
-            <h3 style="margin: 0; color: #00e5ff; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
-              🔍 BGP Looking Glass en Vivo (RouterOS v7)
+            <h3
+              style="
+                margin: 0;
+                color: #00e5ff;
+                font-size: 1.1rem;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+              "
+            >
+              🔍 {{ t('webfig.routing.lg_title') }}
             </h3>
-            <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">
-              Consulta diagnóstica de tablas RIB/FIB BGP y prefijos anunciados a peers sin alterar configuraciones.
+            <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+              {{ t('webfig.routing.lg_subtitle') }}
             </p>
           </div>
-          <div style="display: flex; gap: 6px;">
+          <div style="display: flex; gap: 6px">
             <button
               type="button"
               class="btn-tactical"
               :class="lgMode === 'route' ? 'btn-cyan' : 'btn-outline'"
               @click="lgMode = 'route'"
             >
-              Ruta Específica
+              {{ t('webfig.routing.lg_mode_route') }}
             </button>
             <button
               type="button"
@@ -776,15 +1021,26 @@
               :class="lgMode === 'advertised' ? 'btn-cyan' : 'btn-outline'"
               @click="lgMode = 'advertised'"
             >
-              Prefijos Anunciados
+              {{ t('webfig.routing.lg_mode_adv') }}
             </button>
           </div>
         </div>
 
-        <div v-if="lgMode === 'route'" style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
-          <label style="flex: 1; min-width: 200px;">
-            <span style="font-size: 0.85rem; color: #cbd5e1;">Prefijo IP Destino (CIDR):</span>
-            <input v-model="lgDstPrefix" type="text" class="tactical-input" placeholder="Ej: 8.8.8.0/24 o 1.1.1.0/24" style="width: 100%; margin-top: 4px;" />
+        <div
+          v-if="lgMode === 'route'"
+          style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap"
+        >
+          <label style="flex: 1; min-width: 200px">
+            <span style="font-size: 0.85rem; color: #cbd5e1">{{
+              t('webfig.routing.lg_lbl_prefix')
+            }}</span>
+            <input
+              v-model="lgDstPrefix"
+              type="text"
+              class="tactical-input"
+              :placeholder="t('webfig.routing.lg_ph_prefix')"
+              style="width: 100%; margin-top: 4px"
+            />
           </label>
           <button
             type="button"
@@ -792,14 +1048,24 @@
             :disabled="isLgLoading || !lgDstPrefix"
             @click="handleQueryLookingGlassRoute"
           >
-            {{ isLgLoading ? 'Consultando...' : '🔍 Consultar Ruta' }}
+            {{
+              isLgLoading ? t('webfig.routing.querying') : `🔍 ${t('webfig.routing.lg_btn_route')}`
+            }}
           </button>
         </div>
 
-        <div v-else style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
-          <label style="flex: 1; min-width: 200px;">
-            <span style="font-size: 0.85rem; color: #cbd5e1;">Nombre del Peer BGP:</span>
-            <input v-model="lgPeerName" type="text" class="tactical-input" placeholder="Ej: peer-upstream-1" style="width: 100%; margin-top: 4px;" />
+        <div v-else style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap">
+          <label style="flex: 1; min-width: 200px">
+            <span style="font-size: 0.85rem; color: #cbd5e1">{{
+              t('webfig.routing.lg_lbl_peer')
+            }}</span>
+            <input
+              v-model="lgPeerName"
+              type="text"
+              class="tactical-input"
+              :placeholder="t('webfig.routing.lg_ph_peer')"
+              style="width: 100%; margin-top: 4px"
+            />
           </label>
           <button
             type="button"
@@ -807,35 +1073,92 @@
             :disabled="isLgLoading || !lgPeerName"
             @click="handleQueryLookingGlassAdvertised"
           >
-            {{ isLgLoading ? 'Consultando...' : '📡 Consultar Anuncios' }}
+            {{
+              isLgLoading ? t('webfig.routing.querying') : `📡 ${t('webfig.routing.lg_btn_adv')}`
+            }}
           </button>
         </div>
 
         <!-- Resultado de Looking Glass -->
-        <div v-if="lgRouteResult || lgAdvResult" style="margin-top: 1rem; background: #030712; border: 1px solid rgba(0, 229, 255, 0.15); border-radius: 6px; padding: 12px;">
-          <div style="font-weight: 600; color: #38bdf8; margin-bottom: 6px; font-size: 0.9rem;">
-            Resultado de Consulta Looking Glass:
+        <div
+          v-if="lgRouteResult || lgAdvResult"
+          style="
+            margin-top: 1rem;
+            background: #030712;
+            border: 1px solid rgba(0, 229, 255, 0.15);
+            border-radius: 6px;
+            padding: 12px;
+          "
+        >
+          <div style="font-weight: 600; color: #38bdf8; margin-bottom: 6px; font-size: 0.9rem">
+            {{ t('webfig.routing.lg_result_title') }}
           </div>
-          <pre class="font-mono" style="margin: 0; color: #a5f3fc; font-size: 0.82rem; overflow-x: auto; white-space: pre-wrap;">{{ JSON.stringify(lgRouteResult || lgAdvResult, null, 2) }}</pre>
+          <pre
+            class="font-mono"
+            style="
+              margin: 0;
+              color: #a5f3fc;
+              font-size: 0.82rem;
+              overflow-x: auto;
+              white-space: pre-wrap;
+            "
+            >{{ JSON.stringify(lgRouteResult || lgAdvResult, null, 2) }}</pre>
         </div>
       </div>
 
       <!-- Tablas Secundarias: Templates & Advertisements -->
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; margin-top: 1.5rem;">
-        <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">📑 Templates BGP Registrados ({{ bgpTemplates.length }})</h4>
-          <div v-if="bgpTemplates.length === 0" style="color: #64748b; font-size: 0.85rem;">No hay templates configurados en el router.</div>
-          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="t in bgpTemplates" :key="String(t.name || t['.id'] || '')" class="font-mono">
-              <strong>{{ t.name }}</strong> (AS: {{ t['as'] || t.as || 'default' }})
+      <div
+        style="
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+          gap: 1rem;
+          margin-top: 1.5rem;
+        "
+      >
+        <div
+          style="
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            📑 {{ t('webfig.routing.bgp_templates_title', { count: bgpTemplates.length }) }}
+          </h4>
+          <div v-if="bgpTemplates.length === 0" style="color: #94a3b8; font-size: 0.85rem">
+            {{ t('webfig.routing.bgp_templates_empty') }}
+          </div>
+          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8">
+            <li
+              v-for="tpl in bgpTemplates"
+              :key="String(tpl.name || tpl['.id'] || '')"
+              class="font-mono"
+            >
+              <strong>{{ tpl.name }}</strong> (AS: {{ tpl['as'] || tpl.as || 'default' }})
             </li>
           </ul>
         </div>
-        <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">📡 Prefijos Anunciados (Advertisements) ({{ bgpAdvertisements.length }})</h4>
-          <div v-if="bgpAdvertisements.length === 0" style="color: #64748b; font-size: 0.85rem;">No hay anuncios activos registrados.</div>
-          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="adv in bgpAdvertisements" :key="String(adv.prefix || adv['.id'] || '')" class="font-mono">
+        <div
+          style="
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            📡 {{ t('webfig.routing.bgp_adv_title', { count: bgpAdvertisements.length }) }}
+          </h4>
+          <div v-if="bgpAdvertisements.length === 0" style="color: #94a3b8; font-size: 0.85rem">
+            {{ t('webfig.routing.bgp_adv_empty') }}
+          </div>
+          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8">
+            <li
+              v-for="adv in bgpAdvertisements"
+              :key="String(adv.prefix || adv['.id'] || '')"
+              class="font-mono"
+            >
               <strong>{{ adv.dst || adv.prefix }}</strong> &rarr; Peer: {{ adv.peer || 'all' }}
             </li>
           </ul>
@@ -848,37 +1171,96 @@
       <RgDataTable
         :columns="ospfColumns"
         :rows="ospfNeighbors"
-        caption="Adyacencias OSPF RouterOS"
+        :caption="t('webfig.routing.cap_ospf')"
         row-key="id"
       />
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 1.5rem;">
-        <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">⚙️ Instancias OSPF ({{ ospfInstances.length }})</h4>
-          <div v-if="ospfInstances.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin instancias explícitas.</div>
-          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="inst in ospfInstances" :key="String(inst.name || inst['.id'] || '')" class="font-mono">
-              <strong>{{ inst.name }}</strong> (Router-ID: {{ inst['router-id'] || inst.router_id || 'auto' }})
+      <div
+        style="
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+          gap: 1rem;
+          margin-top: 1.5rem;
+        "
+      >
+        <div
+          style="
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            ⚙️ {{ t('webfig.routing.ospf_instances_title', { count: ospfInstances.length }) }}
+          </h4>
+          <div v-if="ospfInstances.length === 0" style="color: #94a3b8; font-size: 0.85rem">
+            {{ t('webfig.routing.ospf_instances_empty') }}
+          </div>
+          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8">
+            <li
+              v-for="inst in ospfInstances"
+              :key="String(inst.name || inst['.id'] || '')"
+              class="font-mono"
+            >
+              <strong>{{ inst.name }}</strong> (Router-ID:
+              {{ inst['router-id'] || inst.router_id || 'auto' }})
             </li>
           </ul>
         </div>
 
-        <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">🗺️ Áreas OSPF ({{ ospfAreas.length }})</h4>
-          <div v-if="ospfAreas.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin áreas adicionales.</div>
-          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="area in ospfAreas" :key="String(area.name || area['.id'] || '')" class="font-mono">
-              <strong>{{ area.name }}</strong> (ID: {{ area['area-id'] || area.area_id || '0.0.0.0' }})
+        <div
+          style="
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            🗺️ {{ t('webfig.routing.ospf_areas_title', { count: ospfAreas.length }) }}
+          </h4>
+          <div v-if="ospfAreas.length === 0" style="color: #94a3b8; font-size: 0.85rem">
+            {{ t('webfig.routing.ospf_areas_empty') }}
+          </div>
+          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8">
+            <li
+              v-for="area in ospfAreas"
+              :key="String(area.name || area['.id'] || '')"
+              class="font-mono"
+            >
+              <strong>{{ area.name }}</strong> (ID:
+              {{ area['area-id'] || area.area_id || '0.0.0.0' }})
             </li>
           </ul>
         </div>
 
-        <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 1rem;">
-          <h4 style="margin: 0 0 8px 0; color: #cbd5e1;">🔌 Interface Templates ({{ ospfInterfaceTemplates.length }})</h4>
-          <div v-if="ospfInterfaceTemplates.length === 0" style="color: #64748b; font-size: 0.85rem;">Sin plantillas de interfaz.</div>
-          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8;">
-            <li v-for="it in ospfInterfaceTemplates" :key="String(it.interfaces || it['.id'] || '')" class="font-mono">
-              <strong>{{ it.interfaces || 'all' }}</strong> (Área: {{ it.area || 'backbone' }})
+        <div
+          style="
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 1rem;
+          "
+        >
+          <h4 style="margin: 0 0 8px 0; color: #cbd5e1">
+            🔌 {{ t('webfig.routing.ospf_tpl_title', { count: ospfInterfaceTemplates.length }) }}
+          </h4>
+          <div
+            v-if="ospfInterfaceTemplates.length === 0"
+            style="color: #94a3b8; font-size: 0.85rem"
+          >
+            {{ t('webfig.routing.ospf_tpl_empty') }}
+          </div>
+          <ul v-else style="margin: 0; padding-left: 1.25rem; font-size: 0.85rem; color: #94a3b8">
+            <li
+              v-for="it in ospfInterfaceTemplates"
+              :key="String(it.interfaces || it['.id'] || '')"
+              class="font-mono"
+            >
+              <strong>{{ it.interfaces || 'all' }}</strong> ({{
+                t('webfig.routing.ospf_area_label')
+              }}: {{ it.area || 'backbone' }})
             </li>
           </ul>
         </div>
@@ -887,42 +1269,62 @@
 
     <!-- VISTA 3: FILTROS DE RUTEO -->
     <div v-else-if="activeTab === 'filters'" class="table-card font-tabular">
-      <header style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+      <header
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 1rem;
+        "
+      >
         <div>
-          <h3 style="margin: 0; color: #00e5ff;">🛡️ Reglas de Filtros de Ruteo (/routing/filter/rule)</h3>
-          <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">Políticas BGP/OSPF de aceptación, descarte y manipulación de atributos en RouterOS v7.</p>
+          <h3 style="margin: 0; color: #00e5ff">🛡️ {{ t('webfig.routing.filters_title') }}</h3>
+          <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+            {{ t('webfig.routing.filters_subtitle') }}
+          </p>
         </div>
         <button type="button" class="btn-tactical btn-cyan" @click="isFilterModalOpen = true">
-          + Nueva Regla de Filtro
+          {{ t('webfig.routing.btn_new_filter') }}
         </button>
       </header>
 
       <table class="tactical-table">
         <thead>
           <tr>
-            <th scope="col">Cadena (Chain)</th>
-            <th scope="col">Regla de Filtro (Sintaxis v7)</th>
-            <th scope="col">Estado</th>
-            <th class="actions-col" scope="col">Acciones</th>
+            <th scope="col">{{ t('webfig.routing.th_chain') }}</th>
+            <th scope="col">{{ t('webfig.routing.th_filter_rule') }}</th>
+            <th scope="col">{{ t('common.status') }}</th>
+            <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="routingFilters.length === 0">
-            <td colspan="4" class="text-center text-subtle">No hay reglas de filtros de ruteo configuradas.</td>
+            <td colspan="4" class="text-center text-subtle">
+              {{ t('webfig.routing.filters_empty') }}
+            </td>
           </tr>
           <tr v-for="f in routingFilters" :key="String(f.id || f['.id'] || '')">
             <td class="font-mono font-bold text-cyan">{{ f.chain || 'main' }}</td>
             <td class="font-mono">{{ f.rule }}</td>
             <td>
-              <span class="badge" :class="f.disabled === 'true' || f.disabled === true ? 'badge-danger' : 'badge-success'">
-                {{ f.disabled === 'true' || f.disabled === true ? 'DESHABILITADA' : 'ACTIVA' }}
+              <span
+                class="badge"
+                :class="
+                  f.disabled === 'true' || f.disabled === true ? 'badge-danger' : 'badge-success'
+                "
+              >
+                {{
+                  f.disabled === 'true' || f.disabled === true
+                    ? t('webfig.routing.badge_disabled')
+                    : t('webfig.routing.badge_active')
+                }}
               </span>
             </td>
             <td class="actions-col">
               <button
                 type="button"
                 class="btn-icon btn-danger"
-                title="Eliminar regla de filtro"
+                :title="t('webfig.routing.act_delete_filter')"
                 @click="handleDeleteFilterRule(String(f.id || f['.id'] || ''))"
               >
                 🗑
@@ -935,34 +1337,41 @@
 
     <!-- VISTA 4: SESIONES BFD -->
     <div v-else-if="activeTab === 'bfd'" class="table-card font-tabular">
-      <header style="margin-bottom: 1rem;">
-        <h3 style="margin: 0; color: #00e5ff;">⚡ Sesiones BFD (Bidirectional Forwarding Detection)</h3>
-        <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8;">Detección sub-segundo de fallos de enlace en peers BGP y OSPF.</p>
+      <header style="margin-bottom: 1rem">
+        <h3 style="margin: 0; color: #00e5ff">⚡ {{ t('webfig.routing.bfd_title') }}</h3>
+        <p style="margin: 4px 0 0 0; font-size: 0.85rem; color: #94a3b8">
+          {{ t('webfig.routing.bfd_subtitle') }}
+        </p>
       </header>
 
       <table class="tactical-table">
         <thead>
           <tr>
-            <th scope="col">Dirección Destino</th>
-            <th scope="col">Interfaz</th>
-            <th scope="col">Estado</th>
-            <th scope="col">Intervalo TX/RX</th>
-            <th scope="col">Multiplicador</th>
+            <th scope="col">{{ t('webfig.routing.th_dst_addr') }}</th>
+            <th scope="col">{{ t('webfig.routing.col_interface') }}</th>
+            <th scope="col">{{ t('common.status') }}</th>
+            <th scope="col">{{ t('webfig.routing.th_tx_rx') }}</th>
+            <th scope="col">{{ t('webfig.routing.th_multiplier') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="bfdSessions.length === 0">
-            <td colspan="5" class="text-center text-subtle">No hay sesiones BFD activas registradas en el router.</td>
+            <td colspan="5" class="text-center text-subtle">{{ t('webfig.routing.bfd_empty') }}</td>
           </tr>
           <tr v-for="b in bfdSessions" :key="String(b.id || b['.id'] || '')">
-            <td class="font-mono font-bold text-cyan">{{ b.address || b['dest-address'] || '—' }}</td>
+            <td class="font-mono font-bold text-cyan">
+              {{ b.address || b['dest-address'] || '—' }}
+            </td>
             <td class="font-mono">{{ b.interface || '—' }}</td>
             <td>
               <span class="badge" :class="b.state === 'up' ? 'badge-success' : 'badge-danger'">
                 {{ String(b.state || 'UNKNOWN').toUpperCase() }}
               </span>
             </td>
-            <td class="font-mono text-muted">{{ b['tx-interval'] || b.tx_interval || '—' }} / {{ b['rx-interval'] || b.rx_interval || '—' }}</td>
+            <td class="font-mono text-muted">
+              {{ b['tx-interval'] || b.tx_interval || '—' }} /
+              {{ b['rx-interval'] || b.rx_interval || '—' }}
+            </td>
             <td>{{ b.multiplier || 3 }}</td>
           </tr>
         </tbody>
@@ -974,35 +1383,45 @@
       <table class="tactical-table">
         <thead>
           <tr>
-            <th scope="col">Destino (Dst-Address)</th>
+            <th scope="col">{{ t('webfig.routing.th_route_dst') }}</th>
             <th scope="col">Gateway</th>
-            <th scope="col">Distancia</th>
+            <th scope="col">{{ t('webfig.routing.th_distance') }}</th>
             <th scope="col">Check Gateway</th>
-            <th scope="col">Tabla</th>
-            <th scope="col">Estado</th>
-            <th class="actions-col" scope="col">Acciones</th>
+            <th scope="col">{{ t('webfig.routing.th_table') }}</th>
+            <th scope="col">{{ t('common.status') }}</th>
+            <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="staticRoutes.length === 0">
-            <td colspan="7" class="empty-cell">No hay rutas configuradas.</td>
+            <td colspan="7" class="empty-cell">{{ t('webfig.routing.routes_empty') }}</td>
           </tr>
           <tr v-for="r in staticRoutes" :key="r.id">
             <td class="font-mono font-bold text-cyan">{{ r.dst_address }}</td>
-            <td class="font-mono">{{ r.gateway || 'directamente conectada' }}</td>
+            <td class="font-mono">{{ r.gateway || t('webfig.routing.directly_connected') }}</td>
             <td class="font-mono">{{ r.distance }}</td>
-            <td><span class="badge-tag">{{ r.check_gateway || 'none' }}</span></td>
-            <td><span class="badge-tag">{{ r.routing_table }}</span></td>
+            <td>
+              <span class="badge-tag">{{ r.check_gateway || 'none' }}</span>
+            </td>
+            <td>
+              <span class="badge-tag">{{ r.routing_table }}</span>
+            </td>
             <td>
               <span :class="r.disabled ? 'status-down' : 'status-up'">
-                {{ r.disabled ? 'Deshabilitada' : (r.active ? 'Activa' : 'Inactiva') }}
+                {{
+                  r.disabled
+                    ? t('common.disabled')
+                    : r.active
+                      ? t('webfig.routing.status_active_f')
+                      : t('webfig.routing.status_inactive_f')
+                }}
               </span>
             </td>
             <td class="actions-col">
               <button
                 type="button"
                 class="btn-icon"
-                title="Editar Ruta Estática"
+                :title="t('webfig.routing.act_edit_route')"
                 @click="openEditRouteModal(r)"
               >
                 ✏️
@@ -1010,7 +1429,11 @@
               <button
                 type="button"
                 class="btn-icon"
-                :title="r.disabled ? 'Habilitar Ruta' : 'Deshabilitar Ruta'"
+                :title="
+                  r.disabled
+                    ? t('webfig.routing.act_enable_route')
+                    : t('webfig.routing.act_disable_route')
+                "
                 @click="handleToggleRoute(r)"
               >
                 {{ r.disabled ? '▶' : '⏸' }}
@@ -1018,7 +1441,7 @@
               <button
                 type="button"
                 class="btn-icon btn-danger"
-                title="Eliminar Ruta"
+                :title="t('webfig.routing.act_delete_route')"
                 @click="handleDeleteRoute(r)"
               >
                 🗑
@@ -1032,27 +1455,53 @@
     <!-- VISTA 4: POLICY-BASED ROUTING (PBR) -->
     <div v-else-if="activeTab === 'policy-routing'" class="pbr-dashboard">
       <div class="table-container font-tabular">
-        <h3 class="section-title">Tablas de Enrutamiento FIB (/routing/table)</h3>
+        <h3 class="section-title">{{ t('webfig.routing.fib_title') }}</h3>
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Nombre de la Tabla</th>
+              <th scope="col">{{ t('webfig.routing.th_table_name') }}</th>
               <th scope="col">FIB</th>
-              <th scope="col">Deshabilitada</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.routing.th_disabled') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="routingTables.length === 0">
-              <td colspan="4" class="empty-cell">No hay tablas FIB personalizadas.</td>
+              <td colspan="4" class="empty-cell">{{ t('webfig.routing.fib_empty') }}</td>
             </tr>
-            <tr v-for="t in routingTables" :key="String(t.id || t['.id'] || '')">
-              <td class="font-bold text-cyan">{{ t.name }}</td>
-              <td>{{ t.fib === 'true' || t.fib === true ? 'Sí' : 'No' }}</td>
-              <td>{{ t.disabled === 'true' || t.disabled === true ? 'Sí' : 'No' }}</td>
+            <tr v-for="tbl in routingTables" :key="String(tbl.id || tbl['.id'] || '')">
+              <td class="font-bold text-cyan">{{ tbl.name }}</td>
+              <td>
+                {{
+                  tbl.fib === 'true' || tbl.fib === true
+                    ? t('webfig.routing.val_yes')
+                    : t('common.no')
+                }}
+              </td>
+              <td>
+                {{
+                  tbl.disabled === 'true' || tbl.disabled === true
+                    ? t('webfig.routing.val_yes')
+                    : t('common.no')
+                }}
+              </td>
               <td class="actions-col">
-                <button type="button" class="btn-icon" title="Editar Tabla FIB" @click="openEditTableModal(t)">✏️</button>
-                <button type="button" class="btn-icon btn-danger" title="Eliminar Tabla FIB" @click="handleDeleteTable(t)">🗑</button>
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :title="t('webfig.routing.act_edit_table')"
+                  @click="openEditTableModal(tbl)"
+                >
+                  ✏️
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon btn-danger"
+                  :title="t('webfig.routing.act_delete_table')"
+                  @click="handleDeleteTable(tbl)"
+                >
+                  🗑
+                </button>
               </td>
             </tr>
           </tbody>
@@ -1060,27 +1509,43 @@
       </div>
 
       <div class="table-container font-tabular">
-        <h3 class="section-title">Reglas de Enrutamiento (/routing/rule)</h3>
+        <h3 class="section-title">{{ t('webfig.routing.pbr_title') }}</h3>
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">IP Origen</th>
-              <th scope="col">Acción</th>
-              <th scope="col">Tabla de Consulta</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.routing.th_src_ip') }}</th>
+              <th scope="col">{{ t('webfig.routing.th_action') }}</th>
+              <th scope="col">{{ t('webfig.routing.th_lookup_table') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="routingRules.length === 0">
-              <td colspan="4" class="empty-cell">No hay reglas PBR definidas.</td>
+              <td colspan="4" class="empty-cell">{{ t('webfig.routing.pbr_empty') }}</td>
             </tr>
             <tr v-for="rule in routingRules" :key="String(rule.id || rule['.id'] || '')">
-              <td class="font-mono text-cyan">{{ rule['src-address'] || rule.src_address || 'any' }}</td>
+              <td class="font-mono text-cyan">
+                {{ rule['src-address'] || rule.src_address || 'any' }}
+              </td>
               <td>{{ rule.action }}</td>
               <td class="font-bold">{{ rule.table }}</td>
               <td class="actions-col">
-                <button type="button" class="btn-icon" title="Editar Regla PBR" @click="openEditRuleModal(rule)">✏️</button>
-                <button type="button" class="btn-icon btn-danger" title="Eliminar Regla PBR" @click="handleDeleteRule(rule)">🗑</button>
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :title="t('webfig.routing.act_edit_pbr')"
+                  @click="openEditRuleModal(rule)"
+                >
+                  ✏️
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon btn-danger"
+                  :title="t('webfig.routing.act_delete_pbr')"
+                  @click="handleDeleteRule(rule)"
+                >
+                  🗑
+                </button>
               </td>
             </tr>
           </tbody>
@@ -1091,39 +1556,82 @@
     <!-- MODAL: CREAR RUTA ESTÁTICA -->
     <div v-if="isRouteModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Nueva Ruta Estática</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_new_route_title') }}</h2>
         <form @submit.prevent="handleCreateRoute">
           <div class="form-group">
-            <label for="route-dst">Destino (Dst-Address CIDR)</label>
-            <input id="route-dst" v-model="newRoute.dst_address" type="text" class="form-input font-mono" placeholder="0.0.0.0/0" required />
+            <label for="route-dst">{{ t('webfig.routing.lbl_route_dst') }}</label>
+            <input
+              id="route-dst"
+              v-model="newRoute.dst_address"
+              type="text"
+              class="form-input font-mono"
+              placeholder="0.0.0.0/0"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="route-gw">Puerta de Enlace (Gateway)</label>
-            <input id="route-gw" v-model="newRoute.gateway" type="text" class="form-input font-mono" placeholder="192.168.1.1 o ether1" required />
+            <label for="route-gw">{{ t('webfig.routing.lbl_route_gw') }}</label>
+            <input
+              id="route-gw"
+              v-model="newRoute.gateway"
+              type="text"
+              class="form-input font-mono"
+              placeholder="192.168.1.1 o ether1"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="route-dist">Distancia Administrativa</label>
-            <input id="route-dist" v-model="newRoute.distance" type="number" class="form-input font-mono" min="1" max="255" required />
+            <label for="route-dist">{{ t('webfig.routing.lbl_route_dist') }}</label>
+            <input
+              id="route-dist"
+              v-model="newRoute.distance"
+              type="number"
+              class="form-input font-mono"
+              min="1"
+              max="255"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="route-check">Detección de Caída (Check Gateway)</label>
+            <label for="route-check">{{ t('webfig.routing.lbl_route_check') }}</label>
             <select id="route-check" v-model="newRoute.check_gateway" class="form-input">
-              <option value="none">Sin chequeo (none)</option>
+              <option value="none">{{ t('webfig.routing.opt_check_none') }}</option>
               <option value="ping">Ping ICMP</option>
               <option value="arp">ARP Probe</option>
             </select>
           </div>
           <div class="form-group">
-            <label for="route-table">Tabla de Enrutamiento</label>
-            <input id="route-table" v-model="newRoute.routing_table" type="text" class="form-input" placeholder="main" required />
+            <label for="route-table">{{ t('webfig.routing.lbl_route_table') }}</label>
+            <input
+              id="route-table"
+              v-model="newRoute.routing_table"
+              type="text"
+              class="form-input"
+              placeholder="main"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="route-comm">Comentario</label>
-            <input id="route-comm" v-model="newRoute.comment" type="text" class="form-input" placeholder="Ruta WAN Primaria" />
+            <label for="route-comm">{{ t('webfig.routing.lbl_comment') }}</label>
+            <input
+              id="route-comm"
+              v-model="newRoute.comment"
+              type="text"
+              class="form-input"
+              :placeholder="t('webfig.routing.ph_route_comment')"
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isRouteModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Ruta</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isRouteModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.routing.btn_create_route') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1132,27 +1640,50 @@
     <!-- MODAL: CREAR CONEXIÓN BGP -->
     <div v-if="isBgpModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Nueva Conexión BGP v7</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_new_bgp_title') }}</h2>
         <form @submit.prevent="handleCreateBgpConnection">
           <div class="form-group">
-            <label for="bgp-name">Nombre de la Conexión</label>
+            <label for="bgp-name">{{ t('webfig.routing.lbl_bgp_name') }}</label>
             <input id="bgp-name" v-model="newBgp.name" type="text" class="form-input" required />
           </div>
           <div class="form-group">
-            <label for="bgp-rem-ip">IP Remota del Peer</label>
-            <input id="bgp-rem-ip" v-model="newBgp.remote_address" type="text" class="form-input font-mono" placeholder="203.0.113.1" required />
+            <label for="bgp-rem-ip">{{ t('webfig.routing.lbl_bgp_rem_ip') }}</label>
+            <input
+              id="bgp-rem-ip"
+              v-model="newBgp.remote_address"
+              type="text"
+              class="form-input font-mono"
+              placeholder="203.0.113.1"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="bgp-rem-as">AS Remoto</label>
-            <input id="bgp-rem-as" v-model="newBgp.remote_as" type="number" class="form-input font-mono" required />
+            <label for="bgp-rem-as">{{ t('webfig.routing.lbl_bgp_rem_as') }}</label>
+            <input
+              id="bgp-rem-as"
+              v-model="newBgp.remote_as"
+              type="number"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="bgp-loc-as">AS Local</label>
-            <input id="bgp-loc-as" v-model="newBgp.local_as" type="number" class="form-input font-mono" required />
+            <label for="bgp-loc-as">{{ t('webfig.routing.lbl_bgp_loc_as') }}</label>
+            <input
+              id="bgp-loc-as"
+              v-model="newBgp.local_as"
+              type="number"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isBgpModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Peer BGP</button>
+            <button type="button" class="btn-tactical btn-outline" @click="isBgpModalOpen = false">
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.routing.btn_save_bgp') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1161,15 +1692,30 @@
     <!-- MODAL: CREAR TABLA FIB -->
     <div v-if="isTableModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Crear Tabla de Enrutamiento FIB</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_new_table_title') }}</h2>
         <form @submit.prevent="handleCreateTable">
           <div class="form-group">
-            <label for="tbl-name">Nombre de la Tabla</label>
-            <input id="tbl-name" v-model="newTable.name" type="text" class="form-input" placeholder="to_wan2" required />
+            <label for="tbl-name">{{ t('webfig.routing.th_table_name') }}</label>
+            <input
+              id="tbl-name"
+              v-model="newTable.name"
+              type="text"
+              class="form-input"
+              placeholder="to_wan2"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isTableModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Tabla</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isTableModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.routing.btn_create_table') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1178,19 +1724,37 @@
     <!-- MODAL: CREAR REGLA PBR -->
     <div v-if="isRuleModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Crear Regla de Enrutamiento PBR</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_new_pbr_title') }}</h2>
         <form @submit.prevent="handleCreateRule">
           <div class="form-group">
-            <label for="rul-src">IP Origen</label>
-            <input id="rul-src" v-model="newRule.src_address" type="text" class="form-input font-mono" placeholder="192.168.88.100/32" required />
+            <label for="rul-src">{{ t('webfig.routing.th_src_ip') }}</label>
+            <input
+              id="rul-src"
+              v-model="newRule.src_address"
+              type="text"
+              class="form-input font-mono"
+              placeholder="192.168.88.100/32"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="rul-tbl">Tabla Destino</label>
-            <input id="rul-tbl" v-model="newRule.table" type="text" class="form-input" placeholder="to_wan2" required />
+            <label for="rul-tbl">{{ t('webfig.routing.lbl_target_table') }}</label>
+            <input
+              id="rul-tbl"
+              v-model="newRule.table"
+              type="text"
+              class="form-input"
+              placeholder="to_wan2"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isRuleModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Regla</button>
+            <button type="button" class="btn-tactical btn-outline" @click="isRuleModalOpen = false">
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.routing.btn_create_rule') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1199,35 +1763,70 @@
     <!-- MODAL: EDITAR RUTA ESTÁTICA -->
     <div v-if="isEditRouteModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Ruta Estática ({{ editRouteForm.dst_address }})</h2>
+        <h2 class="modal-title">
+          {{ t('webfig.routing.modal_edit_route_title', { dst: editRouteForm.dst_address }) }}
+        </h2>
         <form @submit.prevent="handleUpdateRoute">
           <div class="form-group">
-            <label for="edit-route-gw">Puerta de Enlace (Gateway)</label>
-            <input id="edit-route-gw" v-model="editRouteForm.gateway" type="text" class="form-input font-mono" required />
+            <label for="edit-route-gw">{{ t('webfig.routing.lbl_route_gw') }}</label>
+            <input
+              id="edit-route-gw"
+              v-model="editRouteForm.gateway"
+              type="text"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-route-dist">Distancia Administrativa</label>
-            <input id="edit-route-dist" v-model.number="editRouteForm.distance" type="number" class="form-input font-mono" min="1" max="255" required />
+            <label for="edit-route-dist">{{ t('webfig.routing.lbl_route_dist') }}</label>
+            <input
+              id="edit-route-dist"
+              v-model.number="editRouteForm.distance"
+              type="number"
+              class="form-input font-mono"
+              min="1"
+              max="255"
+              required
+            />
           </div>
           <div class="form-group">
             <label for="edit-route-check">Check Gateway</label>
             <select id="edit-route-check" v-model="editRouteForm.check_gateway" class="form-input">
-              <option value="none">Sin chequeo (none)</option>
+              <option value="none">{{ t('webfig.routing.opt_check_none') }}</option>
               <option value="ping">Ping ICMP</option>
               <option value="arp">ARP Probe</option>
             </select>
           </div>
           <div class="form-group">
-            <label for="edit-route-table">Tabla de Enrutamiento</label>
-            <input id="edit-route-table" v-model="editRouteForm.routing_table" type="text" class="form-input" required />
+            <label for="edit-route-table">{{ t('webfig.routing.lbl_route_table') }}</label>
+            <input
+              id="edit-route-table"
+              v-model="editRouteForm.routing_table"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-route-comm">Comentario</label>
-            <input id="edit-route-comm" v-model="editRouteForm.comment" type="text" class="form-input" />
+            <label for="edit-route-comm">{{ t('webfig.routing.lbl_comment') }}</label>
+            <input
+              id="edit-route-comm"
+              v-model="editRouteForm.comment"
+              type="text"
+              class="form-input"
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditRouteModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditRouteModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1236,19 +1835,41 @@
     <!-- MODAL: EDITAR CONEXIÓN BGP -->
     <div v-if="isEditBgpModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Conexión BGP ({{ editBgpForm.name }})</h2>
+        <h2 class="modal-title">
+          {{ t('webfig.routing.modal_edit_bgp_title', { name: editBgpForm.name }) }}
+        </h2>
         <form @submit.prevent="handleUpdateBgpConnection">
           <div class="form-group">
-            <label for="edit-bgp-rem-ip">IP Remota del Peer</label>
-            <input id="edit-bgp-rem-ip" v-model="editBgpForm.remote_address" type="text" class="form-input font-mono" required />
+            <label for="edit-bgp-rem-ip">{{ t('webfig.routing.lbl_bgp_rem_ip') }}</label>
+            <input
+              id="edit-bgp-rem-ip"
+              v-model="editBgpForm.remote_address"
+              type="text"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-bgp-rem-as">AS Remoto</label>
-            <input id="edit-bgp-rem-as" v-model.number="editBgpForm.remote_as" type="number" class="form-input font-mono" required />
+            <label for="edit-bgp-rem-as">{{ t('webfig.routing.lbl_bgp_rem_as') }}</label>
+            <input
+              id="edit-bgp-rem-as"
+              v-model.number="editBgpForm.remote_as"
+              type="number"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditBgpModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditBgpModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1257,19 +1878,38 @@
     <!-- MODAL: EDITAR TABLA FIB -->
     <div v-if="isEditTableModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Tabla FIB</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_edit_table_title') }}</h2>
         <form @submit.prevent="handleUpdateTable">
           <div class="form-group">
-            <label for="edit-tbl-name">Nombre de la Tabla</label>
-            <input id="edit-tbl-name" v-model="editTableForm.name" type="text" class="form-input" required />
+            <label for="edit-tbl-name">{{ t('webfig.routing.th_table_name') }}</label>
+            <input
+              id="edit-tbl-name"
+              v-model="editTableForm.name"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-tbl-comm">Comentario</label>
-            <input id="edit-tbl-comm" v-model="editTableForm.comment" type="text" class="form-input" />
+            <label for="edit-tbl-comm">{{ t('webfig.routing.lbl_comment') }}</label>
+            <input
+              id="edit-tbl-comm"
+              v-model="editTableForm.comment"
+              type="text"
+              class="form-input"
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditTableModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditTableModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -1278,47 +1918,114 @@
     <!-- MODAL: EDITAR REGLA PBR -->
     <div v-if="isEditRuleModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Regla PBR</h2>
+        <h2 class="modal-title">{{ t('webfig.routing.modal_edit_pbr_title') }}</h2>
         <form @submit.prevent="handleUpdateRule">
           <div class="form-group">
-            <label for="edit-rul-src">IP Origen</label>
-            <input id="edit-rul-src" v-model="editRuleForm.src_address" type="text" class="form-input font-mono" required />
+            <label for="edit-rul-src">{{ t('webfig.routing.th_src_ip') }}</label>
+            <input
+              id="edit-rul-src"
+              v-model="editRuleForm.src_address"
+              type="text"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-rul-tbl">Tabla Destino</label>
-            <input id="edit-rul-tbl" v-model="editRuleForm.table" type="text" class="form-input" required />
+            <label for="edit-rul-tbl">{{ t('webfig.routing.lbl_target_table') }}</label>
+            <input
+              id="edit-rul-tbl"
+              v-model="editRuleForm.table"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditRuleModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditRuleModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
     </div>
 
     <!-- Modal: Nueva Regla de Filtro de Ruteo -->
-    <div v-if="isFilterModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-routing-filter-title">
+    <div
+      v-if="isFilterModalOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-routing-filter-title"
+    >
       <div class="modal-box">
         <div class="modal-header">
-          <h3 id="modal-routing-filter-title">🛡️ Nueva Regla de Filtro de Ruteo (/routing/filter/rule)</h3>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isFilterModalOpen = false">✕</button>
+          <h3 id="modal-routing-filter-title">
+            🛡️ {{ t('webfig.routing.modal_new_filter_title') }}
+          </h3>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isFilterModalOpen = false"
+          >
+            ✕
+          </button>
         </div>
         <form class="modal-body" @submit.prevent="handleCreateFilterRule">
           <div class="form-group">
-            <label for="filter-chain">Cadena (Chain) *</label>
-            <input id="filter-chain" v-model="newFilter.chain" type="text" class="form-input" placeholder="bgp-in / ospf-out" required />
+            <label for="filter-chain">{{ t('webfig.routing.lbl_filter_chain') }}</label>
+            <input
+              id="filter-chain"
+              v-model="newFilter.chain"
+              type="text"
+              class="form-input"
+              placeholder="bgp-in / ospf-out"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="filter-rule">Regla de Filtro (Sintaxis RouterOS v7) *</label>
-            <textarea id="filter-rule" v-model="newFilter.rule" class="form-input font-mono" rows="3" placeholder="if (dst == 10.0.0.0/8) { accept; }" required></textarea>
+            <label for="filter-rule">{{ t('webfig.routing.lbl_filter_rule') }}</label>
+            <textarea
+              id="filter-rule"
+              v-model="newFilter.rule"
+              class="form-input font-mono"
+              rows="3"
+              placeholder="if (dst == 10.0.0.0/8) { accept; }"
+              required
+            ></textarea>
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isFilterModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Regla</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isFilterModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.routing.btn_create_rule') }}
+            </button>
           </div>
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="confirmModalTitle"
+      :message="confirmModalMessage"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="confirmPendingAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 
@@ -1383,7 +2090,7 @@
   }
 
   .btn-subtab--active {
-    background: #0284c7;
+    background: #0369a1;
     color: #ffffff;
     font-weight: 600;
   }
@@ -1437,7 +2144,7 @@
   .empty-cell {
     text-align: center;
     padding: 2rem;
-    color: #64748b;
+    color: #94a3b8;
   }
 
   .actions-col {
@@ -1463,7 +2170,7 @@
   }
 
   .btn-cyan {
-    background-color: #0284c7;
+    background-color: #0369a1;
     color: #ffffff;
   }
 

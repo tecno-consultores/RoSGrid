@@ -189,6 +189,7 @@ async def test_resolve_target_router_ids() -> None:
 @pytest.mark.asyncio
 async def test_perform_pre_upgrade_backup() -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     mock_exec = MagicMock()
     mock_exec.scalar_one_or_none.return_value = None
     db.execute.return_value = mock_exec

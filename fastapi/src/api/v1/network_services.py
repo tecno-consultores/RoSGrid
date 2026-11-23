@@ -69,7 +69,7 @@ def _validate_idempotency_key(idempotency_key: str) -> uuid.UUID:
         return uuid.UUID(idempotency_key)
     except (ValueError, TypeError):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cabecera Idempotency-Key obligatoria y debe ser un UUID válido",
         ) from None
 
@@ -118,22 +118,17 @@ async def get_network_service_detail(
     return device
 
 
-@router.post(
-    "/{service_id}/isolate",
-    response_model=NetworkServiceActionResponse,
-    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
-)
-async def isolate_network_service(
+async def _execute_isolate_network_service(
     service_id: uuid.UUID,
-    idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
-    db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
-    request: Request = None,  # type: ignore[assignment]
+    idempotency_key: str,
+    db: AsyncSession,
+    claims: dict[str, Any],
+    request: Request | None = None,
+    *,
+    bypass_maker_checker: bool = False,
+    commit_changes: bool = True,
 ) -> NetworkServiceActionResponse:
-    """Aísla técnicamente el servicio de red en RouterOS (agrega a AISLADOS_TECNICO o conmuta cola a 64k/64k).
-
-    Idempotente: si el servicio ya se encuentra aislado, responde HTTP 200 con status ALREADY_ISOLATED.
-    """
+    """Lógica interna de aislamiento técnico de servicio de red (permite ejecución diferida Maker-Checker)."""
     _ensure_provisioning_role(claims)
     _validate_idempotency_key(idempotency_key)
     tenant_id = _get_tenant_id(claims)
@@ -161,22 +156,29 @@ async def isolate_network_service(
 
     # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=device.router_id,
-        summary=f"Aislar servicio de abonado {device.endpoint_identifier}",
-        ros_rest_method="PUT",
-        ros_rest_path="/ip/firewall/address-list",
-        request_payload={
-            "service_id": str(service_id),
-            "endpoint_identifier": device.endpoint_identifier,
-            "target_ip": target_ip,
-        },
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted  # type: ignore[return-value]
+    if not bypass_maker_checker:
+        try:
+            intercepted = await intercept_maker_checker_if_needed(
+                db=db,
+                claims=claims,
+                router_id=device.router_id,
+                summary=f"Aislar servicio de abonado {device.endpoint_identifier}",
+                ros_rest_method="PUT",
+                ros_rest_path="/ip/firewall/address-list",
+                request_payload={
+                    "service_id": str(service_id),
+                    "endpoint_identifier": device.endpoint_identifier,
+                    "target_ip": target_ip,
+                },
+                action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+                action_key="SUBSCRIBERS_QOS_PROVISIONING",
+            )
+        except BaseException:
+            await client.close()
+            raise
+        if intercepted is not None:
+            await client.close()
+            return intercepted  # type: ignore[return-value]
 
     async def _isolate_ros() -> None:
         # 1. Agregar a lista de firewall AISLADOS_TECNICO si tiene IP
@@ -228,7 +230,7 @@ async def isolate_network_service(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=uuid.UUID(str(claims["sub"])),
-        actor_username=str(claims.get("username", "api")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
         actor_role=claims.get("rol"),
         actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
@@ -241,7 +243,8 @@ async def isolate_network_service(
             "target_ip": target_ip,
         },
     )
-    await db.commit()
+    if commit_changes:
+        await db.commit()
 
     # Despachar evento para Webhooks salientes
     await publish_network_service_event(
@@ -267,21 +270,43 @@ async def isolate_network_service(
 
 
 @router.post(
-    "/{service_id}/restore",
+    "/{service_id}/isolate",
     response_model=NetworkServiceActionResponse,
     dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
 )
-async def restore_network_service(
+async def isolate_network_service(
     service_id: uuid.UUID,
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
     request: Request = None,  # type: ignore[assignment]
 ) -> NetworkServiceActionResponse:
-    """Restaura el servicio técnico de red en RouterOS (elimina de AISLADOS_TECNICO y normaliza colas).
+    """Aísla técnicamente el servicio de red en RouterOS (agrega a AISLADOS_TECNICO o conmuta cola a 64k/64k).
 
-    Idempotente: si el servicio ya se encuentra activo, responde HTTP 200 con status ALREADY_ACTIVE.
+    Idempotente: si el servicio ya se encuentra aislado, responde HTTP 200 con status ALREADY_ISOLATED.
     """
+    return await _execute_isolate_network_service(
+        service_id=service_id,
+        idempotency_key=idempotency_key,
+        db=db,
+        claims=claims,
+        request=request,
+        bypass_maker_checker=False,
+        commit_changes=True,
+    )
+
+
+async def _execute_restore_network_service(
+    service_id: uuid.UUID,
+    idempotency_key: str,
+    db: AsyncSession,
+    claims: dict[str, Any],
+    request: Request | None = None,
+    *,
+    bypass_maker_checker: bool = False,
+    commit_changes: bool = True,
+) -> NetworkServiceActionResponse:
+    """Lógica interna de restauración técnica de servicio de red (permite ejecución diferida Maker-Checker)."""
     _ensure_provisioning_role(claims)
     _validate_idempotency_key(idempotency_key)
     tenant_id = _get_tenant_id(claims)
@@ -309,22 +334,29 @@ async def restore_network_service(
 
     # Ejecución en MikroTik RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=device.router_id,
-        summary=f"Restaurar servicio de abonado {device.endpoint_identifier}",
-        ros_rest_method="DELETE",
-        ros_rest_path="/ip/firewall/address-list",
-        request_payload={
-            "service_id": str(service_id),
-            "endpoint_identifier": device.endpoint_identifier,
-            "target_ip": target_ip,
-        },
-        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted  # type: ignore[return-value]
+    if not bypass_maker_checker:
+        try:
+            intercepted = await intercept_maker_checker_if_needed(
+                db=db,
+                claims=claims,
+                router_id=device.router_id,
+                summary=f"Restaurar servicio de abonado {device.endpoint_identifier}",
+                ros_rest_method="DELETE",
+                ros_rest_path="/ip/firewall/address-list",
+                request_payload={
+                    "service_id": str(service_id),
+                    "endpoint_identifier": device.endpoint_identifier,
+                    "target_ip": target_ip,
+                },
+                action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+                action_key="SUBSCRIBERS_QOS_PROVISIONING",
+            )
+        except BaseException:
+            await client.close()
+            raise
+        if intercepted is not None:
+            await client.close()
+            return intercepted  # type: ignore[return-value]
 
     async def _restore_ros() -> None:
         # 1. Retirar de lista AISLADOS_TECNICO
@@ -379,7 +411,7 @@ async def restore_network_service(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=uuid.UUID(str(claims["sub"])),
-        actor_username=str(claims.get("username", "api")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
         actor_role=claims.get("rol"),
         actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
@@ -392,7 +424,8 @@ async def restore_network_service(
             "target_ip": target_ip,
         },
     )
-    await db.commit()
+    if commit_changes:
+        await db.commit()
 
     # Despachar evento para Webhooks salientes
     await publish_network_service_event(
@@ -418,19 +451,44 @@ async def restore_network_service(
 
 
 @router.post(
-    "/{service_id}/change-rate-limit",
+    "/{service_id}/restore",
     response_model=NetworkServiceActionResponse,
     dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
 )
-async def change_network_service_rate_limit(
+async def restore_network_service(
     service_id: uuid.UUID,
-    payload: ChangeRateLimitRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
     request: Request = None,  # type: ignore[assignment]
 ) -> NetworkServiceActionResponse:
-    """Modifica en caliente los límites de ancho de banda y QoS en RouterOS sin desconectar la sesión física del abonado."""
+    """Restaura el servicio técnico de red en RouterOS (elimina de AISLADOS_TECNICO y normaliza colas).
+
+    Idempotente: si el servicio ya se encuentra activo, responde HTTP 200 con status ALREADY_ACTIVE.
+    """
+    return await _execute_restore_network_service(
+        service_id=service_id,
+        idempotency_key=idempotency_key,
+        db=db,
+        claims=claims,
+        request=request,
+        bypass_maker_checker=False,
+        commit_changes=True,
+    )
+
+
+async def _execute_change_network_service_rate_limit(
+    service_id: uuid.UUID,
+    payload: ChangeRateLimitRequest,
+    idempotency_key: str,
+    db: AsyncSession,
+    claims: dict[str, Any],
+    request: Request | None = None,
+    *,
+    bypass_maker_checker: bool = False,
+    commit_changes: bool = True,
+) -> NetworkServiceActionResponse:
+    """Lógica interna de cambio QoS en caliente (permite ejecución diferida Maker-Checker)."""
     _ensure_provisioning_role(claims)
     _validate_idempotency_key(idempotency_key)
     tenant_id = _get_tenant_id(claims)
@@ -451,18 +509,25 @@ async def change_network_service_rate_limit(
 
     # Modificar límites en caliente en RouterOS v7 (autorización fuera de try/except)
     _, client = await get_router_and_client(device.router_id, claims, db, require_write=True)
-    intercepted = await intercept_maker_checker_if_needed(
-        db=db,
-        claims=claims,
-        router_id=device.router_id,
-        summary=f"Cambiar plan QoS de {device.endpoint_identifier} a {profile.name}",
-        ros_rest_method="PATCH",
-        ros_rest_path="/queue/simple",
-        request_payload={"service_id": str(service_id), "bandwidth_profile_id": str(profile.id)},
-        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
-    )
-    if intercepted is not None:
-        return intercepted  # type: ignore[return-value]
+    if not bypass_maker_checker:
+        try:
+            intercepted = await intercept_maker_checker_if_needed(
+                db=db,
+                claims=claims,
+                router_id=device.router_id,
+                summary=f"Cambiar plan QoS de {device.endpoint_identifier} a {profile.name}",
+                ros_rest_method="PATCH",
+                ros_rest_path="/queue/simple",
+                request_payload={"service_id": str(service_id), "bandwidth_profile_id": str(profile.id)},
+                action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+                action_key="SUBSCRIBERS_QOS_PROVISIONING",
+            )
+        except BaseException:
+            await client.close()
+            raise
+        if intercepted is not None:
+            await client.close()
+            return intercepted  # type: ignore[return-value]
 
     async def _change_rate_ros() -> None:
         q_name = f"SUB_{device.endpoint_identifier}"
@@ -506,7 +571,7 @@ async def change_network_service_rate_limit(
         session=db,
         tenant_id=tenant_id,
         actor_user_id=uuid.UUID(str(claims["sub"])),
-        actor_username=str(claims.get("username", "api")),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "api"),
         actor_role=claims.get("rol"),
         actor_ip=get_client_ip(request),
         event_category="OPERATIONS",
@@ -520,7 +585,8 @@ async def change_network_service_rate_limit(
             "bandwidth_profile_name": profile.name,
         },
     )
-    await db.commit()
+    if commit_changes:
+        await db.commit()
 
     return NetworkServiceActionResponse(
         status="RATE_LIMIT_UPDATED",
@@ -531,4 +597,30 @@ async def change_network_service_rate_limit(
         rate_down_kbps=profile.rate_down_kbps,
         rate_up_kbps=profile.rate_up_kbps,
         message="Límites de velocidad actualizados en caliente en RouterOS v7",
+    )
+
+
+@router.post(
+    "/{service_id}/change-rate-limit",
+    response_model=NetworkServiceActionResponse,
+    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING"))],
+)
+async def change_network_service_rate_limit(
+    service_id: uuid.UUID,
+    payload: ChangeRateLimitRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", description="UUIDv7 obligatorio de idempotencia"),
+    db: AsyncSession = Depends(get_tenant_db_session),
+    claims: dict[str, Any] = Depends(require_roles(*_PROVISIONING_ROLES)),
+    request: Request = None,  # type: ignore[assignment]
+) -> NetworkServiceActionResponse:
+    """Modifica en caliente los límites de ancho de banda y QoS en RouterOS sin desconectar la sesión física del abonado."""
+    return await _execute_change_network_service_rate_limit(
+        service_id=service_id,
+        payload=payload,
+        idempotency_key=idempotency_key,
+        db=db,
+        claims=claims,
+        request=request,
+        bypass_maker_checker=False,
+        commit_changes=True,
     )

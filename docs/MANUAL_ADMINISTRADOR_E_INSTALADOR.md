@@ -101,7 +101,7 @@ flowchart TB
 | Puerto | Protocolo | Dirección | Propósito Técnico |
 | :--- | :--- | :--- | :--- |
 | **`8085` (`ROSGRID_WEB_PORT`, o `443` vía TLS)** | TCP (HTTP/HTTPS) | Entrante al Servidor | Acceso de navegadores web a la consola RoSGrid (mapeado al `:8080` interno de Nginx) y endpoint `/api/v1/mcp`. |
-| **`5514` (o `514`)** | UDP | Entrante al Servidor | Recepción de eventos Syslog en tiempo real desde los routers MikroTik. |
+| **`5514`** (`ROSGRID_SYSLOG_PORT`) | UDP | Entrante al Servidor | Recepción de eventos Syslog en tiempo real desde los routers MikroTik (puerto único no privilegiado). |
 | **`443`** | TCP (HTTPS) | Saliente hacia MikroTik | Conexión del backend FastAPI hacia la API REST (`/rest/*`) de cada router. |
 | **`5432` y `6379`** | TCP | Interno Docker (Cerrado) | PostgreSQL 17 y KeyDB. **Nunca** se exponen al exterior del host. |
 
@@ -146,7 +146,7 @@ cd RoSGrid
 | :--- | :--- | :--- |
 | `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras. |
 | `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root. |
-| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`5514/UDP` y `514:5514/UDP`). |
+| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
 | `ROSGRID_MASTER_VAULT_KEY` | Llave maestra AES-256-GCM (Base64 de 32 bytes) | **Crítica:** Respaldar fuera del servidor. Si se pierde, no podrá desencriptar claves guardadas. |
 | `ROSGRID_JWT_SECRET_KEY` | Secreto de firma para tokens de sesión | Cadena de alta entropía para firma de tokens JWT HS256. |
 | `ROSGRID_CSRF_HMAC_SECRET` | Secreto HMAC-SHA256 para tokens anti-CSRF | Cadena de alta entropía para validación de tokens anti-CSRF. |
@@ -180,7 +180,7 @@ sequenceDiagram
     API-->>UI: Retorna URI QR 2FA TOTP
     Admin->>UI: 2. Escanea QR con App Authenticator e ingresa código de 6 dígitos
     UI->>API: POST /api/v1/auth/2fa/confirm-enrollment
-    API-->>UI: Emite cookies __Host-rg_at y __Host-rg_rt + X-CSRF-Token
+    API-->>UI: Emite cookies __Host-rg_at (Path=/) y __Secure-rg_rt (Path=/api/v1/auth/refresh) + X-CSRF-Token
 ```
 
 1. **Paso 1 — Crear Organización Principal (*Tenant*):** Ingrese el nombre de la empresa (ej. `ISP Telecom Principal`) y su identificador corto (`slug`, ej. `sistemas`).

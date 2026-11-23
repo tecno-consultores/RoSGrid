@@ -130,7 +130,11 @@ async function installWorkflowMocks(page: Page): Promise<void> {
       });
       return;
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [] }),
+    });
   });
 
   await page.route('**/api/v1/optical-boxes**', async (route) => {
@@ -243,12 +247,13 @@ test.describe('Flujos de Negocio E2E Críticos de RoSGrid (docs/specs/28)', () =
       const radios = themeSection.locator('button[role="radio"]');
       await expect(radios).toHaveCount(3);
 
+      const THEME_ATTR = 'data-theme';
       await radios.nth(1).click();
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+      await expect(page.locator('html')).toHaveAttribute(THEME_ATTR, 'light');
       await radios.nth(2).click();
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'noc-high-contrast');
+      await expect(page.locator('html')).toHaveAttribute(THEME_ATTR, 'noc-high-contrast');
       await radios.nth(0).click();
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(page.locator('html')).toHaveAttribute(THEME_ATTR, 'dark');
     });
   });
 });

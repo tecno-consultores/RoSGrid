@@ -5,7 +5,10 @@
   /* eslint-disable security/detect-object-injection */
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import type { UserManagementItem } from '@/types';
+
+  const { t } = useI18n();
 
   interface ActionCatalogItem {
     key: string;
@@ -105,7 +108,7 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Error al cargar permisos del operador.';
+        error.detail || error.message || t('users_mgmt.profile_flags_modal.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -152,7 +155,7 @@
         feature_flags_override: payloadOverrides,
       });
 
-      successMessage.value = 'Flags del perfil actualizados exitosamente.';
+      successMessage.value = t('users_mgmt.profile_flags_modal.msg_saved');
       emit('saved', res.data.feature_flags_override || {});
       setTimeout(() => {
         emit('close');
@@ -160,7 +163,7 @@
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
-        error.detail || error.message || 'Error al guardar los flags del perfil.';
+        error.detail || error.message || t('users_mgmt.profile_flags_modal.err_save');
     } finally {
       isSaving.value = false;
     }
@@ -210,18 +213,20 @@
       <header class="modal-header">
         <div>
           <h2 id="profile-flags-title" class="modal-title">
-            🎛️ Flags de Funciones y Permisos por Operador
+            {{ t('users_mgmt.profile_flags_modal.title') }}
           </h2>
           <p v-if="user" class="modal-subtitle">
-            Operador: <strong>@{{ user.username }}</strong>
-            <span v-if="user.full_name"> ({{ user.full_name }})</span> · Rol Base:
+            {{ t('users_mgmt.profile_flags_modal.operator_label') }}
+            <strong>@{{ user.username }}</strong>
+            <span v-if="user.full_name"> ({{ user.full_name }})</span> ·
+            {{ t('users_mgmt.profile_flags_modal.base_role_label') }}
             <span class="badge-role-tag">{{ user.role }}</span>
           </p>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal de flags"
+          :aria-label="t('users_mgmt.profile_flags_modal.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -239,24 +244,34 @@
         <!-- Barra de Búsqueda y Filtros -->
         <div class="flags-toolbar">
           <div class="toolbar-search">
-            <label for="search-profile-flags" class="sr-only">Buscar función</label>
+            <label for="search-profile-flags" class="sr-only">{{
+              t('users_mgmt.profile_flags_modal.search_label')
+            }}</label>
             <input
               id="search-profile-flags"
               v-model="searchQuery"
               type="search"
-              placeholder="🔍 Filtrar función por nombre, clave o descripción..."
+              :placeholder="t('users_mgmt.profile_flags_modal.search_placeholder')"
               class="form-input search-input"
             />
           </div>
 
           <div class="toolbar-filters">
-            <label for="filter-profile-category" class="sr-only">Categoría</label>
+            <label for="filter-profile-category" class="sr-only">{{
+              t('users_mgmt.profile_flags_modal.category_label')
+            }}</label>
             <select
               id="filter-profile-category"
               v-model="selectedCategory"
               class="form-select cat-select"
             >
-              <option value="ALL">Todas las Categorías ({{ actionsCatalog.length }})</option>
+              <option value="ALL">
+                {{
+                  t('users_mgmt.profile_flags_modal.all_categories', {
+                    count: actionsCatalog.length,
+                  })
+                }}
+              </option>
               <option v-for="cat in categories" :key="cat" :value="cat">
                 {{ cat }}
               </option>
@@ -268,7 +283,7 @@
               :disabled="customOverridesCount === 0 || isSaving"
               @click="resetAllToInherited"
             >
-              ↺ Heredar Todo
+              {{ t('users_mgmt.profile_flags_modal.btn_inherit_all') }}
             </button>
           </div>
         </div>
@@ -276,34 +291,47 @@
         <!-- Resumen de Métricas -->
         <div class="flags-summary-bar">
           <span class="summary-metric">
-            Total Funciones: <strong>{{ actionsCatalog.length }}</strong>
+            {{ t('users_mgmt.profile_flags_modal.metric_total') }}
+            <strong>{{ actionsCatalog.length }}</strong>
           </span>
           <span class="summary-metric">
-            Coincidentes: <strong>{{ filteredActions.length }}</strong>
+            {{ t('users_mgmt.profile_flags_modal.metric_matching') }}
+            <strong>{{ filteredActions.length }}</strong>
           </span>
           <span class="summary-metric highlight">
-            Overrides Personalizados: <strong>{{ customOverridesCount }}</strong>
+            {{ t('users_mgmt.profile_flags_modal.metric_overrides') }}
+            <strong>{{ customOverridesCount }}</strong>
           </span>
         </div>
 
         <!-- Tabla / Grid de Funciones -->
         <div v-if="isLoading" class="loading-state">
-          <span>Cargando catálogo de funciones y permisos...</span>
+          <span>{{ t('users_mgmt.profile_flags_modal.loading_catalog') }}</span>
         </div>
 
         <div v-else-if="filteredActions.length === 0" class="empty-state">
-          <span>No se encontraron funciones que coincidan con la búsqueda.</span>
+          <span>{{ t('users_mgmt.profile_flags_modal.empty_search') }}</span>
         </div>
 
         <div v-else class="flags-table-scroll">
-          <table class="flags-table" aria-label="Catálogo de funciones y overrides">
+          <table class="flags-table" :aria-label="t('users_mgmt.profile_flags_modal.table_aria')">
             <thead>
               <tr>
-                <th scope="col" style="width: 25%">Función</th>
-                <th scope="col" style="width: 18%">Categoría</th>
-                <th scope="col" style="width: 32%">Descripción</th>
-                <th scope="col" style="width: 13%">Heredado (Rol)</th>
-                <th scope="col" style="width: 12%">Estado en Perfil</th>
+                <th scope="col" style="width: 25%">
+                  {{ t('users_mgmt.profile_flags_modal.th_feature') }}
+                </th>
+                <th scope="col" style="width: 18%">
+                  {{ t('users_mgmt.profile_flags_modal.th_category') }}
+                </th>
+                <th scope="col" style="width: 32%">
+                  {{ t('users_mgmt.profile_flags_modal.th_description') }}
+                </th>
+                <th scope="col" style="width: 13%">
+                  {{ t('users_mgmt.profile_flags_modal.th_inherited') }}
+                </th>
+                <th scope="col" style="width: 12%">
+                  {{ t('users_mgmt.profile_flags_modal.th_profile_state') }}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -336,19 +364,33 @@
                     :id="`select-override-${act.key}`"
                     class="form-select select-override"
                     :value="currentOverrides[act.key] ?? 'INHERIT'"
-                    :aria-label="`Nivel de permiso para ${act.label}`"
-                    @change="(e: Event) => {
-                      const val = (e.target as HTMLSelectElement).value;
-                      setActionOverride(act.key, val === 'INHERIT' ? null : val);
-                    }"
+                    :aria-label="
+                      t('users_mgmt.profile_flags_modal.select_perm_aria', { label: act.label })
+                    "
+                    @change="
+                      (e: Event) => {
+                        const val = (e.target as HTMLSelectElement).value;
+                        setActionOverride(act.key, val === 'INHERIT' ? null : val);
+                      }
+                    "
                   >
                     <option value="INHERIT">
-                      Heredado ({{ roleDefaults[act.key] || 'DENY' }})
+                      {{
+                        t('users_mgmt.profile_flags_modal.opt_inherited', {
+                          perm: roleDefaults[act.key] || 'DENY',
+                        })
+                      }}
                     </option>
-                    <option value="ALLOW">ALLOW (Permitir)</option>
-                    <option value="MAKER_CHECKER">MAKER_CHECKER (Aprobación)</option>
-                    <option value="READ_ONLY">READ_ONLY (Solo Lectura)</option>
-                    <option value="DENY">DENY (Prohibir)</option>
+                    <option value="ALLOW">
+                      {{ t('users_mgmt.profile_flags_modal.opt_allow') }}
+                    </option>
+                    <option value="MAKER_CHECKER">
+                      {{ t('users_mgmt.profile_flags_modal.opt_mc') }}
+                    </option>
+                    <option value="READ_ONLY">
+                      {{ t('users_mgmt.profile_flags_modal.opt_ro') }}
+                    </option>
+                    <option value="DENY">{{ t('users_mgmt.profile_flags_modal.opt_deny') }}</option>
                   </select>
                 </td>
               </tr>
@@ -360,21 +402,18 @@
       <footer class="modal-footer">
         <div class="footer-left">
           <span v-if="customOverridesCount > 0" class="override-notice">
-            ⚠️ Hay {{ customOverridesCount }} override(s) individual(es) configurado(s).
+            {{
+              t('users_mgmt.profile_flags_modal.override_notice', { count: customOverridesCount })
+            }}
           </span>
           <span v-else class="override-notice-clean">
-            ✓ Este operador hereda el 100% de las políticas de su rol.
+            {{ t('users_mgmt.profile_flags_modal.inherited_clean') }}
           </span>
         </div>
 
         <div class="footer-actions">
-          <button
-            type="button"
-            class="btn-cancel"
-            :disabled="isSaving"
-            @click="emit('close')"
-          >
-            Cancelar
+          <button type="button" class="btn-cancel" :disabled="isSaving" @click="emit('close')">
+            {{ t('common.cancel') }}
           </button>
           <button
             id="btn-save-user-flags"
@@ -383,7 +422,7 @@
             :disabled="isSaving || isLoading"
             @click="handleSave"
           >
-            {{ isSaving ? 'Guardando...' : '💾 Guardar Flags' }}
+            {{ isSaving ? t('common.saving') : t('users_mgmt.profile_flags_modal.btn_save') }}
           </button>
         </div>
       </footer>

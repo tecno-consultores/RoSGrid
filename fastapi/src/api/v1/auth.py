@@ -19,12 +19,13 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import extract_token_from_request, get_client_ip, get_current_user_claims
-from src.core.audit import write_audit_log
+from src.core.audit import _ZERO_TENANT_UUID, write_audit_log
 from src.core.config import is_dev_environment, settings
 from src.core.crypto import (
     decrypt_aes_gcm,
     encrypt_aes_gcm,
     hash_password_async,
+    validate_stig_password_complexity,
     verify_dummy_password_async,
     verify_password,
     verify_password_async,
@@ -68,9 +69,10 @@ def create_jwt_access_token(
     session_id: str,
     role: str,
     all_routers: bool,
+    preferred_username: str | None = None,
 ) -> str:
     now = int(time.time())
-    payload = {
+    payload: dict[str, Any] = {
         "sub": user_id,
         "tid": tenant_id,
         "tslug": tenant_slug,
@@ -81,6 +83,8 @@ def create_jwt_access_token(
         "iat": now,
         "exp": now + 600,  # 10 minutos
     }
+    if preferred_username and preferred_username.strip():
+        payload["preferred_username"] = preferred_username.strip()
     return jwt.encode(payload, settings.ROSGRID_JWT_SECRET_KEY, algorithm="HS256")
 
 
@@ -190,6 +194,14 @@ async def _log_login_event(
         )
         await db.commit()
     except Exception as exc:
+        rollback_fn = getattr(db, "rollback", None)
+        if callable(rollback_fn):
+            try:
+                rb_res = rollback_fn()
+                if inspect.isawaitable(rb_res):
+                    await rb_res
+            except Exception as rb_exc:
+                logger.debug("Error ejecutando rollback tras fallo de auditoría: %s", rb_exc)
         logger.warning("No se pudo registrar log de auditoría de autenticación: %s", exc)
 
 
@@ -200,7 +212,7 @@ async def _verify_user_credentials(
     request: Request | None = None,
 ) -> None:
     now_utc = datetime.now(UTC)
-    if user.is_locked and user.locked_until and user.locked_until > now_utc:
+    if user.is_locked and (user.locked_until is None or user.locked_until > now_utc):
         await verify_dummy_password_async(password)
         await _log_login_event(
             db=db,
@@ -592,6 +604,7 @@ async def _build_auth_session_response(
         session_id,
         user.role.value,
         user.has_all_routers_access,
+        preferred_username=user.username,
     )
     csrf_token = generate_csrf_token(session_id, str(tenant_id))
     set_auth_cookies(response, access_token, initial_rt, csrf_token, is_secure=(request.url.scheme == "https"))
@@ -674,7 +687,7 @@ async def verify_2fa(
         if not user:
             raise HTTPException(status_code=401, detail="Usuario no encontrado")
 
-        if user.is_locked and user.locked_until and user.locked_until > datetime.now(UTC):
+        if user.is_locked and (user.locked_until is None or user.locked_until > datetime.now(UTC)):
             raise HTTPException(
                 status_code=423,
                 detail="Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intenta en 15 minutos.",
@@ -689,6 +702,7 @@ async def verify_2fa(
                 await _execute_2fa_verification(db, user, body.totp_code, aad)
             user.failed_login_attempts = 0
             user.is_locked = False
+            user.locked_until = None
             await db.commit()
         except HTTPException as exc:
             if exc.status_code == 401:
@@ -766,6 +780,20 @@ def _decode_refresh_claims(token: str) -> dict[str, Any]:
     return claims
 
 
+def _parse_optional_uuid(raw_val: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(raw_val))
+    except (ValueError, TypeError):
+        return None
+
+
+def _resolve_role_enum(raw_role: Any) -> SystemRoleEnum:
+    try:
+        return SystemRoleEnum(str(raw_role))
+    except ValueError:
+        return SystemRoleEnum.AUDITOR
+
+
 @router.post("/refresh")
 async def refresh_access_token(
     request: Request,
@@ -775,12 +803,20 @@ async def refresh_access_token(
     rt, token = _extract_refresh_cookies(request)
     claims = _decode_refresh_claims(token)
 
-    tenant_id = claims["tid"]
-    session_id = claims["sid"]
-    user_id = claims["sub"]
-    role = claims["rol"]
-    tslug = claims["tslug"]
-    all_r = claims.get("all_r", False)
+    raw_tid = claims.get("tid")
+    raw_sid = claims.get("sid")
+    raw_sub = claims.get("sub")
+    tenant_id = str(raw_tid).strip() if raw_tid is not None else ""
+    session_id = str(raw_sid).strip() if raw_sid is not None else ""
+    user_id = str(raw_sub).strip() if raw_sub is not None else ""
+    if not tenant_id or not session_id or not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token malformado (claims requeridos faltantes)",
+        )
+    role = str(claims.get("rol") or "")
+    tslug = str(claims.get("tslug") or "")
+    all_r = bool(claims.get("all_r", False))
 
     redis = get_redis_client()
     sess_data = await redis.hgetall(f"rg:{tenant_id}:sess:{session_id}")
@@ -789,6 +825,9 @@ async def refresh_access_token(
 
     if sess_data.get("role"):
         role = str(sess_data["role"])
+    username = str(
+        sess_data.get("username") or claims.get("preferred_username") or claims.get("username") or ""
+    ).strip()
 
     try:
         tid_uuid = uuid.UUID(str(tenant_id))
@@ -802,6 +841,8 @@ async def refresh_access_token(
                     raise HTTPException(status_code=401, detail="Cuenta de usuario inactiva o bloqueada")
                 role = db_user.role.value if hasattr(db_user.role, "value") else str(db_user.role)
                 all_r = bool(db_user.has_all_routers_access)
+                if db_user.username:
+                    username = db_user.username
     except HTTPException:
         raise
     except Exception:
@@ -810,17 +851,47 @@ async def refresh_access_token(
     family_id = str(sess_data.get("refresh_family_id", ""))
     ok, error_code, new_rt = await rotate_refresh_token(tenant_id, family_id, rt)
     if not ok or not new_rt:
+        if error_code == "REUSE_DETECTED":
+            tid_audit = _parse_optional_uuid(tenant_id) or _ZERO_TENANT_UUID
+            await _log_login_event(
+                db=db,
+                tenant_id=tid_audit,
+                actor_username=username or str(user_id),
+                actor_role=_resolve_role_enum(role),
+                actor_user_id=_parse_optional_uuid(user_id),
+                event_action="REFRESH_TOKEN_REUSE_DETECTED",
+                status_code=401,
+                error_message="Reúso de Refresh Token detectado; sesión revocada por Kill-Switch",
+                extra_details={"session_id": session_id, "family_id": family_id},
+                request=request,
+            )
         raise HTTPException(status_code=401, detail=f"Fallo de rotación de sesión: {error_code}")
 
-    new_at = create_jwt_access_token(user_id, tenant_id, tslug, session_id, role, all_r)
+    tid_uuid_ok = _parse_optional_uuid(tenant_id)
+    uid_uuid_ok = _parse_optional_uuid(user_id)
+    if tid_uuid_ok is None or uid_uuid_ok is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token malformado (identificadores de sesión inválidos)",
+        )
+
+    new_at = create_jwt_access_token(
+        user_id,
+        tenant_id,
+        tslug,
+        session_id,
+        role,
+        all_r,
+        preferred_username=username or None,
+    )
     new_csrf = generate_csrf_token(session_id, tenant_id)
     set_auth_cookies(response, new_at, new_rt, new_csrf, is_secure=(request.url.scheme == "https"))
     await _log_login_event(
         db=db,
-        tenant_id=uuid.UUID(str(tenant_id)),
-        actor_username=str(sess_data.get("username") or user_id),
-        actor_role=SystemRoleEnum(str(role)),
-        actor_user_id=uuid.UUID(str(user_id)),
+        tenant_id=tid_uuid_ok,
+        actor_username=username or str(user_id),
+        actor_role=_resolve_role_enum(role),
+        actor_user_id=uid_uuid_ok,
         event_action="SESSION_TOKEN_RENEWED",
         status_code=200,
         extra_details={"session_id": session_id},
@@ -850,7 +921,7 @@ async def logout(
     await _log_login_event(
         db=db,
         tenant_id=uuid.UUID(str(tenant_id)),
-        actor_username=str(claims.get("preferred_username") or user_id or "user"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or user_id or "user"),
         actor_role=role_enum,
         actor_user_id=uuid.UUID(str(user_id)) if user_id else None,
         event_action="USER_LOGOUT",
@@ -971,6 +1042,9 @@ async def switch_tenant(
             detail="Acceso denegado: solo el Super Administrador Global puede conmutar de tenant",
         )
 
+    if isinstance(db, AsyncSession):
+        await set_tenant_context(db, None, is_superadmin=True)
+
     # 1. Buscar y validar el tenant destino
     query = select(Tenant)
     if body.target_tenant_id:
@@ -1076,7 +1150,7 @@ async def _resolve_public_registration_enabled(redis: Any, tenant_id: uuid.UUID 
 async def get_bootstrap_status(
     db: AsyncSession = Depends(get_db_session),
 ) -> BootstrapStatusResponse:
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         await set_tenant_context(db, None, is_superadmin=True)
     redis = get_redis_client()
     users_count = await db.scalar(select(func.count(User.id))) or 0
@@ -1113,7 +1187,7 @@ async def register_user(
     body: RegisterUserRequest,
     db: AsyncSession = Depends(get_db_session),
 ) -> RegisterUserResponse:
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         await set_tenant_context(db, None, is_superadmin=True)
     redis = get_redis_client()
     users_count = await db.scalar(select(func.count(User.id))) or 0
@@ -1151,7 +1225,7 @@ async def register_user(
             detail="El auto-registro de usuarios ha sido deshabilitado por el Administrador.",
         )
 
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         await set_tenant_context(db, tenant.id, is_superadmin=False)
 
     # 3. Verificar unicidad de username y email
@@ -1169,13 +1243,21 @@ async def register_user(
         )
 
     # 4. Crear usuario en estado PENDIENTE DE APROBACIÓN (is_active = False)
+    is_valid_pwd, pwd_err = validate_stig_password_complexity(body.password)
+    if not is_valid_pwd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=pwd_err or "La contraseña no cumple la complejidad mínima STIG.",
+        )
+    pwd_hash = await hash_password_async(body.password)
     new_user = User(
         id=uuid.uuid4(),
         tenant_id=tenant.id,
         username=clean_username,
         email=clean_email,
         full_name=body.full_name.strip(),
-        password_hash=await hash_password_async(body.password),
+        password_hash=pwd_hash,
+        password_history_hashes=[pwd_hash],
         role=SystemRoleEnum.NOC_MONITOR,
         is_active=False,
         is_locked=False,
@@ -1201,7 +1283,7 @@ async def bootstrap_initial_admin(
     body: BootstrapInitRequest,
     db: AsyncSession = Depends(get_db_session),
 ) -> BootstrapInitResponse:
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         await set_tenant_context(db, None, is_superadmin=True)
         await db.execute(text("SELECT pg_advisory_xact_lock(948271606)"))
     users_count = await db.scalar(select(func.count(User.id))) or 0
@@ -1235,13 +1317,21 @@ async def bootstrap_initial_admin(
     ct, iv, tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), aad)
 
     # 4. Crear Super Administrador Global
+    is_valid_pwd, pwd_err = validate_stig_password_complexity(body.admin_password)
+    if not is_valid_pwd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=pwd_err or "La contraseña administrativa no cumple la complejidad mínima STIG.",
+        )
+    admin_pwd_hash = await hash_password_async(body.admin_password)
     super_admin = User(
         id=admin_id,
         tenant_id=tenant.id,
         username=body.admin_username.strip(),
         email=body.admin_email.strip().lower(),
         full_name=body.admin_full_name.strip(),
-        password_hash=await hash_password_async(body.admin_password),
+        password_hash=admin_pwd_hash,
+        password_history_hashes=[admin_pwd_hash],
         role=SystemRoleEnum.SUPERADMIN_GLOBAL,
         is_active=True,
         is_locked=False,

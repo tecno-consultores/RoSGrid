@@ -88,7 +88,7 @@ Se fusionan las librerías operativas de **RoSGrid** (`pinia`, `vue-router`, `le
 
 ## 2. Arquitectura del Cliente HTTP Seguro e Interceptores (`vue3/src/api/httpClient.ts`)
 
-Queda **prohibido** guardar tokens JWT en `localStorage` o `sessionStorage`. El cliente HTTP de RoSGrid utiliza `fetch` nativo encapsulado con `credentials: "include"` para que el navegador gestione las cookies `HttpOnly` (`__Host-rg_at` y `__Host-rg_rt`), aplicando 4 interceptores deterministas (`CC <= 4` por función):
+Queda **prohibido** guardar tokens JWT en `localStorage` o `sessionStorage`. El cliente HTTP de RoSGrid utiliza `fetch` nativo encapsulado con `credentials: "include"` para que el navegador gestione las cookies `HttpOnly` (`__Host-rg_at` con `Path=/` y `__Secure-rg_rt` con `Path=/api/v1/auth/refresh`), aplicando 4 interceptores deterministas (`CC <= 4` por función):
 
 ### 2.1 Interceptor 1: Lectura y Adjunto de `X-CSRF-Token`
 - Antes de toda petición con método `POST`, `PUT`, `PATCH` o `DELETE`, el helper `readCsrfCookie()` extrae el valor de la cookie `rg_csrf` (o el último `csrf_token` recibido en memoria del `useAuthStore`) y lo inyecta en la cabecera `X-CSRF-Token`.

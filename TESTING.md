@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (incluyendo Subhitos `30.1` al `30.45` — `Specs 116 y 117`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros.
+**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1/M2/M3/E2E`, Alembic `0001..0020`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`908` BE `95.03%`, `744` FE `95.68%`, `52/52` Playwright+Axe, `195`+`149` API BDD, `134/134` UI BDD `@smoke 16/16`).
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -10,8 +10,8 @@
 ## 1. Resumen de Flujos de Negocio Certificados
 
 1. **Aislamiento Multi-Tenant y Seguridad Split-Credential:**
-   - Login en 2 pasos (`tenant_slug` vía `fn_resolve_tenant_by_slug` `SECURITY DEFINER` + credenciales Argon2id + 2FA TOTP obligatorio).
-   - Emisión de cookies `__Host-rg_at` y `__Host-rg_rt` (`HttpOnly; Secure; SameSite=Strict`) + protección `X-CSRF-Token` (HMAC-SHA256) e `Idempotency-Key` (UUIDv7) en KeyDB con liberación Lua atómica.
+   - Login en 2 pasos (`tenant_slug` vía consulta RLS segura en PostgreSQL 17, migraciones `0001–0020` + credenciales Argon2id + 2FA TOTP obligatorio).
+   - Emisión de cookies `__Host-rg_at` (`Path=/`) y `__Secure-rg_rt` (`Path=/api/v1/auth/refresh`) (`HttpOnly; Secure; SameSite=Strict`) + protección `X-CSRF-Token` (HMAC-SHA256) e `Idempotency-Key` (UUIDv7) en KeyDB con liberación Lua atómica.
    - Políticas PostgreSQL *Row-Level Security (RLS)* activas en todas las tablas del dominio con rol `rosgrid_app` (`NOSUPERUSER NOBYPASSRLS`) y listener `after_begin` multi-transacción.
 2. **Matriz RBAC (11 Roles), Segmentación por Equipo y Kill-Switch en Tiempo Real:**
    - Evaluación declarativa de los 11 perfiles cruzada con `user_router_permissions` y defensa contra escalación vertical/horizontal en `PATCH /api/v1/users/{id}`.
@@ -101,7 +101,7 @@ make test-frontend
 make test
 make audit
 
-# Ejecutar E2E Karate UI BDD full-stack (@smoke 15/15 y suite completa 134/134 via docker-compose.e2e.yml)
+# Ejecutar E2E Karate UI BDD full-stack (@smoke 16/16 y suite completa 134/134 via docker-compose.e2e.yml)
 ./scripts/make-docker.sh qa-ui-smoke
 ./scripts/make-docker.sh qa-ui
 ```
@@ -118,7 +118,7 @@ make audit
 | **Hito 23–27** | Topología L2, Syslog UDP, CVEs, Fixtures Trimodales, DAG B2B y WebFig v7 Total | >= 95% | 6 Routers Reales Evaluados + 28 Directivas CIS | ✅ Certificado |
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | >= 95% | STIG V6R5 + OWASP v4.2 + CycloneDX SBOM | ✅ Certificado |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | >= 95% | Zero-Leak Bundle + Multi-Protocol SIEM | ✅ Certificado |
-| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust, Karate `193`/`134` y Spec 117 (`30.45`) | 95.03% Back / 95.05% Front | RLS + WORM + WCAG 2.1 AA (`19/19`) + SBOM `1.7` + Certify `10/10` | ✅ **Certificado** |
+| **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust, Karate `195`/`134`, Auditoría Pre-Prod (`0020`) | 95.03% Back (`908`) / 95.68% Front (`744`) | RLS + WORM + WCAG 2.1 AA (`52/52`) + SBOM `1.7` + Certify `10/10` | ✅ **Certificado** |
 
 ---
 
@@ -231,7 +231,7 @@ make audit
 
 28. **Hito 30.38: Remediación Integral de Seguridad Zero-Trust, Aislamiento RLS Multi-Transacción, Cadena WORM Determinista, Accesibilidad WCAG 2.1 AA e Infraestructura 11X (`docs/specs/114`):**
     - **Backend FastAPI (`users.py`, `auth.py`, `approvals.py`, `mcp.py`, `deps.py`, `db/session.py`, `core/audit.py`, `mikrotik/client.py`, `redis_layer/idempotency.py`, `migrations/versions/0016_rls_worm_seq_and_fk_idx.py`):**
-      - Migración Alembic `0016` con rol `rosgrid_app` (`NOSUPERUSER NOBYPASSRLS`), función `SECURITY DEFINER` `fn_resolve_tenant_by_slug`, secuencia monotónica `audit_logs_seq_num_seq` + bloqueo transaccional `pg_advisory_xact_lock`, e índice compuesto `ix_users_tenant_role_active`.
+      - Migración Alembic `0016` con rol `rosgrid_app` (`NOSUPERUSER NOBYPASSRLS`), función `SECURITY DEFINER` `fn_resolve_tenant_by_slug` *(reemplazada y eliminada posteriormente en migración `0018`)*, secuencia monotónica `audit_logs_seq_num_seq` + bloqueo transaccional `pg_advisory_xact_lock`, e índice compuesto `ix_users_tenant_role_active`.
       - Listener SQLAlchemy `after_begin` en `AsyncSession` que re-aplica `app.current_tenant_id` y `app.is_superadmin_global` automáticamente tras cada `await db.commit()` intermedio.
       - Bloqueo de escalación vertical/horizontal en `PATCH /api/v1/users/{id}`, aislamiento de tokens `mcp_only` en `deps.py`, filtro por `tenant_id` en `approvals.py` y pool TCP compartido `httpx.AsyncClient` en `MikrotikRestClient`.
     - **Frontend Vue 3, Nginx e Infraestructura CI/CD (`vue3/src/`, `vue3/nginx/default.conf`, `.github/workflows/01-backend-qa.yml`, `02-frontend-qa.yml`, `Makefile`):**
@@ -244,7 +244,7 @@ make audit
       - Validador centralizado `src/core/ssrf.py` (con `ROSGRID_OUTBOUND_ALLOWED_CIDRS` y `is_safe_smtp_target`), sufijo `/{inferred_id}` para `PATCH`/`DELETE` diferidos y persistencia de `EXPIRED` en `approvals.py`, guardias de feature flags y ownership en `mcp.py`, índices secundarios en KeyDB (`rg:sess_idx:*` y `rg:closing_tenants_set`) y latido `/tmp/worker_heartbeat`.
     - **Frontend Vue 3 y Suites QA 11X (`RouterWebFigLayout.vue`, `router/index.ts`, `templatePresets.ts`, `themes.css`, `UnifiedNetworkMap.vue`, `test_postgres_rls_and_alembic.unit.py`, `test_spec114_security_and_rls.unit.py`):**
       - Aislamiento `<keep-alive>` con `:key="`${routerId}:${String(route.name)}`"` y reconexión exponencial WS en `RouterWebFigLayout.vue`, preservación de estado previo en errores de sondeo en 7 vistas, 10 tópicos Syslog canónicos en `templatePresets.ts`, 20 alias `--rg-*` en `themes.css`, eliminación del componente muerto `OsmOnuMap.vue`, y nueva suite `@pytest.mark.integration` contra PostgreSQL 17.
-      - **Métricas Vigentes Certificadas (v1.2.0 / Hito 30.41):** **789 pruebas unitarias Backend Pytest** (`>= 95%` cobertura: `95.03%`) + **1 suite de integración PostgreSQL/Alembic/RLS**, **608 pruebas unitarias Frontend Vitest** en **83 suites** (`100% pass`), **28 bloques contractuales Front-Back (77 aserciones HTTP)**, y **185 escenarios BDD Karate API** + **132 escenarios BDD Karate UI** espejados en `docs/examples/`.
+      - **Métricas Vigentes Certificadas (v1.2.0 / Hito 30.41):** **789 pruebas unitarias Backend Pytest** (`>= 95%` cobertura: `95.03%`) + **1 suite de integración PostgreSQL/Alembic/RLS**, **608 pruebas unitarias Frontend Vitest** en **83 suites** (`100% pass`), **suite Front-Back (76 verificaciones HTTP)**, y **185 escenarios BDD Karate API** + **132 escenarios BDD Karate UI** espejados en `docs/examples/`.
 
 30. **Hito 30.40: Corrección del Flujo de Creación de Super Administrador Inicial (`Bootstrap`) y Confirmación 2FA TOTP en Tiempo Real, Supresión de Tormenta `401` en Pre-Auth y Tolerancia CSWSH de Proxy Inverso Nginx:**
     - **Backend FastAPI (`api/v1/auth.py`, `redis_layer/idempotency.py`, `core/csrf.py`, `api/v1/websockets.py`):**
@@ -320,3 +320,7 @@ make audit
       - **Frontend (`make test-frontend`):** **`90 archivos / 680 passed`**, cobertura **`95.05%`** (`lines`/`statements`, `>= 78%` branches, `>= 55%` functions).
       - **BDD y E2E en Docker Efímero:** Karate API (`fastapi/test/api_test.feature`): **`193/193 passed`** (`~@ignore`); Karate UI (`vue3/test/ui_business_flow.feature`): **`134/134 passed`**; Playwright E2E + Axe WCAG 2.1 AA (`vue3/e2e/`): **`19/19 passed`** (`0` violaciones); Lighthouse CI: **OK** (`Perf >= 0.90`, `A11y >= 0.95`).
       - **Producción Local y Seguridad:** `./scripts/probar-prod-local.sh`: **`29/29 passed`**; `./scripts/auditar-infra.sh` (`Trivy`): **`0 HIGH/CRITICAL`**; SBOM CycloneDX `1.7` (`Trivy 0.76.2`): **`140 pkg:pypi/ + 58 pkg:npm/`**; `verify_no_orphan_api_endpoints.py`: **`0 huérfanos`** sobre `403` rutas; `lint_test_antipatterns.py`: **`0 antipatrones`**; y `./.agents/scripts/certify_task_completion.sh --strict`: **`10/10 PASSED`**.
+
+36. **Auditoría Integral Pre-Producción `v1.3.0` (`M1` Backend + `M2` Frontend + `M3` Documentación/Infra + `E2E` Tier 1–4):**
+    - **Backend (`M1` — Alembic `0001..0020`):** **`908 passed`** (`95.03%` cobertura en `src/`), integración PostgreSQL 17 RLS/Alembic **`2/2 passed`**, `ruff`/`mypy --strict` (`143` archivos)/`radon cc` Grado A (`4.79`)/`bandit`/`pip-audit` `0` fallos, y Karate API canónico **`195/195 passed`** (`~@ignore`) + **`149`** escenarios E2E opacos Tier 1–4 (`r1_r2_opaque_audit.feature` + `v130_tier1_4_gaps.feature`).
+    - **Frontend (`M2`):** **`93 archivos / 744 passed`**, **`95.68%` Stmts / `95.68%` Lines / `81.66%` Branches / `65.92%` Funcs**, `0` componentes `.vue` huérfanos, paridad `11×30` RBAC FE/BE (`0` alias heredados), Playwright + Axe **`52/52 passed`** (`0` violaciones WCAG 2.1 AA), Lighthouse CI **OK** (`Perf >= 0.90`, `A11y >= 0.95`), y Karate UI BDD **`134/134 passed`** (`@smoke 16/16`).

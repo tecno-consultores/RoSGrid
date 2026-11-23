@@ -65,7 +65,9 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
 
   it('crea un nuevo perfil de seguridad válido tras desplegar el formulario', async () => {
     (http.get as unknown as Mock).mockResolvedValue({ data: mockProfiles });
-    (http.post as unknown as Mock).mockResolvedValueOnce({ data: { id: '*2', name: 'sec-guests' } });
+    (http.post as unknown as Mock).mockResolvedValueOnce({
+      data: { id: '*2', name: 'sec-guests' },
+    });
 
     const wrapper = mount(CapsmanSecurityProfilesModal, {
       props: {

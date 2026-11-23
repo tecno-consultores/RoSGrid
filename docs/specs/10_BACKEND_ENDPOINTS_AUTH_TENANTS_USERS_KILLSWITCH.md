@@ -86,8 +86,8 @@
 ```
 
 - **Efecto en Cookies HTTP (Set-Cookie):**
-  - Establece `__Host-rg_at` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=600`).
-  - Establece `__Host-rg_rt` (`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh; Max-Age=28800`).
+  - Establece `__Host-rg_at` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`).
+  - Establece `__Secure-rg_rt` (`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh; Max-Age=28800`).
   - Establece `rg_csrf` (`Secure; SameSite=Strict; Path=/; Max-Age=28800`).
 - **Response 200 OK (AuthSessionResponse):**
 
@@ -111,8 +111,8 @@
 
 ### **1.3 POST /api/v1/auth/refresh — Rotación Silenciosa de Refresh Token**
 
-- **Acceso:** Requiere cookie `__Host-rg_rt`.
-- **Respuesta 200 OK:** Rota el token en la familia de Redis (`rg:{tenant_id}:rt_family:{family_id}`), emite nuevas cookies `__Host-rg_at`, `__Host-rg_rt` y `rg_csrf`, y devuelve `{"status": "refreshed", "csrf_token": "..."}`.
+- **Acceso:** Requiere cookie `__Secure-rg_rt`.
+- **Respuesta 200 OK:** Rota el token en la familia de Redis (`rg:{tenant_id}:rt_family:{family_id}`), emite nuevas cookies `__Host-rg_at`, `__Secure-rg_rt` y `rg_csrf`, y devuelve `{"status": "refreshed", "csrf_token": "..."}`.
 - **Respuesta 401 Unauthorized:** Si el token expiró, la sesión fue destruida por *Kill-Switch* o se detectó robo por reúso (*Reuse Detection*).
 
 ### **1.4 POST /api/v1/auth/logout — Cierre de Sesión Propio**
@@ -237,7 +237,7 @@ Reemplaza o sincroniza de forma atómica los equipos MikroTik que ese técnico t
 - **Validaciones de Seguridad:**
   - Verifica que el usuario pertenezca al Tenant del solicitante (a menos que sea `SUPERADMIN_GLOBAL`).
   - Requiere que el usuario esté activo (`is_active = True`) y desbloqueado (`is_locked = False`).
-  - Rol de usuario restringido a: `SERVICE_ACCOUNT`, `TENANT_ADMIN` o `SUPERADMIN_GLOBAL`.
+  - Rol de usuario restringido exclusivamente a: `SERVICE_ACCOUNT`.
 - **Request Body (GenerateMcpTokenRequest):**
 
 ```json

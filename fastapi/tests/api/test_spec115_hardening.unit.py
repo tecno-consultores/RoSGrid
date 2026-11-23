@@ -219,6 +219,10 @@ async def test_field_ops_verify_fail_closed_without_fake_online_simulation(
         data = res_err.json()
         assert data["session_active"] is False
         assert data["ping_success"] is False
+        assert data["ping_avg_ms"] is None
+        assert data["uptime_seconds"] == 0
+        assert data["traffic_rx_kbps"] == "0.00"
+        assert data["traffic_tx_kbps"] == "0.00"
         assert data["assigned_ipv4"] is None
         assert svc.last_reachability_status == "OFFLINE"
     finally:

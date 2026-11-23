@@ -14,7 +14,7 @@ Todo el código generado DEBE mantener complejidad ciclomática **Grado A (`CC <
      - `ROSGRID_MCP_RATE_LIMIT_PER_MIN: int = 30` (Límite de peticiones MCP por minuto por `SERVICE_ACCOUNT` en KeyDB).
    - Si `settings.ROSGRID_MCP_ENABLED` es `False`, el endpoint `POST /api/v1/mcp` devuelve inmediatamente HTTP `404 Not Found` (`{"detail": "MCP endpoint is disabled"}`) sin procesar el payload.
 2. **Autenticación Exclusiva vía `SERVICE_ACCOUNT` + Validación CIDR:**
-   - El endpoint `/api/v1/mcp` exige un token Bearer válido perteneciente **exclusivamente** al rol #11 **`SERVICE_ACCOUNT`** (o `TENANT_ADMIN` / `SUPERADMIN_GLOBAL` en modo auditoría explícita).
+   - El endpoint `/api/v1/mcp` exige un token Bearer válido perteneciente **exclusivamente** al rol #11 **`SERVICE_ACCOUNT`** (con `scope: "mcp_only"` y `allowed_cidr_list` no vacío).
    - Valida que la IP de origen del cliente MCP esté autorizada en la lista blanca CIDR asociada a la cuenta de servicio y aplica el filtro de routers asignados (`user_router_permissions`) más la inyección de `SET LOCAL app.current_tenant_id` en PostgreSQL 17.
 3. **Protección contra Ruido Vecino (*Rate-Limiting* en KeyDB Multi-Hilo):**
    - Cada llamada a `/api/v1/mcp` incrementa un contador atómico con `TTL` de 60 segundos en KeyDB (`mcp:ratelimit:{tenant_id}:{user_id}`). Si supera `ROSGRID_MCP_RATE_LIMIT_PER_MIN`, responde con HTTP `429 Too Many Requests`.

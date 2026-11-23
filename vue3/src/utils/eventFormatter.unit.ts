@@ -2,7 +2,12 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect } from 'vitest';
-import { formatEventAction, formatEventMessage, isRawUuid, parseRawAuditString } from './eventFormatter';
+import {
+  formatEventAction,
+  formatEventMessage,
+  isRawUuid,
+  parseRawAuditString,
+} from './eventFormatter';
 
 const ROUTER_DOWN_ES = 'Router fuera de línea (sin respuesta)';
 
@@ -33,16 +38,12 @@ describe('eventFormatter.ts — Transformación de códigos internos a texto des
   });
 
   it('formatea eventos de caída masiva, red y bóveda', () => {
-    expect(formatEventAction('MASS_OUTAGE_TRIGGERED')).toBe(
-      'Alerta de caída masiva activada',
-    );
+    expect(formatEventAction('MASS_OUTAGE_TRIGGERED')).toBe('Alerta de caída masiva activada');
     expect(formatEventAction('ROUTER_DOWN')).toBe(ROUTER_DOWN_ES);
     expect(formatEventAction('CREDENTIAL_REVEALED')).toBe(
       'Credenciales de acceso reveladas en bóveda',
     );
-    expect(formatEventAction('ROUTER_CREATED')).toBe(
-      'Nuevo router dado de alta en inventario',
-    );
+    expect(formatEventAction('ROUTER_CREATED')).toBe('Nuevo router dado de alta en inventario');
   });
 
   it('aplica fallback legible cuando el evento no está en el catálogo', () => {
@@ -52,9 +53,7 @@ describe('eventFormatter.ts — Transformación de códigos internos a texto des
   });
 
   it('formatea mensajes completos con actor', () => {
-    expect(
-      formatEventMessage('LOGIN_FAILED_USER_INACTIVE', 'juan_operador'),
-    ).toBe(
+    expect(formatEventMessage('LOGIN_FAILED_USER_INACTIVE', 'juan_operador')).toBe(
       'Acceso denegado: Usuario inactivo o deshabilitado (por juan_operador)',
     );
 

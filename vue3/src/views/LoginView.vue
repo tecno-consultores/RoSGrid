@@ -5,9 +5,10 @@
   import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import QRCode from 'qrcode';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { validateStigPassword } from '@/utils/passwordPolicy';
   import RgBrandLogo from '@/components/common/RgBrandLogo.vue';
   import type { UserInfo } from '@/types';
 
@@ -363,11 +364,9 @@
       );
       return;
     }
-    if (bootstrapAdminPassword.value.length < 15) {
-      errorMessage.value = t(
-        'login.err_bootstrap_pass_len',
-        'La contraseña debe tener al menos 15 caracteres.',
-      );
+    const bootstrapPwCheck = validateStigPassword(bootstrapAdminPassword.value);
+    if (!bootstrapPwCheck.valid) {
+      errorMessage.value = t(bootstrapPwCheck.reasonKey, bootstrapPwCheck.fallbackMessage);
       return;
     }
     if (bootstrapAdminPassword.value !== bootstrapAdminPasswordConfirm.value) {
@@ -427,11 +426,9 @@
       errorMessage.value = t('login.err_all_required_reg', 'Todos los campos son obligatorios.');
       return;
     }
-    if (registerPassword.value.length < 8) {
-      errorMessage.value = t(
-        'login.err_reg_pass_len',
-        'La contraseña debe tener al menos 8 caracteres.',
-      );
+    const registerPwCheck = validateStigPassword(registerPassword.value);
+    if (!registerPwCheck.valid) {
+      errorMessage.value = t(registerPwCheck.reasonKey, registerPwCheck.fallbackMessage);
       return;
     }
     if (registerPassword.value !== registerPasswordConfirm.value) {
@@ -466,23 +463,10 @@
 
       currentStep.value = 'CREDENTIALS';
     } catch (err: unknown) {
-      const error = err as {
-        detail?: string;
-        message?: string;
-        data?: { detail?: string | Array<{ msg: string }> };
-      };
-      let detailStr = '';
-      if (typeof error.data?.detail === 'string') {
-        detailStr = error.data.detail;
-      } else if (Array.isArray(error.data?.detail)) {
-        detailStr = error.data.detail.map((d) => d.msg).join(', ');
-      } else if (error.detail) {
-        detailStr = error.detail;
-      } else if (error.message) {
-        detailStr = error.message;
-      }
-      errorMessage.value =
-        detailStr || t('login.err_reg_failed', 'Error al procesar la solicitud de registro.');
+      errorMessage.value = extractApiErrorMessage(
+        err,
+        t('login.err_reg_failed', 'Error al procesar la solicitud de registro.'),
+      );
     } finally {
       isLoading.value = false;
     }
@@ -539,11 +523,10 @@
 
 <template>
   <div class="login-wrapper">
-    <div
+    <main
       id="main-content"
       class="login-card"
       :class="{ 'login-card--wide': currentStep === 'BOOTSTRAP' || currentStep === 'REGISTER' }"
-      role="region"
       aria-labelledby="login-heading"
     >
       <header class="login-header">
@@ -552,13 +535,20 @@
           target="_blank"
           rel="noopener noreferrer"
           class="brand-logo"
-          :aria-label="t('login.official_site_aria', 'Sitio web oficial de RoSGrid (abre en una nueva pestaña)')"
+          :aria-label="
+            t(
+              'login.official_site_aria',
+              'Sitio web oficial de RoSGrid (abre en una nueva pestaña)',
+            )
+          "
           :title="t('login.official_site_title', 'Sitio web oficial de RoSGrid')"
         >
           <RgBrandLogo :size="64" img-class="brand-logo-img" />
         </a>
         <h1 id="login-heading" class="brand-title">RoSGrid</h1>
-        <p class="brand-subtitle">{{ t('login.brand_subtitle', 'Gestión Multi-Tenant para Flotas MikroTik RouterOS v7+') }}</p>
+        <p class="brand-subtitle">
+          {{ t('login.brand_subtitle', 'Gestión Multi-Tenant para Flotas MikroTik RouterOS v7+') }}
+        </p>
       </header>
 
       <!-- Banner de advertencia/motivo de redirección -->
@@ -602,17 +592,26 @@
         @submit.prevent="handleBootstrapSubmit"
       >
         <div class="bootstrap-intro">
-          <h2 class="section-title">{{ t('login.bootstrap_title', '🚀 Configuración Inicial de RoSGrid') }}</h2>
+          <h2 class="section-title">
+            {{ t('login.bootstrap_title', '🚀 Configuración Inicial de RoSGrid') }}
+          </h2>
           <p class="section-desc">
-            {{ t('login.bootstrap_desc_prefix', 'No se detectaron usuarios en la base de datos. Registra la Organización Principal y la cuenta del') }}
-            <strong>{{ t('login.bootstrap_desc_role', 'Super Administrador Global') }}</strong>.
+            {{
+              t(
+                'login.bootstrap_desc_prefix',
+                'No se detectaron usuarios en la base de datos. Registra la Organización Principal y la cuenta del',
+              )
+            }}
+            <strong>{{ t('login.bootstrap_desc_role', 'Super Administrador Global') }}</strong
+            >.
           </p>
         </div>
 
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-tenant-name" class="form-label">
-              {{ t('login.label_main_org', 'Organización Principal') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_main_org', 'Organización Principal') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-tenant-name"
@@ -627,7 +626,8 @@
 
           <div class="form-group">
             <label for="bootstrap-tenant-slug" class="form-label">
-              {{ t('login.label_org_slug', 'Slug de Organización') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_org_slug', 'Slug de Organización') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-tenant-slug"
@@ -650,7 +650,8 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-admin-user" class="form-label">
-              {{ t('login.label_superadmin_user', 'Usuario Super Administrador') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_superadmin_user', 'Usuario Super Administrador') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-user"
@@ -665,7 +666,8 @@
 
           <div class="form-group">
             <label for="bootstrap-admin-name" class="form-label">
-              {{ t('login.label_fullname', 'Nombre Completo') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_fullname', 'Nombre Completo') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="bootstrap-admin-name"
@@ -681,7 +683,8 @@
 
         <div class="form-group">
           <label for="bootstrap-admin-email" class="form-label">
-            {{ t('login.label_email', 'Correo Electrónico') }} <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_email', 'Correo Electrónico') }}
+            <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="bootstrap-admin-email"
@@ -697,13 +700,18 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="bootstrap-admin-pass" class="form-label">
-              {{ t('login.label_pass_min15', 'Contraseña (Mín. 15 caracteres)') }}&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_pass_min15', 'Contraseña (Mín. 15 caracteres)') }}&nbsp;<span
+                class="required"
+                aria-hidden="true"
+                >*</span
+              >
             </label>
             <input
               id="bootstrap-admin-pass"
               v-model="bootstrapAdminPassword"
               type="password"
               required
+              minlength="15"
               autocomplete="new-password"
               placeholder="••••••••••••"
               class="form-input"
@@ -713,13 +721,18 @@
 
           <div class="form-group">
             <label for="bootstrap-admin-pass-confirm" class="form-label">
-              {{ t('login.label_confirm_pass', 'Confirmar Contraseña') }}&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_confirm_pass', 'Confirmar Contraseña') }}&nbsp;<span
+                class="required"
+                aria-hidden="true"
+                >*</span
+              >
             </label>
             <input
               id="bootstrap-admin-pass-confirm"
               v-model="bootstrapAdminPasswordConfirm"
               type="password"
               required
+              minlength="15"
               autocomplete="new-password"
               placeholder="••••••••••••"
               class="form-input"
@@ -752,7 +765,8 @@
       >
         <div class="form-group">
           <label for="tenant-slug" class="form-label">
-            {{ t('login.label_org', 'Organización / Empresa') }} <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_org', 'Organización / Empresa') }}
+            <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="tenant-slug"
@@ -769,7 +783,8 @@
 
         <div class="form-group">
           <label for="login-email" class="form-label">
-            {{ t('login.label_user_or_email', 'Usuario o Correo') }} <span class="required" aria-hidden="true">*</span>
+            {{ t('login.label_user_or_email', 'Usuario o Correo') }}
+            <span class="required" aria-hidden="true">*</span>
           </label>
           <input
             id="login-email"
@@ -786,7 +801,8 @@
         <div class="form-group">
           <div class="label-row">
             <label for="login-password" class="form-label">
-              {{ t('login.label_password', 'Contraseña') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_password', 'Contraseña') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <button
               type="button"
@@ -819,7 +835,9 @@
         </button>
 
         <div v-if="isBootstrapped && registrationEnabled" class="register-footer-hint">
-          <span class="register-hint-text">{{ t('login.no_account_hint', '¿No tienes cuenta de operador?') }}</span>
+          <span class="register-hint-text">{{
+            t('login.no_account_hint', '¿No tienes cuenta de operador?')
+          }}</span>
           <button
             type="button"
             class="btn-switch-register"
@@ -844,16 +862,27 @@
         <div class="bootstrap-intro">
           <h2 class="section-title">{{ t('login.reg_title', '📝 Solicitud de Registro') }}</h2>
           <p class="section-desc">
-            {{ t('login.reg_desc_1', 'Ingresa tus datos para registrarte. Tu cuenta quedará en estado') }}
+            {{
+              t(
+                'login.reg_desc_1',
+                'Ingresa tus datos para registrarte. Tu cuenta quedará en estado',
+              )
+            }}
             <strong>{{ t('login.reg_desc_pending', 'Pendiente de Aprobación') }}</strong>
-            {{ t('login.reg_desc_2', 'y deberá ser autorizada por un Administrador antes de tu primer ingreso.') }}
+            {{
+              t(
+                'login.reg_desc_2',
+                'y deberá ser autorizada por un Administrador antes de tu primer ingreso.',
+              )
+            }}
           </p>
         </div>
 
         <div class="form-row-2col">
           <div class="form-group">
             <label for="reg-tenant-slug" class="form-label">
-              {{ t('login.label_org_reg', 'Organización / Empresa') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_org_reg', 'Organización / Empresa') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-tenant-slug"
@@ -874,7 +903,8 @@
 
           <div class="form-group">
             <label for="reg-username" class="form-label">
-              {{ t('login.label_username', 'Nombre de Usuario') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_username', 'Nombre de Usuario') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-username"
@@ -892,7 +922,8 @@
         <div class="form-row-2col">
           <div class="form-group">
             <label for="reg-email" class="form-label">
-              {{ t('login.label_email_reg', 'Correo Electrónico') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_email_reg', 'Correo Electrónico') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-email"
@@ -908,7 +939,8 @@
 
           <div class="form-group">
             <label for="reg-fullname" class="form-label">
-              {{ t('login.label_first_last_name', 'Nombre y Apellido') }} <span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_first_last_name', 'Nombre y Apellido') }}
+              <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="reg-fullname"
@@ -926,7 +958,11 @@
           <div class="form-group">
             <div class="label-row">
               <label for="reg-password" class="form-label">
-                {{ t('login.label_pass_min8', 'Contraseña (Mín. 8 caract.)') }}&nbsp;<span class="required" aria-hidden="true">*</span>
+                {{ t('login.label_pass_min15', 'Contraseña (Mín. 15 caracteres)') }}&nbsp;<span
+                  class="required"
+                  aria-hidden="true"
+                  >*</span
+                >
               </label>
               <button
                 type="button"
@@ -942,6 +978,7 @@
               v-model="registerPassword"
               :type="showRegisterPassword ? 'text' : 'password'"
               required
+              minlength="15"
               autocomplete="new-password"
               placeholder="••••••••••••"
               class="form-input"
@@ -951,13 +988,18 @@
 
           <div class="form-group">
             <label for="reg-password-confirm" class="form-label">
-              {{ t('login.label_confirm_pass_reg', 'Confirmar Contraseña') }}&nbsp;<span class="required" aria-hidden="true">*</span>
+              {{ t('login.label_confirm_pass_reg', 'Confirmar Contraseña') }}&nbsp;<span
+                class="required"
+                aria-hidden="true"
+                >*</span
+              >
             </label>
             <input
               id="reg-password-confirm"
               v-model="registerPasswordConfirm"
               :type="showRegisterPassword ? 'text' : 'password'"
               required
+              minlength="15"
               autocomplete="new-password"
               placeholder="••••••••••••"
               class="form-input"
@@ -991,9 +1033,16 @@
 
       <!-- ETAPA 2A: Enrolamiento Inicial 2FA TOTP -->
       <div v-else-if="currentStep === 'ENROLL_2FA'" class="enroll-container">
-        <h2 class="step-title">{{ t('login.enroll_title', 'Enrolamiento de Seguridad 2FA (Obligatorio)') }}</h2>
+        <h2 class="step-title">
+          {{ t('login.enroll_title', 'Enrolamiento de Seguridad 2FA (Obligatorio)') }}
+        </h2>
         <p class="step-desc">
-          {{ t('login.enroll_desc', 'Escanea el código QR desde tu aplicación autenticadora (Google Authenticator, Aegis o FreeOTP).') }}
+          {{
+            t(
+              'login.enroll_desc',
+              'Escanea el código QR desde tu aplicación autenticadora (Google Authenticator, Aegis o FreeOTP).',
+            )
+          }}
         </p>
 
         <div class="qr-canvas-box">
@@ -1005,13 +1054,20 @@
         </div>
 
         <div class="secret-manual-box">
-          <span class="secret-label">{{ t('login.secret_manual_label', 'Clave Secreta Manual:') }}</span>
+          <span class="secret-label">{{
+            t('login.secret_manual_label', 'Clave Secreta Manual:')
+          }}</span>
           <code class="secret-key">{{ secretKey }}</code>
         </div>
 
         <div v-if="backupCodes.length > 0" class="backup-codes-box">
           <p class="backup-note">
-            {{ t('login.backup_note', 'Guarda estos códigos de recuperación en caso de pérdida de tu dispositivo:') }}
+            {{
+              t(
+                'login.backup_note',
+                'Guarda estos códigos de recuperación en caso de pérdida de tu dispositivo:',
+              )
+            }}
           </p>
           <button type="button" class="btn-download-backup" @click="downloadBackupCodes">
             {{ t('login.download_backup_btn', '💾 Descargar Códigos de Emergencia (.txt)') }}
@@ -1020,7 +1076,9 @@
 
         <form class="confirm-form" @submit.prevent="handleEnrollConfirm">
           <label for="enroll-totp-input" class="form-label">
-            {{ t('login.enroll_totp_label', 'Ingresa el código de 6 dígitos generado por tu app:') }}
+            {{
+              t('login.enroll_totp_label', 'Ingresa el código de 6 dígitos generado por tu app:')
+            }}
           </label>
           <input
             id="enroll-totp-input"
@@ -1037,7 +1095,8 @@
           />
 
           <div class="timer-countdown" aria-live="polite">
-            {{ t('login.time_remaining', 'Tiempo restante:') }} <strong>{{ challengeCountdown }}s</strong>
+            {{ t('login.time_remaining', 'Tiempo restante:') }}
+            <strong>{{ challengeCountdown }}s</strong>
           </div>
 
           <button type="submit" class="btn-submit" :disabled="isLoading || totpCode.length !== 6">
@@ -1062,8 +1121,14 @@
         <p class="step-desc">
           {{
             isUsingBackupCode
-              ? t('login.verify_backup_desc', 'Introduce uno de tus códigos de recuperación de 8 caracteres alfanuméricos.')
-              : t('login.verify_2fa_desc', 'Introduce el código de 6 dígitos que muestra tu aplicación autenticadora.')
+              ? t(
+                  'login.verify_backup_desc',
+                  'Introduce uno de tus códigos de recuperación de 8 caracteres alfanuméricos.',
+                )
+              : t(
+                  'login.verify_2fa_desc',
+                  'Introduce el código de 6 dígitos que muestra tu aplicación autenticadora.',
+                )
           }}
         </p>
 
@@ -1097,7 +1162,8 @@
           </div>
 
           <div class="timer-countdown" aria-live="polite">
-            {{ t('login.challenge_valid_for', 'Desafío válido por:') }} <strong>{{ challengeCountdown }}s</strong>
+            {{ t('login.challenge_valid_for', 'Desafío válido por:') }}
+            <strong>{{ challengeCountdown }}s</strong>
           </div>
 
           <button
@@ -1123,7 +1189,10 @@
             {{
               isUsingBackupCode
                 ? t('login.use_dynamic_app_code', '← Usar código dinámico de la app (6 dígitos)')
-                : t('login.use_backup_code_btn', '🔑 ¿No tienes tu app? Usar código de respaldo (8 caracteres)')
+                : t(
+                    'login.use_backup_code_btn',
+                    '🔑 ¿No tienes tu app? Usar código de respaldo (8 caracteres)',
+                  )
             }}
           </button>
 
@@ -1140,7 +1209,7 @@
           </button>
         </form>
       </div>
-    </div>
+    </main>
 
     <!-- Pie de página Institucional y Enlaces Oficiales (Subtarea 16.5) -->
     <footer class="login-footer" role="contentinfo">
@@ -1270,7 +1339,9 @@
     height: 64px;
     object-fit: contain;
     filter: drop-shadow(0 0 16px rgba(0, 240, 255, 0.45));
-    transition: transform 0.25s ease, filter 0.25s ease;
+    transition:
+      transform 0.25s ease,
+      filter 0.25s ease;
   }
 
   .brand-logo:hover .brand-logo-img {

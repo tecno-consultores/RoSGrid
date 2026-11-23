@@ -4,7 +4,7 @@
 """Suite de Pruebas Unitarias para Endpoints DHCPv4 y Pila Dual IPv6 WebFig v7."""
 
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -56,6 +56,10 @@ def fake_client_and_router() -> tuple[Router, AsyncMock]:
 async def test_webfig_dhcp_servers_crud(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -97,6 +101,10 @@ async def test_webfig_dhcp_servers_crud(fake_client_and_router: tuple[Router, As
 async def test_webfig_dhcp_networks_crud(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -137,6 +145,10 @@ async def test_webfig_dhcp_networks_crud(fake_client_and_router: tuple[Router, A
 async def test_webfig_dhcp_clients_crud_and_actions(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -191,6 +203,10 @@ async def test_webfig_dhcp_clients_crud_and_actions(fake_client_and_router: tupl
 async def test_webfig_ipv6_addresses_crud(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -223,6 +239,10 @@ async def test_webfig_ipv6_addresses_crud(fake_client_and_router: tuple[Router, 
 async def test_webfig_ipv6_dhcp_client_crud(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -256,6 +276,10 @@ async def test_webfig_ipv6_dhcp_client_crud(fake_client_and_router: tuple[Router
 async def test_webfig_ipv6_dhcp_server_crud(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -287,6 +311,10 @@ async def test_webfig_ipv6_dhcp_server_crud(fake_client_and_router: tuple[Router
 async def test_webfig_ipv6_pools_and_ndp(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (
@@ -331,6 +359,12 @@ async def test_webfig_dhcp_idempotent_creation_on_duplicate(
 
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
+    db.add = MagicMock()
+    claims_l1 = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "SUPPORT_L1"}
     claims_l2 = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "SUPPORT_L2"}
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "TENANT_ADMIN"}
 
@@ -354,14 +388,22 @@ async def test_webfig_dhcp_idempotent_creation_on_duplicate(
         patch("src.api.v1.webfig_ip.get_router_and_client", return_value=(r, client)),
         patch("src.api.v1.webfig_ip.invalidate_webfig_cache", new_callable=AsyncMock),
     ):
-        res_l2 = await api_wf_ip.create_pool(
+        res_l1 = await api_wf_ip.create_pool(
+            r.id,
+            IpPoolCreateRequest(name="pool-ether1", ranges="192.168.88.10-192.168.88.254"),
+            claims=claims_l1,
+            db=db,
+        )
+        assert isinstance(res_l1, JSONResponse)
+        assert res_l1.status_code == 202
+
+        res_l2_pool = await api_wf_ip.create_pool(
             r.id,
             IpPoolCreateRequest(name="pool-ether1", ranges="192.168.88.10-192.168.88.254"),
             claims=claims_l2,
             db=db,
         )
-        assert isinstance(res_l2, JSONResponse)
-        assert res_l2.status_code == 202
+        assert res_l2_pool.get("ret") == "*existing1"
 
         res_pool = await api_wf_ip.create_pool(
             r.id,
@@ -403,6 +445,10 @@ async def test_webfig_dhcp_lease_create_static_and_ntp_network(
 
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": "tenant_admin"}
 
     with (

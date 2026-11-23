@@ -101,7 +101,7 @@ Cumple el requerimiento de que **el administrador asigne a cada usuario exactame
 - **Pestaña "Solicitudes Pendientes" en la Vista de Usuarios:**
   - Muestra un badge con el conteo de operadores en espera de aprobación.
   - Cada fila presenta los datos del solicitante (nombre, usuario, correo, fecha de solicitud).
-  - **Selector de Rol y Acceso:** Menú desplegable táctil para elegir el rol operativo que se otorgará (ej. `SUPPORT_L1`, `SUPPORT_L2`, `OPERATOR_RW`).
+  - **Selector de Rol y Acceso:** Menú desplegable táctil para elegir el rol operativo que se otorgará (ej. `SUPPORT_L1`, `SUPPORT_L2`, `SUPPORT_L3`).
   - **Acción "Aprobar" (Verde):** Ejecuta `PUT /api/v1/users/{user_id}/approve`, activando la cuenta y registrando el evento de auditoría WORM.
   - **Acción "Rechazar" (Rojo):** Ejecuta `DELETE /api/v1/users/{user_id}/reject` con confirmación, eliminando o revocando la solicitud de manera limpia y sin corromper la inmutabilidad de la base de datos.
 
@@ -109,7 +109,7 @@ Cumple el requerimiento de que **el administrador asigne a cada usuario exactame
 
 Permite a los administradores generar y entregar Bearer Tokens JWT de larga duración para agentes de IA (Claude Desktop, Hermes Agent, scripts de automatización) sin depender exclusivamente del terminal:
 
-- **Activación:** Botón táctico **`⚡ Token MCP`** en cada fila de usuario autorizado (`SERVICE_ACCOUNT`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
+- **Activación:** Botón táctico **`⚡ Token MCP`** en cada fila de usuario con rol `SERVICE_ACCOUNT`.
 - **Selector de Vigencia:** Presets de 30, 90, 180, 365 (1 año) y 730 (2 años) días.
 - **Validaciones Visuales:** Alerta de seguridad si la cuenta de servicio no tiene segmentos de red configurados en su lista blanca CIDR.
 - **Emisión Segura:** Invoca `POST /api/v1/users/{user_id}/mcp-token` con clave de idempotencia y registra la sesión directamente en KeyDB.

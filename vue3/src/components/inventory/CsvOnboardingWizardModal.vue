@@ -3,9 +3,12 @@
 
 <script setup lang="ts">
   import { ref, onMounted, onBeforeUnmount } from 'vue';
-  import { http, resolveUrl } from '@/api/httpClient';
+  import { http, resolveUrl, ApiError, extractApiErrorMessage } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { CsvDryRunResponse } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -27,6 +30,16 @@
     }
   }
 
+  const MAX_CSV_BYTES = 2 * 1024 * 1024;
+  const MAX_CSV_ROWS = 500;
+
+  function getCsvTooLargeError(): string {
+    return t(
+      'inventory.csv_wizard.err_file_too_large',
+      'El archivo CSV excede el límite máximo permitido de 2 MB (HTTP 413).',
+    );
+  }
+
   const step = ref<1 | 2>(1);
   const isProcessing = ref(false);
   const errorMessage = ref('');
@@ -44,14 +57,23 @@
   function handleFileChange(event: Event) {
     const target = event.target as HTMLInputElement;
     if (target.files && target.files.length > 0) {
-      selectedFile.value = target.files[0];
-      errorMessage.value = '';
+      const file = target.files[0];
+      selectedFile.value = file;
+      if (file.size > MAX_CSV_BYTES) {
+        errorMessage.value = getCsvTooLargeError();
+      } else {
+        errorMessage.value = '';
+      }
     }
   }
 
   async function handleDryRunSubmit() {
     if (!selectedFile.value) {
-      errorMessage.value = 'Por favor, selecciona un archivo .csv para validar.';
+      errorMessage.value = t('inventory.csv_wizard.err_no_file');
+      return;
+    }
+    if (selectedFile.value.size > MAX_CSV_BYTES) {
+      errorMessage.value = getCsvTooLargeError();
       return;
     }
 
@@ -67,15 +89,20 @@
         formData,
       );
       dryRunResult.value = res.data;
+      if (res.data && res.data.total_rows > MAX_CSV_ROWS) {
+        errorMessage.value = t(
+          'inventory.csv_wizard.err_max_rows',
+          `El archivo CSV supera el límite máximo de ${MAX_CSV_ROWS} filas por importación.`,
+        );
+      }
       step.value = 2;
       refreshNetworkRoles();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        'Error al validar el archivo CSV con el servidor';
+      if (rawErr instanceof ApiError && rawErr.status === 413) {
+        errorMessage.value = extractApiErrorMessage(rawErr, getCsvTooLargeError());
+      } else {
+        errorMessage.value = extractApiErrorMessage(rawErr, t('inventory.csv_wizard.err_dry_run'));
+      }
     } finally {
       isProcessing.value = false;
     }
@@ -83,6 +110,10 @@
 
   async function handleCommitImport() {
     if (!selectedFile.value) return;
+    if (selectedFile.value.size > MAX_CSV_BYTES) {
+      errorMessage.value = getCsvTooLargeError();
+      return;
+    }
     isProcessing.value = true;
     errorMessage.value = '';
 
@@ -100,12 +131,11 @@
       resetState();
       emit('close');
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        'Error al importar los equipos en el servidor';
+      if (rawErr instanceof ApiError && rawErr.status === 413) {
+        errorMessage.value = extractApiErrorMessage(rawErr, getCsvTooLargeError());
+      } else {
+        errorMessage.value = extractApiErrorMessage(rawErr, t('inventory.csv_wizard.err_commit'));
+      }
     } finally {
       isProcessing.value = false;
     }
@@ -135,12 +165,12 @@
     <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="csv-wizard-title">
       <header class="modal-header">
         <h2 id="csv-wizard-title" class="modal-title">
-          Asistente de Importación Masiva CSV (Paso {{ step }} de 2)
+          {{ t('inventory.csv_wizard.title', { step }) }}
         </h2>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal de importación"
+          :aria-label="t('inventory.csv_wizard.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -155,18 +185,17 @@
         <!-- PASO 1: Selección de Archivo y Dry-Run -->
         <div v-if="step === 1" class="step-content">
           <p class="step-help">
-            Carga una lista de routers MikroTik para validar la estructura antes de importarlos a la
-            base de datos.
+            {{ t('inventory.csv_wizard.step1_help') }}
           </p>
 
           <div class="template-box">
-            <span>¿No tienes la plantilla oficial?</span>
+            <span>{{ t('inventory.csv_wizard.no_template') }}</span>
             <a
               :href="templateDownloadUrl"
               download="rosgrid-inventario-plantilla.csv"
               class="btn-download-template"
             >
-              📄 Descargar Plantilla .CSV
+              {{ t('inventory.csv_wizard.download_template') }}
             </a>
           </div>
 
@@ -174,11 +203,7 @@
             <label for="csv-file-input" class="file-label">
               <span class="file-icon" aria-hidden="true">📂</span>
               <span class="file-instruction">
-                {{
-                  selectedFile
-                    ? selectedFile.name
-                    : 'Haz clic para seleccionar o arrastra tu archivo .csv'
-                }}
+                {{ selectedFile ? selectedFile.name : t('inventory.csv_wizard.drop_instruction') }}
               </span>
               <input
                 id="csv-file-input"
@@ -194,26 +219,33 @@
         <!-- PASO 2: Resultados del Dry-Run y Confirmación -->
         <div v-else class="step-content">
           <div v-if="dryRunResult" class="dryrun-summary">
-            <span class="badge-valid"> ✓ {{ dryRunResult.valid_rows_count }} filas válidas </span>
+            <span class="badge-valid">
+              {{ t('inventory.csv_wizard.valid_rows', { count: dryRunResult.valid_rows_count }) }}
+            </span>
             <span v-if="dryRunResult.invalid_rows_count > 0" class="badge-invalid">
-              ⛔ {{ dryRunResult.invalid_rows_count }} filas con error
+              {{
+                t('inventory.csv_wizard.invalid_rows', { count: dryRunResult.invalid_rows_count })
+              }}
             </span>
           </div>
 
           <p class="step-help">
-            Revisa la previsualización de datos. Solo se importarán los equipos válidos:
+            {{ t('inventory.csv_wizard.step2_help') }}
           </p>
 
           <div class="table-scroll">
-            <table class="rg-preview-table" aria-label="Previsualización de importación">
+            <table
+              class="rg-preview-table"
+              :aria-label="t('inventory.csv_wizard.preview_table_aria')"
+            >
               <thead>
                 <tr>
-                  <th scope="col">Línea</th>
-                  <th scope="col">Estado</th>
-                  <th scope="col">Nombre</th>
-                  <th scope="col">IP</th>
-                  <th scope="col">Serial</th>
-                  <th scope="col">Observación</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_line') }}</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_status') }}</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_name') }}</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_ip') }}</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_serial') }}</th>
+                  <th scope="col">{{ t('inventory.csv_wizard.th_notes') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -225,7 +257,11 @@
                   <td>{{ row.line }}</td>
                   <td>
                     <span :class="row.is_valid ? 'text-ok' : 'text-err'">
-                      {{ row.is_valid ? 'Válido' : 'Inválido' }}
+                      {{
+                        row.is_valid
+                          ? t('inventory.csv_wizard.status_valid')
+                          : t('inventory.csv_wizard.status_invalid')
+                      }}
                     </span>
                   </td>
                   <td>
@@ -237,7 +273,7 @@
                   <td>
                     <code>{{ row.serial_number }}</code>
                   </td>
-                  <td>{{ row.error || 'Listo para importar' }}</td>
+                  <td>{{ row.error || t('inventory.csv_wizard.ready_to_import') }}</td>
                 </tr>
               </tbody>
             </table>
@@ -253,11 +289,11 @@
           :disabled="isProcessing"
           @click="step = 1"
         >
-          ← Volver a cargar archivo
+          {{ t('inventory.csv_wizard.btn_back') }}
         </button>
 
         <button type="button" class="btn-secondary" :disabled="isProcessing" @click="emit('close')">
-          Cancelar
+          {{ t('common.cancel') }}
         </button>
 
         <button
@@ -267,7 +303,11 @@
           :disabled="isProcessing"
           @click="handleDryRunSubmit"
         >
-          {{ isProcessing ? 'Validando...' : 'Validar Archivo (Dry-Run) →' }}
+          {{
+            isProcessing
+              ? t('inventory.csv_wizard.btn_validating')
+              : t('inventory.csv_wizard.btn_validate')
+          }}
         </button>
 
         <button
@@ -279,8 +319,10 @@
         >
           {{
             isProcessing
-              ? 'Importando...'
-              : `Confirmar e Importar ${dryRunResult?.valid_rows_count} Equipos`
+              ? t('inventory.csv_wizard.btn_importing')
+              : t('inventory.csv_wizard.btn_confirm_import', {
+                  count: dryRunResult?.valid_rows_count ?? 0,
+                })
           }}
         </button>
       </footer>
@@ -383,7 +425,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition:
+      background 0.15s ease,
+      color 0.15s ease;
   }
 
   .btn-download-template:hover {

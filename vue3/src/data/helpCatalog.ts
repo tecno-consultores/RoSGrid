@@ -53,7 +53,14 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Los indicadores de salud se calculan mediante /rest/system/resource y /rest/system/health en RouterOS v7.13+.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+    ],
   },
   inventory: {
     routeKey: 'inventory',
@@ -90,7 +97,13 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Requiere el servicio www-ssl activo en /ip/service y usuario con políticas api,rest-api,read,write,ftp,test,reboot,policy,sensitive.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'INVENTORY_MANAGER', 'SUPERVISOR', 'SUPPORT_L3'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'INVENTORY_MANAGER',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+    ],
   },
   wallboard: {
     routeKey: 'wallboard',
@@ -116,7 +129,15 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Integra alertas ópticas SFP+ DDM (/rest/interface/ethernet/monitor) y caídas de sesiones BGP/OSPF.',
     ],
-    relatedRoles: ['NOC_MONITOR', 'SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1'],
+    relatedRoles: [
+      'NOC_MONITOR',
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+    ],
   },
   approvals: {
     routeKey: 'approvals',
@@ -200,7 +221,15 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Correlaciona sesiones /rest/ppp/active y /rest/ip/dhcp-server/lease con coordenadas registradas.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1', 'FIELD_TECH'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+      'FIELD_TECH',
+    ],
   },
   'field-tech': {
     routeKey: 'field-tech',
@@ -226,7 +255,15 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Utiliza /rest/tool/ping con paquetes de 64B, 512B y 1472B (do-not-fragment) para detectar problemas de MTU.',
     ],
-    relatedRoles: ['FIELD_TECH', 'SUPPORT_L1', 'SUPPORT_L2', 'SUPPORT_L3', 'SUPERVISOR', 'TENANT_ADMIN', 'SUPERADMIN_GLOBAL'],
+    relatedRoles: [
+      'FIELD_TECH',
+      'SUPPORT_L1',
+      'SUPPORT_L2',
+      'SUPPORT_L3',
+      'SUPERVISOR',
+      'TENANT_ADMIN',
+      'SUPERADMIN_GLOBAL',
+    ],
   },
   'topology-l2': {
     routeKey: 'topology-l2',
@@ -278,7 +315,14 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Ejecuta /rest/export con formato compact para obtener una salida determinista libre de ruido.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'AUDITOR'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'AUDITOR',
+    ],
   },
   'bulk-ops': {
     routeKey: 'bulk-ops',
@@ -485,8 +529,7 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
       },
       {
         title: 'Programar Actualización desde Operaciones Masivas',
-        description:
-          'Pasa los equipos vulnerables al orquestador de actualizaciones PoE-Aware.',
+        description: 'Pasa los equipos vulnerables al orquestador de actualizaciones PoE-Aware.',
       },
     ],
     safetyAndGovernance: [
@@ -547,7 +590,14 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Consume /rest/system/resource, /rest/system/health y /rest/interface en intervalos ligeros no bloqueantes.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+    ],
   },
   'webfig-interfaces': {
     routeKey: 'webfig-interfaces',
@@ -589,8 +639,7 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     keyActions: [
       {
         title: 'Crear, Editar y Eliminar Bridges',
-        description:
-          'Configura bridges con protocolo RSTP/MSTP, vlan-filtering y dhcp-snooping.',
+        description: 'Configura bridges con protocolo RSTP/MSTP, vlan-filtering y dhcp-snooping.',
       },
       {
         title: 'Asignar, Editar PVID o Sacar Puertos del Bridge',
@@ -785,7 +834,14 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Opera sobre /rest/ppp/active, /rest/ppp/secret, /rest/ppp/profile, /rest/interface/pppoe-server/server y /rest/queue/simple.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+    ],
   },
   'webfig-tools': {
     routeKey: 'webfig-tools',
@@ -811,7 +867,15 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Invoca POST /rest/tool/ping y POST /rest/tool/traceroute con parámetros validados contra inyección.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1', 'FIELD_TECH'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+      'FIELD_TECH',
+    ],
   },
   'webfig-syslog': {
     routeKey: 'webfig-syslog',
@@ -837,7 +901,15 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
     mikrotikV7Notes: [
       'Reconoce automáticamente los 9 tópicos configurados por la plantilla oficial rosgridsyslog en /system/logging.',
     ],
-    relatedRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2', 'SUPPORT_L1', 'AUDITOR'],
+    relatedRoles: [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+      'SUPPORT_L1',
+      'AUDITOR',
+    ],
   },
   'webfig-layer2': {
     routeKey: 'webfig-layer2',
@@ -975,8 +1047,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
       },
       {
         title: 'Approve & Execute with Safe Mode (60s)',
-        description:
-          'Authorize execution on the router protected by automatic 60-second rollback.',
+        description: 'Authorize execution on the router protected by automatic 60-second rollback.',
       },
       {
         title: 'Reject with Audited Reason',
@@ -1005,8 +1076,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
       },
       {
         title: 'Manage Corporate IPv6 & PD Prefixes',
-        description:
-          'Administer /48, /56, and /64 blocks synchronized with MikroTik router pools.',
+        description: 'Administer /48, /56, and /64 blocks synchronized with MikroTik router pools.',
       },
     ],
     safetyAndGovernance: [
@@ -1029,8 +1099,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
       },
       {
         title: 'Run Quick Diagnostics from Map Pin',
-        description:
-          'Select any node to inspect its PPPoE/DHCP session and optical signal levels.',
+        description: 'Select any node to inspect its PPPoE/DHCP session and optical signal levels.',
       },
     ],
     safetyAndGovernance: [
@@ -1145,8 +1214,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
     keyActions: [
       {
         title: 'Schedule Maintenance Window',
-        description:
-          'Define title, UTC time window, technical reason, and target routers.',
+        description: 'Define title, UTC time window, technical reason, and target routers.',
       },
       {
         title: 'Auto-Deletion on Expiry (Hito 27.12.7)',
@@ -1302,8 +1370,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
       },
       {
         title: 'Schedule Upgrade via Bulk Operations',
-        description:
-          'Forward vulnerable routers directly to the PoE-Aware upgrade orchestrator.',
+        description: 'Forward vulnerable routers directly to the PoE-Aware upgrade orchestrator.',
       },
     ],
     safetyAndGovernance: [
@@ -1596,8 +1663,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
       },
       {
         title: 'Run Traceroute & Inspect Path Latency',
-        description:
-          'Pinpoint hops exhibiting high latency or packet loss along the path.',
+        description: 'Pinpoint hops exhibiting high latency or packet loss along the path.',
       },
     ],
     safetyAndGovernance: [
@@ -1615,8 +1681,7 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
     keyActions: [
       {
         title: 'Filter Events by Topic or Keyword',
-        description:
-          'Quickly isolate login attempts, config changes, or firewall drops.',
+        description: 'Quickly isolate login attempts, config changes, or firewall drops.',
       },
       {
         title: 'Pause / Resume Live Stream',

@@ -75,6 +75,10 @@ def fake_op_context() -> dict[str, Any]:
     client.delete.return_value = {}
     client.close = AsyncMock()
     db = AsyncMock()
+    db.add = MagicMock()
+    db_exec_res = MagicMock()
+    db_exec_res.scalar_one_or_none.return_value = None
+    db.execute.return_value = db_exec_res
 
     async def fake_refresh(instance: Any) -> None:
         if getattr(instance, "id", None) is None:
@@ -400,6 +404,7 @@ async def test_backups_trigger_deduplication(fake_op_context: dict[str, Any]) ->
     ctx = fake_op_context
     claims = ctx["claims"]
     db = AsyncMock()
+    db.add = MagicMock()
     fake_req = MagicMock()
     fake_req.client.host = "127.0.0.1"
 

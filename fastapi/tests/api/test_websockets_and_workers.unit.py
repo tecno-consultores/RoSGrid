@@ -6,6 +6,7 @@
 import asyncio
 import json
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -129,7 +130,12 @@ def test_ensure_and_cancel_poller_task() -> None:
     with patch("asyncio.create_task") as mock_create:
         mock_task = MagicMock()
         mock_task.done.return_value = False
-        mock_create.return_value = mock_task
+
+        def _consume_coro(coro: Any) -> MagicMock:
+            coro.close()
+            return mock_task
+
+        mock_create.side_effect = _consume_coro
         ensure_poller_active(t_id, r_id)
         mock_create.assert_called_once()
 
@@ -279,6 +285,7 @@ async def test_alert_dispatcher_channels() -> None:
 @pytest.mark.asyncio
 async def test_backup_single_router(sample_router: Router) -> None:
     session = AsyncMock()
+    session.add = MagicMock()
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None
     session.execute.return_value = mock_res
@@ -294,6 +301,10 @@ async def test_backup_single_router(sample_router: Router) -> None:
 @pytest.mark.asyncio
 async def test_vault_rotation_worker_single(sample_router: Router) -> None:
     session = AsyncMock()
+    session.add = MagicMock()
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalar_one_or_none.return_value = None
+    session.execute.return_value = mock_exec_res
     assert sample_router.vault is not None
 
     client = AsyncMock()

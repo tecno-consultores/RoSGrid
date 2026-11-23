@@ -20,7 +20,7 @@ Este manual detalla los requerimientos de infraestructura, la configuración de 
 - **Acceso a Routers MikroTik:** La red interna de RoSGrid o el host de despliegue debe tener visibilidad IP bidireccional hacia el puerto HTTPS/REST (predeterminado `443` o el puerto personalizado configurado en `api_port` para `/ip/service/www-ssl`) de cada router.
 - **Puertos Expuestos:**
   - `8085/TCP` (`ROSGRID_WEB_PORT=8085`): Interfaz Web y punto de entrada unificado Nginx (`rosgrid-ui`, escuchando internamente en `:8080` sin privilegios `non-root`).
-  - `5514/UDP` (y alias `514:5514/UDP` mediante `ROSGRID_SYSLOG_PORT=5514`): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
+  - `5514/UDP` (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
   - Las bases de datos PostgreSQL (`5432`) y KeyDB (`6379`) permanecen estrictamente aisladas en la red interna `rosgrid_internal_net` sin mapeo de puertos hacia el host.
 
 ```mermaid
@@ -37,7 +37,7 @@ flowchart TD
     
     API -->|HTTPS 443 /rest/* Pool TLS Keep-Alive| MT["Flota MikroTik RouterOS v7"]
     Worker -->|HTTPS 443 /rest/* Sondeo 180s / Backups| MT
-    MT -.->|UDP 5514 / 514 Syslog BSD| Worker
+    MT -.->|UDP 5514 Syslog BSD| Worker
 ```
 
 ---
@@ -57,7 +57,7 @@ chmod 600 .env
 | :--- | :--- | :--- | :--- |
 | `ROSGRID_ENV` | String | `production` | Entorno de ejecución (`production`, `qa_test`, `development`). En `production`, Swagger y OpenAPI se ocultan permanentemente. |
 | `ROSGRID_WEB_PORT` | Entero | `8085` | Puerto TCP expuesto en el host donde escucha el proxy inverso Nginx de RoSGrid (mapeado hacia `:8080` interno). |
-| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (expuesto en `5514/UDP` y `514:5514/UDP`). |
+| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (puerto único no privilegiado `${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
 | `ROSGRID_INSTALL_DIR` | String | `/opt/rosgrid` | Directorio de destino en el host para instalación remota o standalone desatendida vía curl (`scripts/instalar-rosgrid.sh`). |
 | `POSTGRES_HOST` | String | `rosgrid_db` | Hostname o dirección IP del servidor PostgreSQL 17 (permite conectar clústeres externos o DB administrada). |
 | `POSTGRES_PORT` | Entero | `5432` | Puerto de conexión al servicio PostgreSQL. |
@@ -326,7 +326,7 @@ En una instalación limpia con base de datos virgen (`COUNT(users) == 0`), RoSGr
          --tenant-slug "master" \
          --username "superadmin" \
          --email "admin@rosgrid.local" \
-         --password "ClaveSegura123!" \
+         --password "ClaveSegura2026!#1" \
          --full-name "Super Administrador"
      ```
 

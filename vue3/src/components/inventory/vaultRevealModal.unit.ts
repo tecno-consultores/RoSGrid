@@ -127,12 +127,13 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.vm.$nextTick();
     expect(wrapper.find('.btn-copy').text()).toBe('Copiar');
 
-    // Avanzar el reloj 31 segundos para validar autodestrucción en memoria RAM
-    vi.advanceTimersByTime(31000);
+    // Avanzar el reloj exactamente 30 segundos para validar autodestrucción en memoria RAM
+    vi.advanceTimersByTime(30000);
     await flushPromises();
 
-    // Debe volver al estado bloqueado y purgar contraseñas
+    // Debe volver al estado bloqueado y purgar contraseñas y vaultData
     expect(wrapper.find('.revealed-box').exists()).toBe(false);
+    expect(wrapper.text()).toContain('30s cumplidos');
   });
 
   it('permite rotar clave API y re-anclar certificado SSL, manejando cancelaciones y errores', async () => {
@@ -184,10 +185,9 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await stepupFormsOk[stepupFormsOk.length - 1].trigger('submit');
     await flushPromises();
     expect(wrapper.emitted('rotated')).toBeTruthy();
-    expect(postSpy).toHaveBeenCalledWith(
-      '/api/v1/inventory/routers/r-vault-1/vault/rotate-now',
-      { totp_code: '123456' },
-    );
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/vault/rotate-now', {
+      totp_code: '123456',
+    });
 
     // Re-pin SSL con rechazo
     vi.spyOn(http, 'post').mockRejectedValueOnce({

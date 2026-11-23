@@ -5,7 +5,9 @@
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.core.dispatch_security import validate_no_reserved_internal_keys
 
 
 class StrictBaseModel(BaseModel):
@@ -43,6 +45,12 @@ class FirewallRuleCreateRequest(StrictBaseModel):
     disabled: bool = False
     extra_params: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("extra_params", mode="after")
+    @classmethod
+    def _reject_reserved_extra_params(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="extra_params")
+        return result
+
 
 class FirewallRuleUpdateRequest(StrictBaseModel):
     chain: str | None = None
@@ -59,6 +67,12 @@ class FirewallRuleUpdateRequest(StrictBaseModel):
     comment: str | None = None
     disabled: bool | None = None
     extra_params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("extra_params", mode="after")
+    @classmethod
+    def _reject_reserved_extra_params(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="extra_params")
+        return result
 
 
 class AddressListCreateRequest(StrictBaseModel):

@@ -84,6 +84,19 @@ async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
             for orm_table in Base.metadata.tables:
                 assert orm_table in pg_table_map, f"Tabla ORM '{orm_table}' no existe en PostgreSQL tras migración"
 
+            # 1b. Verificar columna STIG password_history_hashes (migración 0020)
+            col_row = (
+                await conn.execute(
+                    text(
+                        "SELECT data_type FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = 'users' "
+                        "AND column_name = 'password_history_hashes'"
+                    )
+                )
+            ).fetchone()
+            assert col_row is not None, "Columna users.password_history_hashes ausente tras migración 0020"
+            assert str(col_row[0]).lower() == "jsonb"
+
             # 2. Verificar que las 25 tablas multi-tenant tienen ENABLE y FORCE ROW LEVEL SECURITY
             for rls_table in EXPECTED_RLS_TABLES:
                 assert rls_table in pg_table_map, f"Tabla RLS '{rls_table}' ausente en PostgreSQL"

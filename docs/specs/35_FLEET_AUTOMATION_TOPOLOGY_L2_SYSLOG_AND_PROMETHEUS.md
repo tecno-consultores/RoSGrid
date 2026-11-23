@@ -82,13 +82,13 @@ Para preservar la confidencialidad absoluta de la infraestructura:
 
 ---
 
-## 3. Receptor Syslog Centralizado Efímero (UDP/TCP 5514)
+## 3. Receptor Syslog Centralizado Efímero (UDP 5514)
 
 ### 3.1. Cumplimiento Estricto de "Zero-Metrics Storage"
 
 * **Problema:** En flotas con cientos de routers, almacenar texto de Syslog indiscriminadamente en PostgreSQL satura el almacenamiento y genera cuellos de botella de I/O.
 * **Solución Arquitectónica:**
-  1. **Receptor Asíncrono no Privilegiado:** El worker backend expone un puerto no privilegiado (UDP y TCP en el puerto `5514`), mapeado externamente a `514` o `5514`.
+  1. **Receptor Asíncrono no Privilegiado:** El worker backend expone un puerto único no privilegiado UDP `5514` (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`).
   2. **Búfer Circular en KeyDB (Cero Disco):** Cada router almacena únicamente sus últimos `500` eventos en un RingBuffer en memoria RAM de KeyDB (clave `rg:{tenant_id}:router:{router_id}:syslog:ring` con estructura de lista circular o Redis Stream con `MAXLEN 500`).
   3. **Auto-Expiración y Memoria Fija:** Máximo ~20 MB de RAM en KeyDB para toda la flota. Cero bytes escritos en PostgreSQL.
 
@@ -115,7 +115,7 @@ Para que los routers envíen sus logs a RoSGrid garantizando auditoría administ
 ```routeros
 # ==============================================================================
 # Plantilla RoSGrid: Enrolamiento de Syslog Remoto Efímero (RouterOS v7)
-# Parámetros: {{ROSGRID_SERVER_IP}}, {{ROSGRID_SYSLOG_PORT}} (por defecto 5514 / 514)
+# Parámetros: {{ROSGRID_SERVER_IP}}, {{ROSGRID_SYSLOG_PORT}} (por defecto 5514)
 # ==============================================================================
 
 /system logging action

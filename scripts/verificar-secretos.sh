@@ -128,7 +128,19 @@ fi
 FILTERED_FILES=()
 for file in "${TARGET_FILES[@]}"; do
   [ -n "$file" ] || continue
-  if [ -f "$file" ] && [[ ! "$file" =~ \.(png|jpg|jpeg|gif|ico|pdf|lock|svg|pyc)$ ]]; then
+  if [ -d "$file" ]; then
+    while IFS= read -r expanded; do
+      expanded="${expanded#./}"
+      [ -n "$expanded" ] || continue
+      if [[ "${expanded}" =~ (^|/)\.env(\.[^/]+)?$ ]] && [[ ! "${expanded}" =~ \.(example|sample|template)$ ]]; then
+        echo "🚨 ERROR CRÍTICO: Archivo sensible .env bloqueado (${expanded})." >&2
+        exit 1
+      fi
+      if [ -f "$expanded" ] && [[ ! "$expanded" =~ \.(png|jpg|jpeg|gif|ico|pdf|lock|svg|pyc)$ ]]; then
+        FILTERED_FILES+=("$expanded")
+      fi
+    done < <(find "$file" \( -name .git -o -name node_modules -o -name dist -o -name .venv -o -name vendor -o -name target -o -name graphify-out -o -name .pytest_cache -o -name __pycache__ -o -name coverage -o -name .mypy_cache -o -name .ruff_cache \) -prune -o -type f -print 2>/dev/null | sort || true)
+  elif [ -f "$file" ] && [[ ! "$file" =~ \.(png|jpg|jpeg|gif|ico|pdf|lock|svg|pyc)$ ]]; then
     FILTERED_FILES+=("$file")
   fi
 done

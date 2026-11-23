@@ -7,6 +7,7 @@ import difflib
 import json
 import logging
 import re
+import unicodedata
 import uuid
 from typing import Any
 
@@ -21,9 +22,11 @@ from src.api.v1.webfig_common import (
     get_router_and_client,
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
+    is_auto_safemode_enforced,
 )
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm
+from src.core.dispatch_security import assert_no_reserved_internal_keys, validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum, UserRouterPermission
 from src.models.operations import CriticalActionTypeEnum, RouterBackup
@@ -59,6 +62,13 @@ _FORBIDDEN_L2_PREFIXES = (
     "user",
     "system/scheduler",
     "ip/service",
+    "system/reset-configuration",
+    "system/license",
+    "system/reboot",
+    "system/shutdown",
+    "system/backup/load",
+    "system/script",
+    "import",
 )
 
 _GLOBAL_L2_WRITE_ROLES = {
@@ -78,13 +88,21 @@ _KNOWN_SINGLETON_PATHS = {
 }
 
 
+def _strip_identity_keys(attrs: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in attrs.items() if str(k).strip().lower() not in {".id", "id"}}
+
+
 def _extract_attributes_and_safemode(payload: Any) -> tuple[dict[str, Any], bool]:
     if isinstance(payload, DynamicLayer2WriteRequest):
-        return payload.attributes, payload.enable_safemode
+        assert_no_reserved_internal_keys(payload.attributes, field_name="attributes")
+        return _strip_identity_keys(payload.attributes), payload.enable_safemode
     if isinstance(payload, dict):
+        assert_no_reserved_internal_keys(payload, field_name="payload")
         if "attributes" in payload and isinstance(payload["attributes"], dict):
-            return payload["attributes"], bool(payload.get("enable_safemode", True))
-        return payload, True
+            assert_no_reserved_internal_keys(payload["attributes"], field_name="attributes")
+            return _strip_identity_keys(payload["attributes"]), bool(payload.get("enable_safemode", True))
+        stripped = _strip_identity_keys(payload)
+        return {k: v for k, v in stripped.items() if k != "enable_safemode"}, bool(payload.get("enable_safemode", True))
     return {}, True
 
 
@@ -329,25 +347,36 @@ _DEFAULT_EMPTY_SCHEMA: list[ColumnSchemaItem] = [
 # ============================================================================
 
 
+def _matches_forbidden_l2_prefix(candidate: str) -> bool:
+    return any(
+        candidate == forbidden or candidate.startswith(f"{forbidden}/") or candidate.startswith(f"{forbidden}.")
+        for forbidden in _FORBIDDEN_L2_PREFIXES
+    )
+
+
 def _validate_l2_path(ros_path: str) -> str:
-    cleaned = ros_path.strip().strip("/")
+    normalized = unicodedata.normalize("NFKC", ros_path)
+    cleaned = normalized.strip().strip("/")
     if not _PATH_REGEX.match(cleaned) or ".." in cleaned or "//" in cleaned:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Ruta REST inválida o sospechosa de Path Traversal: '{ros_path}'",
         )
-    for forbidden in _FORBIDDEN_L2_PREFIXES:
-        if cleaned == forbidden or cleaned.startswith(f"{forbidden}/"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Acceso prohibido: La ruta '{cleaned}' está reservada para módulos especializados del sistema.",
-            )
+    for seg in cleaned.split("/"):
+        validate_ros_item_id(seg, field_name="ros_path")
+    lowered = cleaned.lower()
+    stripped_rest = lowered[5:].strip("/") if lowered.startswith("rest/") else lowered
+    if _matches_forbidden_l2_prefix(lowered) or _matches_forbidden_l2_prefix(stripped_rest):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Acceso prohibido: La ruta '{cleaned}' está reservada para módulos especializados del sistema.",
+        )
     return cleaned
 
 
 def _validate_l2_item_id(item_id: str) -> str:
-    cleaned = item_id.strip()
-    if not _ITEM_ID_REGEX.match(cleaned) or ".." in cleaned:
+    cleaned = validate_ros_item_id(item_id)
+    if not _ITEM_ID_REGEX.match(cleaned):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Identificador de registro inválido o sospechoso: '{item_id}'",
@@ -360,7 +389,7 @@ def _compose_l2_item_path(clean_path: str, item_id: str) -> tuple[str, str]:
     full_path = f"{clean_path}/{clean_item_id}"
     lowered = full_path.lower()
     for forbidden in _FORBIDDEN_L2_PREFIXES:
-        if lowered == forbidden or lowered.startswith(f"{forbidden}/"):
+        if lowered == forbidden or lowered.startswith(f"{forbidden}/") or lowered.startswith(f"{forbidden}."):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Acceso prohibido: La ruta '{full_path}' está reservada para módulos especializados del sistema.",
@@ -475,7 +504,7 @@ async def _set_cached_l2_schema(redis: Any, cache_key: str, cols: list[ColumnSch
     if not redis or not cols:
         return
     try:
-        await redis.setex(cache_key, 86400, json.dumps([c.model_dump() for c in cols]))
+        await redis.set(cache_key, json.dumps([c.model_dump(mode="json") for c in cols]), ex=86400)
     except Exception as exc:
         logger.debug("Error guardando caché l2_schema: %s", exc)
 
@@ -788,43 +817,41 @@ async def get_resource(
 
     endpoint_query = f"{clean_path}?.proplist={','.join(normalized_props)}" if normalized_props else clean_path
     try:
-        raw_data = await cached_mikrotik_get(
-            redis=redis,
-            tenant_id=tenant_id,
-            router_id=router_id,
-            endpoint=endpoint_query,
-            client=client,
-            refresh=refresh,
-            ttl_seconds=5,
-        )
-    except HTTPException as exc:
-        detail_lower = str(exc.detail).lower()
-        if "no such command or directory" in detail_lower or "bad command name" in detail_lower:
-            fallback_cols = _parse_console_inspect_syntax(clean_path, [])
-            return DynamicLayer2CollectionResponse(
-                ros_path=clean_path,
-                is_singleton=False,
-                supports_safe_mode=False,
-                columns_schema=fallback_cols,
-                items=[],
-                form_data=None,
-                available_rpc_actions=[],
-                schema_source="package_not_installed",
-                is_server_filtered=False,
-            )
-        raise
-    is_singleton = isinstance(raw_data, dict)
-    items = [raw_data] if is_singleton else (raw_data if isinstance(raw_data, list) else [])
-    columns = _infer_columns(items)
-    schema_source = "inferred"
-
-    if not columns:
-        ros_ver = router_obj.ros_version or "7.16"
         try:
+            raw_data = await cached_mikrotik_get(
+                redis=redis,
+                tenant_id=tenant_id,
+                router_id=router_id,
+                endpoint=endpoint_query,
+                client=client,
+                refresh=refresh,
+                ttl_seconds=5,
+            )
+        except HTTPException as exc:
+            detail_lower = str(exc.detail).lower()
+            if "no such command or directory" in detail_lower or "bad command name" in detail_lower:
+                fallback_cols = _parse_console_inspect_syntax(clean_path, [])
+                return DynamicLayer2CollectionResponse(
+                    ros_path=clean_path,
+                    is_singleton=False,
+                    supports_safe_mode=False,
+                    columns_schema=fallback_cols,
+                    items=[],
+                    form_data=None,
+                    available_rpc_actions=[],
+                    schema_source="package_not_installed",
+                    is_server_filtered=False,
+                )
+            raise
+        is_singleton = isinstance(raw_data, dict)
+        items = [raw_data] if is_singleton else (raw_data if isinstance(raw_data, list) else [])
+        columns = _infer_columns(items)
+        schema_source = "inferred"
+
+        if not columns:
+            ros_ver = router_obj.ros_version or "7.16"
             columns, schema_source = await _resolve_schema_via_inspect(redis, tenant_id, ros_ver, clean_path, client)
-        finally:
-            await client.close()
-    else:
+    finally:
         await client.close()
 
     return DynamicLayer2CollectionResponse(
@@ -867,30 +894,28 @@ async def query_resource_server_side(
         print_body[".query"] = query_stack
 
     try:
-        raw_res = await client.post(f"{clean_path}/print", print_body)
-        items = raw_res if isinstance(raw_res, list) else []
-    except Exception:
-        fallback_data = await cached_mikrotik_get(
-            redis=redis,
-            tenant_id=tenant_id,
-            router_id=router_id,
-            endpoint=clean_path,
-            client=client,
-            refresh=False,
-            ttl_seconds=5,
-        )
-        raw_items = fallback_data if isinstance(fallback_data, list) else []
-        items = _filter_items_locally(raw_items, payload.filters, normalized_props)
-
-    columns = _infer_columns(items)
-    schema_source = "inferred"
-    if not columns:
-        ros_ver = router_obj.ros_version or "7.16"
         try:
+            raw_res = await client.post(f"{clean_path}/print", print_body)
+            items = raw_res if isinstance(raw_res, list) else []
+        except Exception:
+            fallback_data = await cached_mikrotik_get(
+                redis=redis,
+                tenant_id=tenant_id,
+                router_id=router_id,
+                endpoint=clean_path,
+                client=client,
+                refresh=False,
+                ttl_seconds=5,
+            )
+            raw_items = fallback_data if isinstance(fallback_data, list) else []
+            items = _filter_items_locally(raw_items, payload.filters, normalized_props)
+
+        columns = _infer_columns(items)
+        schema_source = "inferred"
+        if not columns:
+            ros_ver = router_obj.ros_version or "7.16"
             columns, schema_source = await _resolve_schema_via_inspect(redis, tenant_id, ros_ver, clean_path, client)
-        finally:
-            await client.close()
-    else:
+    finally:
         await client.close()
 
     reduction_pct = round(max(0.0, (1.0 - (len(normalized_props) / 35.0)) * 100.0), 1) if normalized_props else 0.0
@@ -921,21 +946,38 @@ async def create_resource(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Creación universal de registros en Capa 2 protegida por Safe Mode."""
+    assert_no_reserved_internal_keys(payload.attributes, field_name="attributes")
+    clean_attrs = _strip_identity_keys(payload.attributes)
     clean_path = _validate_l2_path(ros_path)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
+    tenant_id = uuid.UUID(claims["tid"])
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
     )
 
     async def _action() -> Any:
-        return await client.put(clean_path, payload.attributes)
+        return await client.put(clean_path, clean_attrs)
 
     try:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Crear recurso Capa 2: /{clean_path}",
+            ros_rest_method="PUT",
+            ros_rest_path=clean_path,
+            request_payload=clean_attrs,
+            action_key="WEBFIG_L2_UNIVERSAL",
+        )
+        if intercepted is not None:
+            return intercepted
+
+        effective_safemode = payload.enable_safemode or await is_auto_safemode_enforced(tenant_id)
         res = (
-            await execute_safe_mutation(client, clean_path, "create", _action, before_state=payload.attributes)
-            if payload.enable_safemode
+            await execute_safe_mutation(client, clean_path, "create", _action, before_state=clean_attrs)
+            if effective_safemode
             else await _action()
         )
     finally:
@@ -945,7 +987,7 @@ async def create_resource(
     await write_audit_log(
         session=db,
         tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -956,7 +998,7 @@ async def create_resource(
         ros_rest_method="PUT",
         ros_rest_endpoint=f"/rest/{clean_path}",
         idempotency_key=idempotency_key,
-        after_state=payload.attributes,
+        after_state=clean_attrs,
         status_code=201,
     )
     await db.commit()
@@ -978,27 +1020,43 @@ async def update_resource(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Edición universal de registro en Capa 2 con antes/después y Safe Mode."""
+    attributes, enable_safemode = _extract_attributes_and_safemode(payload)
     clean_path = _validate_l2_path(ros_path)
     clean_item_id, full_path = _compose_l2_item_path(clean_path, item_id)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
+    tenant_id = uuid.UUID(claims["tid"])
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
     )
-    attributes, enable_safemode = _extract_attributes_and_safemode(payload)
 
     if full_path in _KNOWN_SINGLETON_PATHS:
-        before_state = await client.get(full_path)
+        try:
+            before_state = await client.get(full_path)
+            intercepted = await intercept_maker_checker_if_needed(
+                db=db,
+                claims=claims,
+                router_id=router_id,
+                summary=f"Actualizar singleton Capa 2: /{full_path}",
+                ros_rest_method="POST",
+                ros_rest_path=f"{full_path}/set",
+                request_payload=attributes,
+                previous_state_snapshot=before_state if isinstance(before_state, dict) else None,
+                action_key="WEBFIG_L2_UNIVERSAL",
+            )
+            if intercepted is not None:
+                return intercepted
 
-        async def _action_singleton() -> Any:
-            try:
-                return await client.post(f"{full_path}/set", attributes)
-            except Exception:
-                return await client.patch(full_path, attributes)
+            effective_safemode = enable_safemode or await is_auto_safemode_enforced(tenant_id)
 
-        if enable_safemode:
-            try:
+            async def _action_singleton() -> Any:
+                try:
+                    return await client.post(f"{full_path}/set", attributes)
+                except Exception:
+                    return await client.patch(full_path, attributes)
+
+            if effective_safemode:
                 res = await execute_safe_mutation(
                     client,
                     full_path,
@@ -1007,13 +1065,10 @@ async def update_resource(
                     item_id=None,
                     before_state=before_state if isinstance(before_state, dict) else None,
                 )
-            finally:
-                await client.close()
-        else:
-            try:
+            else:
                 res = await _action_singleton()
-            finally:
-                await client.close()
+        finally:
+            await client.close()
 
         if full_path == "system/identity" and isinstance(attributes, dict) and attributes.get("name"):
             new_ident = str(attributes["name"]).strip()
@@ -1025,7 +1080,7 @@ async def update_resource(
         await write_audit_log(
             session=db,
             tenant_id=uuid.UUID(claims["tid"]),
-            actor_username=claims.get("preferred_username", "unknown"),
+            actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
             actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
             actor_ip=request.client.host if request.client else "127.0.0.1",
             event_category="WEBFIG_L2",
@@ -1043,13 +1098,28 @@ async def update_resource(
         await db.commit()
         return res
 
-    before_state = await client.get(full_path)
+    try:
+        before_state = await client.get(full_path)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Actualizar recurso Capa 2: /{full_path}",
+            ros_rest_method="PATCH",
+            ros_rest_path=full_path,
+            request_payload=attributes,
+            previous_state_snapshot=before_state if isinstance(before_state, dict) else None,
+            action_key="WEBFIG_L2_UNIVERSAL",
+        )
+        if intercepted is not None:
+            return intercepted
 
-    async def _action() -> Any:
-        return await client.patch(full_path, attributes)
+        effective_safemode = enable_safemode or await is_auto_safemode_enforced(tenant_id)
 
-    if enable_safemode:
-        try:
+        async def _action() -> Any:
+            return await client.patch(full_path, attributes)
+
+        if effective_safemode:
             res = await execute_safe_mutation(
                 client,
                 clean_path,
@@ -1058,19 +1128,16 @@ async def update_resource(
                 item_id=clean_item_id,
                 before_state=before_state if isinstance(before_state, dict) else None,
             )
-        finally:
-            await client.close()
-    else:
-        try:
+        else:
             res = await _action()
-        finally:
-            await client.close()
+    finally:
+        await client.close()
     await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, clean_path)
 
     await write_audit_log(
         session=db,
         tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -1107,24 +1174,40 @@ async def update_singleton_resource(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Edición universal de recurso singleton en Capa 2 / Sistema / IP con antes/después y Safe Mode."""
+    attributes, enable_safemode = _extract_attributes_and_safemode(payload)
     clean_path = _validate_l2_path(ros_path)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm)
 
-    attributes, enable_safemode = _extract_attributes_and_safemode(payload)
+    tenant_id = uuid.UUID(claims["tid"])
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
     )
-    before_state = await client.get(clean_path)
+    try:
+        before_state = await client.get(clean_path)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Actualizar singleton Capa 2: /{clean_path}",
+            ros_rest_method="POST",
+            ros_rest_path=f"{clean_path}/set",
+            request_payload=attributes,
+            previous_state_snapshot=before_state if isinstance(before_state, dict) else None,
+            action_key="WEBFIG_L2_UNIVERSAL",
+        )
+        if intercepted is not None:
+            return intercepted
 
-    async def _action_singleton() -> Any:
-        try:
-            return await client.post(f"{clean_path}/set", attributes)
-        except Exception:
-            return await client.patch(clean_path, attributes)
+        effective_safemode = enable_safemode or await is_auto_safemode_enforced(tenant_id)
 
-    if enable_safemode:
-        try:
+        async def _action_singleton() -> Any:
+            try:
+                return await client.post(f"{clean_path}/set", attributes)
+            except Exception:
+                return await client.patch(clean_path, attributes)
+
+        if effective_safemode:
             res = await execute_safe_mutation(
                 client,
                 clean_path,
@@ -1133,13 +1216,10 @@ async def update_singleton_resource(
                 item_id=None,
                 before_state=before_state if isinstance(before_state, dict) else None,
             )
-        finally:
-            await client.close()
-    else:
-        try:
+        else:
             res = await _action_singleton()
-        finally:
-            await client.close()
+    finally:
+        await client.close()
 
     if clean_path == "system/identity" and isinstance(attributes, dict) and attributes.get("name"):
         new_ident = str(attributes["name"]).strip()
@@ -1152,7 +1232,7 @@ async def update_singleton_resource(
     await write_audit_log(
         session=db,
         tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -1196,12 +1276,25 @@ async def delete_resource(
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_write_layer2"
     )
-    before_state = await client.get(full_path)
-
-    async def _action() -> Any:
-        return await client.delete(full_path)
-
     try:
+        before_state = await client.get(full_path)
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Eliminar recurso Capa 2: /{full_path}",
+            ros_rest_method="DELETE",
+            ros_rest_path=full_path,
+            request_payload=_strip_identity_keys(before_state) if isinstance(before_state, dict) else {},
+            previous_state_snapshot=before_state if isinstance(before_state, dict) else None,
+            action_key="WEBFIG_L2_UNIVERSAL",
+        )
+        if intercepted is not None:
+            return intercepted
+
+        async def _action() -> Any:
+            return await client.delete(full_path)
+
         res = await execute_safe_mutation(
             client,
             clean_path,
@@ -1217,7 +1310,7 @@ async def delete_resource(
     await write_audit_log(
         session=db,
         tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -1258,6 +1351,50 @@ async def _apply_single_bulk_op(
     return {"item_id": clean_item_id, "status": "UPDATED", "applied": patch_body}
 
 
+async def _execute_bulk_on_client(
+    client: Any,
+    tenant_id: uuid.UUID,
+    clean_path: str,
+    action: str,
+    item_ids: list[str],
+    comment: str | None,
+    enable_safemode: bool = True,
+) -> dict[str, Any]:
+    """Aplica un lote de Capa 2 por cada item_id usando _apply_single_bulk_op bajo Safe Mode opcional."""
+    validated_path = _validate_l2_path(clean_path)
+    if action not in ("enable", "disable", "comment", "remove"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Acción masiva de Capa 2 no soportada: '{action}'",
+        )
+    for item_id in item_ids:
+        _compose_l2_item_path(validated_path, item_id)
+
+    results: list[dict[str, Any]] = []
+
+    async def _batch_action() -> list[dict[str, Any]]:
+        for item_id in item_ids:
+            res_item = await _apply_single_bulk_op(client, validated_path, action, item_id, comment)
+            results.append(res_item)
+        return results
+
+    effective_safemode = enable_safemode or await is_auto_safemode_enforced(tenant_id)
+    if effective_safemode:
+        await execute_safe_mutation(client, validated_path, f"bulk_{action}", _batch_action)
+    else:
+        await _batch_action()
+
+    return {
+        "ros_path": validated_path,
+        "action": action,
+        "total_requested": len(item_ids),
+        "succeeded_count": len(results),
+        "failed_count": 0,
+        "safemode_applied": effective_safemode,
+        "results": results,
+    }
+
+
 @router.post(
     "/bulk/{ros_path:path}",
     response_model=DynamicLayer2BulkResponse,
@@ -1278,31 +1415,48 @@ async def execute_bulk_operation(
         _compose_l2_item_path(clean_path, item_id)
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm, required_flag="can_bulk_edit_l2")
+    tenant_id = uuid.UUID(claims["tid"])
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_bulk_edit_l2"
     )
 
-    results: list[dict[str, Any]] = []
-
-    async def _batch_action() -> list[dict[str, Any]]:
-        for item_id in payload.item_ids:
-            res_item = await _apply_single_bulk_op(client, clean_path, payload.action, item_id, payload.comment)
-            results.append(res_item)
-        return results
-
     try:
-        if payload.enable_safemode:
-            await execute_safe_mutation(client, clean_path, f"bulk_{payload.action}", _batch_action)
-        else:
-            await _batch_action()
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Bulk L2 ({payload.action}) en /{clean_path} ({len(payload.item_ids)} ítems)",
+            ros_rest_method="DELETE" if payload.action == "remove" else "PATCH",
+            ros_rest_path=clean_path,
+            request_payload={
+                "action": payload.action,
+                "item_ids": list(payload.item_ids),
+                "comment": payload.comment,
+                "enable_safemode": payload.enable_safemode,
+            },
+            action_key="WEBFIG_L2_BULK_OPS",
+            trusted_deferred_op="webfig_l2_bulk",
+        )
+        if intercepted is not None:
+            return intercepted  # type: ignore[return-value]
+
+        bulk_res = await _execute_bulk_on_client(
+            client=client,
+            tenant_id=tenant_id,
+            clean_path=clean_path,
+            action=payload.action,
+            item_ids=list(payload.item_ids),
+            comment=payload.comment,
+            enable_safemode=payload.enable_safemode,
+        )
     finally:
         await client.close()
 
-    await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, clean_path)
+    await invalidate_webfig_cache(from_deps_redis(), tenant_id, router_id, clean_path)
     await write_audit_log(
         session=db,
-        tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        tenant_id=tenant_id,
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -1321,10 +1475,10 @@ async def execute_bulk_operation(
         ros_path=clean_path,
         action=payload.action,
         total_requested=len(payload.item_ids),
-        succeeded_count=len(results),
+        succeeded_count=int(bulk_res["succeeded_count"]),
         failed_count=0,
-        safemode_applied=payload.enable_safemode,
-        results=results,
+        safemode_applied=bool(bulk_res["safemode_applied"]),
+        results=list(bulk_res["results"]),
     )
 
 
@@ -1417,7 +1571,7 @@ async def export_layer2_submenu(
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",
@@ -1492,34 +1646,46 @@ async def execute_command(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Ejecución controlada de acciones RPC vía REST (ej. certificate/sign, certificate/add-acme, container/start)."""
+    assert_no_reserved_internal_keys(payload.arguments, field_name="arguments")
     clean_path = _validate_l2_path(ros_path)
     target_ep, rpc_args, descriptor = _resolve_rpc_target_and_args(clean_path, payload)
+    assert_no_reserved_internal_keys(rpc_args, field_name="arguments")
 
     perm = await _get_user_perm(db, uuid.UUID(claims["tid"]), uuid.UUID(claims["sub"]), router_id)
     _check_l2_write_permission(claims, perm, required_flag="can_execute_l2_rpc")
+    tenant_id = uuid.UUID(claims["tid"])
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_execute_l2_rpc"
     )
-    use_sm = payload.enable_safemode or (descriptor.requires_safemode if descriptor else False)
 
     async def _rpc_call() -> Any:
         return await client.post(target_ep, rpc_args)
 
     try:
-        if descriptor and descriptor.requires_maker_checker:
-            intercepted = await intercept_maker_checker_if_needed(
-                db=db,
-                claims=claims,
-                router_id=router_id,
-                summary=f"Acción RPC Capa 2: /{target_ep}",
-                ros_rest_method="POST",
-                ros_rest_path=target_ep,
-                request_payload=rpc_args,
-                action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
-            )
-            if intercepted is not None:
-                return intercepted
+        rpc_action_type = (
+            CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT
+            if descriptor and descriptor.requires_maker_checker
+            else CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE
+        )
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Acción RPC Capa 2: /{target_ep}",
+            ros_rest_method="POST",
+            ros_rest_path=target_ep,
+            request_payload=rpc_args,
+            action_type=rpc_action_type,
+            action_key="WEBFIG_L2_RPC_COMMANDS",
+        )
+        if intercepted is not None:
+            return intercepted
 
+        use_sm = (
+            payload.enable_safemode
+            or (descriptor.requires_safemode if descriptor else False)
+            or await is_auto_safemode_enforced(tenant_id)
+        )
         res = await execute_safe_mutation(client, target_ep, "rpc", _rpc_call) if use_sm else await _rpc_call()
     finally:
         await client.close()
@@ -1528,7 +1694,7 @@ async def execute_command(
     await write_audit_log(
         session=db,
         tenant_id=uuid.UUID(claims["tid"]),
-        actor_username=claims.get("preferred_username", "unknown"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="WEBFIG_L2",

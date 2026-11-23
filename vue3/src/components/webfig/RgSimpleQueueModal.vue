@@ -3,8 +3,11 @@
 
 <script setup lang="ts">
   import type { WebFigDynamic } from '@/types';
-  import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
   import type { SimpleQueueItem } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -26,14 +29,14 @@
   const disabled = ref(false);
   const showAdvanced = ref(false);
 
-  const presets = [
+  const presets = computed(() => [
     { label: '10M / 10M', value: '10M/10M' },
     { label: '25M / 50M', value: '25M/50M' },
     { label: '50M / 100M', value: '50M/100M' },
     { label: '100M / 300M', value: '100M/300M' },
     { label: '200M / 600M', value: '200M/600M' },
-    { label: '1 Gbps Simétrico', value: '1000M/1000M' },
-  ];
+    { label: t('webfig.modals.simple_queue.preset_1g'), value: '1000M/1000M' },
+  ]);
 
   watch(
     () => props.isOpen,
@@ -115,16 +118,20 @@
       <header class="modal-header">
         <div>
           <h3 id="queue-modal-title" class="modal-title">
-            {{ isEditing ? 'Editar Cola Simple (QoS)' : 'Nueva Cola Simple (Simple Queue)' }}
+            {{
+              isEditing
+                ? t('webfig.modals.simple_queue.title_edit')
+                : t('webfig.modals.simple_queue.title_new')
+            }}
           </h3>
           <p class="modal-subtitle">
-            Control de ancho de banda y priorización de tráfico MikroTik RouterOS v7
+            {{ t('webfig.modals.simple_queue.subtitle') }}
           </p>
         </div>
         <button
           type="button"
           class="btn-close"
-          aria-label="Cerrar modal"
+          :aria-label="t('webfig.modals.simple_queue.close_aria')"
           @click="emit('close')"
         >
           ✕
@@ -135,26 +142,30 @@
         <div class="form-grid">
           <!-- Nombre de la Cola -->
           <div class="form-group">
-            <label for="queue-name" class="form-label">Nombre de la Cola *</label>
+            <label for="queue-name" class="form-label">{{
+              t('webfig.modals.simple_queue.lbl_name')
+            }}</label>
             <input
               id="queue-name"
               v-model="name"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: queue-abonado-204"
+              :placeholder="t('webfig.modals.simple_queue.ph_name')"
               required
             />
           </div>
 
           <!-- IP o Subred Target -->
           <div class="form-group">
-            <label for="queue-target" class="form-label">Target (IP o Subred CIDR) *</label>
+            <label for="queue-target" class="form-label">{{
+              t('webfig.modals.simple_queue.lbl_target')
+            }}</label>
             <input
               id="queue-target"
               v-model="target"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: 192.168.88.25/32 o 10.10.10.0/24"
+              :placeholder="t('webfig.modals.simple_queue.ph_target')"
               required
             />
           </div>
@@ -162,20 +173,20 @@
           <!-- Límite Máximo (Upload/Download) -->
           <div class="form-group form-group--full">
             <label for="queue-max-limit" class="form-label">
-              Límite Máximo (Upload / Download) *
+              {{ t('webfig.modals.simple_queue.lbl_max_limit') }}
             </label>
             <input
               id="queue-max-limit"
               v-model="maxLimit"
               type="text"
               class="form-input font-tabular"
-              placeholder="Ej: 25M/50M"
+              :placeholder="t('webfig.modals.simple_queue.ph_max_limit')"
               required
             />
 
             <!-- Presets Tácticos en 1 Clic -->
             <div class="presets-toolbar">
-              <span class="presets-label">Presets Rápidos:</span>
+              <span class="presets-label">{{ t('webfig.modals.simple_queue.presets_label') }}</span>
               <div class="presets-buttons">
                 <button
                   v-for="p in presets"
@@ -193,49 +204,55 @@
 
           <!-- Toggle Opciones Avanzadas -->
           <div class="form-group form-group--full">
-            <button
-              type="button"
-              class="btn-toggle-advanced"
-              @click="showAdvanced = !showAdvanced"
-            >
-              {{ showAdvanced ? '▲ Ocultar Opciones Avanzadas' : '▼ Mostrar Opciones Avanzadas (Burst / Garantía)' }}
+            <button type="button" class="btn-toggle-advanced" @click="showAdvanced = !showAdvanced">
+              {{
+                showAdvanced
+                  ? t('webfig.modals.simple_queue.hide_advanced')
+                  : t('webfig.modals.simple_queue.show_advanced')
+              }}
             </button>
           </div>
 
           <!-- Campos Avanzados -->
           <template v-if="showAdvanced">
             <div class="form-group">
-              <label for="queue-limit-at" class="form-label">Garantizado (Limit At Up/Down)</label>
+              <label for="queue-limit-at" class="form-label">{{
+                t('webfig.modals.simple_queue.lbl_limit_at')
+              }}</label>
               <input
                 id="queue-limit-at"
                 v-model="limitAt"
                 type="text"
                 class="form-input font-tabular"
-                placeholder="Ej: 5M/10M"
+                :placeholder="t('webfig.modals.simple_queue.ph_limit_at')"
               />
             </div>
 
             <div class="form-group">
-              <label for="queue-burst" class="form-label">Ráfaga (Burst Limit Up/Down)</label>
+              <label for="queue-burst" class="form-label">{{
+                t('webfig.modals.simple_queue.lbl_burst')
+              }}</label>
               <input
                 id="queue-burst"
                 v-model="burstLimit"
                 type="text"
                 class="form-input font-tabular"
-                placeholder="Ej: 35M/75M"
+                :placeholder="t('webfig.modals.simple_queue.ph_burst')"
               />
             </div>
           </template>
 
           <!-- Comentario -->
           <div class="form-group form-group--full">
-            <label for="queue-comment" class="form-label">Comentario</label>
+            <label for="queue-comment" class="form-label">{{
+              t('webfig.modals.simple_queue.lbl_comment')
+            }}</label>
             <input
               id="queue-comment"
               v-model="comment"
               type="text"
               class="form-input"
-              placeholder="Ej: Plan Fibra 50 Mbps — Cliente Residencial"
+              :placeholder="t('webfig.modals.simple_queue.ph_comment')"
             />
           </div>
 
@@ -243,17 +260,17 @@
           <div class="form-group form-group--full">
             <label class="checkbox-label">
               <input v-model="disabled" type="checkbox" class="form-checkbox" />
-              <span>Deshabilitar cola temporalmente (disabled=yes)</span>
+              <span>{{ t('webfig.modals.simple_queue.lbl_disabled') }}</span>
             </label>
           </div>
         </div>
 
         <footer class="modal-footer">
           <button type="button" class="btn-cancel" @click="emit('close')">
-            Cancelar
+            {{ t('common.cancel') }}
           </button>
           <button type="submit" class="btn-submit">
-            {{ isEditing ? 'Guardar Cambios' : 'Crear Cola Simple' }}
+            {{ isEditing ? t('common.save_changes') : t('webfig.modals.simple_queue.btn_create') }}
           </button>
         </footer>
       </form>

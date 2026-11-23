@@ -11,6 +11,7 @@
   import IpamIpGridModal from '@/components/ipam/IpamIpGridModal.vue';
   import CorporateIpv6ManagerModal from '@/components/ipam/CorporateIpv6ManagerModal.vue';
   import FiberCutAlertBanner from '@/components/operations/FiberCutAlertBanner.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type { CustomerService, IPAMPrefix } from '@/types';
   import { http } from '@/api/httpClient';
 
@@ -56,6 +57,70 @@
     queue_type: 'pcq-download-default',
   });
 
+  const statusMessage = ref('');
+  const errorMessage = ref('');
+  const modalErrorMessage = ref('');
+  const scriptCopied = ref(false);
+  let statusBannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function setStatusMessage(msg: string) {
+    if (statusBannerTimer) {
+      clearTimeout(statusBannerTimer);
+    }
+    errorMessage.value = '';
+    statusMessage.value = msg;
+    statusBannerTimer = setTimeout(() => {
+      statusMessage.value = '';
+      statusBannerTimer = null;
+    }, 5000);
+  }
+
+  function setErrorMessage(msg: string) {
+    statusMessage.value = '';
+    errorMessage.value = msg;
+  }
+
+  type IpamPendingConfirm =
+    | { kind: 'simulate-dhcp' }
+    | { kind: 'isolate-service'; sub: CustomerService }
+    | { kind: 'restore-service'; sub: CustomerService }
+    | { kind: 'delete-profile'; profile: BandwidthProfileItem };
+
+  const pendingConfirm = ref<IpamPendingConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  const confirmModalTitle = computed(() => {
+    const kind = pendingConfirm.value?.kind;
+    if (kind === 'simulate-dhcp') return t('ipam.confirm_simulate_dhcp_title');
+    if (kind === 'isolate-service') return t('ipam.confirm_isolate_title');
+    if (kind === 'restore-service') return t('ipam.confirm_restore_title');
+    if (kind === 'delete-profile') return t('ipam.confirm_delete_profile_title');
+    return '';
+  });
+
+  const confirmModalMessage = computed(() => {
+    const item = pendingConfirm.value;
+    if (!item) return '';
+    if (item.kind === 'simulate-dhcp') return t('ipam.confirm_simulate_dhcp_msg');
+    if (item.kind === 'isolate-service') {
+      return t('ipam.confirm_isolate_msg', {
+        name: item.sub.customer_name || item.sub.endpoint_identifier || '',
+      });
+    }
+    if (item.kind === 'restore-service') {
+      return t('ipam.confirm_restore_msg', {
+        name: item.sub.customer_name || item.sub.endpoint_identifier || '',
+      });
+    }
+    return t('ipam.confirm_delete_profile_msg', { name: item.profile.name });
+  });
+
+  const confirmModalVariant = computed<'danger' | 'warning' | 'info'>(() => {
+    const kind = pendingConfirm.value?.kind;
+    if (kind === 'delete-profile' || kind === 'isolate-service') return 'danger';
+    return 'warning';
+  });
+
   const isScriptModalOpen = ref(false);
   const scriptTitle = ref('');
   const generatedScript = ref('');
@@ -63,7 +128,11 @@
   function copyGeneratedScript() {
     if (typeof window !== 'undefined' && window.navigator?.clipboard) {
       window.navigator.clipboard.writeText(generatedScript.value);
-      window.alert('Script copiado al portapapeles');
+      scriptCopied.value = true;
+      setStatusMessage(t('ipam.msg_script_copied'));
+      setTimeout(() => {
+        scriptCopied.value = false;
+      }, 3000);
     }
   }
 
@@ -132,7 +201,7 @@
         selectedDhcpLeaseIp.value = candidates.matched_ipv4;
       }
     } catch (err: unknown) {
-      pairErrorMsg.value = getErrorMessage(err, 'No se pudieron consultar sesiones en vivo del router.');
+      pairErrorMsg.value = getErrorMessage(err, t('ipam.err_live_candidates'));
     } finally {
       isLoadingCandidates.value = false;
     }
@@ -148,7 +217,7 @@
       bng_router_id: sub.router_id || '',
       provision_on_router: true,
       service_type: (sub.service_type as 'DHCP' | 'PPPOE' | 'STATIC') || 'DHCP',
-      onu_mode: (sub.onu_mode === 'BRIDGE' ? 'BRIDGE' : 'ROUTER'),
+      onu_mode: sub.onu_mode === 'BRIDGE' ? 'BRIDGE' : 'ROUTER',
       pppoe_username: sub.pppoe_username || sub.endpoint_identifier || '',
       pppoe_password: '',
       onu_mac_address: sub.onu_mac_address || '',
@@ -202,7 +271,8 @@
         endpoint_identifier:
           pairForm.value.service_type === 'PPPOE' && pairForm.value.pppoe_username.trim()
             ? pairForm.value.pppoe_username.trim()
-            : selectedSubForPair.value.endpoint_identifier || selectedSubForPair.value.customer_name,
+            : selectedSubForPair.value.endpoint_identifier ||
+              selectedSubForPair.value.customer_name,
         pppoe_password:
           pairForm.value.service_type === 'PPPOE' && pairForm.value.pppoe_password.trim()
             ? pairForm.value.pppoe_password.trim()
@@ -211,14 +281,14 @@
         assigned_ipv4: pairForm.value.assigned_ipv4.trim() || undefined,
       });
       pairSuccessMsg.value = pairForm.value.provision_on_router
-        ? 'Abonado emparejado y aprovisionado en MikroTik exitosamente. Diagnóstico Ping listo.'
-        : 'Abonado emparejado en IPAM exitosamente.';
+        ? t('ipam.msg_paired_provisioned')
+        : t('ipam.msg_paired_ipam');
       await ipamStore.fetchCustomerServices();
       setTimeout(() => {
         pairModalOpen.value = false;
       }, 900);
     } catch (err: unknown) {
-      pairErrorMsg.value = getErrorMessage(err, 'Error al emparejar red del abonado.');
+      pairErrorMsg.value = getErrorMessage(err, t('ipam.err_pair_subscriber'));
     } finally {
       isSavingPair.value = false;
     }
@@ -248,51 +318,63 @@
     }
   }
 
-  async function handleSimulateFromDhcp() {
-    if (!confirm('¿Importar y simular abonados automáticamente a partir de los leases DHCP de la flota?')) {
-      return;
-    }
+  function handleSimulateFromDhcp() {
+    pendingConfirm.value = { kind: 'simulate-dhcp' };
+  }
+
+  async function executeSimulateFromDhcp() {
     isSimulatingDhcp.value = true;
     try {
-      const res = await http.post<{ total_simulated: number; subscribers_created: number; message: string }>(
-        '/api/v1/subscriber-devices/simulate-from-dhcp?reset_existing=false',
+      const res = await http.post<{
+        total_simulated: number;
+        subscribers_created: number;
+        message: string;
+      }>('/api/v1/subscriber-devices/simulate-from-dhcp?reset_existing=false');
+      setStatusMessage(
+        res.data.message || t('ipam.msg_simulate_done', { count: res.data.total_simulated }),
       );
-      alert(res.data.message || `Simulación completada: ${res.data.total_simulated} leases procesados.`);
       await ipamStore.fetchCustomerServices();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al simular clientes desde DHCP'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_simulate_dhcp')));
     } finally {
       isSimulatingDhcp.value = false;
     }
   }
 
-  async function handleIsolateService(sub: CustomerService) {
-    if (!confirm(`¿Suspender técnicamente el servicio de ${sub.customer_name}?`)) return;
+  function handleIsolateService(sub: CustomerService) {
+    pendingConfirm.value = { kind: 'isolate-service', sub };
+  }
+
+  async function executeIsolateService(sub: CustomerService) {
     try {
       const res = await http.post<{ status: string; message: string }>(
         `/api/v1/network-services/${sub.id}/isolate`,
       );
-      alert(res.data.message || 'Servicio aislado exitosamente');
+      setStatusMessage(res.data.message || t('ipam.msg_service_isolated'));
       await ipamStore.fetchCustomerServices();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al aislar servicio'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_isolate_service')));
     }
   }
 
-  async function handleRestoreService(sub: CustomerService) {
-    if (!confirm(`¿Reconectar y restaurar servicio de ${sub.customer_name}?`)) return;
+  function handleRestoreService(sub: CustomerService) {
+    pendingConfirm.value = { kind: 'restore-service', sub };
+  }
+
+  async function executeRestoreService(sub: CustomerService) {
     try {
       const res = await http.post<{ status: string; message: string }>(
         `/api/v1/network-services/${sub.id}/restore`,
       );
-      alert(res.data.message || 'Servicio restaurado exitosamente');
+      setStatusMessage(res.data.message || t('ipam.msg_service_restored'));
       await ipamStore.fetchCustomerServices();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al restaurar servicio'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_restore_service')));
     }
   }
 
   function openChangeRateLimitModal(sub: CustomerService) {
+    modalErrorMessage.value = '';
     selectedServiceForRateLimit.value = sub;
     targetProfileIdForRateLimit.value = bandwidthProfiles.value[0]?.id || '';
     isChangeRateLimitModalOpen.value = true;
@@ -304,16 +386,19 @@
   async function submitChangeRateLimit() {
     if (!selectedServiceForRateLimit.value || !targetProfileIdForRateLimit.value) return;
     isSubmittingRateLimit.value = true;
+    modalErrorMessage.value = '';
     try {
       const res = await http.post<{ status: string; message: string }>(
         `/api/v1/network-services/${selectedServiceForRateLimit.value.id}/change-rate-limit`,
         { bandwidth_profile_id: targetProfileIdForRateLimit.value },
       );
-      alert(res.data.message || 'Límite de ancho de banda modificado en caliente');
+      setStatusMessage(res.data.message || t('ipam.msg_rate_limit_changed'));
       isChangeRateLimitModalOpen.value = false;
       await ipamStore.fetchCustomerServices();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al cambiar plan'));
+      const msg = getErrorMessage(err, t('ipam.err_change_rate_limit'));
+      modalErrorMessage.value = msg;
+      setErrorMessage(msg);
     } finally {
       isSubmittingRateLimit.value = false;
     }
@@ -324,11 +409,12 @@
       const res = await http.get<{ script: string }>(
         `/api/v1/subscriber-devices/${sub.id}/mikrotik-queue-script`,
       );
-      scriptTitle.value = `Script RouterOS Queue: ${sub.customer_name}`;
-      generatedScript.value = res.data.script || '# Sin script generado';
+      scriptCopied.value = false;
+      scriptTitle.value = t('ipam.script_queue_title', { name: sub.customer_name });
+      generatedScript.value = res.data.script || t('ipam.script_empty_generated');
       isScriptModalOpen.value = true;
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al generar script de cola'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_queue_script')));
     }
   }
 
@@ -337,15 +423,17 @@
       const res = await http.get<{ script: string; profile_name: string }>(
         `/api/v1/bandwidth-profiles/${profile.id}/mikrotik-script`,
       );
-      scriptTitle.value = `Script MikroTik QoS: ${profile.name}`;
-      generatedScript.value = res.data.script || '# Sin script';
+      scriptCopied.value = false;
+      scriptTitle.value = t('ipam.script_qos_title', { name: profile.name });
+      generatedScript.value = res.data.script || t('ipam.script_empty');
       isScriptModalOpen.value = true;
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al consultar script MikroTik'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_profile_script')));
     }
   }
 
   function openCreateBandwidthModal() {
+    modalErrorMessage.value = '';
     editingProfileId.value = null;
     bandwidthForm.value = {
       name: '',
@@ -363,6 +451,7 @@
   }
 
   function openEditBandwidthModal(profile: BandwidthProfileItem) {
+    modalErrorMessage.value = '';
     editingProfileId.value = profile.id;
     bandwidthForm.value = {
       name: profile.name,
@@ -381,26 +470,57 @@
 
   async function handleSaveBandwidthProfile() {
     if (!bandwidthForm.value.name) return;
+    modalErrorMessage.value = '';
     try {
       if (editingProfileId.value) {
-        await http.patch(`/api/v1/bandwidth-profiles/${editingProfileId.value}`, bandwidthForm.value);
+        await http.patch(
+          `/api/v1/bandwidth-profiles/${editingProfileId.value}`,
+          bandwidthForm.value,
+        );
       } else {
         await http.post('/api/v1/bandwidth-profiles', bandwidthForm.value);
       }
       isBandwidthModalOpen.value = false;
+      setStatusMessage(t('ipam.msg_profile_saved'));
       await fetchBandwidthProfiles();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al guardar perfil de ancho de banda'));
+      const msg = getErrorMessage(err, t('ipam.err_save_profile'));
+      modalErrorMessage.value = msg;
+      setErrorMessage(msg);
     }
   }
 
-  async function handleDeleteBandwidthProfile(profile: BandwidthProfileItem) {
-    if (!confirm(`¿Eliminar el perfil QoS "${profile.name}"?`)) return;
+  function handleDeleteBandwidthProfile(profile: BandwidthProfileItem) {
+    pendingConfirm.value = { kind: 'delete-profile', profile };
+  }
+
+  async function executeDeleteBandwidthProfile(profile: BandwidthProfileItem) {
     try {
       await http.delete(`/api/v1/bandwidth-profiles/${profile.id}`);
+      setStatusMessage(t('ipam.msg_profile_deleted', { name: profile.name }));
       await fetchBandwidthProfiles();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al eliminar perfil'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_delete_profile')));
+    }
+  }
+
+  async function confirmPendingAction() {
+    const item = pendingConfirm.value;
+    if (!item) return;
+    isConfirmBusy.value = true;
+    try {
+      if (item.kind === 'simulate-dhcp') {
+        await executeSimulateFromDhcp();
+      } else if (item.kind === 'isolate-service') {
+        await executeIsolateService(item.sub);
+      } else if (item.kind === 'restore-service') {
+        await executeRestoreService(item.sub);
+      } else {
+        await executeDeleteBandwidthProfile(item.profile);
+      }
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
     }
   }
 
@@ -430,7 +550,7 @@
     try {
       syncResult.value = await ipamStore.syncMikrotikIpam(selectedSyncRouterId.value);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error durante la sincronización'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_sync_single')));
     } finally {
       isSyncing.value = false;
     }
@@ -442,20 +562,28 @@
     try {
       syncResult.value = await ipamStore.syncAllMikrotikIpam();
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error durante la sincronización de la flota'));
+      setErrorMessage(getErrorMessage(err, t('ipam.err_sync_fleet')));
     } finally {
       isSyncing.value = false;
     }
   }
 
+  function openNewSubscriberModal() {
+    modalErrorMessage.value = '';
+    newSubscriberModalOpen.value = true;
+  }
+
   async function handleCreateSubscriber() {
     if (!newSubscriber.value.customer_name || !newSubscriber.value.router_id) return;
+    modalErrorMessage.value = '';
     try {
       await ipamStore.createCustomerService(newSubscriber.value);
       newSubscriberModalOpen.value = false;
-      alert('Abonado registrado exitosamente');
+      setStatusMessage(t('ipam.msg_subscriber_created'));
     } catch (err: unknown) {
-      alert(getErrorMessage(err, 'Error al registrar abonado'));
+      const msg = getErrorMessage(err, t('ipam.err_create_subscriber'));
+      modalErrorMessage.value = msg;
+      setErrorMessage(msg);
     }
   }
 
@@ -484,7 +612,7 @@
 
   function getCurrentGpsLocation() {
     if (!navigator.geolocation) {
-      locationErrorMsg.value = 'Geolocalización no soportada por su navegador.';
+      locationErrorMsg.value = t('ipam.err_geo_unsupported');
       return;
     }
     isLocatingGps.value = true;
@@ -497,7 +625,7 @@
       },
       (err) => {
         isLocatingGps.value = false;
-        locationErrorMsg.value = `Error GPS: ${err.message}`;
+        locationErrorMsg.value = t('ipam.err_gps', { message: err.message });
       },
       { timeout: 10000, enableHighAccuracy: true },
     );
@@ -511,9 +639,9 @@
     if (router && router.latitude && router.longitude) {
       editLocation.value.latitude = Number(router.latitude);
       editLocation.value.longitude = Number(router.longitude);
-      locationSuccessMsg.value = `Ubicación heredada del router ${router.display_name}.`;
+      locationSuccessMsg.value = t('ipam.msg_location_inherited', { name: router.display_name });
     } else {
-      locationErrorMsg.value = 'El router asociado no tiene coordenadas geográficas registradas.';
+      locationErrorMsg.value = t('ipam.err_router_no_coords');
     }
   }
 
@@ -530,27 +658,33 @@
       // Actualizar en el estado local de Pinia
       selectedSubForLocation.value.latitude = editLocation.value.latitude ?? undefined;
       selectedSubForLocation.value.longitude = editLocation.value.longitude ?? undefined;
-      locationSuccessMsg.value = 'Ubicación actualizada correctamente.';
+      locationSuccessMsg.value = t('ipam.msg_location_updated');
       setTimeout(() => {
         locationModalOpen.value = false;
       }, 1200);
     } catch (err: unknown) {
-      locationErrorMsg.value = getErrorMessage(err, 'Error al guardar ubicación del cliente.');
+      locationErrorMsg.value = getErrorMessage(err, t('ipam.err_save_location'));
     } finally {
       isSavingLocation.value = false;
     }
   }
 </script>
 
-
 <template>
-  <div class="ipam-management-view" role="region" aria-label="Gestor IPAM y Servicios de Abonados">
+  <div class="ipam-management-view" role="region" :aria-label="t('ipam.view_title')">
     <header class="view-header">
-      <h1 class="view-title">🌐 {{ t('ipam.view_title', 'Gestor IPAM y Servicios de Abonados') }}</h1>
+      <h1 class="view-title">🌐 {{ t('ipam.view_title') }}</h1>
     </header>
 
     <!-- Banner de Alerta de Corte de Fibra (Si hay ONUs caídas en el mismo puerto PON) -->
     <FiberCutAlertBanner />
+
+    <div v-if="errorMessage" class="banner banner--error" role="alert" aria-live="assertive">
+      {{ errorMessage }}
+    </div>
+    <div v-if="statusMessage" class="banner banner--success" role="status" aria-live="polite">
+      {{ statusMessage }}
+    </div>
 
     <!-- Métricas Tácticas Superiores -->
     <section class="ipam-kpi-grid">
@@ -573,7 +707,7 @@
     </section>
 
     <!-- Navegación por Pestañas -->
-    <nav class="ipam-tabs-nav" aria-label="Secciones IPAM">
+    <nav class="ipam-tabs-nav" :aria-label="t('ipam.tabs_aria')">
       <button
         type="button"
         :class="['tab-btn', { active: activeSubTab === 'prefixes' }]"
@@ -598,9 +732,12 @@
       <button
         type="button"
         :class="['tab-btn', { active: activeSubTab === 'bandwidth' }]"
-        @click="activeSubTab = 'bandwidth'; fetchBandwidthProfiles()"
+        @click="
+          activeSubTab = 'bandwidth';
+          fetchBandwidthProfiles();
+        "
       >
-        ⚡ {{ t('ipam.tab_bandwidth', 'Planes de Ancho de Banda (QoS)') }}
+        ⚡ {{ t('ipam.tab_bandwidth') }}
       </button>
     </nav>
 
@@ -616,7 +753,7 @@
     <section v-if="activeSubTab === 'subscribers'" class="subscribers-section">
       <header class="section-toolbar">
         <h2>{{ t('ipam.subscribers_list_title') }}</h2>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 8px">
           <button
             id="btn-simulate-dhcp-subscribers"
             type="button"
@@ -624,9 +761,9 @@
             :disabled="isSimulatingDhcp"
             @click="handleSimulateFromDhcp"
           >
-            {{ isSimulatingDhcp ? '⏳ Simulando...' : '🔄 Importar / Simular desde DHCP' }}
+            {{ isSimulatingDhcp ? t('ipam.simulating_dhcp') : t('ipam.btn_simulate_dhcp') }}
           </button>
-          <button type="button" class="btn-rg btn-rg--cyan" @click="newSubscriberModalOpen = true">
+          <button type="button" class="btn-rg btn-rg--cyan" @click="openNewSubscriberModal">
             {{ t('ipam.btn_register_subscriber') }}
           </button>
         </div>
@@ -636,9 +773,9 @@
         <table class="rg-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('ipam.th_customer') }} / Serial ONU</th>
+              <th scope="col">{{ t('ipam.th_customer') }} / {{ t('ipam.th_customer_serial') }}</th>
               <th scope="col">{{ t('ipam.th_type_proto') }}</th>
-              <th scope="col">IPv4 / Sesión Emparejada</th>
+              <th scope="col">{{ t('ipam.th_ipv4_paired') }}</th>
               <th scope="col">{{ t('ipam.th_pon_box') }}</th>
               <th scope="col">{{ t('ipam.th_onu_mode') }}</th>
               <th scope="col">{{ t('ipam.th_reachability') }}</th>
@@ -655,7 +792,10 @@
             <tr v-for="sub in ipamStore.customerServices" :key="sub.id" class="table-row">
               <td>
                 <div class="font-bold">{{ sub.customer_name || sub.endpoint_identifier }}</div>
-                <div v-if="sub.onu_serial_number || sub.device_serial" class="font-mono text-xs text-cyan">
+                <div
+                  v-if="sub.onu_serial_number || sub.device_serial"
+                  class="font-mono text-xs text-cyan"
+                >
                   ONU: {{ sub.onu_serial_number || sub.device_serial }}
                 </div>
               </td>
@@ -667,13 +807,16 @@
                   🌐 {{ sub.assigned_ipv4 }}
                 </div>
                 <div v-else class="pair-badge pair-badge--unpaired">
-                  ⚠️ Sin IP emparejada
+                  {{ t('ipam.unpaired_ip') }}
                 </div>
                 <div v-if="sub.onu_mac_address" class="text-xs text-muted">
                   MAC: {{ sub.onu_mac_address }}
                 </div>
               </td>
-              <td>{{ sub.pon_port || 'S/N' }} / {{ sub.optical_box || 'S/N' }}</td>
+              <td>
+                {{ sub.pon_port || t('ipam.not_available_short') }} /
+                {{ sub.optical_box || t('ipam.not_available_short') }}
+              </td>
               <td>
                 <span
                   :class="[
@@ -698,7 +841,7 @@
                 <span
                   v-if="sub.latitude && sub.longitude"
                   class="geo-badge geo-badge--ok font-mono"
-                  :title="`Lat: ${sub.latitude}, Lng: ${sub.longitude}`"
+                  :title="t('ipam.coords_title', { lat: sub.latitude, lng: sub.longitude })"
                 >
                   📍 {{ Number(sub.latitude).toFixed(4) }}, {{ Number(sub.longitude).toFixed(4) }}
                 </span>
@@ -707,20 +850,24 @@
                 </span>
               </td>
               <td>
-                <div style="display: flex; gap: 4px; align-items: center;">
+                <div style="display: flex; gap: 4px; align-items: center">
                   <button
                     :id="`btn-pair-subscriber-${sub.id}`"
                     type="button"
                     class="btn-rg btn-rg--cyan btn-sm"
-                    title="Emparejar ONU con Lease DHCP, Sesión PPPoE o IP IPAM"
+                    :title="t('ipam.title_pair_onu')"
                     @click="openPairSubscriberModal(sub)"
                   >
-                    🔗 Emparejar
+                    {{ t('ipam.btn_pair') }}
                   </button>
                   <button
                     type="button"
                     class="btn-row-geo"
-                    :aria-label="`Cambiar o agregar ubicación GPS de ${sub.customer_name}`"
+                    :aria-label="
+                      t('ipam.aria_change_gps', {
+                        name: sub.customer_name || sub.endpoint_identifier || '',
+                      })
+                    "
                     @click="openLocationModal(sub)"
                   >
                     📍 {{ t('ipam.btn_location') }}
@@ -728,7 +875,8 @@
                   <button
                     type="button"
                     class="btn-rg btn-rg--amber btn-sm"
-                    title="Suspender servicio en RouterOS"
+                    :title="t('ipam.title_isolate_service')"
+                    :aria-label="t('ipam.title_isolate_service')"
                     @click="handleIsolateService(sub)"
                   >
                     🔒
@@ -736,7 +884,8 @@
                   <button
                     type="button"
                     class="btn-rg btn-rg--green btn-sm"
-                    title="Restaurar servicio en RouterOS"
+                    :title="t('ipam.title_restore_service')"
+                    :aria-label="t('ipam.title_restore_service')"
                     @click="handleRestoreService(sub)"
                   >
                     🟢
@@ -744,18 +893,18 @@
                   <button
                     type="button"
                     class="btn-rg btn-rg--cyan btn-sm"
-                    title="Cambiar Plan de Ancho de Banda QoS"
+                    :title="t('ipam.title_change_rate_limit')"
                     @click="openChangeRateLimitModal(sub)"
                   >
-                    ⚡ Plan
+                    {{ t('ipam.btn_plan') }}
                   </button>
                   <button
                     type="button"
                     class="btn-rg btn-rg--purple btn-sm"
-                    title="Ver Script de Cola Simple RouterOS"
+                    :title="t('ipam.title_queue_script')"
                     @click="handleShowSubscriberQueueScript(sub)"
                   >
-                    📜 Queue
+                    {{ t('ipam.btn_queue_script') }}
                   </button>
                 </div>
               </td>
@@ -769,11 +918,13 @@
     <section v-if="activeSubTab === 'bandwidth'" class="subscribers-section bandwidth-section">
       <header class="section-toolbar">
         <div>
-          <h2>⚡ Planes de Ancho de Banda y Calidad de Servicio (QoS)</h2>
-          <p class="section-subtitle">Gestión centralizada de límites de bajada/subida, ráfagas (Burst) y colas PCQ.</p>
+          <h2>{{ t('ipam.qos_title') }}</h2>
+          <p class="section-subtitle">
+            {{ t('ipam.qos_subtitle') }}
+          </p>
         </div>
         <button type="button" class="btn-rg btn-rg--cyan" @click="openCreateBandwidthModal">
-          ➕ Nuevo Perfil QoS
+          {{ t('ipam.btn_new_qos_profile') }}
         </button>
       </header>
 
@@ -781,21 +932,23 @@
         <table class="rg-table font-tabular">
           <thead>
             <tr>
-              <th scope="col">Nombre del Plan</th>
-              <th scope="col">Bajada (Down)</th>
-              <th scope="col">Subida (Up)</th>
-              <th scope="col">Ráfaga (Burst Down/Up)</th>
-              <th scope="col">Prioridad</th>
-              <th scope="col">Tipo de Cola</th>
-              <th scope="col">Acciones</th>
+              <th scope="col">{{ t('ipam.th_plan_name') }}</th>
+              <th scope="col">{{ t('ipam.th_down') }}</th>
+              <th scope="col">{{ t('ipam.th_up') }}</th>
+              <th scope="col">{{ t('ipam.th_burst') }}</th>
+              <th scope="col">{{ t('ipam.th_priority') }}</th>
+              <th scope="col">{{ t('ipam.th_queue_type') }}</th>
+              <th scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="isLoadingBandwidth">
-              <td colspan="7" class="empty-state-cell">Cargando perfiles QoS...</td>
+              <td colspan="7" class="empty-state-cell">{{ t('ipam.loading_qos_profiles') }}</td>
             </tr>
             <tr v-else-if="bandwidthProfiles.length === 0">
-              <td colspan="7" class="empty-state-cell">No hay perfiles de ancho de banda configurados.</td>
+              <td colspan="7" class="empty-state-cell">
+                {{ t('ipam.empty_qos_profiles') }}
+              </td>
             </tr>
             <tr v-for="prof in bandwidthProfiles" :key="prof.id" class="table-row">
               <td class="font-bold text-cyan">{{ prof.name }}</td>
@@ -805,30 +958,33 @@
                 {{ prof.burst_down_kbps ? `${(prof.burst_down_kbps / 1024).toFixed(1)}M` : '—' }} /
                 {{ prof.burst_up_kbps ? `${(prof.burst_up_kbps / 1024).toFixed(1)}M` : '—' }}
               </td>
-              <td><span class="badge-type">P{{ prof.priority || 8 }}</span></td>
+              <td>
+                <span class="badge-type">P{{ prof.priority || 8 }}</span>
+              </td>
               <td class="font-mono text-xs">{{ prof.queue_type }}</td>
               <td>
-                <div style="display: flex; gap: 4px;">
+                <div style="display: flex; gap: 4px">
                   <button
                     type="button"
                     class="btn-rg btn-rg--cyan btn-sm"
-                    title="Editar perfil"
+                    :title="t('ipam.title_edit_profile')"
                     @click="openEditBandwidthModal(prof)"
                   >
-                    ✏️ Editar
+                    ✏️ {{ t('common.edit') }}
                   </button>
                   <button
                     type="button"
                     class="btn-rg btn-rg--purple btn-sm"
-                    title="Ver script RouterOS v7"
+                    :title="t('ipam.title_view_ros_script')"
                     @click="handleShowBandwidthProfileScript(prof)"
                   >
-                    📜 Script
+                    {{ t('ipam.btn_script') }}
                   </button>
                   <button
                     type="button"
                     class="btn-rg btn-rg--red btn-sm"
-                    title="Eliminar perfil"
+                    :title="t('ipam.title_delete_profile')"
+                    :aria-label="t('ipam.title_delete_profile')"
                     @click="handleDeleteBandwidthProfile(prof)"
                   >
                     🗑️
@@ -850,12 +1006,14 @@
         </p>
 
         <div class="form-row-sync">
-          <label for="ipam-sync-router-select" class="sr-only">Router MikroTik a sincronizar</label>
+          <label for="ipam-sync-router-select" class="sr-only">{{
+            t('ipam.sync_router_aria')
+          }}</label>
           <select
             id="ipam-sync-router-select"
             v-model="selectedSyncRouterId"
             class="rg-select select-lg"
-            aria-label="Router MikroTik a sincronizar"
+            :aria-label="t('ipam.sync_router_aria')"
           >
             <option v-for="r in inventoryStore.routers" :key="r.id" :value="r.id">
               {{ r.display_name }} ({{ r.ip_address }}) — {{ r.network_role }}
@@ -881,16 +1039,17 @@
           </button>
         </div>
 
-
         <div v-if="syncResult" class="sync-result-box">
-          <h3>Resultado de la Sincronización:</h3>
+          <h3>{{ t('ipam.sync_result_title') }}</h3>
           <p>{{ syncResult.message }}</p>
           <div class="result-counters">
             <span
-              >Prefijos descubiertos: <strong>{{ syncResult.synced_prefixes }}</strong></span
+              >{{ t('ipam.sync_discovered_prefixes') }}
+              <strong>{{ syncResult.synced_prefixes }}</strong></span
             >
             <span
-              >IPs descubiertas: <strong>{{ syncResult.synced_ips }}</strong></span
+              >{{ t('ipam.sync_discovered_ips') }}
+              <strong>{{ syncResult.synced_ips }}</strong></span
             >
           </div>
         </div>
@@ -918,26 +1077,49 @@
       <div class="rg-modal">
         <header class="modal-header">
           <h2 id="modal-pair-subscriber-title">
-            🔗 Emparejar Red de Abonado FTTH ({{ selectedSubForPair?.customer_name || selectedSubForPair?.endpoint_identifier }})
+            {{
+              t('ipam.pair_modal_title', {
+                name:
+                  selectedSubForPair?.customer_name ||
+                  selectedSubForPair?.endpoint_identifier ||
+                  '',
+              })
+            }}
           </h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="pairModalOpen = false">✕</button>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="pairModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
 
         <form class="modal-body" @submit.prevent="handleSavePairSubscriber">
           <p class="sub-target-info">
-            MAC WAN ONU:
+            {{ t('ipam.pair_mac_wan_label') }}
             <strong class="font-mono text-cyan">
-              {{ selectedSubForPair?.onu_mac_address || pairForm.onu_mac_address || 'S/M' }}
+              {{
+                selectedSubForPair?.onu_mac_address ||
+                pairForm.onu_mac_address ||
+                t('ipam.not_mac_short')
+              }}
             </strong>
-            • Caja NAP:
-            <strong class="font-mono">{{ selectedSubForPair?.optical_box || 'S/N' }}</strong>
+            • {{ t('ipam.pair_nap_box_label') }}
+            <strong class="font-mono">{{
+              selectedSubForPair?.optical_box || t('ipam.not_available_short')
+            }}</strong>
             <span v-if="liveCandidates?.access_router_name">
-              • Nodo Físico L2: <strong>{{ liveCandidates.access_router_name }}</strong>
+              • {{ t('ipam.pair_l2_node_label') }}
+              <strong>{{ liveCandidates.access_router_name }}</strong>
             </span>
             <span v-if="liveCandidates?.router_name">
-              • Cabecera BNG/DHCP:
+              • {{ t('ipam.pair_bng_headend_label') }}
               <strong class="text-green">{{ liveCandidates.router_name }}</strong>
-              <span v-if="liveCandidates.auto_switched_bng" class="badge-type">Auto-detectado</span>
+              <span v-if="liveCandidates.auto_switched_bng" class="badge-type">{{
+                t('ipam.pair_auto_detected')
+              }}</span>
             </span>
           </p>
 
@@ -947,7 +1129,7 @@
           <!-- Selector de Router Cabecera BNG / Servidor DHCP-PPPoE (Soporte Bridge L2 r3 -> BNG r111) -->
           <div class="form-group mb-3">
             <label for="pair-bng-router-select">
-              🏢 Router Cabecera BNG / Servidor DHCP-PPPoE (Donde vive el Lease DHCP o Secreto PPPoE)
+              {{ t('ipam.pair_bng_select_label') }}
             </label>
             <select
               id="pair-bng-router-select"
@@ -963,17 +1145,17 @@
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="pair-proto-select">Protocolo de Servicio del ISP *</label>
+              <label for="pair-proto-select">{{ t('ipam.pair_proto_label') }}</label>
               <select id="pair-proto-select" v-model="pairForm.service_type" class="rg-input">
-                <option value="DHCP">DHCP (Reserva Estática por MAC en Servidor DHCP)</option>
-                <option value="PPPOE">PPPoE (Secreto PPPoE en BRAS + Caller-ID MAC)</option>
-                <option value="STATIC">IP Estática (Asignación Manual / Pool IPAM)</option>
+                <option value="DHCP">{{ t('ipam.pair_proto_dhcp') }}</option>
+                <option value="PPPOE">{{ t('ipam.pair_proto_pppoe') }}</option>
+                <option value="STATIC">{{ t('ipam.pair_proto_static') }}</option>
               </select>
             </div>
             <div class="form-group w-30">
-              <label for="pair-onu-mode">Modo ONU</label>
+              <label for="pair-onu-mode">{{ t('ipam.pair_onu_mode_label') }}</label>
               <select id="pair-onu-mode" v-model="pairForm.onu_mode" class="rg-input">
-                <option value="ROUTER">ROUTER (NAT)</option>
+                <option value="ROUTER">{{ t('ipam.pair_onu_mode_router') }}</option>
                 <option value="BRIDGE">BRIDGE</option>
               </select>
             </div>
@@ -982,7 +1164,12 @@
           <!-- Selector en vivo para ISPs con DHCP -->
           <div v-if="pairForm.service_type === 'DHCP'" class="form-group mb-3">
             <label for="pair-dhcp-lease-select">
-              🔍 Leases DHCP Activos en {{ liveCandidates?.router_name || 'Router BNG' }} ({{ liveCandidates?.dhcp_leases.length || 0 }} detectados)
+              {{
+                t('ipam.pair_dhcp_leases_label', {
+                  router: liveCandidates?.router_name || t('ipam.router_bng_default'),
+                  count: liveCandidates?.dhcp_leases.length || 0,
+                })
+              }}
             </label>
             <select
               id="pair-dhcp-lease-select"
@@ -990,13 +1177,16 @@
               class="rg-input font-mono"
               @change="handleSelectDhcpCandidate(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">-- Seleccione un Lease DHCP activo o elija/escriba IP abajo para crear reserva --</option>
+              <option value="">
+                {{ t('ipam.pair_dhcp_lease_placeholder') }}
+              </option>
               <option
                 v-for="lease in liveCandidates?.dhcp_leases || []"
                 :key="`${lease.address}-${lease.mac_address}`"
                 :value="lease.address"
               >
-                {{ lease.address }} — MAC: {{ lease.mac_address || 'S/M' }} — {{ lease.host_name || lease.comment || lease.status || 'bound' }}
+                {{ lease.address }} — MAC: {{ lease.mac_address || t('ipam.not_mac_short') }} —
+                {{ lease.host_name || lease.comment || lease.status || 'bound' }}
               </option>
             </select>
           </div>
@@ -1004,7 +1194,12 @@
           <!-- Selector en vivo para ISPs con PPPoE -->
           <div v-if="pairForm.service_type === 'PPPOE'" class="form-group mb-3">
             <label for="pair-pppoe-session-select">
-              🔍 Sesiones / Secretos PPPoE en {{ liveCandidates?.router_name || 'Router BNG' }} ({{ liveCandidates?.pppoe_sessions.length || 0 }} detectados)
+              {{
+                t('ipam.pair_pppoe_sessions_label', {
+                  router: liveCandidates?.router_name || t('ipam.router_bng_default'),
+                  count: liveCandidates?.pppoe_sessions.length || 0,
+                })
+              }}
             </label>
             <select
               id="pair-pppoe-session-select"
@@ -1012,13 +1207,17 @@
               class="rg-input font-mono"
               @change="handleSelectPppoeCandidate(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">-- Seleccione una Sesión/Secreto PPPoE existente o cree uno nuevo abajo --</option>
+              <option value="">
+                {{ t('ipam.pair_pppoe_session_placeholder') }}
+              </option>
               <option
                 v-for="ppp in liveCandidates?.pppoe_sessions || []"
                 :key="`${ppp.source}-${ppp.name}`"
                 :value="ppp.name"
               >
-                [{{ ppp.source === 'active' ? 'ACTIVA' : 'SECRET' }}] {{ ppp.name }} — IP: {{ ppp.address || 'Dinámica' }} — Caller: {{ ppp.caller_id || '—' }}
+                [{{ ppp.source === 'active' ? t('ipam.pair_pppoe_active_badge') : 'SECRET' }}]
+                {{ ppp.name }} — IP: {{ ppp.address || t('ipam.pair_pppoe_dynamic') }} — Caller:
+                {{ ppp.caller_id || '—' }}
               </option>
             </select>
           </div>
@@ -1026,14 +1225,20 @@
           <!-- Selector de Pool IPAM (Disponible para DHCP con reserva nueva, PPPoE con IP fija o IP Estática) -->
           <div v-if="liveCandidates?.ipam_addresses?.length" class="form-group mb-3">
             <label for="pair-ipam-address-select">
-              🔍 Seleccionar IPv4 del Pool IPAM ({{ liveCandidates.ipam_addresses.length }} registradas)
+              {{
+                t('ipam.pair_ipam_pool_label', {
+                  count: liveCandidates.ipam_addresses.length,
+                })
+              }}
             </label>
             <select
               id="pair-ipam-address-select"
               v-model="pairForm.assigned_ipv4"
               class="rg-input font-mono"
             >
-              <option value="">-- Seleccione una IP del Pool IPAM o escríbala manualmente abajo --</option>
+              <option value="">
+                {{ t('ipam.pair_ipam_pool_placeholder') }}
+              </option>
               <option
                 v-for="ipItem in liveCandidates.ipam_addresses"
                 :key="ipItem.id"
@@ -1046,40 +1251,40 @@
 
           <div v-if="pairForm.service_type === 'PPPOE'" class="form-row">
             <div class="form-group flex-1">
-              <label for="pair-pppoe-user">Usuario PPPoE (Pre-configurado en ONU) *</label>
+              <label for="pair-pppoe-user">{{ t('ipam.pair_pppoe_user_label') }}</label>
               <input
                 id="pair-pppoe-user"
                 v-model="pairForm.pppoe_username"
                 class="rg-input font-mono"
-                placeholder="Ej: cliente_ftth_01"
+                :placeholder="t('ipam.pair_pppoe_user_placeholder')"
                 required
               />
             </div>
             <div class="form-group flex-1">
-              <label for="pair-pppoe-password">Contraseña PPPoE (Para crear/actualizar `/ppp/secret`)</label>
+              <label for="pair-pppoe-password">{{ t('ipam.pair_pppoe_password_label') }}</label>
               <input
                 id="pair-pppoe-password"
                 v-model="pairForm.pppoe_password"
                 type="password"
                 class="rg-input font-mono"
-                placeholder="Dejar vacío si el secret ya existe"
+                :placeholder="t('ipam.pair_pppoe_password_placeholder')"
               />
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="pair-assigned-ipv4">Dirección IPv4 Asignada / Reservada *</label>
+              <label for="pair-assigned-ipv4">{{ t('ipam.pair_assigned_ipv4_label') }}</label>
               <input
                 id="pair-assigned-ipv4"
                 v-model="pairForm.assigned_ipv4"
                 class="rg-input font-mono"
-                placeholder="Ej: 10.250.3.55"
+                :placeholder="t('ipam.pair_ipv4_placeholder')"
                 required
               />
             </div>
             <div class="form-group flex-1">
-              <label for="pair-onu-mac">MAC WAN de la ONU (Reserva DHCP / Caller-ID PPPoE) *</label>
+              <label for="pair-onu-mac">{{ t('ipam.pair_onu_mac_label') }}</label>
               <input
                 id="pair-onu-mac"
                 v-model="pairForm.onu_mac_address"
@@ -1098,18 +1303,14 @@
                 type="checkbox"
               />
               <span>
-                ⚡ Aprovisionar automáticamente en MikroTik (Crear Reserva Estática DHCP o `/ppp/secret` con `caller-id` MAC)
+                {{ t('ipam.pair_provision_checkbox') }}
               </span>
             </label>
           </div>
 
           <footer class="modal-footer">
-            <button
-              type="button"
-              class="btn-rg btn-rg--secondary"
-              @click="pairModalOpen = false"
-            >
-              Cancelar
+            <button type="button" class="btn-rg btn-rg--secondary" @click="pairModalOpen = false">
+              {{ t('common.cancel') }}
             </button>
             <button
               id="btn-save-pair-subscriber"
@@ -1117,7 +1318,7 @@
               class="btn-rg btn-rg--cyan"
               :disabled="isSavingPair"
             >
-              {{ isSavingPair ? '⏳ Emparejando...' : '🔗 Guardar Emparejamiento' }}
+              {{ isSavingPair ? t('ipam.pair_saving') : t('ipam.pair_save_btn') }}
             </button>
           </footer>
         </form>
@@ -1125,15 +1326,31 @@
     </div>
 
     <!-- Modal Registrar Abonado -->
-    <div v-if="newSubscriberModalOpen" class="rg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-new-subscriber-title">
+    <div
+      v-if="newSubscriberModalOpen"
+      class="rg-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-new-subscriber-title"
+    >
       <div class="rg-modal">
         <header class="modal-header">
-          <h2 id="modal-new-subscriber-title">Registrar Nuevo Servicio FTTH</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="newSubscriberModalOpen = false">✕</button>
+          <h2 id="modal-new-subscriber-title">{{ t('ipam.new_sub_modal_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="newSubscriberModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-body" @submit.prevent="handleCreateSubscriber">
+          <div v-if="modalErrorMessage" class="banner banner--error mb-3" role="alert">
+            {{ modalErrorMessage }}
+          </div>
           <div class="form-group mb-3">
-            <label for="sub-r">Router de Acceso / BRAS</label>
+            <label for="sub-r">{{ t('ipam.new_sub_router_label') }}</label>
             <select id="sub-r" v-model="newSubscriber.router_id" class="rg-input" required>
               <option v-for="r in inventoryStore.routers" :key="r.id" :value="r.id">
                 {{ r.display_name }} ({{ r.ip_address }})
@@ -1142,63 +1359,63 @@
           </div>
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="sub-name">Identificador / Nombre del Cliente *</label>
+              <label for="sub-name">{{ t('ipam.new_sub_name_label') }}</label>
               <input
                 id="sub-name"
                 v-model="newSubscriber.customer_name"
                 class="rg-input"
-                placeholder="Ej: CLI-008492"
+                :placeholder="t('ipam.new_sub_name_placeholder')"
                 required
               />
             </div>
             <div class="form-group w-30">
-              <label for="sub-type">Protocolo WAN</label>
+              <label for="sub-type">{{ t('ipam.new_sub_wan_proto_label') }}</label>
               <select id="sub-type" v-model="newSubscriber.service_type" class="rg-input">
                 <option value="DHCP">DHCP</option>
                 <option value="PPPOE">PPPoE</option>
-                <option value="STATIC">Estático (IPAM)</option>
+                <option value="STATIC">{{ t('ipam.new_sub_static_opt') }}</option>
               </select>
             </div>
           </div>
           <div class="form-row">
             <div v-if="newSubscriber.service_type === 'PPPOE'" class="form-group flex-1">
-              <label for="sub-user">Usuario PPPoE</label>
+              <label for="sub-user">{{ t('ipam.new_sub_pppoe_user_label') }}</label>
               <input
                 id="sub-user"
                 v-model="newSubscriber.pppoe_username"
                 class="rg-input font-mono"
-                placeholder="Ej: user_pppoe_01"
+                :placeholder="t('ipam.new_sub_pppoe_user_placeholder')"
               />
             </div>
             <div class="form-group flex-1">
-              <label for="sub-ipv4">IPv4 Asignada (DHCP Lease / IP Estática / PPPoE)</label>
+              <label for="sub-ipv4">{{ t('ipam.new_sub_ipv4_label') }}</label>
               <input
                 id="sub-ipv4"
                 v-model="newSubscriber.assigned_ipv4"
                 class="rg-input font-mono"
-                placeholder="Ej: 10.250.3.55"
+                :placeholder="t('ipam.pair_ipv4_placeholder')"
               />
             </div>
             <div class="form-group w-30">
-              <label for="sub-mode">Modo ONU</label>
+              <label for="sub-mode">{{ t('ipam.pair_onu_mode_label') }}</label>
               <select id="sub-mode" v-model="newSubscriber.onu_mode" class="rg-input">
-                <option value="ROUTER">ROUTER (NAT)</option>
+                <option value="ROUTER">{{ t('ipam.pair_onu_mode_router') }}</option>
                 <option value="BRIDGE">BRIDGE</option>
               </select>
             </div>
           </div>
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="sub-serial">Serial GPON de la ONU</label>
+              <label for="sub-serial">{{ t('ipam.new_sub_serial_label') }}</label>
               <input
                 id="sub-serial"
                 v-model="newSubscriber.onu_serial_number"
                 class="rg-input font-mono"
-                placeholder="Ej: HWTC1234ABCD"
+                :placeholder="t('ipam.new_sub_serial_placeholder')"
               />
             </div>
             <div class="form-group flex-1">
-              <label for="sub-mac">MAC WAN / ONU</label>
+              <label for="sub-mac">{{ t('ipam.new_sub_mac_label') }}</label>
               <input
                 id="sub-mac"
                 v-model="newSubscriber.onu_mac_address"
@@ -1209,7 +1426,7 @@
           </div>
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="sub-pon">Puerto PON (OLT)</label>
+              <label for="sub-pon">{{ t('ipam.new_sub_pon_label') }}</label>
               <input
                 id="sub-pon"
                 v-model="newSubscriber.pon_port"
@@ -1218,7 +1435,7 @@
               />
             </div>
             <div class="form-group flex-1">
-              <label for="sub-box">Caja / Manga NAP</label>
+              <label for="sub-box">{{ t('ipam.new_sub_box_label') }}</label>
               <input
                 id="sub-box"
                 v-model="newSubscriber.optical_box"
@@ -1229,25 +1446,25 @@
           </div>
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="sub-lat">Latitud GPS (Opcional)</label>
+              <label for="sub-lat">{{ t('ipam.new_sub_lat_label') }}</label>
               <input
                 id="sub-lat"
                 v-model.number="newSubscriber.latitude"
                 type="number"
                 step="any"
                 class="rg-input"
-                placeholder="Ej: 10.480600"
+                :placeholder="t('ipam.new_sub_lat_placeholder')"
               />
             </div>
             <div class="form-group flex-1">
-              <label for="sub-lng">Longitud GPS (Opcional)</label>
+              <label for="sub-lng">{{ t('ipam.new_sub_lng_label') }}</label>
               <input
                 id="sub-lng"
                 v-model.number="newSubscriber.longitude"
                 type="number"
                 step="any"
                 class="rg-input"
-                placeholder="Ej: -66.903600"
+                :placeholder="t('ipam.new_sub_lng_placeholder')"
               />
             </div>
           </div>
@@ -1257,24 +1474,40 @@
               class="btn-rg btn-rg--secondary"
               @click="newSubscriberModalOpen = false"
             >
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn-rg btn-rg--cyan">Registrar Servicio</button>
+            <button type="submit" class="btn-rg btn-rg--cyan">
+              {{ t('ipam.new_sub_submit') }}
+            </button>
           </footer>
         </form>
       </div>
     </div>
 
     <!-- Modal Cambiar Ubicación de Cliente -->
-    <div v-if="locationModalOpen" class="rg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-client-location-title">
+    <div
+      v-if="locationModalOpen"
+      class="rg-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-client-location-title"
+    >
       <div class="rg-modal rg-modal--sm">
         <header class="modal-header">
-          <h2 id="modal-client-location-title">📍 Ubicación Geográfica de Cliente</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="locationModalOpen = false">✕</button>
+          <h2 id="modal-client-location-title">{{ t('ipam.loc_modal_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="locationModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <div class="modal-body">
           <p class="sub-target-info">
-            Cliente: <strong>{{ selectedSubForLocation?.customer_name }}</strong>
+            {{ t('ipam.loc_client_label') }}
+            <strong>{{ selectedSubForLocation?.customer_name }}</strong>
             <span v-if="selectedSubForLocation?.pppoe_username" class="text-cyan font-mono">
               ({{ selectedSubForLocation.pppoe_username }})
             </span>
@@ -1294,7 +1527,7 @@
               :disabled="isLocatingGps"
               @click="getCurrentGpsLocation"
             >
-              {{ isLocatingGps ? '⏳ Obteniendo GPS...' : '🎯 Mi Ubicación GPS Actual' }}
+              {{ isLocatingGps ? t('ipam.loc_getting_gps') : t('ipam.loc_my_gps_btn') }}
             </button>
 
             <button
@@ -1302,44 +1535,40 @@
               class="btn-rg btn-rg--secondary btn-xs"
               @click="inheritHeadendLocation"
             >
-              🏢 Heredar de Cabecera
+              {{ t('ipam.loc_inherit_headend_btn') }}
             </button>
           </div>
 
           <div class="form-row">
             <div class="form-group flex-1">
-              <label for="geo-lat">Latitud Decimal (-90 a 90)</label>
+              <label for="geo-lat">{{ t('ipam.loc_lat_label') }}</label>
               <input
                 id="geo-lat"
                 v-model.number="editLocation.latitude"
                 type="number"
                 step="any"
                 class="rg-input"
-                placeholder="Ej: 10.480600"
+                :placeholder="t('ipam.new_sub_lat_placeholder')"
                 required
               />
             </div>
             <div class="form-group flex-1">
-              <label for="geo-lng">Longitud Decimal (-180 a 180)</label>
+              <label for="geo-lng">{{ t('ipam.loc_lng_label') }}</label>
               <input
                 id="geo-lng"
                 v-model.number="editLocation.longitude"
                 type="number"
                 step="any"
                 class="rg-input"
-                placeholder="Ej: -66.903600"
+                :placeholder="t('ipam.new_sub_lng_placeholder')"
                 required
               />
             </div>
           </div>
         </div>
         <footer class="modal-footer">
-          <button
-            type="button"
-            class="btn-rg btn-rg--secondary"
-            @click="locationModalOpen = false"
-          >
-            Cancelar
+          <button type="button" class="btn-rg btn-rg--secondary" @click="locationModalOpen = false">
+            {{ t('common.cancel') }}
           </button>
           <button
             type="button"
@@ -1347,122 +1576,239 @@
             :disabled="isSavingLocation"
             @click="handleSaveLocation"
           >
-            {{ isSavingLocation ? 'Guardando...' : '💾 Guardar Ubicación' }}
+            {{ isSavingLocation ? t('common.saving') : t('ipam.loc_save_btn') }}
           </button>
         </footer>
       </div>
     </div>
 
     <!-- Modal 1: Crear / Editar Perfil QoS -->
-    <div v-if="isBandwidthModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-qos-profile-title">
+    <div
+      v-if="isBandwidthModalOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-qos-profile-title"
+    >
       <div class="modal-card">
         <header class="modal-header">
-          <h2 id="modal-qos-profile-title">{{ editingProfileId ? '✏️ Editar Perfil de Ancho de Banda' : '➕ Nuevo Perfil de Ancho de Banda QoS' }}</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isBandwidthModalOpen = false">✕</button>
+          <h2 id="modal-qos-profile-title">
+            {{ editingProfileId ? t('ipam.qos_modal_edit_title') : t('ipam.qos_modal_new_title') }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isBandwidthModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <div class="modal-body form-grid">
+          <div v-if="modalErrorMessage" class="banner banner--error mb-3" role="alert">
+            {{ modalErrorMessage }}
+          </div>
           <label>
-            <span>Nombre del Plan *</span>
-            <input v-model="bandwidthForm.name" type="text" class="rg-input" placeholder="Ej: Plan Fibra 50M" required />
+            <span>{{ t('ipam.qos_form_name_label') }}</span>
+            <input
+              v-model="bandwidthForm.name"
+              type="text"
+              class="rg-input"
+              :placeholder="t('ipam.qos_form_name_placeholder')"
+              required
+            />
           </label>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <label>
-              <span>Bajada (Kbps) *</span>
-              <input v-model.number="bandwidthForm.rate_down_kbps" type="number" class="rg-input font-mono" required />
+              <span>{{ t('ipam.qos_form_down_label') }}</span>
+              <input
+                v-model.number="bandwidthForm.rate_down_kbps"
+                type="number"
+                class="rg-input font-mono"
+                required
+              />
             </label>
             <label>
-              <span>Subida (Kbps) *</span>
-              <input v-model.number="bandwidthForm.rate_up_kbps" type="number" class="rg-input font-mono" required />
+              <span>{{ t('ipam.qos_form_up_label') }}</span>
+              <input
+                v-model.number="bandwidthForm.rate_up_kbps"
+                type="number"
+                class="rg-input font-mono"
+                required
+              />
             </label>
           </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <label>
-              <span>Burst Down (Kbps)</span>
-              <input v-model.number="bandwidthForm.burst_down_kbps" type="number" class="rg-input font-mono" />
+              <span>{{ t('ipam.qos_form_burst_down_label') }}</span>
+              <input
+                v-model.number="bandwidthForm.burst_down_kbps"
+                type="number"
+                class="rg-input font-mono"
+              />
             </label>
             <label>
-              <span>Burst Up (Kbps)</span>
-              <input v-model.number="bandwidthForm.burst_up_kbps" type="number" class="rg-input font-mono" />
+              <span>{{ t('ipam.qos_form_burst_up_label') }}</span>
+              <input
+                v-model.number="bandwidthForm.burst_up_kbps"
+                type="number"
+                class="rg-input font-mono"
+              />
             </label>
           </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <label>
-              <span>Prioridad (1-8)</span>
-              <input v-model.number="bandwidthForm.priority" type="number" min="1" max="8" class="rg-input" />
+              <span>{{ t('ipam.qos_form_priority_label') }}</span>
+              <input
+                v-model.number="bandwidthForm.priority"
+                type="number"
+                min="1"
+                max="8"
+                class="rg-input"
+              />
             </label>
             <label>
-              <span>Tipo de Cola</span>
-              <input v-model="bandwidthForm.queue_type" type="text" class="rg-input" placeholder="pcq-download-default" />
+              <span>{{ t('ipam.qos_form_queue_label') }}</span>
+              <input
+                v-model="bandwidthForm.queue_type"
+                type="text"
+                class="rg-input"
+                placeholder="pcq-download-default"
+              />
             </label>
           </div>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="btn-rg btn-rg--secondary" @click="isBandwidthModalOpen = false">Cancelar</button>
+          <button
+            type="button"
+            class="btn-rg btn-rg--secondary"
+            @click="isBandwidthModalOpen = false"
+          >
+            {{ t('common.cancel') }}
+          </button>
           <button type="button" class="btn-rg btn-rg--cyan" @click="handleSaveBandwidthProfile">
-            {{ editingProfileId ? '💾 Actualizar Perfil' : '🚀 Crear Perfil' }}
+            {{ editingProfileId ? t('ipam.qos_btn_update') : t('ipam.qos_btn_create') }}
           </button>
         </footer>
       </div>
     </div>
 
     <!-- Modal 2: Visualizador de Script MikroTik -->
-    <div v-if="isScriptModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-script-viewer-title">
+    <div
+      v-if="isScriptModalOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-script-viewer-title"
+    >
       <div class="modal-card">
         <header class="modal-header">
           <h2 id="modal-script-viewer-title">{{ scriptTitle }}</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isScriptModalOpen = false">✕</button>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isScriptModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <div class="modal-body">
-          <p class="section-subtitle">Comando RouterOS v7 generado para despliegue manual o auditoría:</p>
+          <div v-if="scriptCopied" class="banner banner--success mb-3" role="status">
+            {{ t('ipam.msg_script_copied') }}
+          </div>
+          <p class="section-subtitle">
+            {{ t('ipam.script_modal_subtitle') }}
+          </p>
           <pre class="script-display font-mono">{{ generatedScript }}</pre>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="btn-rg btn-rg--secondary" @click="isScriptModalOpen = false">Cerrar</button>
-          <button
-            type="button"
-            class="btn-rg btn-rg--cyan"
-            @click="copyGeneratedScript"
-          >
-            📋 Copiar Script
+          <button type="button" class="btn-rg btn-rg--secondary" @click="isScriptModalOpen = false">
+            {{ t('common.close') }}
+          </button>
+          <button type="button" class="btn-rg btn-rg--cyan" @click="copyGeneratedScript">
+            {{ t('ipam.btn_copy_script') }}
           </button>
         </footer>
       </div>
     </div>
 
     <!-- Modal 3: Cambiar Plan de Ancho de Banda (Rate Limit en Caliente) -->
-    <div v-if="isChangeRateLimitModalOpen" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-change-rate-limit-title">
+    <div
+      v-if="isChangeRateLimitModalOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-change-rate-limit-title"
+    >
       <div class="modal-card">
         <header class="modal-header">
-          <h2 id="modal-change-rate-limit-title">⚡ Modificar Plan de Ancho de Banda (En Caliente)</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isChangeRateLimitModalOpen = false">✕</button>
+          <h2 id="modal-change-rate-limit-title">
+            {{ t('ipam.rate_modal_title') }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isChangeRateLimitModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <div class="modal-body">
+          <div v-if="modalErrorMessage" class="banner banner--error mb-3" role="alert">
+            {{ modalErrorMessage }}
+          </div>
           <p>
-            Modificar los límites de velocidad del abonado
-            <strong>{{ selectedServiceForRateLimit?.customer_name }}</strong> sin interrumpir la sesión física.
+            {{ t('ipam.rate_modal_desc_prefix') }}
+            <strong>{{ selectedServiceForRateLimit?.customer_name }}</strong>
+            {{ t('ipam.rate_modal_desc_suffix') }}
           </p>
-          <label style="margin-top: 12px; display: block;">
-            <span>Seleccionar Nuevo Plan QoS:</span>
-            <select v-model="targetProfileIdForRateLimit" class="rg-select select-lg" style="width: 100%; margin-top: 6px;">
+          <label style="margin-top: 12px; display: block">
+            <span>{{ t('ipam.rate_modal_select_label') }}</span>
+            <select
+              v-model="targetProfileIdForRateLimit"
+              class="rg-select select-lg"
+              style="width: 100%; margin-top: 6px"
+            >
               <option v-for="p in bandwidthProfiles" :key="p.id" :value="p.id">
-                {{ p.name }} ({{ (p.rate_down_kbps / 1024).toFixed(0) }}M / {{ (p.rate_up_kbps / 1024).toFixed(0) }}M)
+                {{ p.name }} ({{ (p.rate_down_kbps / 1024).toFixed(0) }}M /
+                {{ (p.rate_up_kbps / 1024).toFixed(0) }}M)
               </option>
             </select>
           </label>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="btn-rg btn-rg--secondary" @click="isChangeRateLimitModalOpen = false">Cancelar</button>
+          <button
+            type="button"
+            class="btn-rg btn-rg--secondary"
+            @click="isChangeRateLimitModalOpen = false"
+          >
+            {{ t('common.cancel') }}
+          </button>
           <button
             type="button"
             class="btn-rg btn-rg--cyan"
             :disabled="isSubmittingRateLimit || !targetProfileIdForRateLimit"
             @click="submitChangeRateLimit"
           >
-            {{ isSubmittingRateLimit ? 'Aplicando...' : '⚡ Aplicar Cambio de Plan' }}
+            {{
+              isSubmittingRateLimit ? t('ipam.rate_modal_applying') : t('ipam.rate_modal_apply_btn')
+            }}
           </button>
         </footer>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="confirmModalTitle"
+      :message="confirmModalMessage"
+      :variant="confirmModalVariant"
+      :is-busy="isConfirmBusy"
+      @confirm="confirmPendingAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 
@@ -1726,18 +2072,18 @@
 
   @media (max-width: 768px) {
     .script-display {
-    background: #040812;
-    border: 1px solid rgba(0, 229, 255, 0.2);
-    border-radius: 6px;
-    padding: 12px;
-    font-size: 0.85rem;
-    color: #00e5ff;
-    overflow-x: auto;
-    white-space: pre-wrap;
-    max-height: 240px;
-  }
+      background: #040812;
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 0.85rem;
+      color: #00e5ff;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      max-height: 240px;
+    }
 
-  .ipam-management-view {
+    .ipam-management-view {
       padding: 0.85rem;
     }
 
@@ -1901,5 +2247,21 @@
   }
   .mb-3 {
     margin-bottom: 0.75rem;
+  }
+  .banner {
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    line-height: 1.4;
+  }
+  .banner--success {
+    background: rgba(16, 185, 129, 0.15);
+    color: #10b981;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+  }
+  .banner--error {
+    background: rgba(239, 68, 68, 0.15);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.4);
   }
 </style>

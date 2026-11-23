@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -85,7 +86,7 @@ def _build_bgp_summary(raw_sessions: Any, raw_connections: Any) -> BgpPeerStatus
 # ============================================================================
 
 
-@router.get("/tables")
+@router.get("/tables", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_tables(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -163,6 +164,7 @@ async def update_table(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una tabla de enrutamiento FIB existente."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.name is not None:
         patch_data["name"] = payload.name
@@ -221,6 +223,7 @@ async def delete_table(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una tabla de enrutamiento FIB personalizada."""
+    item_id = validate_ros_item_id(item_id)
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
@@ -259,7 +262,7 @@ async def delete_table(
     return res
 
 
-@router.get("/rules")
+@router.get("/rules", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_rules(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -340,6 +343,7 @@ async def update_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una regla de Policy Routing existente."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.src_address is not None:
         patch_data["src-address"] = payload.src_address
@@ -404,6 +408,7 @@ async def delete_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de Policy Routing."""
+    item_id = validate_ros_item_id(item_id)
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
@@ -447,7 +452,7 @@ async def delete_rule(
 # ============================================================================
 
 
-@router.get("/bgp/templates")
+@router.get("/bgp/templates", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_bgp_templates(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -462,7 +467,9 @@ async def list_bgp_templates(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/bgp/template", client, refresh)
 
 
-@router.get("/bgp/connections")
+@router.get(
+    "/bgp/connections", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
 async def list_bgp_connections(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -552,6 +559,7 @@ async def update_bgp_connection(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica o habilita/deshabilita un peer BGP bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.remote_address:
         patch_data["remote.address"] = payload.remote_address
@@ -607,6 +615,7 @@ async def delete_bgp_connection(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una conexión BGP bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,
@@ -645,7 +654,11 @@ async def delete_bgp_connection(
     return res
 
 
-@router.get("/bgp/sessions", response_model=BgpPeerStatusSummary)
+@router.get(
+    "/bgp/sessions",
+    response_model=BgpPeerStatusSummary,
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))],
+)
 async def get_bgp_sessions(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -662,7 +675,9 @@ async def get_bgp_sessions(
         return _build_bgp_summary(raw_sessions, raw_conns)
 
 
-@router.get("/bgp/advertisements")
+@router.get(
+    "/bgp/advertisements", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
 async def get_bgp_advertisements(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -682,7 +697,7 @@ async def get_bgp_advertisements(
 # ============================================================================
 
 
-@router.get("/ospf/instances")
+@router.get("/ospf/instances", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_ospf_instances(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -697,7 +712,7 @@ async def list_ospf_instances(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/ospf/instance", client, refresh)
 
 
-@router.get("/ospf/areas")
+@router.get("/ospf/areas", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_ospf_areas(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -712,7 +727,10 @@ async def list_ospf_areas(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/ospf/area", client, refresh)
 
 
-@router.get("/ospf/interface-templates")
+@router.get(
+    "/ospf/interface-templates",
+    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))],
+)
 async def list_ospf_interface_templates(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -729,7 +747,7 @@ async def list_ospf_interface_templates(
         )
 
 
-@router.get("/ospf/neighbors")
+@router.get("/ospf/neighbors", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_ospf_neighbors(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -744,7 +762,7 @@ async def list_ospf_neighbors(
         return await cached_mikrotik_get(redis, tenant_id, router_id, "/routing/ospf/neighbor", client, refresh)
 
 
-@router.get("/bfd/sessions")
+@router.get("/bfd/sessions", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_bfd_sessions(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -764,7 +782,7 @@ async def list_bfd_sessions(
 # ============================================================================
 
 
-@router.get("/filters/rules")
+@router.get("/filters/rules", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
 async def list_filter_rules(
     router_id: uuid.UUID,
     refresh: bool = Query(default=False),
@@ -842,6 +860,7 @@ async def update_filter_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una regla de filtro de prefijos bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.chain:
         patch_data["chain"] = payload.chain
@@ -900,6 +919,7 @@ async def delete_filter_rule(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una regla de filtro de enrutamiento bajo Safe Mode o Maker-Checker."""
+    item_id = validate_ros_item_id(item_id)
     router_obj, client = await get_router_and_client(router_id, claims, db, require_write=True)
     intercepted = await intercept_maker_checker_if_needed(
         db=db,

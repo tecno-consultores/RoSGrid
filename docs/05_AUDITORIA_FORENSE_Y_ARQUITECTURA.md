@@ -138,7 +138,7 @@ flowchart TB
         DiffView[RscGitDiffViewer.vue]
         ApprovalsView[ApprovalsInboxView.vue]
         AuditView[ImmutableAuditLogsView.vue]
-        HttpService[httpClient.ts / Axios Interceptor]
+        HttpService[httpClient.ts / Fetch Interceptor]
         
         RouterLayout --> Tabs
         Tabs --> RingBuffer --> CanvasView
@@ -182,11 +182,11 @@ flowchart TB
 
 ---
 
-## 4. Generación y Actualización de Grafos AST con Graphify
+## 5. Generación y Actualización de Grafos AST con Graphify
 
 Para mantener la fidelidad arquitectónica entre el código vivo y la documentación técnica sin alucinaciones de IA, RoSGrid integra el perfil canónico de análisis sintáctico abstracto (**AST — Abstract Syntax Tree**) mediante `sinfallas/remote-graphify:latest`.
 
-### 4.1 Ejecución en 1 Clic (Script Canónico)
+### 5.1 Ejecución en 1 Clic (Script Canónico)
 
 Bajo la **Regla Cero**, la extracción y reclustering de comunidades funcionales se realiza 100% dentro de contenedores efímeros mediante el script:
 
@@ -197,7 +197,7 @@ Bajo la **Regla Cero**, la extracción y reclustering de comunidades funcionales
 
 *(Opcionalmente, si `make` está instalado en el entorno: `make graphify`).*
 
-### 4.2 Secuencia de Extracción Interna
+### 5.2 Secuencia de Extracción Interna
 
 El flujo automatizado ejecuta `sinfallas/remote-graphify` en contenedores efímeros sin red (`--network none`, `--code-only`) para generar y reclusterizar los 3 grafos AST:
 
@@ -206,22 +206,22 @@ El flujo automatizado ejecuta `sinfallas/remote-graphify` en contenedores efíme
    ./scripts/actualizar-grafos-graphify.sh fastapi
    ```
    - Analiza el árbol Python completo del backend (`graphify extract . --code-only && graphify cluster-only .`) en paralelo con 12 workers.
-   - Genera `fastapi/graphify-out/graph.json` (`5.728` nodos, `20.993` aristas) y `fastapi/graphify-out/GRAPH_REPORT.md` (`527` comunidades funcionales).
+   - Genera `fastapi/graphify-out/graph.json` (`6.491` nodos, `24.582` aristas) y `fastapi/graphify-out/GRAPH_REPORT.md` (`536` comunidades funcionales).
 
 2. **Frontend (`vue3/`):**
    ```bash
    ./scripts/actualizar-grafos-graphify.sh vue3
    ```
    - Analiza el árbol completo de TypeScript, Vue SFC y stores Pinia.
-   - Genera `vue3/graphify-out/graph.json` (`3.178` nodos, `5.728` aristas) y `vue3/graphify-out/GRAPH_REPORT.md` (`144` comunidades funcionales).
+   - Genera `vue3/graphify-out/graph.json` (`3.377` nodos, `6.433` aristas) y `vue3/graphify-out/GRAPH_REPORT.md` (`142` comunidades funcionales).
 
 3. **Grafo Monorepo Consolidado (`graphify-out/`):**
-   - Indexa de forma consolidada todo el repositorio (raíz, `fastapi/`, `vue3/`, `scripts/` y `docs/`) en `graphify-out/graph.json` (`11.102` nodos, `31.193` aristas) y `graphify-out/GRAPH_REPORT.md` (`695` comunidades funcionales), aislado mediante hash SHA-256 propio respecto a los grafos de pila.
+   - Indexa de forma consolidada todo el repositorio (raíz, `fastapi/`, `vue3/`, `scripts/` y `docs/`) en `graphify-out/graph.json` (`12.107` nodos, `34.963` aristas) y `graphify-out/GRAPH_REPORT.md` (`670` comunidades funcionales), aislado mediante hash SHA-256 propio respecto a los grafos de pila.
 
 4. **Normalización de Permisos:**
    - Como el contenedor genera archivos con UID de contenedor, el script ejecuta un `chown` automático asignando la propiedad al usuario del host (`$(id -u):$(id -g)`) y purga caches temporales.
 
-### 4.3 Visualización Interactiva en el Navegador
+### 5.3 Visualización Interactiva en el Navegador
 
 Cada directorio de salida incluye un archivo HTML interactivo autónomo con visualizador D3/Canvas:
 

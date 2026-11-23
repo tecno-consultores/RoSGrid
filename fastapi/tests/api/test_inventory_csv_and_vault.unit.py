@@ -142,6 +142,15 @@ async def test_perform_discovery(test_router: Router) -> None:
     assert test_router.ros_identity == "DiscoveredIdentity"
     assert test_router.board_name == "RB4011"
 
+    from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
+
+    bad_client = AsyncMock()
+    bad_client.ensure_ssl_verified.side_effect = MikrotikSSLFingerprintMismatchError("b" * 64, "a" * 64)
+    with pytest.raises(MikrotikSSLFingerprintMismatchError):
+        await perform_discovery(bad_client, test_router)
+    assert test_router.ssl_trust_status == SSLTrustStatusEnum.FINGERPRINT_MISMATCH
+    assert test_router.is_reachable is False
+
 
 def test_build_router_response(test_router: Router) -> None:
     telemetry = {"operational_status": "ONLINE", "cpu_load_percent": 15, "memory_used_percent": 30}
@@ -479,3 +488,22 @@ async def test_ensure_custom_network_roles_registers_non_standard_roles(
     )
     added_names = {obj.role_name for obj in added_objs}
     assert added_names == {"L2", "CAPS"}
+
+
+def test_build_router_from_csv_deduplicates_normalized_tags(test_tenant_id: uuid.UUID) -> None:
+    """Verifica que build_router_from_csv normaliza y deduplica etiquetas para evitar uq_router_tag."""
+    item = CsvCommitRowItem(
+        display_name="R-CSV-Dedup",
+        api_base_url="https://10.10.10.2",
+        api_port=443,
+        api_username="admin",
+        api_password="SuperPassword123",  # qa-secret-fixture-ok
+        network_role=RouterNetworkRoleEnum.CORE,
+        admin_state=RouterAdminStateEnum.PRODUCTION,
+        physical_location="Rack-A",
+        online_since_date=date.today(),
+        serial_number="SN-CSV-DEDUP-01",
+        tags=["Core", "core", "  CORE  ", "Edge", ""],
+    )
+    _router, tags, _vault = build_router_from_csv(item, test_tenant_id, uuid.uuid4())
+    assert [t.tag_name for t in tags] == ["core", "edge"]

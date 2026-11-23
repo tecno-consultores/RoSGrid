@@ -7,7 +7,7 @@
   import { useI18n } from '@/composables/useI18n';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useFieldOpsStore } from '@/stores/useFieldOpsStore';
-  import { http } from '@/api/httpClient';
+  import { http, ApiError, extractApiErrorMessage } from '@/api/httpClient';
   import type { OpticalBoxDetailItem, SubscriberDeviceItem, RouterItem } from '@/types';
 
   const { t } = useI18n();
@@ -85,7 +85,8 @@
       await loadSubscriberDevices();
     } catch (err: unknown) {
       feedbackType.value = 'error';
-      feedbackMessage.value = err instanceof Error ? err.message : 'Error al sincronizar clientes DHCP';
+      feedbackMessage.value =
+        err instanceof Error ? err.message : 'Error al sincronizar clientes DHCP';
     } finally {
       isSyncingDhcp.value = false;
     }
@@ -155,7 +156,12 @@
       const q = searchQuery.value.toLowerCase().trim();
       list = list.filter((o) => {
         const serial = (o.onu_serial_number || o.device_serial || '').toLowerCase();
-        const code = (o.customer_code || o.customer_name || o.endpoint_identifier || '').toLowerCase();
+        const code = (
+          o.customer_code ||
+          o.customer_name ||
+          o.endpoint_identifier ||
+          ''
+        ).toLowerCase();
         const ip = (o.assigned_ipv4 || '').toLowerCase();
         const box = (o.optical_box || '').toLowerCase();
         const pon = (o.pon_port || '').toLowerCase();
@@ -184,13 +190,9 @@
   watch(selectedOnu, (onu) => {
     if (onu) {
       editLat.value =
-        onu.latitude !== null && onu.latitude !== undefined
-          ? Number(onu.latitude)
-          : undefined;
+        onu.latitude !== null && onu.latitude !== undefined ? Number(onu.latitude) : undefined;
       editLng.value =
-        onu.longitude !== null && onu.longitude !== undefined
-          ? Number(onu.longitude)
-          : undefined;
+        onu.longitude !== null && onu.longitude !== undefined ? Number(onu.longitude) : undefined;
       livePingResult.value = null;
     }
   });
@@ -249,7 +251,11 @@
         cache_ttl_remaining?: number;
         status?: string;
         root_cause_device_name?: string | null;
-        operational_lock?: { technician_name?: string; minutes_ago?: number; is_locked_by_other?: boolean } | null;
+        operational_lock?: {
+          technician_name?: string;
+          minutes_ago?: number;
+          is_locked_by_other?: boolean;
+        } | null;
       }>(`/api/v1/subscriber-devices/${onu.id}/ping`);
 
       livePingResult.value = {
@@ -276,7 +282,6 @@
       isPinging.value = false;
     }
   }
-
 
   async function handleSaveCoordinates() {
     if (!selectedOnu.value || editLat.value === undefined || editLng.value === undefined) return;
@@ -375,7 +380,12 @@
     }>;
   } | null>(null);
 
+  const MAX_CSV_BYTES = 2 * 1024 * 1024;
+  const MAX_CSV_ROWS = 500;
+
   const isBoxesCsvModalOpen = ref(false);
+  const csvModalError = ref('');
+  const boxesCsvModalError = ref('');
   const selectedBoxesCsvFile = ref<File | null>(null);
   const isBoxesCsvDryRunLoading = ref(false);
   const isBoxesCsvCommitLoading = ref(false);
@@ -417,14 +427,41 @@
     }
   }
 
+  function getCsvTooLargeError(): string {
+    return t(
+      'subscribers_map.err_csv_too_large',
+      'El archivo CSV excede el tamaño máximo permitido de 2 MB (HTTP 413).',
+    );
+  }
+
+  function formatCsvError(err: unknown, fallback: string): string {
+    if (err instanceof ApiError && err.status === 413) {
+      return extractApiErrorMessage(err, getCsvTooLargeError());
+    }
+    return extractApiErrorMessage(err, fallback);
+  }
+
   function handleCsvFileSelected(ev: Event) {
     const input = ev.target as HTMLInputElement;
-    selectedCsvFile.value = input.files?.[0] || null;
+    const file = input.files?.[0] || null;
+    selectedCsvFile.value = file;
     csvDryRunResult.value = null;
+    csvModalError.value = '';
+    if (file && file.size > MAX_CSV_BYTES) {
+      csvModalError.value = getCsvTooLargeError();
+    }
   }
 
   async function handleRunSubscribersDryRun() {
     if (!selectedCsvFile.value) return;
+    csvModalError.value = '';
+    if (selectedCsvFile.value.size > MAX_CSV_BYTES) {
+      const msg = getCsvTooLargeError();
+      csvModalError.value = msg;
+      feedbackType.value = 'error';
+      feedbackMessage.value = msg;
+      return;
+    }
     isCsvDryRunLoading.value = true;
     try {
       const formData = new FormData();
@@ -434,10 +471,17 @@
         formData,
       );
       csvDryRunResult.value = res.data;
+      if (res.data && res.data.total_rows > MAX_CSV_ROWS) {
+        csvModalError.value = t(
+          'subscribers_map.err_csv_max_rows',
+          `El archivo CSV supera el límite máximo de ${MAX_CSV_ROWS} filas por importación.`,
+        );
+      }
     } catch (err: unknown) {
+      const msg = formatCsvError(err, 'Error al validar el archivo CSV.');
+      csvModalError.value = msg;
       feedbackType.value = 'error';
-      feedbackMessage.value =
-        err instanceof Error ? err.message : 'Error al validar el archivo CSV.';
+      feedbackMessage.value = msg;
     } finally {
       isCsvDryRunLoading.value = false;
     }
@@ -445,6 +489,7 @@
 
   async function handleCommitSubscribersCsv() {
     if (!csvDryRunResult.value || !csvDryRunResult.value.can_proceed) return;
+    csvModalError.value = '';
     isCsvCommitLoading.value = true;
     try {
       const res = await http.post<{ imported_count: number; message: string }>(
@@ -458,9 +503,10 @@
       selectedCsvFile.value = null;
       await loadSubscriberDevices();
     } catch (err: unknown) {
+      const msg = formatCsvError(err, 'Error al importar clientes por CSV.');
+      csvModalError.value = msg;
       feedbackType.value = 'error';
-      feedbackMessage.value =
-        err instanceof Error ? err.message : 'Error al importar clientes por CSV.';
+      feedbackMessage.value = msg;
     } finally {
       isCsvCommitLoading.value = false;
     }
@@ -477,19 +523,34 @@
       a.click();
       URL.revokeObjectURL(url);
     } catch {
+      const msg = 'Error al descargar la plantilla CSV de Cajas NAP.';
+      boxesCsvModalError.value = msg;
       feedbackType.value = 'error';
-      feedbackMessage.value = 'Error al descargar la plantilla CSV de Cajas NAP.';
+      feedbackMessage.value = msg;
     }
   }
 
   function handleBoxesCsvFileSelected(ev: Event) {
     const input = ev.target as HTMLInputElement;
-    selectedBoxesCsvFile.value = input.files?.[0] || null;
+    const file = input.files?.[0] || null;
+    selectedBoxesCsvFile.value = file;
     boxesCsvDryRunResult.value = null;
+    boxesCsvModalError.value = '';
+    if (file && file.size > MAX_CSV_BYTES) {
+      boxesCsvModalError.value = getCsvTooLargeError();
+    }
   }
 
   async function handleRunBoxesDryRun() {
     if (!selectedBoxesCsvFile.value) return;
+    boxesCsvModalError.value = '';
+    if (selectedBoxesCsvFile.value.size > MAX_CSV_BYTES) {
+      const msg = getCsvTooLargeError();
+      boxesCsvModalError.value = msg;
+      feedbackType.value = 'error';
+      feedbackMessage.value = msg;
+      return;
+    }
     isBoxesCsvDryRunLoading.value = true;
     try {
       const formData = new FormData();
@@ -499,10 +560,17 @@
         formData,
       );
       boxesCsvDryRunResult.value = res.data;
+      if (res.data && res.data.total_rows > MAX_CSV_ROWS) {
+        boxesCsvModalError.value = t(
+          'subscribers_map.err_csv_max_rows',
+          `El archivo CSV supera el límite máximo de ${MAX_CSV_ROWS} filas por importación.`,
+        );
+      }
     } catch (err: unknown) {
+      const msg = formatCsvError(err, 'Error al validar el archivo CSV de Cajas NAP.');
+      boxesCsvModalError.value = msg;
       feedbackType.value = 'error';
-      feedbackMessage.value =
-        err instanceof Error ? err.message : 'Error al validar el archivo CSV de Cajas NAP.';
+      feedbackMessage.value = msg;
     } finally {
       isBoxesCsvDryRunLoading.value = false;
     }
@@ -510,25 +578,25 @@
 
   async function handleCommitBoxesCsv() {
     if (!boxesCsvDryRunResult.value || !boxesCsvDryRunResult.value.can_proceed) return;
+    boxesCsvModalError.value = '';
     isBoxesCsvCommitLoading.value = true;
     try {
-      const res = await http.post<{ imported_count: number; updated_count?: number; message: string }>(
-        '/api/v1/optical-boxes/import-csv/commit',
-        { rows: boxesCsvDryRunResult.value.rows },
-      );
+      const res = await http.post<{
+        imported_count: number;
+        updated_count?: number;
+        message: string;
+      }>('/api/v1/optical-boxes/import-csv/commit', { rows: boxesCsvDryRunResult.value.rows });
       feedbackType.value = 'success';
       feedbackMessage.value = res.data.message;
       isBoxesCsvModalOpen.value = false;
       boxesCsvDryRunResult.value = null;
       selectedBoxesCsvFile.value = null;
-      await Promise.all([
-        fieldStore.fetchOpticalBoxes(),
-        loadSubscriberDevices(),
-      ]);
+      await Promise.all([fieldStore.fetchOpticalBoxes(), loadSubscriberDevices()]);
     } catch (err: unknown) {
+      const msg = formatCsvError(err, 'Error al importar Cajas NAP por CSV.');
+      boxesCsvModalError.value = msg;
       feedbackType.value = 'error';
-      feedbackMessage.value =
-        err instanceof Error ? err.message : 'Error al importar Cajas NAP por CSV.';
+      feedbackMessage.value = msg;
     } finally {
       isBoxesCsvCommitLoading.value = false;
     }
@@ -563,15 +631,25 @@
     <header class="map-view-header">
       <div class="header-titles">
         <h1 class="view-title">
-          🗺️ {{ isIspMode ? t('subscribers_map.title_isp') : t('subscribers_map.title_enterprise') }}
+          🗺️
+          {{ isIspMode ? t('subscribers_map.title_isp') : t('subscribers_map.title_enterprise') }}
         </h1>
         <p class="view-subtitle">
-          {{ isIspMode ? t('subscribers_map.subtitle_isp') : t('subscribers_map.subtitle_enterprise') }}
+          {{
+            isIspMode ? t('subscribers_map.subtitle_isp') : t('subscribers_map.subtitle_enterprise')
+          }}
         </p>
       </div>
 
       <div class="kpi-ribbon" role="region" aria-label="Indicadores Zero-Metrics">
-        <div class="kpi-card" role="button" tabindex="0" @click="statusFilter = 'ALL'" @keydown.enter="statusFilter = 'ALL'">
+        <div
+          class="kpi-card"
+          role="button"
+          tabindex="0"
+          @click="statusFilter = 'ALL'"
+          @keydown.enter="statusFilter = 'ALL'"
+          @keydown.space.prevent="statusFilter = 'ALL'"
+        >
           <span class="kpi-label">{{ t('subscribers_map.total_onus') }}</span>
           <span class="kpi-value text-cyan">{{ totalCount }}</span>
         </div>
@@ -582,6 +660,7 @@
           :class="{ active: statusFilter === 'OPTIMAL' }"
           @click="statusFilter = 'OPTIMAL'"
           @keydown.enter="statusFilter = 'OPTIMAL'"
+          @keydown.space.prevent="statusFilter = 'OPTIMAL'"
         >
           <span class="kpi-label">🟢 {{ t('subscribers_map.optimal_count') }}</span>
           <span class="kpi-value text-green">{{ optimalCount }}</span>
@@ -593,6 +672,7 @@
           :class="{ active: statusFilter === 'DEGRADED' }"
           @click="statusFilter = 'DEGRADED'"
           @keydown.enter="statusFilter = 'DEGRADED'"
+          @keydown.space.prevent="statusFilter = 'DEGRADED'"
         >
           <span class="kpi-label">🟠 {{ t('subscribers_map.degraded_count') }}</span>
           <span class="kpi-value text-orange">{{ degradedCount }}</span>
@@ -604,6 +684,7 @@
           :class="{ active: statusFilter === 'DOWN' }"
           @click="statusFilter = 'DOWN'"
           @keydown.enter="statusFilter = 'DOWN'"
+          @keydown.space.prevent="statusFilter = 'DOWN'"
         >
           <span class="kpi-label">🔴 {{ t('subscribers_map.down_count') }}</span>
           <span class="kpi-value text-red">{{ downCount }}</span>
@@ -718,7 +799,10 @@
           type="button"
           class="btn-sync-dhcp"
           aria-label="Importar Clientes CSV"
-          @click="isCsvModalOpen = true"
+          @click="
+            csvModalError = '';
+            isCsvModalOpen = true;
+          "
         >
           {{ t('subscribers_map.btn_import_csv', '📂 Importar Clientes CSV') }}
         </button>
@@ -729,7 +813,10 @@
           type="button"
           class="btn-sync-dhcp"
           aria-label="Importar Cajas NAP CSV"
-          @click="isBoxesCsvModalOpen = true"
+          @click="
+            boxesCsvModalError = '';
+            isBoxesCsvModalOpen = true;
+          "
         >
           {{ t('subscribers_map.btn_import_boxes_csv', '📦 Importar Cajas NAP CSV') }}
         </button>
@@ -761,7 +848,11 @@
               :class="`dot--${selectedOnu.zero_metrics_state?.toLowerCase()}`"
             ></span>
             <h2 class="drawer-title font-mono">
-              {{ selectedOnu.onu_serial_number || selectedOnu.device_serial || selectedOnu.assigned_ipv4 }}
+              {{
+                selectedOnu.onu_serial_number ||
+                selectedOnu.device_serial ||
+                selectedOnu.assigned_ipv4
+              }}
             </h2>
           </div>
           <button
@@ -778,7 +869,10 @@
           <div class="detail-row">
             <span class="detail-label">{{ t('subscribers_map.client') }}:</span>
             <span class="detail-val">{{
-              selectedOnu.customer_name || selectedOnu.customer_code || selectedOnu.endpoint_identifier || 'N/A'
+              selectedOnu.customer_name ||
+              selectedOnu.customer_code ||
+              selectedOnu.endpoint_identifier ||
+              'N/A'
             }}</span>
           </div>
 
@@ -798,7 +892,9 @@
           </div>
 
           <div class="detail-row">
-            <span class="detail-label">{{ isIspMode ? t('subscribers_map.box') : 'Sede / Router' }}:</span>
+            <span class="detail-label"
+              >{{ isIspMode ? t('subscribers_map.box') : 'Sede / Router' }}:</span
+            >
             <span class="detail-val font-mono">{{ selectedOnu.optical_box || 'N/A' }}</span>
           </div>
 
@@ -827,9 +923,22 @@
               <span v-if="isPinging">{{ t('subscribers_map.pinging') }}</span>
               <span v-else>{{ t('subscribers_map.btn_ping_1click') }}</span>
             </button>
-            <div v-if="livePingResult" class="ping-feedback-box font-mono" :class="`live--${livePingResult.status.toLowerCase()}`">
-              <span>{{ livePingResult.status }}: {{ livePingResult.latency_ms !== undefined ? `${livePingResult.latency_ms}ms` : 'Timeout' }}</span>
-              <span v-if="livePingResult.is_cached" class="tag--custom">⚡ Caché ({{ livePingResult.cache_ttl_remaining }}s)</span>
+            <div
+              v-if="livePingResult"
+              class="ping-feedback-box font-mono"
+              :class="`live--${livePingResult.status.toLowerCase()}`"
+            >
+              <span
+                >{{ livePingResult.status }}:
+                {{
+                  livePingResult.latency_ms !== undefined
+                    ? `${livePingResult.latency_ms}ms`
+                    : 'Timeout'
+                }}</span
+              >
+              <span v-if="livePingResult.is_cached" class="tag--custom"
+                >⚡ Caché ({{ livePingResult.cache_ttl_remaining }}s)</span
+              >
               <small>{{ livePingResult.msg }}</small>
             </div>
           </div>
@@ -837,18 +946,34 @@
           <!-- Gestión y Edición de Coordenadas Geográficas -->
           <div class="drawer-coords-section">
             <div class="coords-status-badge">
-              <span v-if="selectedOnu.is_custom_coordinates" class="tag--custom">📍 {{ t('subscribers_map.custom_coordinates') }}</span>
-              <span v-else class="tag--inherited">🏢 {{ t('subscribers_map.inherited_from_router') }}</span>
+              <span v-if="selectedOnu.is_custom_coordinates" class="tag--custom"
+                >📍 {{ t('subscribers_map.custom_coordinates') }}</span
+              >
+              <span v-else class="tag--inherited"
+                >🏢 {{ t('subscribers_map.inherited_from_router') }}</span
+              >
             </div>
 
             <div class="coords-inputs-row">
               <div class="coord-field">
                 <label for="sub-edit-lat">Lat:</label>
-                <input id="sub-edit-lat" v-model.number="editLat" type="number" step="0.000001" class="rg-coord-input font-mono" />
+                <input
+                  id="sub-edit-lat"
+                  v-model.number="editLat"
+                  type="number"
+                  step="0.000001"
+                  class="rg-coord-input font-mono"
+                />
               </div>
               <div class="coord-field">
                 <label for="sub-edit-lng">Lng:</label>
-                <input id="sub-edit-lng" v-model.number="editLng" type="number" step="0.000001" class="rg-coord-input font-mono" />
+                <input
+                  id="sub-edit-lng"
+                  v-model.number="editLng"
+                  type="number"
+                  step="0.000001"
+                  class="rg-coord-input font-mono"
+                />
               </div>
             </div>
 
@@ -875,7 +1000,11 @@
       </aside>
 
       <!-- Drawer Lateral 2: Detalles de la Caja NAP Seleccionada (Modo ISP) -->
-      <aside v-if="selectedBoxId && selectedBoxDetail" class="onu-detail-drawer" aria-label="Detalles de la Caja NAP">
+      <aside
+        v-if="selectedBoxId && selectedBoxDetail"
+        class="onu-detail-drawer"
+        aria-label="Detalles de la Caja NAP"
+      >
         <div class="drawer-header">
           <div class="drawer-title-group">
             <span class="status-indicator-dot dot--optimal"></span>
@@ -885,7 +1014,10 @@
             type="button"
             class="btn-close-drawer"
             aria-label="Cerrar detalles"
-            @click="selectedBoxId = null; selectedBoxDetail = null"
+            @click="
+              selectedBoxId = null;
+              selectedBoxDetail = null;
+            "
           >
             ✕
           </button>
@@ -894,7 +1026,9 @@
         <div class="drawer-content">
           <div class="detail-row">
             <span class="detail-label">Ubicación:</span>
-            <span class="detail-val">{{ selectedBoxDetail.physical_location || 'Sin especificar' }}</span>
+            <span class="detail-val">{{
+              selectedBoxDetail.physical_location || 'Sin especificar'
+            }}</span>
           </div>
 
           <div class="detail-row">
@@ -909,13 +1043,17 @@
 
           <div class="detail-row">
             <span class="detail-label">{{ t('subscribers_map.input_power') }}:</span>
-            <span class="detail-val font-mono text-cyan">{{ selectedBoxDetail.input_power_dbm ?? '--' }} dBm Pin</span>
+            <span class="detail-val font-mono text-cyan"
+              >{{ selectedBoxDetail.input_power_dbm ?? '--' }} dBm Pin</span
+            >
           </div>
 
           <div class="detail-row">
             <span class="detail-label">Ocupación:</span>
             <span class="detail-val font-mono text-green">
-              {{ selectedBoxDetail.occupied_ports_count }} / {{ selectedBoxDetail.capacity_ports }} ({{ selectedBoxDetail.available_ports_count }} libres)
+              {{ selectedBoxDetail.occupied_ports_count }} /
+              {{ selectedBoxDetail.capacity_ports }} ({{ selectedBoxDetail.available_ports_count }}
+              libres)
             </span>
           </div>
 
@@ -928,7 +1066,11 @@
                 :key="port.port_number"
                 class="matrix-port-badge"
                 :class="port.is_occupied ? 'port--occupied' : 'port--free'"
-                :title="port.is_occupied ? `Ocupado por ${port.subscriber_identifier || port.subscriber_id}` : 'Puerto Libre'"
+                :title="
+                  port.is_occupied
+                    ? `Ocupado por ${port.subscriber_identifier || port.subscriber_id}`
+                    : 'Puerto Libre'
+                "
               >
                 <span class="p-num">{{ port.port_number }}</span>
                 <span class="p-status">{{ port.is_occupied ? '●' : '○' }}</span>
@@ -938,7 +1080,9 @@
 
           <!-- Lista de Clientes Conectados a esta Caja -->
           <div class="nap-subscribers-list">
-            <h3 class="matrix-title">Clientes Conectados ({{ selectedBoxDetail.subscribers.length }})</h3>
+            <h3 class="matrix-title">
+              Clientes Conectados ({{ selectedBoxDetail.subscribers.length }})
+            </h3>
             <div v-if="selectedBoxDetail.subscribers.length === 0" class="empty-connected">
               No hay clientes asociados a esta caja aún.
             </div>
@@ -947,9 +1091,16 @@
                 v-for="sub in selectedBoxDetail.subscribers"
                 :key="sub.id"
                 class="connected-sub-item font-mono"
+                role="button"
+                tabindex="0"
                 @click="handleSelectOnu(sub.id)"
+                @keydown.enter="handleSelectOnu(sub.id)"
+                @keydown.space.prevent="handleSelectOnu(sub.id)"
               >
-                <span>Puerto {{ sub.optical_box_port ?? '1' }}: {{ sub.onu_serial_number || sub.device_serial }}</span>
+                <span
+                  >Puerto {{ sub.optical_box_port ?? '1' }}:
+                  {{ sub.onu_serial_number || sub.device_serial }}</span
+                >
                 <span class="text-cyan">{{ sub.customer_code || sub.endpoint_identifier }}</span>
               </div>
             </div>
@@ -969,10 +1120,17 @@
         <header class="modal-header">
           <div>
             <h2 id="csv-modal-title" class="modal-title">
-              {{ t('subscribers_map.modal_csv_title', '📂 Carga Masiva de Clientes / Abonados (CSV)') }}
+              {{
+                t('subscribers_map.modal_csv_title', '📂 Carga Masiva de Clientes / Abonados (CSV)')
+              }}
             </h2>
             <p class="modal-subtitle">
-              {{ t('subscribers_map.modal_csv_subtitle', 'Migre su cartera de clientes FTTH/DHCP validando formato, router y coordenadas GPS en seco antes de guardar.') }}
+              {{
+                t(
+                  'subscribers_map.modal_csv_subtitle',
+                  'Migre su cartera de clientes FTTH/DHCP validando formato, router y coordenadas GPS en seco antes de guardar.',
+                )
+              }}
             </p>
           </div>
           <button
@@ -986,6 +1144,21 @@
         </header>
 
         <div class="modal-body">
+          <div
+            v-if="csvModalError"
+            class="tactical-feedback-banner feedback--error font-mono"
+            role="alert"
+          >
+            <span>⚠️ {{ csvModalError }}</span>
+            <button
+              type="button"
+              class="btn-close-feedback"
+              aria-label="Cerrar alerta de CSV"
+              @click="csvModalError = ''"
+            >
+              ✕
+            </button>
+          </div>
           <div class="csv-actions-bar">
             <button
               id="btn-download-subscribers-csv-template"
@@ -996,7 +1169,9 @@
               {{ t('subscribers_map.btn_download_template', '⬇️ Descargar Plantilla CSV') }}
             </button>
             <div class="file-picker-wrapper">
-              <label for="input-subscribers-csv-file" class="sr-only">Archivo CSV de clientes</label>
+              <label for="input-subscribers-csv-file" class="sr-only"
+                >Archivo CSV de clientes</label
+              >
               <input
                 id="input-subscribers-csv-file"
                 type="file"
@@ -1012,7 +1187,11 @@
               :disabled="!selectedCsvFile || isCsvDryRunLoading"
               @click="handleRunSubscribersDryRun"
             >
-              {{ isCsvDryRunLoading ? 'Validando...' : t('subscribers_map.btn_validate_dry_run', '🔍 Validar Archivo (Dry-Run)') }}
+              {{
+                isCsvDryRunLoading
+                  ? 'Validando...'
+                  : t('subscribers_map.btn_validate_dry_run', '🔍 Validar Archivo (Dry-Run)')
+              }}
             </button>
           </div>
 
@@ -1059,7 +1238,12 @@
                       <span
                         v-if="row.is_valid && row.will_auto_create_box"
                         class="badge-auto-create-box"
-                        :title="t('subscribers_map.badge_auto_create_box_hint', 'Esta Caja NAP no existe aún y se auto-creará automáticamente en PostgreSQL')"
+                        :title="
+                          t(
+                            'subscribers_map.badge_auto_create_box_hint',
+                            'Esta Caja NAP no existe aún y se auto-creará automáticamente en PostgreSQL',
+                          )
+                        "
                       >
                         ✨ {{ t('subscribers_map.badge_auto_create_box', 'Auto-creará Caja NAP') }}
                       </span>
@@ -1082,7 +1266,13 @@
                 :disabled="isCsvCommitLoading"
                 @click="handleCommitSubscribersCsv"
               >
-                {{ isCsvCommitLoading ? 'Importando...' : t('subscribers_map.btn_commit_import', { count: csvDryRunResult.valid_rows_count }) }}
+                {{
+                  isCsvCommitLoading
+                    ? 'Importando...'
+                    : t('subscribers_map.btn_commit_import', {
+                        count: csvDryRunResult.valid_rows_count,
+                      })
+                }}
               </button>
               <span v-else class="text-red font-semibold">
                 ⚠️ Corrija los errores indicados en las filas en rojo para habilitar la importación.
@@ -1104,10 +1294,20 @@
         <header class="modal-header">
           <div>
             <h2 id="boxes-csv-modal-title" class="modal-title">
-              {{ t('subscribers_map.modal_boxes_csv_title', '📦 Carga Masiva de Cajas NAP (CSV Upsert)') }}
+              {{
+                t(
+                  'subscribers_map.modal_boxes_csv_title',
+                  '📦 Carga Masiva de Cajas NAP (CSV Upsert)',
+                )
+              }}
             </h2>
             <p class="modal-subtitle">
-              {{ t('subscribers_map.modal_boxes_csv_subtitle', 'Cargue o actualice masivamente cajas de distribución óptica NAP validando router, splitter y coordenadas GPS con soporte Upsert.') }}
+              {{
+                t(
+                  'subscribers_map.modal_boxes_csv_subtitle',
+                  'Cargue o actualice masivamente cajas de distribución óptica NAP validando router, splitter y coordenadas GPS con soporte Upsert.',
+                )
+              }}
             </p>
           </div>
           <button
@@ -1121,6 +1321,21 @@
         </header>
 
         <div class="modal-body">
+          <div
+            v-if="boxesCsvModalError"
+            class="tactical-feedback-banner feedback--error font-mono"
+            role="alert"
+          >
+            <span>⚠️ {{ boxesCsvModalError }}</span>
+            <button
+              type="button"
+              class="btn-close-feedback"
+              aria-label="Cerrar alerta de CSV de Cajas NAP"
+              @click="boxesCsvModalError = ''"
+            >
+              ✕
+            </button>
+          </div>
           <div class="csv-actions-bar">
             <button
               id="btn-download-optical-boxes-csv-template"
@@ -1128,10 +1343,17 @@
               class="btn-secondary"
               @click="handleDownloadBoxesTemplate"
             >
-              {{ t('subscribers_map.btn_download_boxes_template', '⬇️ Descargar Plantilla Cajas NAP CSV') }}
+              {{
+                t(
+                  'subscribers_map.btn_download_boxes_template',
+                  '⬇️ Descargar Plantilla Cajas NAP CSV',
+                )
+              }}
             </button>
             <div class="file-picker-wrapper">
-              <label for="input-optical-boxes-csv-file" class="sr-only">Archivo CSV de cajas NAP</label>
+              <label for="input-optical-boxes-csv-file" class="sr-only"
+                >Archivo CSV de cajas NAP</label
+              >
               <input
                 id="input-optical-boxes-csv-file"
                 type="file"
@@ -1147,7 +1369,11 @@
               :disabled="!selectedBoxesCsvFile || isBoxesCsvDryRunLoading"
               @click="handleRunBoxesDryRun"
             >
-              {{ isBoxesCsvDryRunLoading ? 'Validando...' : t('subscribers_map.btn_validate_boxes_dry_run', '🔍 Validar Cajas (Dry-Run)') }}
+              {{
+                isBoxesCsvDryRunLoading
+                  ? 'Validando...'
+                  : t('subscribers_map.btn_validate_boxes_dry_run', '🔍 Validar Cajas (Dry-Run)')
+              }}
             </button>
           </div>
 
@@ -1164,7 +1390,12 @@
                 Inválidas: {{ boxesCsvDryRunResult.invalid_rows_count }}
               </span>
               <span class="summary-badge badge--upsert">
-                {{ t('subscribers_map.summary_updates', { count: boxesCsvDryRunResult.rows.filter(r => r.is_update && r.is_valid).length }) }}
+                {{
+                  t('subscribers_map.summary_updates', {
+                    count: boxesCsvDryRunResult.rows.filter((r) => r.is_update && r.is_valid)
+                      .length,
+                  })
+                }}
               </span>
             </div>
 
@@ -1192,7 +1423,10 @@
                     <td>{{ row.router_name }}</td>
                     <td>{{ row.capacity_ports }}p ({{ row.splitter_ratio }})</td>
                     <td class="font-mono text-xs">{{ row.latitude }}, {{ row.longitude }}</td>
-                    <td>{{ row.installation_type }} {{ row.physical_location ? `• ${row.physical_location}` : '' }}</td>
+                    <td>
+                      {{ row.installation_type }}
+                      {{ row.physical_location ? `• ${row.physical_location}` : '' }}
+                    </td>
                     <td>
                       <template v-if="row.is_valid">
                         <span v-if="row.is_update" class="badge-upsert">
@@ -1218,7 +1452,13 @@
                 :disabled="isBoxesCsvCommitLoading"
                 @click="handleCommitBoxesCsv"
               >
-                {{ isBoxesCsvCommitLoading ? 'Importando...' : t('subscribers_map.btn_commit_boxes_import', { count: boxesCsvDryRunResult.valid_rows_count }) }}
+                {{
+                  isBoxesCsvCommitLoading
+                    ? 'Importando...'
+                    : t('subscribers_map.btn_commit_boxes_import', {
+                        count: boxesCsvDryRunResult.valid_rows_count,
+                      })
+                }}
               </button>
               <span v-else class="text-red font-semibold">
                 ⚠️ Corrija los errores indicados en las filas en rojo para habilitar la importación.
@@ -1241,7 +1481,13 @@
     color: var(--rg-text-primary);
     padding: 1rem 1.5rem;
     box-sizing: border-box;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family:
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      Roboto,
+      sans-serif;
   }
 
   .map-view-header {
@@ -1499,9 +1745,15 @@
     border-radius: 50%;
   }
 
-  .dot--optimal { background: #22c55e; }
-  .dot--degraded { background: #f97316; }
-  .dot--down { background: #ef4444; }
+  .dot--optimal {
+    background: #22c55e;
+  }
+  .dot--degraded {
+    background: #f97316;
+  }
+  .dot--down {
+    background: #ef4444;
+  }
 
   .drawer-title {
     font-size: 0.95rem;
@@ -1581,8 +1833,13 @@
     font-size: 0.75rem;
   }
 
-  .tag--custom { color: #00f3ff; font-weight: 700; }
-  .tag--inherited { color: #94a3b8; }
+  .tag--custom {
+    color: #00f3ff;
+    font-weight: 700;
+  }
+  .tag--inherited {
+    color: #94a3b8;
+  }
 
   .coords-inputs-row {
     display: flex;
@@ -1700,14 +1957,24 @@
 
   .empty-connected {
     font-size: 0.75rem;
-    color: #64748b;
+    color: #94a3b8;
   }
 
-  .text-cyan { color: #00f3ff; }
-  .text-green { color: #22c55e; }
-  .text-orange { color: #f97316; }
-  .text-red { color: #ef4444; }
-  .w-full { width: 100%; }
+  .text-cyan {
+    color: #00f3ff;
+  }
+  .text-green {
+    color: #22c55e;
+  }
+  .text-orange {
+    color: #f97316;
+  }
+  .text-red {
+    color: #ef4444;
+  }
+  .w-full {
+    width: 100%;
+  }
 
   /* Modal de Importación Masiva CSV (Spec 100) */
   .rg-modal-backdrop {
@@ -1735,7 +2002,9 @@
     max-height: 90vh;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 20px rgba(0, 243, 255, 0.1);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.6),
+      0 0 20px rgba(0, 243, 255, 0.1);
     overflow: hidden;
   }
 

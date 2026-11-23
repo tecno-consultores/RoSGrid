@@ -63,7 +63,9 @@
         <div class="identity-text">
           <h1 class="router-title">
             {{ router?.display_name || 'MikroTik RouterOS' }}
-            <span class="router-ros-id">({{ router?.ros_identity || t('webfig.header_no_identity') }})</span>
+            <span class="router-ros-id"
+              >({{ router?.ros_identity || t('webfig.header_no_identity') }})</span
+            >
           </h1>
           <div class="router-specs font-tabular">
             <span>{{ router?.model || router?.board_name || 'RouterBOARD' }}</span>
@@ -79,7 +81,9 @@
 
       <!-- Selector rápido de router -->
       <div class="router-switcher">
-        <label for="header-router-switcher" class="sr-only">{{ t('webfig.header_switch_router') }}</label>
+        <label for="header-router-switcher" class="sr-only">{{
+          t('webfig.header_switch_router')
+        }}</label>
         <select
           id="header-router-switcher"
           class="select-switcher"
@@ -89,7 +93,12 @@
         >
           <option value="" disabled>{{ t('webfig.header_switch_router') }}</option>
           <option v-for="r in inventoryStore.routers" :key="r.id" :value="r.id">
-            {{ r.ros_identity && r.ros_identity !== r.display_name ? `${r.display_name} (${r.ros_identity})` : r.display_name }} ({{ r.ip_address }})
+            {{
+              r.ros_identity && r.ros_identity !== r.display_name
+                ? `${r.display_name} (${r.ros_identity})`
+                : r.display_name
+            }}
+            ({{ r.ip_address }})
           </option>
         </select>
       </div>

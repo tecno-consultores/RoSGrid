@@ -3,9 +3,18 @@
 
 <script setup lang="ts">
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
+  import {
+    ref,
+    computed,
+    watch,
+    onMounted,
+    onBeforeUnmount,
+    onActivated,
+    onDeactivated,
+  } from 'vue';
   import { useRoute } from 'vue-router';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useLayer2ColumnProfiles } from '@/composables/useLayer2ColumnProfiles';
@@ -59,6 +68,7 @@
   ];
 
   const route = useRoute();
+  const { t } = useI18n();
   const routerId = computed(() => String(route.params.routerId || ''));
   const rosPath = computed(() => String(route.params.rosPath || 'mpls'));
   const webFigStore = useWebFigStore();
@@ -68,11 +78,11 @@
   const isLoading = ref(false);
   const resourceData = ref<Layer2ResourceResponse>({
     ros_path: rosPath.value,
-    title: 'Recurso Capa 2',
+    title: t('webfig.layer2.default_title'),
     is_singleton: false,
     columns_schema: [
-      { key: 'name', label: 'Nombre', type: 'string' },
-      { key: 'enabled', label: 'Habilitado', type: 'boolean_ros' },
+      { key: 'name', label: t('webfig.layer2.col_name'), type: 'string' },
+      { key: 'enabled', label: t('webfig.layer2.col_enabled'), type: 'boolean_ros' },
       { key: 'mtu', label: 'MTU', type: 'integer' },
     ],
     rpc_actions: [],
@@ -132,9 +142,9 @@
   );
 
   function prioritizeCompactColumns(allCols: Layer2ColumnSchema[]): Layer2ColumnSchema[] {
-    const byPriority = PRIORITY_COLUMN_KEYS.map((pKey) => allCols.find((c) => c.key === pKey)).filter(
-      (col): col is Layer2ColumnSchema => Boolean(col),
-    );
+    const byPriority = PRIORITY_COLUMN_KEYS.map((pKey) =>
+      allCols.find((c) => c.key === pKey),
+    ).filter((col): col is Layer2ColumnSchema => Boolean(col));
     const seen = new Set(byPriority.map((c) => c.key));
     const remaining = allCols.filter((c) => !seen.has(c.key));
     return [...byPriority, ...remaining].slice(0, MAX_COMPACT_COLUMNS);
@@ -153,14 +163,7 @@
   });
 
   function extractErrorDetail(err: unknown, fallback: string): string {
-    if (typeof err === 'object' && err !== null) {
-      const maybeResp = (err as { response?: { data?: { detail?: string } }; message?: string })
-        .response;
-      if (maybeResp?.data?.detail) return String(maybeResp.data.detail);
-      const msg = (err as { message?: string }).message;
-      if (msg) return String(msg);
-    }
-    return fallback;
+    return extractApiErrorMessage(err, fallback);
   }
 
   const tableColumns = computed<TableColumn[]>(() => {
@@ -222,14 +225,16 @@
     const activeKeys = visibleSchemaColumns.value.map((c) => c.key);
     columnProfiles.saveColumnProfile(rosPath.value, activeKeys);
     customSelectedKeys.value = [...activeKeys];
-    showSuccessBanner(`Perfil de columnas (${activeKeys.length}) guardado para /${rosPath.value}.`);
+    showSuccessBanner(
+      t('webfig.layer2.msg_profile_saved', { count: activeKeys.length, path: rosPath.value }),
+    );
   }
 
   function handleResetColumnProfile() {
     columnProfiles.clearColumnProfile(rosPath.value);
     customSelectedKeys.value = [];
     compactColumnsMode.value = true;
-    showSuccessBanner(`Perfil de columnas restaurado para /${rosPath.value}.`);
+    showSuccessBanner(t('webfig.layer2.msg_profile_reset', { path: rosPath.value }));
   }
 
   function getRecordId(row: Record<string, unknown>): string {
@@ -269,7 +274,11 @@
         title: rawTitle,
         is_singleton: Boolean(baseData.is_singleton),
         columns_schema: Array.isArray(baseData.columns_schema) ? baseData.columns_schema : [],
-        items: isArrayData ? (res.data as unknown as WebFigDynamic[]) : Array.isArray(baseData.items) ? baseData.items : [],
+        items: isArrayData
+          ? (res.data as unknown as WebFigDynamic[])
+          : Array.isArray(baseData.items)
+            ? baseData.items
+            : [],
         rpc_actions: mergedRpc,
         form_data:
           baseData.form_data ||
@@ -278,13 +287,13 @@
     } catch (err: unknown) {
       resourceData.value = {
         ros_path: rosPath.value,
-        title: `Módulo ${rosPath.value}`,
+        title: t('webfig.layer2.module_title', { path: rosPath.value }),
         is_singleton: false,
         columns_schema: [],
         rpc_actions: [],
         items: [],
       };
-      errorMessage.value = extractErrorDetail(err, 'Error al consultar recurso en el router');
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_query_router'));
     } finally {
       isLoading.value = false;
     }
@@ -309,12 +318,14 @@
       if (res.data?.columns_schema?.length) {
         resourceData.value.columns_schema = res.data.columns_schema;
         resourceData.value.schema_source = res.data.source || 'inferred';
-        showSuccessBanner(`Esquema introspeccionado en vivo: ${res.data.columns_schema.length} propiedades descubiertas.`);
+        showSuccessBanner(
+          t('webfig.layer2.msg_schema_inspected', { count: res.data.columns_schema.length }),
+        );
       } else {
-        showSuccessBanner('Introspección completada.');
+        showSuccessBanner(t('webfig.layer2.msg_schema_done'));
       }
     } catch (err: unknown) {
-      errorMessage.value = extractErrorDetail(err, 'Error al introspeccionar esquema RouterOS');
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_inspect_schema'));
     } finally {
       isInspectingSchema.value = false;
     }
@@ -369,19 +380,19 @@
           isRpcModalOpen.value = false;
           showSuccessBanner(
             (res?.data as { detail?: string } | undefined)?.detail ||
-              'Comando enviado a bandeja Maker-Checker para aprobación humana.',
+              t('webfig.layer2.msg_maker_checker_cmd'),
           );
           await loadResource(true);
           return;
         }
       }
       isRpcModalOpen.value = false;
-      showSuccessBanner(`Comando RPC '${payload.action}' ejecutado exitosamente.`);
+      showSuccessBanner(t('webfig.layer2.msg_rpc_success', { action: payload.action }));
       await loadResource(true);
     } catch (err: unknown) {
       errorMessage.value = extractErrorDetail(
         err,
-        `Error al ejecutar acción RPC '${payload.action}'.`,
+        t('webfig.layer2.err_rpc_action', { action: payload.action }),
       );
     } finally {
       isRpcSubmitting.value = false;
@@ -409,14 +420,9 @@
         active_proplist: res.data.active_proplist,
         active_query: res.data.active_query,
       };
-      showSuccessBanner(
-        `Consulta Server-Side aplicada (${res.data.items.length} registros devueltos por RouterOS).`,
-      );
+      showSuccessBanner(t('webfig.layer2.msg_query_applied', { count: res.data.items.length }));
     } catch (err: unknown) {
-      errorMessage.value = extractErrorDetail(
-        err,
-        'Error al ejecutar consulta .query en RouterOS.',
-      );
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_query_exec'));
     } finally {
       isLoading.value = false;
     }
@@ -440,19 +446,20 @@
       if (intercepted) {
         showSuccessBanner(
           (res?.data as { detail?: string } | undefined)?.detail ||
-            'Operación masiva enviada a Maker-Checker en espera de aprobación.',
+            t('webfig.layer2.msg_maker_checker_bulk'),
         );
       } else {
         showSuccessBanner(
-          `Lote '${action}' aplicado (${res.data.succeeded_ids.length}/${res.data.total_requested} exitosos) con Safe Mode 60s.`,
+          t('webfig.layer2.msg_bulk_applied', {
+            action,
+            ok: res.data.succeeded_ids.length,
+            total: res.data.total_requested,
+          }),
         );
       }
       await loadResource(true);
     } catch (err: unknown) {
-      errorMessage.value = extractErrorDetail(
-        err,
-        `Error al procesar lote '${action}' en Capa 2.`,
-      );
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_bulk_exec', { action }));
     }
   }
 
@@ -469,10 +476,7 @@
       );
       exportResult.value = res.data;
     } catch (err: unknown) {
-      errorMessage.value = extractErrorDetail(
-        err,
-        'Error al exportar configuración .rsc del submenú.',
-      );
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_export_rsc'));
     } finally {
       isExportLoading.value = false;
     }
@@ -517,8 +521,8 @@
         showSuccessBanner(
           intercepted
             ? (res?.data as { detail?: string } | undefined)?.detail ||
-                'Cambio enviado a Maker-Checker en espera de aprobación.'
-            : 'Configuración singleton actualizada con Safe Mode.',
+                t('webfig.layer2.msg_maker_checker_change')
+            : t('webfig.layer2.msg_singleton_saved'),
         );
       } else {
         const recId = getRecordId(activeRecord.value);
@@ -535,17 +539,14 @@
         showSuccessBanner(
           intercepted
             ? (res?.data as { detail?: string } | undefined)?.detail ||
-                'Operación enviada a Maker-Checker en espera de aprobación.'
-            : 'Registro guardado exitosamente con Safe Mode.',
+                t('webfig.layer2.msg_maker_checker_op')
+            : t('webfig.layer2.msg_record_saved'),
         );
         isModalOpen.value = false;
       }
       loadResource(true);
     } catch (err: unknown) {
-      errorMessage.value = extractErrorDetail(
-        err,
-        'No fue posible guardar la configuración en RouterOS.',
-      );
+      errorMessage.value = extractErrorDetail(err, t('webfig.layer2.err_save_config'));
     }
   }
 
@@ -560,12 +561,12 @@
       showSuccessBanner(
         intercepted
           ? (res?.data as { detail?: string } | undefined)?.detail ||
-              'Eliminación enviada a Maker-Checker en espera de aprobación.'
-          : 'Registro eliminado con Safe Mode.',
+              t('webfig.layer2.msg_maker_checker_del')
+          : t('webfig.layer2.msg_record_deleted'),
       );
       loadResource(true);
-    } catch {
-      errorMessage.value = 'No fue posible eliminar el registro seleccionado.';
+    } catch (err: unknown) {
+      errorMessage.value = extractApiErrorMessage(err, t('webfig.layer2.err_delete_record'));
     }
   }
 
@@ -626,25 +627,30 @@
   <div class="layer2-view">
     <header class="view-header">
       <div class="view-header__info">
-        <h2 class="view-title">Motor Dinámico Capa 2 — {{ resourceData.title }}</h2>
+        <h2 class="view-title">{{ t('webfig.layer2.title_prefix') }} — {{ resourceData.title }}</h2>
         <p class="view-subtitle">
-          Ruta RouterOS: <code>/{{ rosPath }}</code>
+          {{ t('webfig.layer2.routeros_path') }} <code>/{{ rosPath }}</code>
           <span v-if="(resourceData.columns_schema?.length ?? 0) > 0" class="schema-badge">
-            {{ visibleSchemaColumns.length }}/{{ resourceData.columns_schema?.length || 0 }} columnas visibles
+            {{
+              t('webfig.layer2.visible_columns_badge', {
+                visible: visibleSchemaColumns.length,
+                total: resourceData.columns_schema?.length || 0,
+              })
+            }}
           </span>
           <span
             v-if="resourceData.schema_source"
             class="schema-source-badge"
-            :title="`Origen del esquema: ${resourceData.schema_source}`"
+            :title="t('webfig.layer2.schema_source_title', { source: resourceData.schema_source })"
           >
             {{
               resourceData.schema_source === 'inspect'
-                ? '🔍 /console/inspect'
+                ? t('webfig.layer2.source_inspect')
                 : resourceData.schema_source === 'catalog_fallback'
-                  ? '📚 Esquema Catálogo'
+                  ? t('webfig.layer2.source_catalog')
                   : resourceData.schema_source === 'package_not_installed'
-                    ? '📦 Paquete No Instalado'
-                    : '📊 Esquema Inferido'
+                    ? t('webfig.layer2.source_pkg_missing')
+                    : t('webfig.layer2.source_inferred')
             }}
           </span>
         </p>
@@ -657,10 +663,10 @@
           type="button"
           class="btn-toolbar font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.layer2.refresh_aria')"
           @click="loadResource(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? t('webfig.layer2.refreshing') : t('webfig.layer2.refresh') }}
         </button>
 
         <!-- Botón de Introspección de Esquema en Vivo -->
@@ -671,7 +677,10 @@
           :disabled="isInspectingSchema"
           @click="handleInspectSchema"
         >
-          🔍 {{ isInspectingSchema ? 'Introspeccionando...' : 'Introspeccionar Esquema' }}
+          🔍
+          {{
+            isInspectingSchema ? t('webfig.layer2.inspecting') : t('webfig.layer2.inspect_schema')
+          }}
         </button>
 
         <!-- Spec 54 — 27.16.2: Acciones RPC a Nivel de Menú -->
@@ -693,7 +702,7 @@
           class="btn-toolbar"
           @click="handleOpenExportModal()"
         >
-          📜 Exportar .rsc / Diff
+          {{ t('webfig.layer2.export_rsc') }}
         </button>
 
         <button
@@ -703,7 +712,7 @@
           :disabled="isPackageNotInstalled"
           @click="openCreateModal"
         >
-          + Nuevo Registro
+          {{ t('webfig.layer2.new_record') }}
         </button>
       </div>
     </header>
@@ -716,8 +725,8 @@
           v-model="searchQuery"
           type="search"
           class="toolbar-search-input"
-          placeholder="🔍 Filtrar por nombre, CN, huella, serie o atributo..."
-          aria-label="Filtrar registros de Capa 2"
+          :placeholder="t('webfig.layer2.search_placeholder')"
+          :aria-label="t('webfig.layer2.search_aria')"
         />
       </div>
 
@@ -730,7 +739,7 @@
           :class="{ 'btn-toolbar--active': isQueryBuilderOpen || queryFilters.length > 0 }"
           @click="isQueryBuilderOpen = !isQueryBuilderOpen"
         >
-          🔎 Consulta .query / .proplist
+          {{ t('webfig.layer2.query_builder_btn') }}
           <span v-if="queryFilters.length > 0">({{ queryFilters.length }})</span>
         </button>
 
@@ -744,8 +753,11 @@
         >
           {{
             compactColumnsMode && customSelectedKeys.length === 0
-              ? `📐 Vista Compacta (${visibleSchemaColumns.length}/${resourceData.columns_schema.length})`
-              : `📐 Mostrar Compacta (${resourceData.columns_schema.length} cols activas)`
+              ? t('webfig.layer2.compact_view_active', {
+                  visible: visibleSchemaColumns.length,
+                  total: resourceData.columns_schema.length,
+                })
+              : t('webfig.layer2.compact_view_show', { total: resourceData.columns_schema.length })
           }}
         </button>
 
@@ -757,7 +769,7 @@
             :aria-expanded="isColumnPickerOpen"
             @click="isColumnPickerOpen = !isColumnPickerOpen"
           >
-            ⚙️ Columnas ({{ visibleSchemaColumns.length }})
+            {{ t('webfig.layer2.columns_btn', { count: visibleSchemaColumns.length }) }}
           </button>
 
           <div
@@ -765,33 +777,35 @@
             class="column-picker-popover"
             role="dialog"
             aria-modal="true"
-            aria-label="Selector de columnas"
+            :aria-label="t('webfig.layer2.columns_dialog_aria')"
           >
             <div class="column-picker-header">
-              <span>Atributos disponibles ({{ resourceData.columns_schema.length }})</span>
+              <span>{{
+                t('webfig.layer2.available_attrs', { count: resourceData.columns_schema.length })
+              }}</span>
               <div class="column-picker-profile-btns">
                 <button
                   id="btn-save-column-profile"
                   type="button"
                   class="btn-profile-mini"
-                  title="Guardar selección de columnas para este submenú"
+                  :title="t('webfig.layer2.save_profile_title')"
                   @click="handleSaveColumnProfile"
                 >
-                  💾 Guardar
+                  {{ t('webfig.layer2.save_profile_btn') }}
                 </button>
                 <button
                   id="btn-reset-column-profile"
                   type="button"
                   class="btn-profile-mini"
-                  title="Restaurar columnas por defecto"
+                  :title="t('webfig.layer2.reset_profile_title')"
                   @click="handleResetColumnProfile"
                 >
-                  ↺ Reset
+                  {{ t('webfig.layer2.reset_profile_btn') }}
                 </button>
                 <button
                   type="button"
                   class="btn-picker-close"
-                  aria-label="Cerrar selector de columnas"
+                  :aria-label="t('webfig.layer2.close_picker_aria')"
                   @click="isColumnPickerOpen = false"
                 >
                   ✕
@@ -836,10 +850,11 @@
       id="layer2-bulk-bar"
       class="layer2-bulk-bar font-tabular"
       role="region"
-      aria-label="Acciones por lote bajo Safe Mode 60s"
+      :aria-label="t('webfig.layer2.bulk_bar_aria')"
     >
       <span class="bulk-counter">
-        ☑️ <strong>{{ selectedRowIds.length }}</strong> registros seleccionados (Safe Mode 60s)
+        ☑️ <strong>{{ selectedRowIds.length }}</strong>
+        {{ t('webfig.layer2.bulk_selected_suffix') }}
       </span>
       <div class="bulk-actions-group">
         <button
@@ -848,7 +863,7 @@
           class="btn-bulk"
           @click="handleBulkAction('enable')"
         >
-          ▶️ Habilitar
+          {{ t('webfig.layer2.bulk_enable') }}
         </button>
         <button
           id="btn-bulk-disable"
@@ -856,7 +871,7 @@
           class="btn-bulk"
           @click="handleBulkAction('disable')"
         >
-          ⏸️ Deshabilitar
+          {{ t('webfig.layer2.bulk_disable') }}
         </button>
         <div class="bulk-comment-box">
           <input
@@ -864,8 +879,8 @@
             v-model="bulkCommentDraft"
             type="text"
             class="bulk-comment-input"
-            placeholder="Comentario de lote..."
-            aria-label="Comentario para lote"
+            :placeholder="t('webfig.layer2.bulk_comment_placeholder')"
+            :aria-label="t('webfig.layer2.bulk_comment_aria')"
           />
           <button
             id="btn-bulk-comment"
@@ -873,7 +888,7 @@
             class="btn-bulk"
             @click="handleBulkAction('comment')"
           >
-            💬 Etiquetar
+            {{ t('webfig.layer2.bulk_comment_btn') }}
           </button>
         </div>
         <button
@@ -882,7 +897,7 @@
           class="btn-bulk btn-bulk--danger"
           @click="handleBulkAction('remove')"
         >
-          🗑️ Eliminar Lote
+          {{ t('webfig.layer2.bulk_remove') }}
         </button>
       </div>
     </div>
@@ -901,7 +916,9 @@
       class="banner banner--warning alert-warning font-tabular"
       role="status"
     >
-      📦 El paquete opcional de RouterOS v7 requerido para <code>/{{ rosPath }}</code> no está instalado o habilitado en este router (verifique <code>/system/package</code>).
+      📦 {{ t('webfig.layer2.pkg_not_installed_1') }} <code>/{{ rosPath }}</code>
+      {{ t('webfig.layer2.pkg_not_installed_2') }} <code>/system/package</code
+      >{{ t('webfig.layer2.pkg_not_installed_3') }}
     </div>
 
     <!-- Caso 1: Colección Tabular (is_singleton === false) -->
@@ -910,7 +927,7 @@
         v-model:selected-keys="selectedRowIds"
         :columns="tableColumns"
         :rows="filteredItems"
-        :caption="`Recurso ${resourceData.title}`"
+        :caption="t('webfig.layer2.table_caption', { title: resourceData.title })"
         row-key="id"
         selectable
         @select-row="openEditModal"
@@ -933,18 +950,18 @@
             <button
               type="button"
               class="btn-table-action"
-              title="Inspeccionar o editar registro"
-              aria-label="Editar registro"
+              :title="t('webfig.layer2.edit_title')"
+              :aria-label="t('webfig.layer2.edit_aria')"
               @click="openEditModal(row)"
             >
-              ✏️ Editar
+              {{ t('webfig.layer2.edit_btn') }}
             </button>
             <button
               v-if="getRecordId(row)"
               type="button"
               class="btn-table-action btn-table-action--delete"
-              title="Eliminar registro"
-              aria-label="Eliminar registro"
+              :title="t('webfig.layer2.delete_aria')"
+              :aria-label="t('webfig.layer2.delete_aria')"
               @click="handleDeleteRecord(row)"
             >
               🗑️
@@ -982,18 +999,37 @@
           </div>
         </div>
 
-        <button type="submit" class="btn-primary">💾 Guardar con Safe Mode (60s)</button>
+        <button type="submit" class="btn-primary">
+          {{ t('webfig.layer2.save_safemode_btn') }}
+        </button>
       </form>
     </div>
 
     <!-- Modal CRUD para Colección (Enriquecido con Presets y Esquema /console/inspect) -->
     <div v-if="isModalOpen" class="rg-modal-backdrop" @click.self="isModalOpen = false">
-      <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="layer2-crud-modal-title">
+      <div
+        class="rg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="layer2-crud-modal-title"
+      >
         <header class="modal-header">
           <h3 id="layer2-crud-modal-title" class="modal-title">
-            {{ getRecordId(activeRecord) ? 'Editar' : 'Crear' }} {{ resourceData.title }}
+            {{
+              getRecordId(activeRecord)
+                ? t('webfig.layer2.modal_edit')
+                : t('webfig.layer2.modal_create')
+            }}
+            {{ resourceData.title }}
           </h3>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isModalOpen = false">✕</button>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
 
         <form class="modal-body" @submit.prevent="handleSaveRecord">
@@ -1003,7 +1039,7 @@
             id="layer2-presets-bar"
             class="presets-bar"
           >
-            <span class="presets-bar__label">⚡ Plantillas Rápidas:</span>
+            <span class="presets-bar__label">{{ t('webfig.layer2.quick_presets') }}</span>
             <button
               v-for="preset in availablePresets"
               :id="`btn-preset-${preset.id}`"
@@ -1030,7 +1066,7 @@
                 v-model="activeRecord[col.key]"
                 class="field-input"
               >
-                <option value="">-- Seleccionar --</option>
+                <option value="">{{ t('webfig.layer2.select_placeholder') }}</option>
                 <option v-for="opt in col.enum_options" :key="opt" :value="opt">
                   {{ opt }}
                 </option>
@@ -1058,9 +1094,9 @@
 
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn-primary">Guardar</button>
+            <button type="submit" class="btn-primary">{{ t('common.save') }}</button>
           </footer>
         </form>
       </div>

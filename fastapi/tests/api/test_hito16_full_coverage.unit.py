@@ -158,6 +158,7 @@ def fake_request() -> MagicMock:
 @pytest.mark.asyncio
 async def test_inventory_network_roles_lifecycle(fake_request: MagicMock) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     u_id = uuid.uuid4()
     claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.TENANT_ADMIN.value}
@@ -263,6 +264,7 @@ async def test_inventory_quota_and_filters() -> None:
 @pytest.mark.asyncio
 async def test_inventory_csv_commit_multipart_form(fake_request: MagicMock) -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     u_id = uuid.uuid4()
     claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.TENANT_ADMIN.value}
@@ -406,6 +408,7 @@ async def test_download_backup_file_endpoints() -> None:
 @pytest.mark.asyncio
 async def test_tenants_admin_operations() -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     other_tid = uuid.uuid4()
 
@@ -448,7 +451,7 @@ async def test_tenants_admin_operations() -> None:
         admin_username="admin2",
         admin_email="admin2@alpha.com",
         admin_full_name="Admin Two",
-        admin_password="Password123!",
+        admin_password="StigPassword123!#",  # qa-secret-fixture-ok
     )
     db.execute.return_value = MockDbResult([tenant_obj])  # existing slug
     with pytest.raises(HTTPException) as exc_slug:
@@ -499,6 +502,7 @@ async def test_tenants_admin_operations() -> None:
 @pytest.mark.asyncio
 async def test_users_filtering_and_delete_fallback() -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     claims = {"tid": str(t_id), "rol": SystemRoleEnum.TENANT_ADMIN.value}
     now = datetime.now(UTC)
@@ -584,7 +588,18 @@ async def test_field_ops_live_verification_and_fiber_cut(fake_request: MagicMock
 
     # 1. PPPoE live verification with _create_client_from_vault mock
     mock_client = AsyncMock()
-    mock_client.get.return_value = [{"address": "100.64.1.20", "caller-id": "AA:BB:CC:11:22:33"}]
+    mock_client.get.return_value = [
+        {
+            "address": "100.64.1.20",
+            "caller-id": "AA:BB:CC:11:22:33",
+            "uptime": "1d02:03:04",
+            "interface": "<pppoe-cli-user-99>",
+        }
+    ]
+    mock_client.post.side_effect = [
+        [{"time": "4ms520us", "packet-loss": "0"}],  # /ping
+        [{"rx-bits-per-second": "2500000", "tx-bits-per-second": "750000"}],  # /interface/monitor-traffic
+    ]
 
     with patch("src.api.v1.field_ops._create_client_from_vault") as mock_rc:
         mock_rc.return_value.__aenter__.return_value = mock_client
@@ -592,16 +607,26 @@ async def test_field_ops_live_verification_and_fiber_cut(fake_request: MagicMock
         res_v = await verify_subscriber_live(subscriber.id, payload, db=db, claims=claims)
         assert res_v.session_active is True
         assert res_v.detected_mode == "ROUTER"
+        assert res_v.uptime_seconds == 93784
+        assert res_v.ping_success is True
+        assert str(res_v.ping_avg_ms) == "4.52"
+        assert str(res_v.traffic_rx_kbps) == "2500.00"
+        assert str(res_v.traffic_tx_kbps) == "750.00"
 
     # 2. DHCP live verification
     subscriber.service_type = "DHCP"
     subscriber.pppoe_username = None
     mock_client.get.return_value = [{"mac-address": "AA:BB:CC:11:22:33", "address": "100.64.1.50", "status": "bound"}]
+    mock_client.post.side_effect = [
+        [{"time": "3ms100us", "packet-loss": "0"}],  # /ping
+        [],  # monitor-traffic vacío -> 0.00
+    ]
     with patch("src.api.v1.field_ops._create_client_from_vault") as mock_rc:
         mock_rc.return_value.__aenter__.return_value = mock_client
         res_dhcp = await verify_subscriber_live(subscriber.id, payload, db=db, claims=claims)
         assert res_dhcp.session_active is True
         assert res_dhcp.assigned_ipv4 == "100.64.1.50"
+        assert res_dhcp.ping_success is True
 
     # 3. Certify installation 404
     db.execute.side_effect = None
@@ -724,7 +749,7 @@ async def test_inventory_csv_commit_edge_branches(fake_request: MagicMock) -> No
     fake_form.get.return_value = fake_upload_oversized
     with pytest.raises(HTTPException) as exc_oversized:
         await import_csv_commit(fake_request, claims=claims, db=db)
-    assert exc_oversized.value.status_code == 400
+    assert exc_oversized.value.status_code == 413
     assert "2 MB" in exc_oversized.value.detail
 
 
@@ -801,6 +826,7 @@ async def test_users_permissions_and_approve_404() -> None:
 @pytest.mark.asyncio
 async def test_users_permissions_and_management_success_flow() -> None:
     db = AsyncMock()
+    db.add = MagicMock()
     t_id = uuid.uuid4()
     u_id = uuid.uuid4()
     admin_id = uuid.uuid4()
@@ -1093,8 +1119,12 @@ async def test_extended_coverage_helpers() -> None:
     assert await remove_deadmans_switch(mock_mt, "test_job") is False
 
     # 13. Workers runner KeyboardInterrupt
+    def _close_coro_and_interrupt(coro: Any) -> None:
+        coro.close()
+        raise KeyboardInterrupt
+
     with (
-        patch("asyncio.run", side_effect=KeyboardInterrupt),
+        patch("asyncio.run", side_effect=_close_coro_and_interrupt),
         patch("src.workers.runner.main_workers_runner", AsyncMock()),
     ):
         with pytest.raises(SystemExit):

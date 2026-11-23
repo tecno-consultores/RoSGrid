@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_feature, require_roles
+from src.api.deps import get_client_ip, require_action, require_feature, require_roles
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -136,7 +136,11 @@ def _build_safe_config_summary(tenant_id: uuid.UUID, ch: NotificationChannel) ->
 # ============================================================================
 
 
-@router.get("", response_model=list[NotificationChannelResponse])
+@router.get(
+    "",
+    response_model=list[NotificationChannelResponse],
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE", allow_read_only=True))],
+)
 async def list_channels(
     claims: dict[str, Any] = Depends(require_roles(*_ADMIN_NOTIFICATION_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
@@ -163,7 +167,12 @@ async def list_channels(
     ]
 
 
-@router.post("", response_model=NotificationChannelResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=NotificationChannelResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def create_channel(
     payload: NotificationChannelCreateRequest,
     request: Request = None,  # type: ignore[assignment]
@@ -219,7 +228,11 @@ async def create_channel(
     )
 
 
-@router.patch("/{channel_id}", response_model=NotificationChannelResponse)
+@router.patch(
+    "/{channel_id}",
+    response_model=NotificationChannelResponse,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def update_channel(
     channel_id: uuid.UUID,
     payload: NotificationChannelUpdateRequest,
@@ -293,7 +306,11 @@ async def update_channel(
     )
 
 
-@router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{channel_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def delete_channel(
     channel_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
@@ -325,7 +342,11 @@ async def delete_channel(
     await db.commit()
 
 
-@router.post("/{channel_id}/test", response_model=NotificationTestResponse)
+@router.post(
+    "/{channel_id}/test",
+    response_model=NotificationTestResponse,
+    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
+)
 async def test_channel(
     channel_id: uuid.UUID,
     payload: NotificationTestRequest,

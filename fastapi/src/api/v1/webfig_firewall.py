@@ -19,6 +19,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
+from src.core.dispatch_security import assert_no_reserved_internal_keys, validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/routers/{router_id}/webfig/firewall", tags=["WebFig 
 
 _VALID_PROTOS = {"ip", "ipv6"}
 _VALID_TABLES = {"filter", "nat", "mangle", "raw"}
-_RESERVED_FIREWALL_FIELDS = {"chain", "action", "disabled"}
+_RESERVED_FIREWALL_FIELDS = {"chain", "action", "disabled", ".id", "id"}
 
 
 def _validate_firewall_params(proto: str, table_type: str) -> None:
@@ -66,6 +67,7 @@ def _check_input_chain_permission(chain: str | None, role: str) -> None:
 
 
 def _build_firewall_patch_data(payload: FirewallRuleUpdateRequest) -> dict[str, Any]:
+    assert_no_reserved_internal_keys(payload.extra_params, field_name="extra_params")
     mapping: dict[str, Any] = {
         "chain": payload.chain,
         "action": payload.action,
@@ -93,8 +95,12 @@ def _build_firewall_patch_data(payload: FirewallRuleUpdateRequest) -> dict[str, 
 # ============================================================================
 
 
-@router.get("/{proto}/address-lists")
-@router.get("/{proto}/address-list")
+@router.get(
+    "/{proto}/address-lists", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
+@router.get(
+    "/{proto}/address-list", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
 async def list_address_lists(
     router_id: uuid.UUID,
     proto: str,
@@ -222,6 +228,7 @@ async def update_address_list(
     """Modifica una entrada existente de Address-List bajo Safe Mode o Maker-Checker."""
     if proto not in _VALID_PROTOS:
         raise HTTPException(status_code=400, detail="Protocolo inválido")
+    item_id = validate_ros_item_id(item_id)
     patch_data: dict[str, Any] = {}
     if payload.list is not None:
         patch_data["list"] = payload.list
@@ -265,10 +272,11 @@ async def update_address_list(
         db,
         claims,
         router_id=router_id,
-        event_action="FIREWALL_ADDRESS_LIST_DELETED",
-        ros_rest_method="DELETE",
+        event_action="FIREWALL_ADDRESS_LIST_UPDATED",
+        ros_rest_method="PATCH",
         ros_rest_endpoint=f"/rest/{menu}/{item_id}",
-        before_state=before if isinstance(before, dict) else {".id": item_id},
+        before_state=before if isinstance(before, dict) else None,
+        after_state=patch_data,
     )
     return res
 
@@ -300,6 +308,7 @@ async def delete_address_list(
     """Elimina una entrada de Address-List bajo Safe Mode o Maker-Checker (L2)."""
     if proto not in _VALID_PROTOS:
         raise HTTPException(status_code=400, detail="Protocolo inválido")
+    item_id = validate_ros_item_id(item_id)
     menu = f"{proto}/firewall/address-list"
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     async with client:
@@ -343,9 +352,13 @@ async def delete_address_list(
 # ============================================================================
 
 
-@router.get("/connections")
-@router.get("/{proto}/connections")
-@router.get("/{proto}/connection")
+@router.get("/connections", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
+@router.get(
+    "/{proto}/connections", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
+@router.get(
+    "/{proto}/connection", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
 async def list_connections(
     router_id: uuid.UUID,
     proto: str = "ip",
@@ -388,6 +401,7 @@ async def delete_connection(
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina/cierra una conexión activa de la tabla de Connection Tracking (IPv4 o IPv6)."""
+    conn_id = validate_ros_item_id(conn_id, field_name="conn_id")
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     ros_proto = "ipv6" if proto == "ipv6" else "ip"
     async with client:
@@ -412,7 +426,9 @@ delete_firewall_connection = delete_connection
 # ============================================================================
 
 
-@router.get("/{proto}/{table_type}")
+@router.get(
+    "/{proto}/{table_type}", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))]
+)
 async def list_rules(
     router_id: uuid.UUID,
     proto: str,
@@ -483,6 +499,7 @@ async def create_rule(
         body["to-addresses"] = payload.to_addresses
     if payload.to_ports:
         body["to-ports"] = payload.to_ports
+    assert_no_reserved_internal_keys(payload.extra_params, field_name="extra_params")
     for k, v in payload.extra_params.items():
         if k.strip().lower() not in _RESERVED_FIREWALL_FIELDS:
             body[k] = v
@@ -648,6 +665,7 @@ async def update_rule(
 ) -> Any:
     """Modifica una regla de Firewall existente bajo Safe Mode o Maker-Checker (L2)."""
     _validate_firewall_params(proto, table_type)
+    rule_id = validate_ros_item_id(rule_id, field_name="rule_id")
     patch_data = _build_firewall_patch_data(payload)
     menu = f"{proto}/firewall/{table_type}"
 
@@ -726,6 +744,7 @@ async def delete_rule(
             db=db,
         )
     _validate_firewall_params(proto, table_type)
+    rule_id = validate_ros_item_id(rule_id, field_name="rule_id")
     menu = f"{proto}/firewall/{table_type}"
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)

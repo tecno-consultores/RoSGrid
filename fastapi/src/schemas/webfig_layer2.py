@@ -10,6 +10,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from src.core.dispatch_security import validate_no_reserved_internal_keys
+
 
 class StrictBaseModel(BaseModel):
     """Modelo base con restricción estricta de atributos adicionales (extra='forbid')."""
@@ -124,6 +126,12 @@ class DynamicLayer2WriteRequest(StrictBaseModel):
             return {"attributes": attrs, "enable_safemode": enable_sm}
         return data
 
+    @field_validator("attributes", mode="after")
+    @classmethod
+    def _reject_reserved_attributes(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="attributes")
+        return result
+
 
 _L2_ITEM_ID_PATTERN = re.compile(r"^[A-Za-z0-9*._:-]{1,128}$")
 _L2_ACTION_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -142,6 +150,12 @@ class DynamicLayer2CommandRequest(StrictBaseModel):
     action: str | None = Field(default=None, max_length=64)
     item_id: str | None = Field(default=None, max_length=128)
     enable_safemode: bool = False
+
+    @field_validator("arguments", mode="after")
+    @classmethod
+    def _reject_reserved_arguments(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="arguments")
+        return result
 
     @field_validator("action", mode="before")
     @classmethod

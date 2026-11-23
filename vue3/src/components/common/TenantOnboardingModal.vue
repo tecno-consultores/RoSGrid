@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
   import type { TenantFeatureFlags } from '@/types';
@@ -20,7 +20,7 @@
   const saving = ref(false);
   const errorMessage = ref('');
 
-  // Formulario reactivo de feature flags
+  // Formulario reactivo de feature flags (19 flags booleanos oficiales Spec 45 DAG)
   const form = ref<TenantFeatureFlags>({
     isp_module_enabled: false,
     bgp_looking_glass_enabled: false,
@@ -42,6 +42,7 @@
     syslog_collector_enabled: true,
     cve_scanner_enabled: true,
     prometheus_fleet_exporter_enabled: true,
+    rogue_dhcp_enabled: true,
     onboarding_completed: true,
   });
 
@@ -54,9 +55,17 @@
       form.value.ipfix_analytics_enabled = false;
       form.value.config_drift_monitoring_enabled = true;
       form.value.cis_audit_enabled = true;
+      form.value.rogue_dhcp_enabled = true;
       form.value.sdwan_orchestrator_enabled = true;
       form.value.capsman_wifi_enabled = true;
       form.value.sla_tracker_enabled = false;
+      form.value.l2_topology_enabled = true;
+      form.value.syslog_collector_enabled = true;
+      form.value.cve_scanner_enabled = true;
+      form.value.prometheus_fleet_exporter_enabled = true;
+      form.value.nightly_backups_enabled = true;
+      form.value.outbound_webhooks_enabled = true;
+      form.value.ai_mcp_integration_enabled = true;
       form.value.auto_safemode_enforced = true;
       form.value.enforce_maker_checker = true;
     } else if (archetype === 'ISP') {
@@ -66,9 +75,17 @@
       form.value.ipfix_analytics_enabled = true;
       form.value.config_drift_monitoring_enabled = true;
       form.value.cis_audit_enabled = true;
+      form.value.rogue_dhcp_enabled = true;
       form.value.sdwan_orchestrator_enabled = true;
       form.value.capsman_wifi_enabled = false;
       form.value.sla_tracker_enabled = true;
+      form.value.l2_topology_enabled = true;
+      form.value.syslog_collector_enabled = true;
+      form.value.cve_scanner_enabled = true;
+      form.value.prometheus_fleet_exporter_enabled = true;
+      form.value.nightly_backups_enabled = true;
+      form.value.outbound_webhooks_enabled = true;
+      form.value.ai_mcp_integration_enabled = true;
       form.value.auto_safemode_enforced = true;
       form.value.enforce_maker_checker = false;
     }
@@ -108,6 +125,10 @@
     try {
       const payload = {
         ...form.value,
+        bgp_looking_glass_enabled: form.value.isp_module_enabled
+          ? form.value.bgp_looking_glass_enabled
+          : false,
+        sla_tracker_enabled: form.value.isp_module_enabled ? form.value.sla_tracker_enabled : false,
         onboarding_completed: true,
       };
 
@@ -115,13 +136,11 @@
       authStore.updateTenantFeatures(res.data || payload);
       emit('completed');
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      console.error('Error completando onboarding:', err);
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        t('onboarding.err_persist', 'Error al persistir la configuración inicial del tenant.');
+      console.error('Error completando onboarding:', rawErr);
+      errorMessage.value = extractApiErrorMessage(
+        rawErr,
+        t('onboarding.err_persist', 'Error al persistir la configuración inicial del tenant.'),
+      );
     } finally {
       saving.value = false;
     }
@@ -145,8 +164,14 @@
             {{ t('onboarding.title', 'Configuración Inicial de Despliegue — RoSGrid') }}
           </h2>
           <p class="onboarding-subtitle">
-            {{ t('onboarding.subtitle_prefix', 'Bienvenido, Administrador. Configura los módulos y políticas operativas activas para') }}
-            <strong>{{ tenantName }}</strong>.
+            {{
+              t(
+                'onboarding.subtitle_prefix',
+                'Bienvenido, Administrador. Configura los módulos y políticas operativas activas para',
+              )
+            }}
+            <strong>{{ tenantName }}</strong
+            >.
           </p>
         </div>
       </header>
@@ -175,11 +200,20 @@
               :aria-checked="selectedArchetype === 'CORPORATE'"
               @click="selectArchetype('CORPORATE')"
             >
-              <div class="archetype-badge">{{ t('onboarding.badge_recommended', 'Recomendado') }}</div>
+              <div class="archetype-badge">
+                {{ t('onboarding.badge_recommended', 'Recomendado') }}
+              </div>
               <span class="archetype-emoji" aria-hidden="true">🏢</span>
-              <strong class="archetype-name">{{ t('onboarding.corp_name', 'Corporativo / Empresa') }}</strong>
+              <strong class="archetype-name">{{
+                t('onboarding.corp_name', 'Corporativo / Empresa')
+              }}</strong>
               <p class="archetype-desc">
-                {{ t('onboarding.corp_desc', 'Ideal para sucursales, campus y oficinas. Optimizado para seguridad de control plane, Wi-Fi CAPsMAN, túneles SD-WAN, auditoría WORM y Drift.') }}
+                {{
+                  t(
+                    'onboarding.corp_desc',
+                    'Ideal para sucursales, campus y oficinas. Optimizado para seguridad de control plane, Wi-Fi CAPsMAN, túneles SD-WAN, auditoría WORM y Drift.',
+                  )
+                }}
               </p>
               <ul class="feature-bullets">
                 <li>{{ t('onboarding.corp_b1', '✓ CIS Hardening & WORM') }}</li>
@@ -198,11 +232,20 @@
               :aria-checked="selectedArchetype === 'ISP'"
               @click="selectArchetype('ISP')"
             >
-              <div class="archetype-badge">{{ t('onboarding.badge_providers', 'Proveedores') }}</div>
+              <div class="archetype-badge">
+                {{ t('onboarding.badge_providers', 'Proveedores') }}
+              </div>
               <span class="archetype-emoji" aria-hidden="true">🌐</span>
-              <strong class="archetype-name">{{ t('onboarding.isp_name', 'Proveedor ISP / WISP') }}</strong>
+              <strong class="archetype-name">{{
+                t('onboarding.isp_name', 'Proveedor ISP / WISP')
+              }}</strong>
               <p class="archetype-desc">
-                {{ t('onboarding.isp_desc', 'Optimizado para distribución de ancho de banda masivo, gestión de clientes, Looking Glass BGP, telemetría óptica SFP DDM y analítica IPFIX.') }}
+                {{
+                  t(
+                    'onboarding.isp_desc',
+                    'Optimizado para distribución de ancho de banda masivo, gestión de clientes, Looking Glass BGP, telemetría óptica SFP DDM y analítica IPFIX.',
+                  )
+                }}
               </p>
               <ul class="feature-bullets">
                 <li>{{ t('onboarding.isp_b1', '✓ Gestión de Clientes ISP & Planes') }}</li>
@@ -222,12 +265,19 @@
               @click="selectArchetype('CUSTOM')"
             >
               <span class="archetype-emoji" aria-hidden="true">⚙️</span>
-              <strong class="archetype-name">{{ t('onboarding.custom_name', 'Personalizado') }}</strong>
+              <strong class="archetype-name">{{
+                t('onboarding.custom_name', 'Personalizado')
+              }}</strong>
               <p class="archetype-desc">
-                {{ t('onboarding.custom_desc', 'Configura manualmente cada módulo y feature flag de la plataforma para adaptar exactamente el ecosistema a requerimientos específicos.') }}
+                {{
+                  t(
+                    'onboarding.custom_desc',
+                    'Configura manualmente cada módulo y feature flag de la plataforma para adaptar exactamente el ecosistema a requerimientos específicos.',
+                  )
+                }}
               </p>
               <ul class="feature-bullets">
-                <li>{{ t('onboarding.custom_b1', '✓ Ajuste fino de 15+ módulos') }}</li>
+                <li>{{ t('onboarding.custom_b1', '✓ Ajuste fino de 19 módulos') }}</li>
                 <li>{{ t('onboarding.custom_b2', '✓ Configuración de Gobernanza') }}</li>
                 <li>{{ t('onboarding.custom_b3', '✓ Safe Mode & Maker-Checker') }}</li>
                 <li>{{ t('onboarding.custom_b4', '✓ Monitoreo y Telemetría') }}</li>
@@ -238,13 +288,22 @@
 
         <!-- Detalle de Feature Flags si es personalizado o inspección -->
         <section v-if="selectedArchetype === 'CUSTOM'" class="custom-flags-section">
-          <h3 class="section-title">{{ t('onboarding.step2_title', '2. Personalización Fina de Feature Flags') }}</h3>
+          <h3 class="section-title">
+            {{ t('onboarding.step2_title', '2. Personalización Fina de Feature Flags') }}
+          </h3>
           <div class="flags-grid">
             <label class="flag-item">
               <input v-model="form.isp_module_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>{{ t('onboarding.flag_isp_title', 'Módulo de Clientes ISP & Suscripciones') }}</strong>
-                <small>{{ t('onboarding.flag_isp_desc', 'Habilita la administración de abonados y planes de velocidad') }}</small>
+                <strong>{{
+                  t('onboarding.flag_isp_title', 'Módulo de Clientes ISP & Suscripciones')
+                }}</strong>
+                <small>{{
+                  t(
+                    'onboarding.flag_isp_desc',
+                    'Habilita la administración de abonados y planes de velocidad',
+                  )
+                }}</small>
               </div>
             </label>
 
@@ -257,23 +316,40 @@
               />
               <div>
                 <strong>{{ t('onboarding.flag_bgp_title', 'BGP Looking Glass') }}</strong>
-                <small>{{ t('onboarding.flag_bgp_desc', 'Consultas en vivo de tablas BGP y estado de peers') }}</small>
+                <small>{{
+                  t('onboarding.flag_bgp_desc', 'Consultas en vivo de tablas BGP y estado de peers')
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.sfp_ddm_telemetry_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.sfp_ddm_telemetry_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
               <div>
                 <strong>{{ t('onboarding.flag_sfp_title', 'Telemetría Óptica SFP DDM') }}</strong>
-                <small>{{ t('onboarding.flag_sfp_desc', 'Monitoreo de potencia óptica Rx/Tx y temperatura') }}</small>
+                <small>{{
+                  t('onboarding.flag_sfp_desc', 'Monitoreo de potencia óptica Rx/Tx y temperatura')
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.ipfix_analytics_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.ipfix_analytics_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
               <div>
                 <strong>{{ t('onboarding.flag_ipfix_title', 'Analítica IPFIX / NetFlow') }}</strong>
-                <small>{{ t('onboarding.flag_ipfix_desc', 'Recopilación y visualización de flujos de tráfico L3/L4') }}</small>
+                <small>{{
+                  t(
+                    'onboarding.flag_ipfix_desc',
+                    'Recopilación y visualización de flujos de tráfico L3/L4',
+                  )
+                }}</small>
               </div>
             </label>
 
@@ -281,47 +357,272 @@
               <input v-model="form.cis_audit_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
                 <strong>{{ t('onboarding.flag_cis_title', 'Auditoría CIS Hardening') }}</strong>
-                <small>{{ t('onboarding.flag_cis_desc', 'Escaneo y auto-endurecimiento de directivas CIS en routers') }}</small>
+                <small>{{
+                  t(
+                    'onboarding.flag_cis_desc',
+                    'Escaneo y auto-endurecimiento de directivas CIS en routers',
+                  )
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.config_drift_monitoring_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.config_drift_monitoring_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
               <div>
                 <strong>{{ t('onboarding.flag_drift_title', 'Monitoreo de Config Drift') }}</strong>
-                <small>{{ t('onboarding.flag_drift_desc', 'Detección de desvíos contra plantillas homologadas Golden') }}</small>
+                <small>{{
+                  t(
+                    'onboarding.flag_drift_desc',
+                    'Detección de desvíos contra plantillas homologadas Golden',
+                  )
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.sdwan_orchestrator_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.sdwan_orchestrator_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
               <div>
-                <strong>{{ t('onboarding.flag_sdwan_title', 'Orquestador SD-WAN WireGuard') }}</strong>
-                <small>{{ t('onboarding.flag_sdwan_desc', 'Topologías Hub-and-Spoke automáticas y túneles cifrados') }}</small>
+                <strong>{{
+                  t('onboarding.flag_sdwan_title', 'Orquestador SD-WAN WireGuard')
+                }}</strong>
+                <small>{{
+                  t(
+                    'onboarding.flag_sdwan_desc',
+                    'Topologías Hub-and-Spoke automáticas y túneles cifrados',
+                  )
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.capsman_wifi_enabled" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.capsman_wifi_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
               <div>
                 <strong>{{ t('onboarding.flag_wifi_title', 'Gestor Wi-Fi CAPsMAN') }}</strong>
-                <small>{{ t('onboarding.flag_wifi_desc', 'Aprovisionamiento de SSIDs centralizado y monitoreo de APs') }}</small>
+                <small>{{
+                  t(
+                    'onboarding.flag_wifi_desc',
+                    'Aprovisionamiento de SSIDs centralizado y monitoreo de APs',
+                  )
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.enforce_maker_checker" type="checkbox" class="tactical-checkbox" />
+              <input v-model="form.rogue_dhcp_enabled" type="checkbox" class="tactical-checkbox" />
               <div>
-                <strong>{{ t('onboarding.flag_mc_title', 'Gobernanza Maker-Checker (4 Ojos)') }}</strong>
-                <small>{{ t('onboarding.flag_mc_desc', 'Requiere aprobación de segundo operador para comandos críticos') }}</small>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_rogue_label', 'Rogue DHCP & DHCP Snooping')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_rogue_desc',
+                    'Inspección de DHCP Snooping en bridges L2 y aislamiento de puertos intrusos.',
+                  )
+                }}</small>
               </div>
             </label>
 
             <label class="flag-item">
-              <input v-model="form.auto_safemode_enforced" type="checkbox" class="tactical-checkbox" />
+              <input
+                v-model="form.sla_tracker_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+                :disabled="!form.isp_module_enabled"
+              />
               <div>
-                <strong>{{ t('onboarding.flag_sm_title', 'Safe Mode Automático (60 segundos)') }}</strong>
-                <small>{{ t('onboarding.flag_sm_desc', 'Protección contra cortes de conectividad accidental') }}</small>
+                <strong>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_sla_label',
+                    'Sondas SLA para Enlaces Dedicados',
+                  )
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_sla_desc',
+                    'Sondeos de latencia, jitter RFC 3550 y reportes auditables para penalizaciones de carrier.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input v-model="form.l2_topology_enabled" type="checkbox" class="tactical-checkbox" />
+              <div>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_l2_label', 'Topología L2 (MNDP / LLDP)')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_l2_desc',
+                    'Descubrimiento continuo de adyacencias y renderizado dinámico en Canvas 2D.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.syslog_collector_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_syslog_label', 'Colector Syslog UDP en Vivo')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_syslog_desc',
+                    'Recepción y correlación en tiempo real de datagramas UDP 514/5514 con RingBuffer en KeyDB.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input v-model="form.cve_scanner_enabled" type="checkbox" class="tactical-checkbox" />
+              <div>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_cve_label', 'Matriz de Vulnerabilidades CVE')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_cve_desc',
+                    'Cruce local semver de versiones de RouterOS contra base de vulnerabilidades.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.prometheus_fleet_exporter_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_prom_label',
+                    'Exportador Prometheus de Flota',
+                  )
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_prom_desc',
+                    'Exposición de métricas agregadas en /api/v1/metrics/fleet para Grafana corporativo.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.nightly_backups_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_backups_label', 'Respaldos Automáticos WORM')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_backups_desc',
+                    'Snapshots .rsc cifrados con AES-256-GCM y versionado Git de diferencias de config.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.outbound_webhooks_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_webhooks_label',
+                    'Webhooks Salientes Firmados',
+                  )
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_webhooks_desc',
+                    'Despacho de eventos de red hacia sistemas externos con firma HMAC-SHA256.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.ai_mcp_integration_enabled"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t('tenants_mgmt.feature_flags_grid.f_mcp_label', 'Servidor MCP para Agentes IA')
+                }}</strong>
+                <small>{{
+                  t(
+                    'tenants_mgmt.feature_flags_grid.f_mcp_desc',
+                    'Acceso a herramientas semánticas de diagnóstico para agentes Hermes y Claude.',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.enforce_maker_checker"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t('onboarding.flag_mc_title', 'Gobernanza Maker-Checker (4 Ojos)')
+                }}</strong>
+                <small>{{
+                  t(
+                    'onboarding.flag_mc_desc',
+                    'Requiere aprobación de segundo operador para comandos críticos',
+                  )
+                }}</small>
+              </div>
+            </label>
+
+            <label class="flag-item">
+              <input
+                v-model="form.auto_safemode_enforced"
+                type="checkbox"
+                class="tactical-checkbox"
+              />
+              <div>
+                <strong>{{
+                  t('onboarding.flag_sm_title', 'Safe Mode Automático (60 segundos)')
+                }}</strong>
+                <small>{{
+                  t(
+                    'onboarding.flag_sm_desc',
+                    'Protección contra cortes de conectividad accidental',
+                  )
+                }}</small>
               </div>
             </label>
           </div>
@@ -330,8 +631,14 @@
 
       <footer class="onboarding-footer">
         <div class="footer-note text-subtle text-xs">
-          {{ t('onboarding.footer_note_prefix', 'Podrás modificar estas configuraciones posteriormente desde') }}
-          <em>{{ t('onboarding.footer_note_path', 'Administración → Tenants') }}</em>.
+          {{
+            t(
+              'onboarding.footer_note_prefix',
+              'Podrás modificar estas configuraciones posteriormente desde',
+            )
+          }}
+          <em>{{ t('onboarding.footer_note_path', 'Administración → Tenants') }}</em
+          >.
         </div>
         <button
           id="btn-confirm-onboarding"
@@ -340,8 +647,12 @@
           :disabled="saving"
           @click="handleCompleteOnboarding"
         >
-          <span v-if="saving">{{ t('onboarding.applying_btn', '⏳ Aplicando configuración...') }}</span>
-          <span v-else>🚀 {{ t('onboarding.start_with_profile', { profile: selectedArchetypeLabel }) }}</span>
+          <span v-if="saving">{{
+            t('onboarding.applying_btn', '⏳ Aplicando configuración...')
+          }}</span>
+          <span v-else
+            >🚀 {{ t('onboarding.start_with_profile', { profile: selectedArchetypeLabel }) }}</span
+          >
         </button>
       </footer>
     </div>
@@ -365,7 +676,9 @@
   .onboarding-card {
     background: #080f1d;
     border: 1px solid #1a2a40;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 30px rgba(0, 229, 255, 0.1);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.7),
+      0 0 30px rgba(0, 229, 255, 0.1);
     border-radius: 12px;
     width: 100%;
     max-width: 920px;

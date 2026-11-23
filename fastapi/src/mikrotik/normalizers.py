@@ -9,6 +9,7 @@ from typing import Any
 _DURATION_REGEX = re.compile(
     r"((?P<weeks>\d+)w)?((?P<days>\d+)d)?((?P<hours>\d+)h)?((?P<minutes>\d+)m)?((?P<seconds>\d+)s)?"
 )
+_ROS7_PING_TIME_RE = re.compile(r"^(?:(?P<s>\d+(?:\.\d+)?)s)?(?:(?P<ms>\d+(?:\.\d+)?)ms)?(?:(?P<us>\d+(?:\.\d+)?)us)?$")
 _BYTES_MULTIPLIERS = {
     "k": 1024,
     "m": 1024**2,
@@ -124,3 +125,59 @@ def clean_rsc_export_comments(content: str) -> str:
             continue
         cleaned_lines.append(line)
     return "\n".join(cleaned_lines).strip() + "\n"
+
+
+def _parse_matched_ping_groups(match: re.Match[str]) -> float:
+    sec = float(match.group("s") or 0.0)
+    ms = float(match.group("ms") or 0.0)
+    us = float(match.group("us") or 0.0)
+    return round((sec * 1000.0) + ms + (us / 1000.0), 2)
+
+
+def parse_ros7_ping_time_ms(raw_time: Any) -> float | None:
+    """Convierte tiempos RTT de RouterOS v7 ('4ms520us', '650us', '12ms', '1s20ms') a ms."""
+    if isinstance(raw_time, (int, float)):
+        return float(raw_time)
+    text = "" if raw_time is None else str(raw_time).strip().lower()
+    if not text:
+        return None
+    match = _ROS7_PING_TIME_RE.match(text)
+    if match and any(match.group(g) for g in ("s", "ms", "us")):
+        return _parse_matched_ping_groups(match)
+    try:
+        return round(float(text.replace("ms", "").strip()), 2)
+    except ValueError:
+        return None
+
+
+def _row_has_summary_loss(row: dict[str, Any]) -> float | None:
+    if "packet-loss" not in row:
+        return None
+    try:
+        return max(0.0, min(100.0, float(str(row["packet-loss"]).rstrip("%").strip())))
+    except ValueError:
+        return None
+
+
+def _extract_row_rtt(row: dict[str, Any]) -> float | None:
+    if str(row.get("status", "")).strip().lower() == "timeout":
+        return None
+    if str(row.get("packet-loss", "")).strip().rstrip("%") == "100":
+        return None
+    return parse_ros7_ping_time_ms(row.get("avg-rtt") or row.get("time") or row.get("rtt"))
+
+
+def extract_ping_rtts_and_loss(ping_res: Any, expected_count: int = 3) -> tuple[list[float], float]:
+    """Extrae lista de RTT válidos en ms y porcentaje real de pérdida desde /rest/ping."""
+    rows = [row for row in ping_res if isinstance(row, dict)] if isinstance(ping_res, list) else []
+    if not rows:
+        return [], 100.0
+    rtts = [rtt for row in rows if (rtt := _extract_row_rtt(row)) is not None]
+    if not rtts:
+        return [], 100.0
+    summary_losses = [loss for row in rows if (loss := _row_has_summary_loss(row)) is not None]
+    if summary_losses:
+        return rtts, round(summary_losses[-1], 2)
+    total = max(1, expected_count, len(rows))
+    loss_pct = max(0.0, min(100.0, ((total - len(rtts)) / total) * 100.0))
+    return rtts, round(loss_pct, 2)

@@ -46,7 +46,9 @@ describe('useLiveTelemetryStore & TelemetryRingBuffer — 100% RAM Cero-DB', () 
         });
       }
       expect(ring.length()).toBe(5);
-      expect(ring.getPoints().map((p) => p.timestampEpoch)).toEqual([8000, 9000, 10000, 11000, 12000]);
+      expect(ring.getPoints().map((p) => p.timestampEpoch)).toEqual([
+        8000, 9000, 10000, 11000, 12000,
+      ]);
     });
 
     it('limpia el buffer correctamente', () => {

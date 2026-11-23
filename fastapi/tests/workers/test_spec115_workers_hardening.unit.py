@@ -87,6 +87,8 @@ async def test_vault_rotation_reverts_router_password_on_commit_failure_and_isol
     fake_client.close = AsyncMock()
 
     session = AsyncMock()
+    session.add = MagicMock()
+    session.execute.return_value = _FakeExecuteResult([vault])
     session.commit.side_effect = [None, RuntimeError("DB commit failure"), None]
 
     with (

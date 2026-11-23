@@ -8,6 +8,10 @@
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t } = useI18n();
+  const MC_APPROVAL_KEY = 'webfig.ipv6.mc_approval';
 
   const route = useRoute();
   const router = useRouter();
@@ -32,22 +36,63 @@
 
   // Modales
   const isAddressModalOpen = ref(false);
-  const newAddress = ref({ address: '', interface: 'ether2', advertise: true, eui_64: false, comment: '', disabled: false });
+  const newAddress = ref({
+    address: '',
+    interface: 'ether2',
+    advertise: true,
+    eui_64: false,
+    comment: '',
+    disabled: false,
+  });
   const isEditAddressModalOpen = ref(false);
   const editingAddressId = ref('');
-  const editAddressForm = ref({ address: '', interface: 'ether2', advertise: true, eui_64: false, comment: '', disabled: false });
+  const editAddressForm = ref({
+    address: '',
+    interface: 'ether2',
+    advertise: true,
+    eui_64: false,
+    comment: '',
+    disabled: false,
+  });
 
   const isClientModalOpen = ref(false);
-  const newClient = ref({ interface: 'ether1', request: 'prefix', pool_name: 'pool-v6-delegated', pool_prefix_length: 64, add_default_route: true, comment: '' });
+  const newClient = ref({
+    interface: 'ether1',
+    request: 'prefix',
+    pool_name: 'pool-v6-delegated',
+    pool_prefix_length: 64,
+    add_default_route: true,
+    comment: '',
+  });
   const isEditClientModalOpen = ref(false);
   const editingClientId = ref('');
-  const editClientForm = ref({ interface: 'ether1', request: 'prefix', pool_name: '', pool_prefix_length: 64, add_default_route: true, disabled: false, comment: '' });
+  const editClientForm = ref({
+    interface: 'ether1',
+    request: 'prefix',
+    pool_name: '',
+    pool_prefix_length: 64,
+    add_default_route: true,
+    disabled: false,
+    comment: '',
+  });
 
   const isServerModalOpen = ref(false);
-  const newServer = ref({ name: 'dhcp6-lan', interface: 'bridge1', address_pool: 'pool-v6-delegated', lease_time: '24h', disabled: false });
+  const newServer = ref({
+    name: 'dhcp6-lan',
+    interface: 'bridge1',
+    address_pool: 'pool-v6-delegated',
+    lease_time: '24h',
+    disabled: false,
+  });
   const isEditServerModalOpen = ref(false);
   const editingServerId = ref('');
-  const editServerForm = ref({ name: '', interface: '', address_pool: '', lease_time: '24h', disabled: false });
+  const editServerForm = ref({
+    name: '',
+    interface: '',
+    address_pool: '',
+    lease_time: '24h',
+    disabled: false,
+  });
 
   const isPoolModalOpen = ref(false);
   const newPool = ref({ name: 'pool-v6-static', prefix: '2001:db8:cafe::/48', prefix_length: 64 });
@@ -67,26 +112,43 @@
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       if (activeTab.value === 'addresses') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses${query}`,
+        );
         ipv6Addresses.value = extractListItems(res.data);
       } else if (activeTab.value === 'dhcp-client') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients${query}`,
+        );
         dhcpv6Clients.value = extractListItems(res.data);
       } else if (activeTab.value === 'dhcp-server') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers${query}`,
+        );
         dhcpv6Servers.value = extractListItems(res.data);
       } else if (activeTab.value === 'pools') {
-        const res = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools${query}`);
+        const res = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/pools${query}`,
+        );
         ipv6Pools.value = extractListItems(res.data);
       } else if (activeTab.value === 'ndp') {
-        const resNeigh = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/neighbors${query}`);
+        const resNeigh = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/neighbors${query}`,
+        );
         ipv6Neighbors.value = extractListItems(resNeigh.data);
-        const resNd = await http.get<WebFigListResponse>(`/api/v1/routers/${routerId.value}/webfig/ipv6/nd${query}`);
+        const resNd = await http.get<WebFigListResponse>(
+          `/api/v1/routers/${routerId.value}/webfig/ipv6/nd${query}`,
+        );
         ndSettings.value = extractListItems(resNd.data);
       }
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al cargar datos IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -101,130 +163,203 @@
     router.push(`/routers/${routerId.value}/webfig/firewall?proto=ipv6`);
   }
 
-  const MC_APPROVAL_MSG = 'Operación enviada a Maker-Checker para aprobación.';
-
   // --- Operaciones Direcciones IPv6 ---
   async function handleCreateAddress() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses`, newAddress.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses`,
+        newAddress.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Dirección IPv6 ${newAddress.value.address} asignada a ${newAddress.value.interface}.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_addr_created', {
+            addr: newAddress.value.address,
+            iface: newAddress.value.interface,
+          });
       isAddressModalOpen.value = false;
-      newAddress.value = { address: '', interface: 'ether2', advertise: true, eui_64: false, comment: '', disabled: false };
+      newAddress.value = {
+        address: '',
+        interface: 'ether2',
+        advertise: true,
+        eui_64: false,
+        comment: '',
+        disabled: false,
+      };
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al asignar IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_create_addr');
     }
   }
 
   async function handleDeleteAddress(item: WebFigDynamic) {
-    if (!confirm(`¿Eliminar la dirección IPv6 ${item.address}?`)) return;
+    if (!confirm(t('webfig.ipv6.confirm_delete_addr', { addr: String(item.address || '') })))
+      return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${item.id || item['.id']}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${item.id || item['.id']}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Dirección IPv6 ${item.address} eliminada.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_addr_deleted', { addr: String(item.address || '') });
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al eliminar IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_addr');
     }
   }
 
   // --- Operaciones DHCPv6 Client & PD ---
   async function handleCreateDhcpClient() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients`, newClient.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients`,
+        newClient.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Cliente DHCPv6 solicitando prefijo en ${newClient.value.interface}.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_client_created', { iface: newClient.value.interface });
       isClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al crear cliente DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_create_client');
     }
   }
 
   async function handleDeleteDhcpClient(item: WebFigDynamic) {
-    if (!confirm(`¿Eliminar cliente DHCPv6 en ${item.interface}?`)) return;
+    if (!confirm(t('webfig.ipv6.confirm_delete_client', { iface: String(item.interface || '') })))
+      return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${item.id || item['.id']}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${item.id || item['.id']}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Cliente DHCPv6 eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_client_deleted');
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al eliminar cliente DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_client');
     }
   }
 
   // --- Operaciones DHCPv6 Server ---
   async function handleCreateDhcpServer() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers`, newServer.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers`,
+        newServer.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Servidor DHCPv6 "${newServer.value.name}" activado en ${newServer.value.interface}.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_server_created', {
+            name: newServer.value.name,
+            iface: newServer.value.interface,
+          });
       isServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al crear servidor DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_create_server');
     }
   }
 
   async function handleDeleteDhcpServer(item: WebFigDynamic) {
-    if (!confirm(`¿Eliminar servidor DHCPv6 "${item.name}"?`)) return;
+    if (!confirm(t('webfig.ipv6.confirm_delete_server', { name: String(item.name || '') }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${item.id || item['.id']}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${item.id || item['.id']}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Servidor DHCPv6 eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_server_deleted');
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al eliminar servidor DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_server');
     }
   }
 
   // --- Operaciones Pools IPv6 ---
   async function handleCreatePool() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools`, newPool.value);
+      const res = await http.post(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/pools`,
+        newPool.value,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Pool IPv6 "${newPool.value.name}" creado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_pool_created', { name: newPool.value.name });
       isPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al crear pool IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_create_pool');
     }
   }
 
   async function handleDeletePool(item: WebFigDynamic) {
-    if (!confirm(`¿Eliminar pool IPv6 "${item.name}"?`)) return;
+    if (!confirm(t('webfig.ipv6.confirm_delete_pool', { name: String(item.name || '') }))) return;
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${item.id || item['.id']}`);
+      const res = await http.delete(
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${item.id || item['.id']}`,
+      );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Pool IPv6 eliminado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_pool_deleted');
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al eliminar pool IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_pool');
     }
   }
 
@@ -250,13 +385,18 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Dirección IPv6 ${editAddressForm.value.address} actualizada.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_addr_updated', { addr: editAddressForm.value.address });
       isEditAddressModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al actualizar dirección IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_update_addr');
     }
   }
 
@@ -284,13 +424,18 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Cliente DHCPv6 en ${editClientForm.value.interface} actualizado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_client_updated', { iface: editClientForm.value.interface });
       isEditClientModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al actualizar cliente DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_update_client');
     }
   }
 
@@ -315,13 +460,18 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Servidor DHCPv6 "${editServerForm.value.name}" actualizado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_server_updated', { name: editServerForm.value.name });
       isEditServerModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al actualizar servidor DHCPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_update_server');
     }
   }
 
@@ -344,13 +494,18 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || MC_APPROVAL_MSG
-        : `Pool IPv6 "${editPoolForm.value.name}" actualizado.`;
+        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+        : t('webfig.ipv6.msg_pool_updated', { name: editPoolForm.value.name });
       isEditPoolModalOpen.value = false;
       loadData();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value = err?.detail || err?.message || 'Error al actualizar pool IPv6.';
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_update_pool');
     }
   }
 
@@ -395,9 +550,9 @@
   <div class="webfig-ipv6-view">
     <header class="view-header">
       <div class="header-titles">
-        <h1 class="view-title">🌐 Pila Dual IPv6 & Delegación de Prefijos (PD)</h1>
+        <h2 class="view-title">🌐 {{ t('webfig.ipv6.title') }}</h2>
         <p class="view-subtitle">
-          Direccionamiento nativo IPv6, cliente DHCPv6-PD, delegación LAN, pools y tabla de vecinos NDP en RouterOS v7.
+          {{ t('webfig.ipv6.subtitle') }}
         </p>
       </div>
 
@@ -408,7 +563,7 @@
           class="btn-tactical btn-cyan"
           @click="isAddressModalOpen = true"
         >
-          + Asignar Dirección IPv6
+          {{ t('webfig.ipv6.btn_assign_addr') }}
         </button>
 
         <button
@@ -417,7 +572,7 @@
           class="btn-tactical btn-cyan"
           @click="isClientModalOpen = true"
         >
-          + Solicitar Prefijo WAN (PD)
+          {{ t('webfig.ipv6.btn_request_pd') }}
         </button>
 
         <button
@@ -426,7 +581,7 @@
           class="btn-tactical btn-cyan"
           @click="isServerModalOpen = true"
         >
-          + Crear Servidor DHCPv6
+          {{ t('webfig.ipv6.btn_create_server') }}
         </button>
 
         <button
@@ -435,15 +590,11 @@
           class="btn-tactical btn-cyan"
           @click="isPoolModalOpen = true"
         >
-          + Crear Pool IPv6
+          {{ t('webfig.ipv6.btn_create_pool') }}
         </button>
 
-        <button
-          type="button"
-          class="btn-tactical btn-outline"
-          @click="goToFirewall"
-        >
-          🛡️ Firewall IPv6
+        <button type="button" class="btn-tactical btn-outline" @click="goToFirewall">
+          🛡️ {{ t('webfig.ipv6.btn_fw_v6') }}
         </button>
 
         <button
@@ -451,10 +602,10 @@
           type="button"
           class="btn-tactical btn-outline font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.ipv6.aria_refresh')"
           @click="loadData(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? `🔄 ${t('webfig.ipv6.refreshing')}` : `🔄 ${t('common.refresh')}` }}
         </button>
       </div>
     </header>
@@ -468,14 +619,14 @@
     </div>
 
     <!-- Navegación de Pestañas Principales -->
-    <nav class="nav-tabs" aria-label="Secciones de IPv6">
+    <nav class="nav-tabs" :aria-label="t('webfig.ipv6.tabs_aria')">
       <button
         type="button"
         class="tab-btn"
         :class="{ 'tab-btn--active': activeTab === 'addresses' }"
         @click="setTab('addresses')"
       >
-        Direcciones IPv6
+        {{ t('webfig.ipv6.tab_addresses') }}
       </button>
       <button
         type="button"
@@ -483,7 +634,7 @@
         :class="{ 'tab-btn--active': activeTab === 'dhcp-client' }"
         @click="setTab('dhcp-client')"
       >
-        DHCPv6 Client & PD (WAN)
+        {{ t('webfig.ipv6.tab_dhcp_client') }}
       </button>
       <button
         type="button"
@@ -491,7 +642,7 @@
         :class="{ 'tab-btn--active': activeTab === 'dhcp-server' }"
         @click="setTab('dhcp-server')"
       >
-        DHCPv6 Server (LAN)
+        {{ t('webfig.ipv6.tab_dhcp_server') }}
       </button>
       <button
         type="button"
@@ -499,7 +650,7 @@
         :class="{ 'tab-btn--active': activeTab === 'pools' }"
         @click="setTab('pools')"
       >
-        Pools de Prefijos IPv6
+        {{ t('webfig.ipv6.tab_pools') }}
       </button>
       <button
         type="button"
@@ -507,7 +658,7 @@
         :class="{ 'tab-btn--active': activeTab === 'ndp' }"
         @click="setTab('ndp')"
       >
-        Vecinos NDP & Anuncios RA
+        {{ t('webfig.ipv6.tab_ndp') }}
       </button>
     </nav>
 
@@ -517,39 +668,66 @@
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Prefijo / Dirección IPv6</th>
-              <th scope="col">Interfaz</th>
-              <th scope="col">Advertise (SLAAC)</th>
+              <th scope="col">{{ t('webfig.ipv6.th_addr_prefix') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_iface') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_advertise') }}</th>
               <th scope="col">EUI-64</th>
-              <th scope="col">Comentario</th>
-              <th scope="col">Estado</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.ipv6.th_comment') }}</th>
+              <th scope="col">{{ t('common.status') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="ipv6Addresses.length === 0">
-              <td colspan="7" class="empty-cell">No hay direcciones IPv6 configuradas.</td>
+              <td colspan="7" class="empty-cell">{{ t('webfig.ipv6.empty_addresses') }}</td>
             </tr>
             <tr v-for="addr in ipv6Addresses" :key="String(addr.id || addr['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ addr.address }}</td>
-              <td><span class="badge-interface">{{ addr.interface }}</span></td>
               <td>
-                <span class="badge-status" :class="addr.advertise === 'true' || addr.advertise === true ? 'badge-static' : 'badge-dynamic'">
-                  {{ addr.advertise === 'true' || addr.advertise === true ? 'Sí' : 'No' }}
+                <span class="badge-interface">{{ addr.interface }}</span>
+              </td>
+              <td>
+                <span
+                  class="badge-status"
+                  :class="
+                    addr.advertise === 'true' || addr.advertise === true
+                      ? 'badge-static'
+                      : 'badge-dynamic'
+                  "
+                >
+                  {{
+                    addr.advertise === 'true' || addr.advertise === true
+                      ? t('webfig.ipv6.val_yes')
+                      : t('common.no')
+                  }}
                 </span>
               </td>
-              <td>{{ addr['eui-64'] === 'true' || addr['eui-64'] === true ? 'Sí' : 'No' }}</td>
+              <td>
+                {{
+                  addr['eui-64'] === 'true' || addr['eui-64'] === true
+                    ? t('webfig.ipv6.val_yes')
+                    : t('common.no')
+                }}
+              </td>
               <td class="text-muted">{{ addr.comment || '—' }}</td>
               <td>
-                <span :class="addr.disabled === 'true' || addr.disabled === true ? 'status-down' : 'status-up'">
-                  {{ addr.disabled === 'true' || addr.disabled === true ? 'Deshabilitada' : 'Activa' }}
+                <span
+                  :class="
+                    addr.disabled === 'true' || addr.disabled === true ? 'status-down' : 'status-up'
+                  "
+                >
+                  {{
+                    addr.disabled === 'true' || addr.disabled === true
+                      ? t('webfig.ipv6.status_disabled_f')
+                      : t('webfig.ipv6.status_active_f')
+                  }}
                 </span>
               </td>
               <td class="actions-col">
                 <button
                   type="button"
                   class="btn-icon btn-cyan"
-                  title="Editar Dirección IPv6"
+                  :title="t('webfig.ipv6.act_edit_addr')"
                   @click="openEditAddressModal(addr)"
                 >
                   ✏️
@@ -557,7 +735,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-danger"
-                  title="Eliminar Dirección IPv6"
+                  :title="t('webfig.ipv6.act_delete_addr')"
                   @click="handleDeleteAddress(addr)"
                 >
                   🗑
@@ -575,27 +753,36 @@
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Interfaz WAN</th>
-              <th scope="col">Solicitud</th>
-              <th scope="col">Pool de Destino</th>
-              <th scope="col">Longitud Delegada</th>
-              <th scope="col">Prefijo Delegado Recibido</th>
-              <th scope="col">Estado</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.ipv6.th_wan_iface') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_request') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_target_pool') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_delegated_len') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_received_prefix') }}</th>
+              <th scope="col">{{ t('common.status') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="dhcpv6Clients.length === 0">
-              <td colspan="7" class="empty-cell">No hay clientes DHCPv6 configurados.</td>
+              <td colspan="7" class="empty-cell">{{ t('webfig.ipv6.empty_clients') }}</td>
             </tr>
             <tr v-for="cli in dhcpv6Clients" :key="String(cli.id || cli['.id'] || '')">
-              <td class="font-bold"><span class="badge-interface">{{ cli.interface }}</span></td>
+              <td class="font-bold">
+                <span class="badge-interface">{{ cli.interface }}</span>
+              </td>
               <td>{{ cli.request || 'prefix' }}</td>
               <td class="font-mono text-cyan">{{ cli['pool-name'] || cli.pool_name || '—' }}</td>
-              <td class="font-mono">/{{ cli['pool-prefix-length'] || cli.pool_prefix_length || 64 }}</td>
-              <td class="font-mono font-bold text-cyan">{{ cli.prefix || 'Buscando...' }}</td>
+              <td class="font-mono">
+                /{{ cli['pool-prefix-length'] || cli.pool_prefix_length || 64 }}
+              </td>
+              <td class="font-mono font-bold text-cyan">
+                {{ cli.prefix || t('webfig.ipv6.searching') }}
+              </td>
               <td>
-                <span class="badge-status" :class="cli.status === 'bound' ? 'badge-static' : 'badge-dynamic'">
+                <span
+                  class="badge-status"
+                  :class="cli.status === 'bound' ? 'badge-static' : 'badge-dynamic'"
+                >
                   {{ cli.status || 'searching' }}
                 </span>
               </td>
@@ -603,7 +790,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-cyan"
-                  title="Editar Cliente DHCPv6"
+                  :title="t('webfig.ipv6.act_edit_client')"
                   @click="openEditDhcpClientModal(cli)"
                 >
                   ✏️
@@ -611,7 +798,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-danger"
-                  title="Eliminar Cliente DHCPv6"
+                  :title="t('webfig.ipv6.act_delete_client')"
                   @click="handleDeleteDhcpClient(cli)"
                 >
                   🗑
@@ -629,33 +816,43 @@
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Nombre del Servidor</th>
-              <th scope="col">Interfaz</th>
-              <th scope="col">Pool de Prefijos Delegable</th>
-              <th scope="col">Tiempo de Concesión</th>
-              <th scope="col">Estado</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.ipv6.th_server_name') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_iface') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_delegable_pool') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_lease_time') }}</th>
+              <th scope="col">{{ t('common.status') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="dhcpv6Servers.length === 0">
-              <td colspan="6" class="empty-cell">No hay servidores DHCPv6 activos.</td>
+              <td colspan="6" class="empty-cell">{{ t('webfig.ipv6.empty_servers') }}</td>
             </tr>
             <tr v-for="srv in dhcpv6Servers" :key="String(srv.id || srv['.id'] || '')">
               <td class="font-bold text-cyan">{{ srv.name }}</td>
-              <td><span class="badge-interface">{{ srv.interface }}</span></td>
+              <td>
+                <span class="badge-interface">{{ srv.interface }}</span>
+              </td>
               <td class="font-mono">{{ srv['address-pool'] || srv.address_pool }}</td>
               <td class="font-mono">{{ srv['lease-time'] || srv.lease_time }}</td>
               <td>
-                <span :class="srv.disabled === 'true' || srv.disabled === true ? 'status-down' : 'status-up'">
-                  {{ srv.disabled === 'true' || srv.disabled === true ? 'Deshabilitado' : 'Activo' }}
+                <span
+                  :class="
+                    srv.disabled === 'true' || srv.disabled === true ? 'status-down' : 'status-up'
+                  "
+                >
+                  {{
+                    srv.disabled === 'true' || srv.disabled === true
+                      ? t('common.disabled')
+                      : t('webfig.ipv6.status_active_m')
+                  }}
                 </span>
               </td>
               <td class="actions-col">
                 <button
                   type="button"
                   class="btn-icon btn-cyan"
-                  title="Editar Servidor DHCPv6"
+                  :title="t('webfig.ipv6.act_edit_server')"
                   @click="openEditDhcpServerModal(srv)"
                 >
                   ✏️
@@ -663,7 +860,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-danger"
-                  title="Eliminar Servidor DHCPv6"
+                  :title="t('webfig.ipv6.act_delete_server')"
                   @click="handleDeleteDhcpServer(srv)"
                 >
                   🗑
@@ -681,15 +878,15 @@
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Nombre del Pool</th>
-              <th scope="col">Prefijo Base IPv6</th>
-              <th scope="col">Longitud de Prefijo de Clientes</th>
-              <th class="actions-col" scope="col">Acciones</th>
+              <th scope="col">{{ t('webfig.ipv6.th_pool_name') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_base_prefix') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_client_prefix_len') }}</th>
+              <th class="actions-col" scope="col">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="ipv6Pools.length === 0">
-              <td colspan="4" class="empty-cell">No hay pools de prefijos IPv6 configurados.</td>
+              <td colspan="4" class="empty-cell">{{ t('webfig.ipv6.empty_pools') }}</td>
             </tr>
             <tr v-for="pool in ipv6Pools" :key="String(pool.id || pool['.id'] || '')">
               <td class="font-bold text-cyan">{{ pool.name }}</td>
@@ -699,7 +896,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-cyan"
-                  title="Editar Pool IPv6"
+                  :title="t('webfig.ipv6.act_edit_pool')"
                   @click="openEditPoolModal(pool)"
                 >
                   ✏️
@@ -707,7 +904,7 @@
                 <button
                   type="button"
                   class="btn-icon btn-danger"
-                  title="Eliminar Pool IPv6"
+                  :title="t('webfig.ipv6.act_delete_pool')"
                   @click="handleDeletePool(pool)"
                 >
                   🗑
@@ -722,24 +919,26 @@
     <!-- TAB 5: VECINOS NDP -->
     <section v-else-if="activeTab === 'ndp'" class="tab-panel">
       <div class="table-container">
-        <h2 class="section-title">Tabla de Descubrimiento de Vecinos (NDP)</h2>
+        <h2 class="section-title">{{ t('webfig.ipv6.ndp_title') }}</h2>
         <table class="tactical-table">
           <thead>
             <tr>
-              <th scope="col">Dirección IPv6</th>
-              <th scope="col">Dirección MAC Física</th>
-              <th scope="col">Interfaz</th>
-              <th scope="col">Estado / Tipo</th>
+              <th scope="col">{{ t('webfig.ipv6.th_ipv6_addr') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_phys_mac') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_iface') }}</th>
+              <th scope="col">{{ t('webfig.ipv6.th_state_type') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="ipv6Neighbors.length === 0">
-              <td colspan="4" class="empty-cell">No hay vecinos IPv6 descubiertos en los enlaces.</td>
+              <td colspan="4" class="empty-cell">{{ t('webfig.ipv6.empty_ndp') }}</td>
             </tr>
             <tr v-for="neigh in ipv6Neighbors" :key="String(neigh.id || neigh['.id'] || '')">
               <td class="font-mono font-bold text-cyan">{{ neigh.address }}</td>
               <td class="font-mono">{{ neigh['mac-address'] || neigh.mac_address || '—' }}</td>
-              <td><span class="badge-interface">{{ neigh.interface }}</span></td>
+              <td>
+                <span class="badge-interface">{{ neigh.interface }}</span>
+              </td>
               <td>
                 <span class="badge-status badge-static">{{ neigh.status || 'reachable' }}</span>
               </td>
@@ -752,10 +951,10 @@
     <!-- MODAL: ASIGNAR DIRECCIÓN IPv6 -->
     <div v-if="isAddressModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Asignar Dirección IPv6 a Interfaz</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_assign_addr_title') }}</h2>
         <form @submit.prevent="handleCreateAddress">
           <div class="form-group">
-            <label for="v6-addr">Dirección IPv6 con Prefijo</label>
+            <label for="v6-addr">{{ t('webfig.ipv6.lbl_v6_addr_prefix') }}</label>
             <input
               id="v6-addr"
               v-model="newAddress.address"
@@ -766,24 +965,38 @@
             />
           </div>
           <div class="form-group">
-            <label for="v6-iface">Interfaz</label>
-            <input id="v6-iface" v-model="newAddress.interface" type="text" class="form-input" required />
+            <label for="v6-iface">{{ t('webfig.ipv6.th_iface') }}</label>
+            <input
+              id="v6-iface"
+              v-model="newAddress.interface"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="newAddress.advertise" type="checkbox" />
-              Publicar Prefijo a Clientes (SLAAC / Router Advertisement)
+              {{ t('webfig.ipv6.lbl_advertise_slaac') }}
             </label>
           </div>
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="newAddress.eui_64" type="checkbox" />
-              Autogenerar Identificador de Interfaz EUI-64
+              {{ t('webfig.ipv6.lbl_eui64') }}
             </label>
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isAddressModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar bajo Safe Mode</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isAddressModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.ipv6.btn_save_safemode') }}
+            </button>
           </div>
         </form>
       </div>
@@ -792,23 +1005,53 @@
     <!-- MODAL: CLIENTE DHCPv6 (PD) -->
     <div v-if="isClientModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Configurar Cliente DHCPv6 WAN (Prefix Delegation)</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_new_client_title') }}</h2>
         <form @submit.prevent="handleCreateDhcpClient">
           <div class="form-group">
-            <label for="v6-cli-iface">Interfaz WAN Hacia el Proveedor</label>
-            <input id="v6-cli-iface" v-model="newClient.interface" type="text" class="form-input" placeholder="ether1" required />
+            <label for="v6-cli-iface">{{ t('webfig.ipv6.lbl_cli_wan_iface') }}</label>
+            <input
+              id="v6-cli-iface"
+              v-model="newClient.interface"
+              type="text"
+              class="form-input"
+              placeholder="ether1"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="v6-cli-pool">Nombre del Pool de Inyección Local</label>
-            <input id="v6-cli-pool" v-model="newClient.pool_name" type="text" class="form-input" placeholder="pool-v6-delegated" required />
+            <label for="v6-cli-pool">{{ t('webfig.ipv6.lbl_cli_pool') }}</label>
+            <input
+              id="v6-cli-pool"
+              v-model="newClient.pool_name"
+              type="text"
+              class="form-input"
+              placeholder="pool-v6-delegated"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="v6-cli-len">Longitud del Sub-Prefijo Delegable</label>
-            <input id="v6-cli-len" v-model="newClient.pool_prefix_length" type="number" class="form-input" min="48" max="64" required />
+            <label for="v6-cli-len">{{ t('webfig.ipv6.lbl_cli_len') }}</label>
+            <input
+              id="v6-cli-len"
+              v-model="newClient.pool_prefix_length"
+              type="number"
+              class="form-input"
+              min="48"
+              max="64"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isClientModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Solicitar Prefijo</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isClientModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.ipv6.btn_request_prefix') }}
+            </button>
           </div>
         </form>
       </div>
@@ -817,23 +1060,51 @@
     <!-- MODAL: SERVIDOR DHCPv6 -->
     <div v-if="isServerModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Crear Servidor DHCPv6</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_new_server_title') }}</h2>
         <form @submit.prevent="handleCreateDhcpServer">
           <div class="form-group">
-            <label for="v6-srv-name">Nombre del Servidor</label>
-            <input id="v6-srv-name" v-model="newServer.name" type="text" class="form-input" required />
+            <label for="v6-srv-name">{{ t('webfig.ipv6.th_server_name') }}</label>
+            <input
+              id="v6-srv-name"
+              v-model="newServer.name"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="v6-srv-iface">Interfaz de Distribución (LAN)</label>
-            <input id="v6-srv-iface" v-model="newServer.interface" type="text" class="form-input" placeholder="bridge1" required />
+            <label for="v6-srv-iface">{{ t('webfig.ipv6.lbl_srv_lan_iface') }}</label>
+            <input
+              id="v6-srv-iface"
+              v-model="newServer.interface"
+              type="text"
+              class="form-input"
+              placeholder="bridge1"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="v6-srv-pool">Pool de Prefijos IPv6</label>
-            <input id="v6-srv-pool" v-model="newServer.address_pool" type="text" class="form-input" placeholder="pool-v6-delegated" required />
+            <label for="v6-srv-pool">{{ t('webfig.ipv6.lbl_srv_pool') }}</label>
+            <input
+              id="v6-srv-pool"
+              v-model="newServer.address_pool"
+              type="text"
+              class="form-input"
+              placeholder="pool-v6-delegated"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isServerModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Servidor</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isServerModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.ipv6.btn_create_srv') }}
+            </button>
           </div>
         </form>
       </div>
@@ -842,23 +1113,42 @@
     <!-- MODAL: POOL IPv6 -->
     <div v-if="isPoolModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Crear Pool de Prefijos IPv6</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_new_pool_title') }}</h2>
         <form @submit.prevent="handleCreatePool">
           <div class="form-group">
-            <label for="v6-p-name">Nombre del Pool</label>
+            <label for="v6-p-name">{{ t('webfig.ipv6.th_pool_name') }}</label>
             <input id="v6-p-name" v-model="newPool.name" type="text" class="form-input" required />
           </div>
           <div class="form-group">
-            <label for="v6-p-prefix">Prefijo Base IPv6</label>
-            <input id="v6-p-prefix" v-model="newPool.prefix" type="text" class="form-input font-mono" placeholder="2001:db8:cafe::/48" required />
+            <label for="v6-p-prefix">{{ t('webfig.ipv6.th_base_prefix') }}</label>
+            <input
+              id="v6-p-prefix"
+              v-model="newPool.prefix"
+              type="text"
+              class="form-input font-mono"
+              placeholder="2001:db8:cafe::/48"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="v6-p-len">Longitud de Delegación a Clientes</label>
-            <input id="v6-p-len" v-model="newPool.prefix_length" type="number" class="form-input" min="48" max="64" required />
+            <label for="v6-p-len">{{ t('webfig.ipv6.lbl_pool_delegation_len') }}</label>
+            <input
+              id="v6-p-len"
+              v-model="newPool.prefix_length"
+              type="number"
+              class="form-input"
+              min="48"
+              max="64"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isPoolModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Crear Pool</button>
+            <button type="button" class="btn-tactical btn-outline" @click="isPoolModalOpen = false">
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('webfig.ipv6.btn_create_pool_submit') }}
+            </button>
           </div>
         </form>
       </div>
@@ -867,29 +1157,54 @@
     <!-- MODAL: EDITAR DIRECCIÓN IPv6 -->
     <div v-if="isEditAddressModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Dirección IPv6</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_edit_addr_title') }}</h2>
         <form @submit.prevent="handleUpdateAddress">
           <div class="form-group">
-            <label for="edit-v6-addr">Dirección IPv6 con Prefijo</label>
-            <input id="edit-v6-addr" v-model="editAddressForm.address" type="text" class="form-input font-mono" required />
+            <label for="edit-v6-addr">{{ t('webfig.ipv6.lbl_v6_addr_prefix') }}</label>
+            <input
+              id="edit-v6-addr"
+              v-model="editAddressForm.address"
+              type="text"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-iface">Interfaz</label>
-            <input id="edit-v6-iface" v-model="editAddressForm.interface" type="text" class="form-input" required />
+            <label for="edit-v6-iface">{{ t('webfig.ipv6.th_iface') }}</label>
+            <input
+              id="edit-v6-iface"
+              v-model="editAddressForm.interface"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
             <label class="checkbox-label">
               <input v-model="editAddressForm.advertise" type="checkbox" />
-              Publicar Prefijo a Clientes (SLAAC)
+              {{ t('webfig.ipv6.lbl_edit_slaac') }}
             </label>
           </div>
           <div class="form-group">
-            <label for="edit-v6-comment">Comentario</label>
-            <input id="edit-v6-comment" v-model="editAddressForm.comment" type="text" class="form-input" />
+            <label for="edit-v6-comment">{{ t('webfig.ipv6.th_comment') }}</label>
+            <input
+              id="edit-v6-comment"
+              v-model="editAddressForm.comment"
+              type="text"
+              class="form-input"
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditAddressModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditAddressModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -898,23 +1213,51 @@
     <!-- MODAL: EDITAR CLIENTE DHCPv6 -->
     <div v-if="isEditClientModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Cliente DHCPv6 WAN</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_edit_client_title') }}</h2>
         <form @submit.prevent="handleUpdateDhcpClient">
           <div class="form-group">
-            <label for="edit-v6-cli-iface">Interfaz WAN</label>
-            <input id="edit-v6-cli-iface" v-model="editClientForm.interface" type="text" class="form-input" required />
+            <label for="edit-v6-cli-iface">{{ t('webfig.ipv6.th_wan_iface') }}</label>
+            <input
+              id="edit-v6-cli-iface"
+              v-model="editClientForm.interface"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-cli-pool">Nombre del Pool Local</label>
-            <input id="edit-v6-cli-pool" v-model="editClientForm.pool_name" type="text" class="form-input" required />
+            <label for="edit-v6-cli-pool">{{ t('webfig.ipv6.lbl_edit_cli_pool') }}</label>
+            <input
+              id="edit-v6-cli-pool"
+              v-model="editClientForm.pool_name"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-cli-len">Longitud del Sub-Prefijo</label>
-            <input id="edit-v6-cli-len" v-model.number="editClientForm.pool_prefix_length" type="number" class="form-input" min="48" max="64" required />
+            <label for="edit-v6-cli-len">{{ t('webfig.ipv6.lbl_edit_cli_len') }}</label>
+            <input
+              id="edit-v6-cli-len"
+              v-model.number="editClientForm.pool_prefix_length"
+              type="number"
+              class="form-input"
+              min="48"
+              max="64"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditClientModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditClientModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -923,23 +1266,49 @@
     <!-- MODAL: EDITAR SERVIDOR DHCPv6 -->
     <div v-if="isEditServerModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Servidor DHCPv6</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_edit_server_title') }}</h2>
         <form @submit.prevent="handleUpdateDhcpServer">
           <div class="form-group">
-            <label for="edit-v6-srv-name">Nombre del Servidor</label>
-            <input id="edit-v6-srv-name" v-model="editServerForm.name" type="text" class="form-input" required />
+            <label for="edit-v6-srv-name">{{ t('webfig.ipv6.th_server_name') }}</label>
+            <input
+              id="edit-v6-srv-name"
+              v-model="editServerForm.name"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-srv-iface">Interfaz</label>
-            <input id="edit-v6-srv-iface" v-model="editServerForm.interface" type="text" class="form-input" required />
+            <label for="edit-v6-srv-iface">{{ t('webfig.ipv6.th_iface') }}</label>
+            <input
+              id="edit-v6-srv-iface"
+              v-model="editServerForm.interface"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-srv-pool">Pool de Prefijos IPv6</label>
-            <input id="edit-v6-srv-pool" v-model="editServerForm.address_pool" type="text" class="form-input" required />
+            <label for="edit-v6-srv-pool">{{ t('webfig.ipv6.lbl_srv_pool') }}</label>
+            <input
+              id="edit-v6-srv-pool"
+              v-model="editServerForm.address_pool"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditServerModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditServerModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>
@@ -948,23 +1317,51 @@
     <!-- MODAL: EDITAR POOL IPv6 -->
     <div v-if="isEditPoolModalOpen" class="modal-backdrop">
       <div class="modal-window">
-        <h2 class="modal-title">Editar Pool de Prefijos IPv6</h2>
+        <h2 class="modal-title">{{ t('webfig.ipv6.modal_edit_pool_title') }}</h2>
         <form @submit.prevent="handleUpdatePool">
           <div class="form-group">
-            <label for="edit-v6-p-name">Nombre del Pool</label>
-            <input id="edit-v6-p-name" v-model="editPoolForm.name" type="text" class="form-input" required />
+            <label for="edit-v6-p-name">{{ t('webfig.ipv6.th_pool_name') }}</label>
+            <input
+              id="edit-v6-p-name"
+              v-model="editPoolForm.name"
+              type="text"
+              class="form-input"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-p-prefix">Prefijo Base IPv6</label>
-            <input id="edit-v6-p-prefix" v-model="editPoolForm.prefix" type="text" class="form-input font-mono" required />
+            <label for="edit-v6-p-prefix">{{ t('webfig.ipv6.th_base_prefix') }}</label>
+            <input
+              id="edit-v6-p-prefix"
+              v-model="editPoolForm.prefix"
+              type="text"
+              class="form-input font-mono"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-v6-p-len">Longitud de Delegación</label>
-            <input id="edit-v6-p-len" v-model.number="editPoolForm.prefix_length" type="number" class="form-input" min="48" max="64" required />
+            <label for="edit-v6-p-len">{{ t('webfig.ipv6.lbl_edit_pool_len') }}</label>
+            <input
+              id="edit-v6-p-len"
+              v-model.number="editPoolForm.prefix_length"
+              type="number"
+              class="form-input"
+              min="48"
+              max="64"
+              required
+            />
           </div>
           <div class="modal-actions">
-            <button type="button" class="btn-tactical btn-outline" @click="isEditPoolModalOpen = false">Cancelar</button>
-            <button type="submit" class="btn-tactical btn-cyan">Guardar Cambios</button>
+            <button
+              type="button"
+              class="btn-tactical btn-outline"
+              @click="isEditPoolModalOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button type="submit" class="btn-tactical btn-cyan">
+              {{ t('common.save_changes') }}
+            </button>
           </div>
         </form>
       </div>

@@ -96,6 +96,7 @@ def _build_user(
     role: SystemRoleEnum,
     pass_plain: str,
     totp_b32: str,
+    allowed_cidr_list: list[str] | None = None,
 ) -> User:
     user_id = uuid.uuid4()
     aad = f"{tenant_id}:{user_id}".encode()
@@ -119,7 +120,63 @@ def _build_user(
         totp_secret_tag=tag,
         totp_recovery_codes_hashes=backup_hashes,
         has_all_routers_access=True,
+        allowed_cidr_list=allowed_cidr_list or [],
     )
+
+
+async def _ensure_additional_role_users(session: AsyncSession, admin_pass: str, totp_b32: str) -> list[User]:
+    """Siembra de forma idempotente cuentas multi-rol (SERVICE_ACCOUNT, AUDITOR, NOC_MONITOR, SUPERVISOR)."""
+    specs: list[tuple[str, str, str, SystemRoleEnum, list[str] | None]] = [
+        (
+            "e2e_service_account",
+            "mcp-service@isp-demo.net",
+            "Service Account MCP E2E",
+            SystemRoleEnum.SERVICE_ACCOUNT,
+            ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32"],
+        ),
+        (
+            "e2e_auditor",
+            "auditor@isp-demo.net",
+            "Auditor WORM E2E",
+            SystemRoleEnum.AUDITOR,
+            None,
+        ),
+        (
+            "e2e_noc_monitor",
+            "noc@isp-demo.net",
+            "NOC Monitor E2E",
+            SystemRoleEnum.NOC_MONITOR,
+            None,
+        ),
+        (
+            "e2e_supervisor",
+            "supervisor@isp-demo.net",
+            "Supervisor Maker-Checker E2E",
+            SystemRoleEnum.SUPERVISOR,
+            None,
+        ),
+    ]
+    res_u = await session.execute(select(User.username).where(User.tenant_id == TENANT_ID))
+    existing_names = set(res_u.scalars().all())
+    created: list[User] = []
+    for uname, email, full_name, role, cidrs in specs:
+        if uname in existing_names:
+            continue
+        user_obj = _build_user(
+            tenant_id=TENANT_ID,
+            username=uname,
+            email=email,
+            full_name=full_name,
+            role=role,
+            pass_plain=admin_pass,
+            totp_b32=totp_b32,
+            allowed_cidr_list=cidrs,
+        )
+        session.add(user_obj)
+        created.append(user_obj)
+    if created:
+        await session.flush()
+    return created
 
 
 async def _seed_routers_and_vault(
@@ -486,8 +543,12 @@ async def run_seed() -> None:
             for r in res_r.scalars().all():
                 r.ssl_sha256_fingerprint = cert_fp
                 r.ssl_trust_status = SSLTrustStatusEnum.TRUSTED_PINNED
+            added_users = await _ensure_additional_role_users(session, admin_pass, totp_b32)
             await session.commit()
-            print(f"[seed_e2e_db] Seed previo detectado; huellas TLS actualizadas ({cert_fp[:12]}...).")
+            print(
+                f"[seed_e2e_db] Seed previo detectado; huellas TLS actualizadas ({cert_fp[:12]}...), "
+                f"nuevos usuarios multi-rol={len(added_users)}."
+            )
             return
 
         tenant = Tenant(
@@ -558,6 +619,7 @@ async def run_seed() -> None:
         )
         session.add_all([superadmin, auth_tester, tech_user])
         await session.flush()
+        await _ensure_additional_role_users(session, admin_pass, totp_b32)
 
         routers = await _seed_routers_and_vault(session, cert_fp, superadmin.id, router_pass)
         await _seed_network_and_ops(session, routers, superadmin, tech_user)

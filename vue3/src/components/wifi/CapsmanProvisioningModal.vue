@@ -1,183 +1,190 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
-import { useI18n } from '@/composables/useI18n';
-import { http } from '@/api/httpClient';
-import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
+  import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+  import { useI18n } from '@/composables/useI18n';
+  import { http } from '@/api/httpClient';
+  import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
 
-const AVAILABLE_BANDS = [
-  '2ghz-ax',
-  '5ghz-ax',
-  '6ghz-ax',
-  '2ghz-ac',
-  '5ghz-ac',
-  '2ghz-n',
-  '5ghz-n',
-];
+  const AVAILABLE_BANDS = [
+    '2ghz-ax',
+    '5ghz-ax',
+    '6ghz-ax',
+    '2ghz-ac',
+    '5ghz-ac',
+    '2ghz-n',
+    '5ghz-n',
+  ];
 
-const props = defineProps<{
-  show: boolean;
-  routerId: string;
-  availableConfigs?: WifiSsidProfile[];
-}>();
+  const props = defineProps<{
+    show: boolean;
+    routerId: string;
+    availableConfigs?: WifiSsidProfile[];
+  }>();
 
-const emit = defineEmits<{
-  (e: 'close'): void;
-  (e: 'updated'): void;
-}>();
+  const emit = defineEmits<{
+    (e: 'close'): void;
+    (e: 'updated'): void;
+  }>();
 
-const { t } = useI18n();
+  const { t } = useI18n();
 
-const rules = ref<WifiProvisioningRuleItem[]>([]);
-const isLoading = ref(false);
-const errorMsg = ref('');
+  const rules = ref<WifiProvisioningRuleItem[]>([]);
+  const isLoading = ref(false);
+  const errorMsg = ref('');
 
-const showAddForm = ref(false);
-const isCreating = ref(false);
-const newRule = ref({
-  name: 'prov-all-bands',
-  action: 'create-dynamic-enabled',
-  master_configuration: '',
-  slave_configurations_raw: '',
-  supported_bands: ['2ghz-ax', '5ghz-ax', '6ghz-ax'] as string[],
-  identity_regex: '.*',
-  comment: '',
-});
+  const showAddForm = ref(false);
+  const isCreating = ref(false);
+  const newRule = ref({
+    name: 'prov-all-bands',
+    action: 'create-dynamic-enabled',
+    master_configuration: '',
+    slave_configurations_raw: '',
+    supported_bands: ['2ghz-ax', '5ghz-ax', '6ghz-ax'] as string[],
+    identity_regex: '.*',
+    comment: '',
+  });
 
-function toggleBand(band: string) {
-  const idx = newRule.value.supported_bands.indexOf(band);
-  if (idx >= 0) {
-    newRule.value.supported_bands.splice(idx, 1);
-  } else {
-    newRule.value.supported_bands.push(band);
-  }
-}
-
-function extractWifiError(rawErr: unknown, fallback: string): string {
-  if (rawErr && typeof rawErr === 'object') {
-    const err = rawErr as {
-      detail?: string;
-      message?: string;
-      response?: { data?: { detail?: string; message?: string } };
-    };
-    return err.detail || err.response?.data?.detail || err.response?.data?.message || err.message || fallback;
-  }
-  return fallback;
-}
-
-async function fetchRules() {
-  isLoading.value = true;
-  errorMsg.value = '';
-  try {
-    const res = await http.get<WifiProvisioningRuleItem[]>(
-      `/api/v1/wifi/capsman/${props.routerId}/provisioning`,
-    );
-    rules.value = res.data || [];
-  } catch (rawErr: unknown) {
-    errorMsg.value = extractWifiError(
-      rawErr,
-      t('wifi.fetch_prov_error', 'Error al consultar reglas de aprovisionamiento.'),
-    );
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-async function handleCreateRule() {
-  errorMsg.value = '';
-  if (!newRule.value.master_configuration.trim()) {
-    errorMsg.value = t(
-      'wifi.error_master_cfg_required',
-      'Debe especificar la configuración maestra (master-configuration).',
-    );
-    return;
+  function toggleBand(band: string) {
+    const idx = newRule.value.supported_bands.indexOf(band);
+    if (idx >= 0) {
+      newRule.value.supported_bands.splice(idx, 1);
+    } else {
+      newRule.value.supported_bands.push(band);
+    }
   }
 
-  const slaves = newRule.value.slave_configurations_raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  isCreating.value = true;
-  try {
-    await http.post(`/api/v1/wifi/capsman/${props.routerId}/provisioning`, {
-      name: newRule.value.name.trim() || 'prov-rule',
-      action: newRule.value.action,
-      master_configuration: newRule.value.master_configuration.trim(),
-      slave_configurations: slaves,
-      supported_bands: newRule.value.supported_bands,
-      identity_regex: newRule.value.identity_regex.trim() || '.*',
-      comment: newRule.value.comment.trim() || null,
-    });
-    showAddForm.value = false;
-    newRule.value = {
-      name: 'prov-all-bands',
-      action: 'create-dynamic-enabled',
-      master_configuration: '',
-      slave_configurations_raw: '',
-      supported_bands: ['2ghz-ax', '5ghz-ax', '6ghz-ax'],
-      identity_regex: '.*',
-      comment: '',
-    };
-    await fetchRules();
-    emit('updated');
-  } catch (rawErr: unknown) {
-    errorMsg.value = extractWifiError(
-      rawErr,
-      t('wifi.create_prov_error', 'Error creando regla de aprovisionamiento.'),
-    );
-  } finally {
-    isCreating.value = false;
+  function extractWifiError(rawErr: unknown, fallback: string): string {
+    if (rawErr && typeof rawErr === 'object') {
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        response?: { data?: { detail?: string; message?: string } };
+      };
+      return (
+        err.detail ||
+        err.response?.data?.detail ||
+        err.response?.data?.message ||
+        err.message ||
+        fallback
+      );
+    }
+    return fallback;
   }
-}
 
-async function handleDeleteRule(provId: string) {
-  if (!confirm(t('wifi.confirm_delete_prov', '¿Eliminar esta regla de aprovisionamiento?'))) return;
-  try {
-    await http.delete(
-      `/api/v1/wifi/capsman/${props.routerId}/provisioning/${encodeURIComponent(provId)}`,
-    );
-    await fetchRules();
-    emit('updated');
-  } catch (rawErr: unknown) {
-    errorMsg.value = extractWifiError(
-      rawErr,
-      t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.'),
-    );
+  async function fetchRules() {
+    isLoading.value = true;
+    errorMsg.value = '';
+    try {
+      const res = await http.get<WifiProvisioningRuleItem[]>(
+        `/api/v1/wifi/capsman/${props.routerId}/provisioning`,
+      );
+      rules.value = res.data || [];
+    } catch (rawErr: unknown) {
+      errorMsg.value = extractWifiError(
+        rawErr,
+        t('wifi.fetch_prov_error', 'Error al consultar reglas de aprovisionamiento.'),
+      );
+    } finally {
+      isLoading.value = false;
+    }
   }
-}
 
-function handleEscapeKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && props.show) {
-    emit('close');
+  async function handleCreateRule() {
+    errorMsg.value = '';
+    if (!newRule.value.master_configuration.trim()) {
+      errorMsg.value = t(
+        'wifi.error_master_cfg_required',
+        'Debe especificar la configuración maestra (master-configuration).',
+      );
+      return;
+    }
+
+    const slaves = newRule.value.slave_configurations_raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    isCreating.value = true;
+    try {
+      await http.post(`/api/v1/wifi/capsman/${props.routerId}/provisioning`, {
+        name: newRule.value.name.trim() || 'prov-rule',
+        action: newRule.value.action,
+        master_configuration: newRule.value.master_configuration.trim(),
+        slave_configurations: slaves,
+        supported_bands: newRule.value.supported_bands,
+        identity_regex: newRule.value.identity_regex.trim() || '.*',
+        comment: newRule.value.comment.trim() || null,
+      });
+      showAddForm.value = false;
+      newRule.value = {
+        name: 'prov-all-bands',
+        action: 'create-dynamic-enabled',
+        master_configuration: '',
+        slave_configurations_raw: '',
+        supported_bands: ['2ghz-ax', '5ghz-ax', '6ghz-ax'],
+        identity_regex: '.*',
+        comment: '',
+      };
+      await fetchRules();
+      emit('updated');
+    } catch (rawErr: unknown) {
+      errorMsg.value = extractWifiError(
+        rawErr,
+        t('wifi.create_prov_error', 'Error creando regla de aprovisionamiento.'),
+      );
+    } finally {
+      isCreating.value = false;
+    }
   }
-}
 
-watch(
-  () => [props.show, props.routerId] as const,
-  ([show, rid]) => {
-    if (show && rid) {
+  async function handleDeleteRule(provId: string) {
+    if (!confirm(t('wifi.confirm_delete_prov', '¿Eliminar esta regla de aprovisionamiento?')))
+      return;
+    try {
+      await http.delete(
+        `/api/v1/wifi/capsman/${props.routerId}/provisioning/${encodeURIComponent(provId)}`,
+      );
+      await fetchRules();
+      emit('updated');
+    } catch (rawErr: unknown) {
+      errorMsg.value = extractWifiError(
+        rawErr,
+        t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.'),
+      );
+    }
+  }
+
+  function handleEscapeKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && props.show) {
+      emit('close');
+    }
+  }
+
+  watch(
+    () => [props.show, props.routerId] as const,
+    ([show, rid]) => {
+      if (show && rid) {
+        fetchRules();
+      }
+    },
+    { flush: 'post' },
+  );
+
+  onMounted(() => {
+    if (props.show && props.routerId) {
       fetchRules();
     }
-  },
-  { flush: 'post' },
-);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleEscapeKey);
+    }
+  });
 
-onMounted(() => {
-  if (props.show && props.routerId) {
-    fetchRules();
-  }
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', handleEscapeKey);
-  }
-});
-
-onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('keydown', handleEscapeKey);
-  }
-});
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleEscapeKey);
+    }
+  });
 </script>
 
 <template>
@@ -239,7 +246,9 @@ onBeforeUnmount(() => {
           </h4>
           <div class="rg-grid-2">
             <div class="rg-field-row">
-              <label for="prov-name" class="rg-label">{{ t('wifi.label_name', 'Nombre Regla:') }}</label>
+              <label for="prov-name" class="rg-label">{{
+                t('wifi.label_name', 'Nombre Regla:')
+              }}</label>
               <input
                 id="prov-name"
                 v-model="newRule.name"
@@ -250,7 +259,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="rg-field-row">
-              <label for="prov-action" class="rg-label">{{ t('wifi.label_action', 'Acción:') }}</label>
+              <label for="prov-action" class="rg-label">{{
+                t('wifi.label_action', 'Acción:')
+              }}</label>
               <select id="prov-action" v-model="newRule.action" class="rg-input">
                 <option value="create-dynamic-enabled">create-dynamic-enabled</option>
                 <option value="create-enabled">create-enabled</option>
@@ -304,7 +315,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="rg-field-row">
-              <label for="prov-comment" class="rg-label">{{ t('common.comment', 'Comentario:') }}</label>
+              <label for="prov-comment" class="rg-label">{{
+                t('common.comment', 'Comentario:')
+              }}</label>
               <input
                 id="prov-comment"
                 v-model="newRule.comment"
@@ -316,7 +329,9 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="rg-field-row">
-            <span class="rg-label">{{ t('wifi.label_supported_bands', 'Bandas Soportadas:') }}</span>
+            <span class="rg-label">{{
+              t('wifi.label_supported_bands', 'Bandas Soportadas:')
+            }}</span>
             <div class="rg-bands-row">
               <label v-for="band in AVAILABLE_BANDS" :key="band" class="rg-checkbox-label">
                 <input
@@ -337,13 +352,18 @@ onBeforeUnmount(() => {
             :disabled="isCreating"
             @click="handleCreateRule"
           >
-            {{ isCreating ? t('common.saving', 'Guardando...') : t('common.save', 'Guardar Regla') }}
+            {{
+              isCreating ? t('common.saving', 'Guardando...') : t('common.save', 'Guardar Regla')
+            }}
           </button>
         </div>
 
         <!-- Tabla de reglas de aprovisionamiento -->
         <div class="rg-table-container">
-          <table class="rg-table" :aria-label="t('wifi.prov_rules_table_aria', 'Reglas de aprovisionamiento')">
+          <table
+            class="rg-table"
+            :aria-label="t('wifi.prov_rules_table_aria', 'Reglas de aprovisionamiento')"
+          >
             <thead>
               <tr>
                 <th scope="col">{{ t('wifi.th_name', 'Nombre') }}</th>
@@ -358,9 +378,13 @@ onBeforeUnmount(() => {
               <tr v-for="r in rules" :key="r.id" class="rg-tr">
                 <td class="font-bold text-cyan">{{ r.name }}</td>
                 <td>{{ r.master_configuration }}</td>
-                <td>{{ r.slave_configurations.length ? r.slave_configurations.join(', ') : '—' }}</td>
+                <td>
+                  {{ r.slave_configurations.length ? r.slave_configurations.join(', ') : '—' }}
+                </td>
                 <td>{{ r.supported_bands.length ? r.supported_bands.join(', ') : 'Todas' }}</td>
-                <td><code>{{ r.identity_regex }}</code></td>
+                <td>
+                  <code>{{ r.identity_regex }}</code>
+                </td>
                 <td>
                   <button
                     type="button"
@@ -392,178 +416,178 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.rg-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-.rg-modal-card {
-  background: #0f172a;
-  border: 1px solid #00d2ff;
-  border-radius: 8px;
-  width: 92%;
-  max-width: 740px;
-  box-shadow: 0 10px 25px -5px rgba(0, 210, 255, 0.25);
-  color: #f8fafc;
-  display: flex;
-  flex-direction: column;
-}
-.rg-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid #1e293b;
-}
-.rg-modal-title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: #00d2ff;
-}
-.rg-btn-close {
-  background: none;
-  border: none;
-  color: #94a3b8;
-  font-size: 1.25rem;
-  cursor: pointer;
-}
-.rg-modal-body {
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-height: 74vh;
-  overflow-y: auto;
-}
-.rg-toolbar {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-.rg-add-form {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-.rg-subheading {
-  margin: 0;
-  font-size: 0.92rem;
-  color: #00d2ff;
-}
-.rg-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0.75rem;
-}
-.rg-field-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-.rg-label {
-  font-size: 0.8rem;
-  color: #94a3b8;
-}
-.rg-input {
-  background: #0f172a;
-  border: 1px solid #475569;
-  color: #f8fafc;
-  padding: 0.45rem 0.6rem;
-  border-radius: 4px;
-  font-size: 0.85rem;
-}
-.rg-bands-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  padding-top: 0.25rem;
-}
-.rg-checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-.rg-checkbox {
-  accent-color: #00d2ff;
-}
-.rg-table-container {
-  overflow-x: auto;
-  border: 1px solid #1e293b;
-  border-radius: 6px;
-}
-.rg-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.82rem;
-}
-.rg-table th,
-.rg-table td {
-  padding: 0.55rem 0.7rem;
-  text-align: left;
-  border-bottom: 1px solid #1e293b;
-}
-.rg-table th {
-  background: #1e293b;
-  color: #94a3b8;
-}
-.text-cyan {
-  color: #00d2ff;
-}
-.font-bold {
-  font-weight: 700;
-}
-.rg-btn-danger-sm {
-  background: rgba(239, 68, 68, 0.2);
-  border: 1px solid #ef4444;
-  color: #ef4444;
-  padding: 0.2rem 0.5rem;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.rg-modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding: 1rem 1.25rem;
-  border-top: 1px solid #1e293b;
-}
-.rg-btn-secondary {
-  background: #334155;
-  border: 1px solid #475569;
-  color: #f8fafc;
-  padding: 0.5rem 1rem;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-.rg-btn-primary {
-  background: #0284c7;
-  border: 1px solid #00d2ff;
-  color: #ffffff;
-  padding: 0.5rem 1.2rem;
-  border-radius: 4px;
-  font-weight: 600;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-.rg-alert-danger {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid #ef4444;
-  color: #fca5a5;
-  font-size: 0.85rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: 4px;
-}
+  .rg-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(15, 23, 42, 0.75);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+  }
+  .rg-modal-card {
+    background: #0f172a;
+    border: 1px solid #00d2ff;
+    border-radius: 8px;
+    width: 92%;
+    max-width: 740px;
+    box-shadow: 0 10px 25px -5px rgba(0, 210, 255, 0.25);
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+  }
+  .rg-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid #1e293b;
+  }
+  .rg-modal-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #00d2ff;
+  }
+  .rg-btn-close {
+    background: none;
+    border: none;
+    color: #94a3b8;
+    font-size: 1.25rem;
+    cursor: pointer;
+  }
+  .rg-modal-body {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    max-height: 74vh;
+    overflow-y: auto;
+  }
+  .rg-toolbar {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .rg-add-form {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .rg-subheading {
+    margin: 0;
+    font-size: 0.92rem;
+    color: #00d2ff;
+  }
+  .rg-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75rem;
+  }
+  .rg-field-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .rg-label {
+    font-size: 0.8rem;
+    color: #94a3b8;
+  }
+  .rg-input {
+    background: #0f172a;
+    border: 1px solid #475569;
+    color: #f8fafc;
+    padding: 0.45rem 0.6rem;
+    border-radius: 4px;
+    font-size: 0.85rem;
+  }
+  .rg-bands-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-top: 0.25rem;
+  }
+  .rg-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .rg-checkbox {
+    accent-color: #00d2ff;
+  }
+  .rg-table-container {
+    overflow-x: auto;
+    border: 1px solid #1e293b;
+    border-radius: 6px;
+  }
+  .rg-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+  .rg-table th,
+  .rg-table td {
+    padding: 0.55rem 0.7rem;
+    text-align: left;
+    border-bottom: 1px solid #1e293b;
+  }
+  .rg-table th {
+    background: #1e293b;
+    color: #94a3b8;
+  }
+  .text-cyan {
+    color: #00d2ff;
+  }
+  .font-bold {
+    font-weight: 700;
+  }
+  .rg-btn-danger-sm {
+    background: rgba(239, 68, 68, 0.2);
+    border: 1px solid #ef4444;
+    color: #ef4444;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .rg-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 1rem 1.25rem;
+    border-top: 1px solid #1e293b;
+  }
+  .rg-btn-secondary {
+    background: #334155;
+    border: 1px solid #475569;
+    color: #f8fafc;
+    padding: 0.5rem 1rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .rg-btn-primary {
+    background: #0284c7;
+    border: 1px solid #00d2ff;
+    color: #ffffff;
+    padding: 0.5rem 1.2rem;
+    border-radius: 4px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .rg-alert-danger {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid #ef4444;
+    color: #fca5a5;
+    font-size: 0.85rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 4px;
+  }
 </style>

@@ -3,12 +3,21 @@
 
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
-  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue';
+  import {
+    ref,
+    computed,
+    onMounted,
+    onBeforeUnmount,
+    onActivated,
+    onDeactivated,
+    watch,
+  } from 'vue';
   import { useRoute } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import ConfigTemplateEditorModal, {
     type TemplateItem,
     type TemplateStep,
@@ -312,28 +321,47 @@
     }
   }
 
-  async function deleteSelectedTemplate() {
+  const bannerMessage = ref('');
+  const bannerType = ref<'success' | 'error'>('success');
+  let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function setBanner(msg: string, type: 'success' | 'error' = 'success', durationMs = 5000) {
+    if (bannerTimer) {
+      clearTimeout(bannerTimer);
+    }
+    bannerMessage.value = msg;
+    bannerType.value = type;
+    if (type === 'success') {
+      bannerTimer = setTimeout(() => {
+        bannerMessage.value = '';
+        bannerTimer = null;
+      }, durationMs);
+    }
+  }
+
+  const pendingDeleteTemplate = ref<ConfigTemplate | null>(null);
+  const isDeletingTemplate = ref(false);
+
+  function deleteSelectedTemplate() {
     const tpl = templates.value.find((t) => t.id === selectedTemplateId.value);
     if (!tpl) return;
-    if (!confirm(`¿Estás seguro de eliminar permanentemente la plantilla "${tpl.name}"?`)) {
-      return;
-    }
+    pendingDeleteTemplate.value = tpl;
+  }
+
+  async function confirmDeleteTemplate() {
+    const tpl = pendingDeleteTemplate.value;
+    if (!tpl) return;
+    isDeletingTemplate.value = true;
     try {
       await http.delete(`/api/v1/operations/templates/${tpl.id}`);
       selectedTemplateId.value = '';
       await fetchTemplates();
+      setBanner(t('bulk_ops.msg_template_deleted', { name: tpl.name }), 'success');
     } catch (err: unknown) {
-      const errorObj = err as {
-        detail?: string;
-        response?: { data?: { detail?: string } };
-        message?: string;
-      };
-      alert(
-        errorObj.detail ||
-          errorObj.response?.data?.detail ||
-          errorObj.message ||
-          'Error al eliminar la plantilla.',
-      );
+      setBanner(extractApiErrorMessage(err, t('bulk_ops.err_delete_template')), 'error');
+    } finally {
+      isDeletingTemplate.value = false;
+      pendingDeleteTemplate.value = null;
     }
   }
 
@@ -519,14 +547,16 @@
       identity: r.identity,
       status: 'RUNNING',
       progress: 0,
-      details: 'Encolando en servidor...',
+      details: t('bulk_ops.job_enqueuing'),
     }));
 
     const tpl = templates.value.find((t) => t.id === selectedTemplateId.value);
     try {
       await http.post('/api/v1/operations/bulk-jobs', {
         job_type: 'TEMPLATE_ROLLOUT',
-        title: `Ejecución masiva: ${tpl?.name || 'Plantilla'}`,
+        title: t('bulk_ops.bulk_job_title_prefix', {
+          name: tpl?.name || t('bulk_ops.default_template_label'),
+        }),
         template_id: selectedTemplateId.value,
         execution_parameters: { variables: templateVars.value },
         target_router_ids: selected.map((r) => r.id),
@@ -534,7 +564,7 @@
       progressPercent.value = 100;
       executionResults.value.forEach((job) => {
         job.status = 'SUCCESS';
-        job.details = 'Trabajo masivo encolado exitosamente';
+        job.details = t('bulk_ops.job_enqueued');
         job.progress = 100;
       });
     } catch (err: unknown) {
@@ -550,7 +580,7 @@
           errorObj.detail ||
           errorObj.response?.data?.detail ||
           errorObj.message ||
-          'Fallo de ejecución';
+          t('bulk_ops.err_execution_failed');
         job.progress = 0;
       });
     } finally {
@@ -565,18 +595,9 @@
       if (templates.value.length > 0 && !selectedTemplateId.value) {
         onSelectTemplate(templates.value[0].id);
       }
+      setBanner(t('bulk_ops.msg_presets_synced'), 'success');
     } catch (err: unknown) {
-      const errorObj = err as {
-        detail?: string;
-        response?: { data?: { detail?: string } };
-        message?: string;
-      };
-      alert(
-        errorObj.detail ||
-          errorObj.response?.data?.detail ||
-          errorObj.message ||
-          'Error al sincronizar plantillas predefinidas.',
-      );
+      setBanner(extractApiErrorMessage(err, t('bulk_ops.err_seed_templates')), 'error');
     }
   }
 
@@ -607,8 +628,7 @@
   const updateSuccess = ref<string | null>(null);
 
   type PendingRosUpdateRequest =
-    | { mode: 'single'; router: FleetRouter }
-    | { mode: 'fleet'; routers: FleetRouter[] };
+    { mode: 'single'; router: FleetRouter } | { mode: 'fleet'; routers: FleetRouter[] };
 
   const isUpdateStepUpOpen = ref(false);
   const updateStepUpError = ref('');
@@ -640,20 +660,14 @@
 
   function onTemplateUpdateChannelChange(val: string) {
     selectedUpdateChannel.value = (val || 'stable') as
-      | 'stable'
-      | 'long-term'
-      | 'testing'
-      | 'development';
+      'stable' | 'long-term' | 'testing' | 'development';
     generatePreview();
     checkAvailableUpdatesForChannel(val);
   }
 
   async function checkAvailableUpdatesForChannel(channelArg?: string) {
     const ch = (channelArg || selectedUpdateChannel.value || 'stable') as
-      | 'stable'
-      | 'long-term'
-      | 'testing'
-      | 'development';
+      'stable' | 'long-term' | 'testing' | 'development';
     selectedUpdateChannel.value = ch;
     checkingChannelUpdates.value = true;
     try {
@@ -671,7 +685,8 @@
         const target = fleetRouters.value.find((r) => r.id === item.router_id);
         if (target) {
           if (item.installed_version) target.ros_version = item.installed_version;
-          target.latest_version = item.latest_version || item.installed_version || target.ros_version;
+          target.latest_version =
+            item.latest_version || item.installed_version || target.ros_version;
           target.update_available = Boolean(item.update_available);
           target.is_chr = Boolean(item.is_chr);
           target.board_name = item.board_name || target.board_name;
@@ -705,11 +720,10 @@
   }
 
   function triggerFleetPoeUpdate() {
-    const pendingRouters = fleetRouters.value.filter(
-      (r) => !isRouterUpToDate(r) && r.selected,
-    );
+    const pendingRouters = fleetRouters.value.filter((r) => !isRouterUpToDate(r) && r.selected);
     if (pendingRouters.length === 0) {
-      alert('No hay routers pendientes de actualización seleccionados.');
+      updateSuccess.value = t('bulk_ops.err_no_routers_selected');
+      scheduleClearUpdateBanner(5000);
       return;
     }
     updateSuccess.value = null;
@@ -735,16 +749,25 @@
         },
       );
       const itemResult = Array.isArray(res.data?.results)
-        ? res.data.results.find((item) => item.router_id === router.id) ?? res.data.results[0]
+        ? (res.data.results.find((item) => item.router_id === router.id) ?? res.data.results[0])
         : undefined;
       closeUpdateStepUpModal();
       if (itemResult && itemResult.status !== 'UPGRADE_TRIGGERED') {
-        updateSuccess.value = `Error al actualizar ${router.identity}: ${itemResult.error || itemResult.status}`;
+        updateSuccess.value = t('bulk_ops.err_single_update', {
+          identity: router.identity,
+          detail: itemResult.error || itemResult.status,
+        });
         scheduleClearUpdateBanner(5000);
         return;
       }
-      const modeLabel = router.is_chr ? 'CHR — Solo Sistema Operativo' : 'RouterBOARD — OS + Firmware';
-      updateSuccess.value = `Actualización de ${router.identity} (${modeLabel}, canal ${selectedUpdateChannel.value}) iniciada. Se guardó respaldo obligatorio.`;
+      const modeLabel = router.is_chr
+        ? t('bulk_ops.mode_chr_os_only')
+        : t('bulk_ops.mode_rb_os_fw');
+      updateSuccess.value = t('bulk_ops.msg_single_update_started', {
+        identity: router.identity,
+        mode: modeLabel,
+        channel: selectedUpdateChannel.value,
+      });
       if (itemResult?.target_version) {
         router.ros_version = itemResult.target_version;
       } else if (router.latest_version) {
@@ -754,9 +777,12 @@
       router.upgraded_in_session = true;
       scheduleClearUpdateBanner(5000);
     } catch (err: unknown) {
-      const detailMsg = extractApiErrorMessage(err, 'Fallo de conexión');
+      const detailMsg = extractApiErrorMessage(err, t('bulk_ops.err_connection_failed'));
       updateStepUpError.value = detailMsg;
-      updateSuccess.value = `Error al actualizar ${router.identity}: ${detailMsg}`;
+      updateSuccess.value = t('bulk_ops.err_single_update', {
+        identity: router.identity,
+        detail: detailMsg,
+      });
       scheduleClearUpdateBanner(5000);
     } finally {
       upgradingRouterId.value = null;
@@ -804,15 +830,23 @@
       });
       closeUpdateStepUpModal();
       if (failedDescriptions.length > 0) {
-        updateSuccess.value = `Error en actualización masiva (${succeededCount}/${pendingRouters.length} iniciados): ${failedDescriptions.join('; ')}`;
+        updateSuccess.value = t('bulk_ops.err_fleet_update_partial', {
+          done: succeededCount,
+          total: pendingRouters.length,
+          details: failedDescriptions.join('; '),
+        });
       } else {
-        updateSuccess.value = `Actualización masiva (${selectedUpdateChannel.value}) iniciada para ${pendingRouters.length} equipos con ordenamiento PoE-Aware (Safety Stop: ${safetyStopThreshold.value}%).`;
+        updateSuccess.value = t('bulk_ops.msg_fleet_update_started', {
+          channel: selectedUpdateChannel.value,
+          count: pendingRouters.length,
+          threshold: safetyStopThreshold.value,
+        });
       }
       scheduleClearUpdateBanner(7000);
     } catch (err: unknown) {
-      const detailMsg = extractApiErrorMessage(err, 'Fallo de conexión');
+      const detailMsg = extractApiErrorMessage(err, t('bulk_ops.err_connection_failed'));
       updateStepUpError.value = detailMsg;
-      updateSuccess.value = `Error en actualización masiva: ${detailMsg}`;
+      updateSuccess.value = t('bulk_ops.err_fleet_update', { detail: detailMsg });
       scheduleClearUpdateBanner(7000);
     } finally {
       updatingFleet.value = false;
@@ -827,6 +861,8 @@
       await executeFleetRosUpdate(pendingUpdateRequest.value.routers, totpCode);
     }
   }
+
+  const chrBadgeText = computed(() => t('bulk_ops.badge_chr_os_only'));
 </script>
 
 <template>
@@ -841,7 +877,7 @@
 
       <!-- Pestañas Superiores y Acciones -->
       <div class="header-nav-wrap">
-        <nav class="tabs-nav" aria-label="Secciones de operaciones masivas">
+        <nav class="tabs-nav" :aria-label="t('bulk_ops.tabs_aria')">
           <button
             type="button"
             class="tab-btn"
@@ -864,11 +900,11 @@
           id="btn-webfig-refresh"
           type="button"
           class="btn-manage-tpl"
-          title="Refrescar flota y plantillas"
-          aria-label="Refrescar flota y plantillas"
+          :title="t('bulk_ops.refresh_aria')"
+          :aria-label="t('bulk_ops.refresh_aria')"
           @click="refreshBulkWorkspace"
         >
-          ↻ {{ t('common.refresh', 'Refrescar') }}
+          ↻ {{ t('common.refresh') }}
         </button>
         <button
           type="button"
@@ -881,11 +917,20 @@
       </div>
     </header>
 
+    <div
+      v-if="bannerMessage"
+      class="alert"
+      :class="bannerType === 'error' ? 'alert--error' : 'alert--success'"
+      :role="bannerType === 'error' ? 'alert' : 'status'"
+    >
+      {{ bannerType === 'error' ? '⚠️' : '✅' }} {{ bannerMessage }}
+    </div>
+
     <!-- Pestaña 1: Asistente de Plantillas en 3 Pasos -->
     <section
       v-if="activeTab === 'templates'"
       class="wizard-container"
-      aria-label="Asistente de ejecución masiva"
+      :aria-label="t('bulk_ops.wizard_aria')"
     >
       <!-- Indicador de Pasos -->
       <ol class="step-indicator">
@@ -894,7 +939,9 @@
           :class="{ 'step-item--active': wizardStep === 1, 'step-item--done': wizardStep > 1 }"
         >
           <span class="step-num">1</span>
-          <span class="step-label">{{ t('bulk_ops.step_1', { count: selectedRoutersCount }) }}</span>
+          <span class="step-label">{{
+            t('bulk_ops.step_1', { count: selectedRoutersCount })
+          }}</span>
         </li>
         <li
           class="step-item"
@@ -960,7 +1007,7 @@
                   <input
                     v-model="r.selected"
                     type="checkbox"
-                    :aria-label="`Seleccionar router ${r.identity}`"
+                    :aria-label="t('bulk_ops.select_router_aria', { identity: r.identity })"
                   />
                 </td>
                 <td class="font-bold">{{ r.identity }}</td>
@@ -1045,13 +1092,22 @@
         </div>
 
         <div v-if="templates.length === 0" class="empty-state-banner">
-          <p>{{ t('bulk_ops.templates_empty', 'No existen plantillas Golden Config registradas para este Tenant.') }}</p>
+          <p>
+            {{
+              t(
+                'bulk_ops.templates_empty',
+                'No existen plantillas Golden Config registradas para este Tenant.',
+              )
+            }}
+          </p>
         </div>
         <div v-else class="templates-list-wrapper">
           <div
             class="templates-list-scroll"
             role="radiogroup"
-            :aria-label="t('bulk_ops.templates_list_aria', 'Lista de plantillas Golden Config seleccionables')"
+            :aria-label="
+              t('bulk_ops.templates_list_aria', 'Lista de plantillas Golden Config seleccionables')
+            "
           >
             <div
               v-for="tpl in templates"
@@ -1126,24 +1182,25 @@
 
           <!-- Si la plantilla no requiere parámetros -->
           <div
-            v-else-if="!selectedTemplate?.variables_schema || selectedTemplate.variables_schema.length === 0"
+            v-else-if="
+              !selectedTemplate?.variables_schema || selectedTemplate.variables_schema.length === 0
+            "
             class="vars-empty-state"
           >
             <p class="text-muted">
-              {{ t('bulk_ops.no_params_needed', 'Esta plantilla no requiere parámetros adicionales de configuración. Se ejecutará con sus comandos predefinidos.') }}
+              {{
+                t(
+                  'bulk_ops.no_params_needed',
+                  'Esta plantilla no requiere parámetros adicionales de configuración. Se ejecutará con sus comandos predefinidos.',
+                )
+              }}
             </p>
           </div>
 
           <!-- Si tiene variables a rellenar -->
           <div v-else class="vars-grid">
-            <div
-              v-for="v in selectedTemplate.variables_schema"
-              :key="v.key"
-              class="form-group"
-            >
-              <label :for="getVarInputId(v)" class="form-label font-bold">
-                {{ v.label }}:
-              </label>
+            <div v-for="v in selectedTemplate.variables_schema" :key="v.key" class="form-group">
+              <label :for="getVarInputId(v)" class="form-label font-bold"> {{ v.label }}: </label>
               <select
                 v-if="v.key === 'update_channel'"
                 :id="getVarInputId(v)"
@@ -1151,10 +1208,10 @@
                 class="form-select font-mono"
                 @change="onTemplateUpdateChannelChange(templateVars[v.key])"
               >
-                <option value="stable">stable (Recomendado Producción)</option>
-                <option value="long-term">long-term (Soporte Extendido)</option>
-                <option value="testing">testing (Pre-lanzamiento)</option>
-                <option value="development">development (Laboratorio)</option>
+                <option value="stable">{{ t('bulk_ops.channel_stable') }}</option>
+                <option value="long-term">{{ t('bulk_ops.channel_long_term') }}</option>
+                <option value="testing">{{ t('bulk_ops.channel_testing') }}</option>
+                <option value="development">{{ t('bulk_ops.channel_development') }}</option>
               </select>
               <select
                 v-else-if="v.key === 'upgrade_firmware'"
@@ -1163,11 +1220,15 @@
                 class="form-select font-mono"
                 @change="generatePreview"
               >
-                <option value="yes">Sí — Actualizar OS + Firmware en RouterBOARD (Auto-omitido en CHR)</option>
-                <option value="no">No — Actualizar únicamente Sistema Operativo</option>
+                <option value="yes">
+                  {{ t('bulk_ops.fw_upgrade_yes') }}
+                </option>
+                <option value="no">{{ t('bulk_ops.fw_upgrade_no') }}</option>
               </select>
               <select
-                v-else-if="v.var_type === 'select' && Array.isArray(v.options) && v.options.length > 0"
+                v-else-if="
+                  v.var_type === 'select' && Array.isArray(v.options) && v.options.length > 0
+                "
                 :id="getVarInputId(v)"
                 v-model="templateVars[v.key]"
                 class="form-select font-mono"
@@ -1183,7 +1244,11 @@
                 v-model="templateVars[v.key]"
                 type="text"
                 class="form-input font-mono"
-                :placeholder="v.default_val ? `Ej: ${v.default_val}` : `Ingrese ${v.label}`"
+                :placeholder="
+                  v.default_val
+                    ? t('bulk_ops.var_placeholder_example', { val: v.default_val })
+                    : t('bulk_ops.var_placeholder_enter', { label: v.label })
+                "
                 @input="generatePreview"
               />
             </div>
@@ -1194,13 +1259,30 @@
             v-if="selectedTemplate?.name === 'ACTUALIZACION_ROUTEROS_Y_FIRMWARE'"
             id="channel-update-discovery-box"
             class="channel-discovery-box"
-            style="margin-top: 1rem; padding: 1rem; border: 1px solid var(--rg-border, #333); border-radius: 6px; background: rgba(0,0,0,0.2);"
+            style="
+              margin-top: 1rem;
+              padding: 1rem;
+              border: 1px solid var(--rg-border, #333);
+              border-radius: 6px;
+              background: rgba(0, 0, 0, 0.2);
+            "
           >
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 0.75rem;
+                flex-wrap: wrap;
+                gap: 0.5rem;
+              "
+            >
               <div>
-                <strong style="color: var(--rg-cyan, #00e5ff);">📡 Estado de Canal en Flota Seleccionada</strong>
-                <span class="text-muted" style="margin-left: 0.5rem; font-size: 0.85rem;">
-                  (Canal: {{ selectedUpdateChannel }})
+                <strong style="color: var(--rg-cyan, #00e5ff)">{{
+                  t('bulk_ops.channel_status_title')
+                }}</strong>
+                <span class="text-muted" style="margin-left: 0.5rem; font-size: 0.85rem">
+                  {{ t('bulk_ops.channel_badge_label', { channel: selectedUpdateChannel }) }}
                 </span>
               </div>
               <button
@@ -1210,48 +1292,64 @@
                 :disabled="checkingChannelUpdates"
                 @click="checkAvailableUpdatesForChannel(templateVars['update_channel'])"
               >
-                <span v-if="checkingChannelUpdates">⏳ Consultando...</span>
-                <span v-else>🔍 Consultar Actualización Disponible en Canal</span>
+                <span v-if="checkingChannelUpdates">{{ t('bulk_ops.checking_updates') }}</span>
+                <span v-else>{{ t('bulk_ops.btn_check_channel_updates') }}</span>
               </button>
             </div>
-            <div v-if="channelCheckItems.length > 0" class="discovery-summary-grid" style="display: flex; gap: 1rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
+            <div
+              v-if="channelCheckItems.length > 0"
+              class="discovery-summary-grid"
+              style="display: flex; gap: 1rem; margin-bottom: 0.75rem; flex-wrap: wrap"
+            >
               <span class="badge badge--info">
-                ☁️ CHR (Solo OS): {{ channelCheckItems.filter((i) => i.is_chr).length }}
+                {{ chrBadgeText }}: {{ channelCheckItems.filter((i) => i.is_chr).length }}
               </span>
               <span class="badge badge--secondary">
-                🖧 RouterBOARD (OS + Firmware): {{ channelCheckItems.filter((i) => !i.is_chr).length }}
+                {{ t('bulk_ops.badge_rb_os_fw') }}:
+                {{ channelCheckItems.filter((i) => !i.is_chr).length }}
               </span>
               <span class="badge badge--warning">
-                ⚡ Actualizaciones Disponibles: {{ channelCheckItems.filter((i) => i.update_available).length }}
+                {{ t('bulk_ops.badge_updates_available') }}
+                {{ channelCheckItems.filter((i) => i.update_available).length }}
               </span>
             </div>
             <div v-if="channelCheckItems.length > 0" class="table-scroll-wrapper">
-              <table class="fleet-table" style="font-size: 0.85rem;">
+              <table class="fleet-table" style="font-size: 0.85rem">
                 <thead>
                   <tr>
-                    <th scope="col">Equipo</th>
-                    <th scope="col">Hardware</th>
-                    <th scope="col">Versión Instalada</th>
-                    <th scope="col">Versión Disponible</th>
-                    <th scope="col">Plan de Acción</th>
+                    <th scope="col">{{ t('bulk_ops.th_device') }}</th>
+                    <th scope="col">{{ t('bulk_ops.th_hardware') }}</th>
+                    <th scope="col">{{ t('bulk_ops.th_installed_version') }}</th>
+                    <th scope="col">{{ t('bulk_ops.th_available_version') }}</th>
+                    <th scope="col">{{ t('bulk_ops.th_action_plan') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="item in channelCheckItems" :key="item.router_id">
                     <td class="font-bold">{{ item.display_name }}</td>
                     <td>
-                      <span v-if="item.is_chr" class="badge badge--info">☁️ CHR (Solo OS)</span>
-                      <span v-else class="badge badge--secondary">🖧 RouterBOARD (OS + FW)</span>
+                      <span v-if="item.is_chr" class="badge badge--info">{{ chrBadgeText }}</span>
+                      <span v-else class="badge badge--secondary">{{
+                        t('bulk_ops.badge_rb_os_fw_short')
+                      }}</span>
                     </td>
                     <td class="font-mono">{{ item.installed_version || 'N/A' }}</td>
                     <td class="font-mono">
-                      <span v-if="item.update_available" style="color: var(--rg-warning, #ffb300); font-weight: bold;">
+                      <span
+                        v-if="item.update_available"
+                        style="color: var(--rg-warning, #ffb300); font-weight: bold"
+                      >
                         {{ item.latest_version }} ⬆️
                       </span>
-                      <span v-else class="text-muted">{{ item.latest_version || item.installed_version }}</span>
+                      <span v-else class="text-muted">{{
+                        item.latest_version || item.installed_version
+                      }}</span>
                     </td>
                     <td>
-                      <span class="badge" :class="item.update_available ? 'badge--warning' : 'badge--success'">
+                      <span
+                        class="badge"
+                        :class="item.update_available ? 'badge--warning' : 'badge--success'"
+                      >
                         {{ item.action_plan }}
                       </span>
                     </td>
@@ -1266,8 +1364,12 @@
         <div v-if="selectedTemplateId" class="preview-box">
           <div class="preview-header">
             <span>{{ t('bulk_ops.preview_title') }}</span>
-            <span v-if="selectedTemplate?.requires_safemode !== false" class="badge badge--safe">{{ t('bulk_ops.safemode_60s_active', 'Safe Mode 60s Activado') }}</span>
-            <span v-else class="badge badge--warning">Backup Pre-Upgrade Obligatorio (Reinicio de OS)</span>
+            <span v-if="selectedTemplate?.requires_safemode !== false" class="badge badge--safe">{{
+              t('bulk_ops.safemode_60s_active')
+            }}</span>
+            <span v-else class="badge badge--warning">{{
+              t('bulk_ops.backup_pre_upgrade_badge')
+            }}</span>
           </div>
           <pre class="preview-code">{{ previewPayload }}</pre>
         </div>
@@ -1289,13 +1391,17 @@
 
       <!-- PASO 3: Ejecución en Tiempo Real -->
       <div v-if="wizardStep === 3" class="wizard-step-card">
-        <h2 class="step-title">{{ t('bulk_ops.step_3_title', 'Paso 3: Progreso de Ejecución') }}</h2>
+        <h2 class="step-title">
+          {{ t('bulk_ops.step_3_title', 'Paso 3: Progreso de Ejecución') }}
+        </h2>
 
         <div class="progress-container">
           <div class="progress-bar-bg">
             <div class="progress-bar-fill" :style="{ width: `${progressPercent}%` }"></div>
           </div>
-          <span class="progress-text">{{ t('bulk_ops.progress_completed', { percent: progressPercent }) }}</span>
+          <span class="progress-text">{{
+            t('bulk_ops.progress_completed', { percent: progressPercent })
+          }}</span>
         </div>
 
         <div class="table-scroll-wrapper">
@@ -1344,42 +1450,57 @@
     </section>
 
     <!-- Pestaña 2: Actualizador de RouterOS v7 (Canal Dinámico + Auto-Detección CHR + PoE-Aware) -->
-    <section v-else class="updates-container" :aria-label="t('bulk_ops.updates_center_aria', 'Centro de actualizaciones RouterOS')">
+    <section
+      v-else
+      class="updates-container"
+      :aria-label="t('bulk_ops.updates_center_aria', 'Centro de actualizaciones RouterOS')"
+    >
       <div
         v-if="updateSuccess"
         class="alert"
         :class="updateSuccess.startsWith('Error') ? 'alert--error' : 'alert--success'"
+        :role="updateSuccess.startsWith('Error') ? 'alert' : 'status'"
       >
         {{ updateSuccess.startsWith('Error') ? '⚠️' : '✅' }} {{ updateSuccess }}
       </div>
 
       <div class="updates-header-card">
         <div>
-          <h2 class="step-title">{{ t('bulk_ops.updates_title', 'Matriz de Versiones de RouterOS v7') }}</h2>
+          <h2 class="step-title">
+            {{ t('bulk_ops.updates_title', 'Matriz de Versiones de RouterOS v7') }}
+          </h2>
           <p class="text-muted">
-            {{ t('bulk_ops.updates_desc', 'RoSGrid genera un respaldo encriptado .rsc + .backup antes de iniciar cualquier actualización. En CHR actualiza solo el OS; en RouterBOARD actualiza OS + Firmware.') }}
+            {{
+              t(
+                'bulk_ops.updates_desc',
+                'RoSGrid genera un respaldo encriptado .rsc + .backup antes de iniciar cualquier actualización. En CHR actualiza solo el OS; en RouterBOARD actualiza OS + Firmware.',
+              )
+            }}
           </p>
         </div>
 
-        <div class="target-version-selector" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
+        <div
+          class="target-version-selector"
+          style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap"
+        >
           <label class="form-label">
-            {{ t('bulk_ops.update_channel_label', 'Canal de Actualización:') }}
+            {{ t('bulk_ops.update_channel_label') }}
             <select
               id="select-fleet-update-channel"
               v-model="selectedUpdateChannel"
               class="form-select"
               @change="checkAvailableUpdatesForChannel(selectedUpdateChannel)"
             >
-              <option value="stable">stable (Recomendado Producción)</option>
-              <option value="long-term">long-term (Soporte Extendido)</option>
-              <option value="testing">testing (Pre-lanzamiento)</option>
-              <option value="development">development (Laboratorio)</option>
+              <option value="stable">{{ t('bulk_ops.channel_stable') }}</option>
+              <option value="long-term">{{ t('bulk_ops.channel_long_term') }}</option>
+              <option value="testing">{{ t('bulk_ops.channel_testing') }}</option>
+              <option value="development">{{ t('bulk_ops.channel_development') }}</option>
             </select>
           </label>
 
-          <label class="toggle-poe-label" style="margin-bottom: 0.35rem;">
+          <label class="toggle-poe-label" style="margin-bottom: 0.35rem">
             <input v-model="autoUpgradeFirmware" type="checkbox" class="checkbox-poe" />
-            <span>{{ t('bulk_ops.auto_firmware_label', 'Actualizar Firmware RouterBOOT (Auto-omitido en CHR)') }}</span>
+            <span>{{ t('bulk_ops.auto_firmware_label') }}</span>
           </label>
 
           <button
@@ -1389,8 +1510,8 @@
             :disabled="checkingChannelUpdates"
             @click="checkAvailableUpdatesForChannel(selectedUpdateChannel)"
           >
-            <span v-if="checkingChannelUpdates">⏳ Consultando canal...</span>
-            <span v-else>🔍 Consultar Actualizaciones Disponibles</span>
+            <span v-if="checkingChannelUpdates">{{ t('bulk_ops.checking_channel_short') }}</span>
+            <span v-else>{{ t('bulk_ops.btn_check_available_updates') }}</span>
           </button>
         </div>
       </div>
@@ -1401,17 +1522,21 @@
           <label class="toggle-poe-label">
             <input v-model="poeAware" type="checkbox" class="checkbox-poe" />
             <span class="font-bold">
-              {{ t('bulk_ops.poe_aware_label', '⚡ Ordenamiento PoE-Aware (Hojas PD primero, Switches PSE intermedios, Core final)') }}
+              {{ t('bulk_ops.poe_aware_label') }}
             </span>
           </label>
 
           <div class="safety-stop-selector">
             <label class="form-label">
-              {{ t('bulk_ops.safety_stop_label', 'Freno de Emergencia (Safety Stop):') }}
+              {{ t('bulk_ops.safety_stop_label') }}
               <select v-model.number="safetyStopThreshold" class="form-select select-sm">
-                <option :value="1.0">{{ t('bulk_ops.safety_1_strict', '1.0% de fallos (Estricto)') }}</option>
-                <option :value="2.0">{{ t('bulk_ops.safety_2', '2.0% de fallos') }}</option>
-                <option :value="5.0">{{ t('bulk_ops.safety_5_permissive', '5.0% de fallos (Permisivo)') }}</option>
+                <option :value="1.0">
+                  {{ t('bulk_ops.safety_1_strict') }}
+                </option>
+                <option :value="2.0">{{ t('bulk_ops.safety_2') }}</option>
+                <option :value="5.0">
+                  {{ t('bulk_ops.safety_5_permissive') }}
+                </option>
               </select>
             </label>
           </div>
@@ -1421,11 +1546,11 @@
           type="button"
           class="btn btn--primary btn-poe-upgrade"
           :disabled="updatingFleet"
-          :aria-label="t('bulk_ops.btn_update_poe', 'Actualizar flota con ordenamiento PoE-Aware')"
+          :aria-label="t('bulk_ops.btn_update_poe')"
           @click="triggerFleetPoeUpdate"
         >
-          <span v-if="updatingFleet">{{ t('bulk_ops.updating_poe_stages', '⏳ Procesando etapas PoE...') }}</span>
-          <span v-else>{{ t('bulk_ops.btn_update_poe', '⚡ Actualizar Flota Seleccionada con PoE-Aware') }}</span>
+          <span v-if="updatingFleet">{{ t('bulk_ops.updating_poe_stages') }}</span>
+          <span v-else>{{ t('bulk_ops.btn_update_poe') }}</span>
         </button>
       </div>
 
@@ -1433,13 +1558,13 @@
         <table class="fleet-table">
           <thead>
             <tr>
-              <th scope="col">{{ t('bulk_ops.th_device', 'Equipo') }}</th>
-              <th scope="col">{{ t('bulk_ops.th_ip', 'IP Primaria') }}</th>
-              <th scope="col">Hardware / Modo</th>
-              <th scope="col">{{ t('bulk_ops.th_current_version', 'Versión Actual') }}</th>
-              <th scope="col">{{ t('bulk_ops.th_target_version', 'Disponible en Canal') }}</th>
-              <th scope="col">{{ t('bulk_ops.th_diff', 'Estado') }}</th>
-              <th scope="col">{{ t('bulk_ops.th_action', 'Acción de Actualización') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_device') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_ip') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_hardware_mode') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_current_version') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_target_version') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_diff') }}</th>
+              <th scope="col">{{ t('bulk_ops.th_action') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -1447,17 +1572,30 @@
               <td class="font-bold">{{ r.identity }}</td>
               <td class="font-mono">{{ r.ip_address }}</td>
               <td>
-                <span v-if="r.is_chr" class="badge badge--info" title="Cloud Hosted Router: Solo actualiza Sistema Operativo">
-                  ☁️ CHR (Solo OS)
+                <span
+                  v-if="r.is_chr"
+                  class="badge badge--info"
+                  :title="t('bulk_ops.title_chr_os_only')"
+                >
+                  {{ chrBadgeText }}
                 </span>
-                <span v-else class="badge badge--secondary" title="Equipo físico RouterBOARD: Actualiza OS + Firmware RouterBOOT">
-                  🖧 RouterBOARD (OS + FW)
+                <span v-else class="badge badge--secondary" :title="t('bulk_ops.title_rb_os_fw')">
+                  {{ t('bulk_ops.badge_rb_os_fw_short') }}
                 </span>
               </td>
-              <td class="font-mono">{{ r.ros_version.startsWith('v') ? r.ros_version : `v${r.ros_version}` }}</td>
               <td class="font-mono">
-                <span v-if="r.latest_version">{{ r.latest_version.startsWith('v') ? r.latest_version : `v${r.latest_version}` }} ({{ selectedUpdateChannel }})</span>
-                <span v-else class="text-muted">Canal {{ selectedUpdateChannel }}</span>
+                {{ r.ros_version.startsWith('v') ? r.ros_version : `v${r.ros_version}` }}
+              </td>
+              <td class="font-mono">
+                <span v-if="r.latest_version"
+                  >{{
+                    r.latest_version.startsWith('v') ? r.latest_version : `v${r.latest_version}`
+                  }}
+                  ({{ selectedUpdateChannel }})</span
+                >
+                <span v-else class="text-muted">{{
+                  t('bulk_ops.channel_prefix', { channel: selectedUpdateChannel })
+                }}</span>
               </td>
               <td>
                 <span v-if="isRouterUpToDate(r)" class="badge badge--success">
@@ -1475,8 +1613,12 @@
                   :disabled="isRouterUpToDate(r) || upgradingRouterId === r.id"
                   @click="triggerRosUpdate(r)"
                 >
-                  <span v-if="upgradingRouterId === r.id">{{ t('bulk_ops.upgrading', '⏳ Actualizando...') }}</span>
-                  <span v-else>{{ t('bulk_ops.btn_upgrade_single', 'Actualizar con Backup') }}</span>
+                  <span v-if="upgradingRouterId === r.id">{{
+                    t('bulk_ops.upgrading', '⏳ Actualizando...')
+                  }}</span>
+                  <span v-else>{{
+                    t('bulk_ops.btn_upgrade_single', 'Actualizar con Backup')
+                  }}</span>
                 </button>
               </td>
             </tr>
@@ -1496,11 +1638,23 @@
     <!-- Modal Step-Up 2FA para Autorizar Actualización RouterOS -->
     <RgStepUp2FAModal
       :is-open="isUpdateStepUpOpen"
-      :title="t('bulk_ops.stepup_update_title', 'Autorización 2FA — Actualización RouterOS')"
-      :description="t('bulk_ops.stepup_update_desc', 'Ingresa un código TOTP de 6 dígitos para ejecutar la actualización de firmware/OS en RouterOS con respaldo previo.')"
+      :title="t('bulk_ops.stepup_update_title')"
+      :description="t('bulk_ops.stepup_update_desc')"
       :error-message="updateStepUpError"
       @submit-totp="handleRosUpdateStepUpSubmit"
       @close="closeUpdateStepUpModal"
+    />
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteTemplate)"
+      :title="t('bulk_ops.confirm_delete_template_title')"
+      :message="
+        t('bulk_ops.confirm_delete_template_msg', { name: pendingDeleteTemplate?.name || '' })
+      "
+      variant="danger"
+      :is-busy="isDeletingTemplate"
+      @confirm="confirmDeleteTemplate"
+      @cancel="pendingDeleteTemplate = null"
     />
   </div>
 </template>
@@ -1573,7 +1727,7 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    color: #64748b;
+    color: #94a3b8;
     font-size: 0.85rem;
     font-weight: 600;
   }
@@ -1842,7 +1996,9 @@
     border: none;
     border-bottom: 1px solid #1e293b;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    transition:
+      background 0.15s ease,
+      border-color 0.15s ease;
   }
 
   .template-list-item:last-child {
@@ -1876,7 +2032,9 @@
     cursor: pointer;
     background: #0f172a;
     position: relative;
-    transition: border-color 0.15s ease, background 0.15s ease;
+    transition:
+      border-color 0.15s ease,
+      background 0.15s ease;
     display: grid;
     place-content: center;
   }
@@ -1891,7 +2049,7 @@
   }
 
   .tpl-radio-input:checked::before {
-    content: "";
+    content: '';
     width: 8px;
     height: 8px;
     background-color: #38bdf8;

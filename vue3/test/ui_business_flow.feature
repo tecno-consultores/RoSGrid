@@ -227,7 +227,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 23. Consola WebFig v7 — Gestión de Bridges Layer 1 y Safe Mode
     Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/bridge'
     And waitFor(".bridge-view")
-    And waitFor("//h1[contains(., 'Bridge')]")
+    And waitFor("//h2[contains(., 'Bridge')]")
     And waitFor("button.btn-primary")
     And waitFor(".rg-table-scroll.table-wrapper")
 
@@ -1329,6 +1329,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 129. Hitos semánticos WCAG 2.1 AA, landmark main único y protección anti-indexación (Spec 114)
     * eval setupBrowserAuth(driver, baseUrl, authSession, 'unauth')
     Given driver baseUrl + '/login'
+    And waitFor(".login-card")
     And waitFor("#main-content")
     Then match script("document.querySelectorAll('#main-content').length") == 1
     And match script("document.querySelector('#main-content').getAttribute('aria-labelledby')") == 'login-heading'

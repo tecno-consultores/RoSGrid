@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import { http } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 import BridgeView from './BridgeView.vue';
 import InterfacesAndSfpView from './InterfacesAndSfpView.vue';
+
+const RG_TABLE_STUB_HTML = '<div class="rg-data-table-stub" />';
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
@@ -23,6 +26,11 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
+    useI18n().setLocale('es');
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
   });
 
   it('renders BridgeView and displays + Definir VLAN en Bridge when activeTab is vlans', async () => {
@@ -68,8 +76,12 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
     await flushPromises();
 
     // Check header buttons for VLAN definition
-    const defineVlanBtn = wrapper.findAll('button').find((b) => b.text().includes('+ Definir VLAN en Bridge'));
-    const subIfaceBtn = wrapper.findAll('button').find((b) => b.text().includes('+ Subinterfaz 802.1Q'));
+    const defineVlanBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('+ Definir VLAN en Bridge'));
+    const subIfaceBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('+ Subinterfaz 802.1Q'));
     expect(defineVlanBtn).toBeDefined();
     expect(subIfaceBtn).toBeDefined();
 
@@ -80,7 +92,9 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
     expect(wrapper.find('#modal-vlan-title').exists()).toBe(true);
 
     // Mock post call
-    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({ data: { status: 'success' } } as never);
+    const postSpy = vi
+      .spyOn(http, 'post')
+      .mockResolvedValueOnce({ data: { status: 'success' } } as never);
 
     // Submit form
     await wrapper.find('#vlan-ids').setValue('50');
@@ -120,7 +134,9 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
     await flushPromises();
 
     // Check presence of create VLAN button
-    const createVlanBtn = wrapper.findAll('button').find((b) => b.text().includes('+ Crear Subinterfaz VLAN'));
+    const createVlanBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('+ Crear Subinterfaz VLAN'));
     expect(createVlanBtn).toBeDefined();
 
     await createVlanBtn?.trigger('click');
@@ -128,7 +144,9 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
 
     expect(wrapper.find('#modal-vlan-create-title').exists()).toBe(true);
 
-    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({ data: { status: 'success' } } as never);
+    const postSpy = vi
+      .spyOn(http, 'post')
+      .mockResolvedValueOnce({ data: { status: 'success' } } as never);
 
     await wrapper.find('#vlan-create-name').setValue('vlan99-test');
     await wrapper.find('#vlan-create-id').setValue('99');
@@ -154,7 +172,7 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
     const wrapper = mount(BridgeView, {
       global: {
         stubs: {
-          RgDataTable: { template: '<div class="rg-data-table-stub" />' },
+          RgDataTable: { template: RG_TABLE_STUB_HTML },
         },
       },
     });
@@ -169,5 +187,27 @@ describe('BridgeView & InterfacesAndSfpView VLAN Creation Parity', () => {
     expect(tabs[3].text()).toBe('💻 Hosts / FDB MAC');
     expect(wrapper.text()).not.toMatch(/\(\d+\)/);
   });
-});
 
+  it('switches BridgeView and InterfacesAndSfpView labels to English when setLocale("en") is active', async () => {
+    useI18n().setLocale('en');
+    vi.spyOn(http, 'get').mockResolvedValue({
+      data: [{ id: '*B1', name: 'bridge1', vlan_filtering: true }],
+    } as never);
+
+    const bridgeWrapper = mount(BridgeView, {
+      global: { stubs: { RgDataTable: { template: RG_TABLE_STUB_HTML } } },
+    });
+    await flushPromises();
+
+    expect(bridgeWrapper.text()).toContain('Bridge & VLAN Switching Manager');
+    expect(bridgeWrapper.findAll('.tab-btn')[1].text()).toContain('Member Ports');
+
+    const ifaceWrapper = mount(InterfacesAndSfpView, {
+      global: { stubs: { RgDataTable: { template: RG_TABLE_STUB_HTML } } },
+    });
+    await flushPromises();
+
+    expect(ifaceWrapper.text()).toContain('Network Interfaces & SFP Optical Diagnostics');
+    expect(ifaceWrapper.text()).toContain('+ Create VLAN Subinterface');
+  });
+});

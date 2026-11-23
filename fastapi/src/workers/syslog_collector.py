@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, cast
 
+from src.core.ssrf import extract_host_from_target
 from src.redis_layer.client import get_redis_client
 from src.schemas.syslog import SyslogEvent
 
@@ -260,8 +261,12 @@ def _index_syslog_row(
 ) -> None:
     r_id, t_id, base_url, d_name, r_ident = row_fields
     if base_url:
-        clean = base_url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].strip()
+        clean = extract_host_from_target(base_url).split("%", 1)[0].strip()
         if clean:
+            try:
+                clean = str(ipaddress.ip_address(clean))
+            except ValueError:
+                pass
             ip_candidates.setdefault(clean, {})[t_id] = r_id
     for label in (d_name, r_ident):
         if label:
@@ -284,7 +289,7 @@ async def load_router_syslog_maps() -> tuple[
     name_candidates: dict[str, list[tuple[uuid.UUID, uuid.UUID]]] = {}
     try:
         async with async_session_maker() as session:
-            if type(session) is AsyncSession:
+            if isinstance(session, AsyncSession):
                 await set_tenant_context(session, None, is_superadmin=True)
             stmt = (
                 select(

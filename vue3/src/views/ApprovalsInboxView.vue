@@ -4,7 +4,7 @@
 <script setup lang="ts">
   import type { WebFigDynamic } from '@/types';
   import { ref, computed, onMounted, onUnmounted } from 'vue';
-  import { http } from '@/api/httpClient';
+  import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { useI18n } from '@/composables/useI18n';
@@ -20,6 +20,7 @@
   const requests = ref<ApprovalRequestItem[]>([]);
   const selectedRequest = ref<ApprovalRequestItem | null>(null);
   const reviewComment = ref('');
+  const approvalTotpCode = ref('');
   const actionMessage = ref('');
   const errorMessage = ref('');
 
@@ -63,10 +64,14 @@
           id: String(item.id || ''),
           requested_by: String(item.requested_by || ''),
           requested_by_username: String(item.requested_by_username || '—'),
-          requested_by_role: String(item.requested_by_role || '—') as ApprovalRequestItem['requested_by_role'],
+          requested_by_role: String(
+            item.requested_by_role || '—',
+          ) as ApprovalRequestItem['requested_by_role'],
           router_id: item.router_id ? String(item.router_id) : 'N/A',
           router_name: String(item.router_name || item.summary || '—'),
-          justification: String(item.justification || item.requester_justification || item.summary || '—'),
+          justification: String(
+            item.justification || item.requester_justification || item.summary || '—',
+          ),
           status: normalizedStatus,
         };
       });
@@ -100,26 +105,33 @@
   async function handleApprove(request: ApprovalRequestItem) {
     if (isSelfApproval(request)) return;
     try {
-      const res = await http.post<WebFigDynamic>(`/api/v1/operations/approvals/${request.id}/approve`, {
+      const cleanTotp = approvalTotpCode.value.replace(/\s+/g, '').trim();
+      const approveBody: Record<string, string> = {
         review_comment: reviewComment.value || 'Aprobado y ejecutado por Supervisor/Administrador',
-      });
+      };
+      if (cleanTotp) {
+        approveBody.totp_code = cleanTotp;
+      }
+      const res = await http.post<WebFigDynamic>(
+        `/api/v1/operations/approvals/${request.id}/approve`,
+        approveBody,
+      );
       request.status = 'APPROVED';
       if (res.data?.execution_result && typeof res.data.execution_result === 'object') {
         request.execution_result = res.data.execution_result as Record<string, unknown>;
       }
       actionMessage.value = `Solicitud ${request.id} aprobada y ejecutada en la flota MikroTik.`;
       reviewComment.value = '';
+      approvalTotpCode.value = '';
       setTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       await loadApprovals();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        'Error al aprobar solicitud en el servidor';
+      errorMessage.value = extractApiErrorMessage(
+        rawErr,
+        'Error al aprobar solicitud en el servidor',
+      );
       setTimeout(() => {
         errorMessage.value = '';
       }, 4000);
@@ -129,7 +141,8 @@
   async function handleReject(request: ApprovalRequestItem) {
     try {
       await http.post(`/api/v1/operations/approvals/${request.id}/reject`, {
-        review_comment: reviewComment.value || 'Rechazado por incumplimiento de política de seguridad',
+        review_comment:
+          reviewComment.value || 'Rechazado por incumplimiento de política de seguridad',
       });
       request.status = 'REJECTED';
       actionMessage.value = `Solicitud ${request.id} rechazada.`;
@@ -139,12 +152,10 @@
       }, 4000);
       await loadApprovals();
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        'Error al rechazar solicitud en el servidor';
+      errorMessage.value = extractApiErrorMessage(
+        rawErr,
+        'Error al rechazar solicitud en el servidor',
+      );
       setTimeout(() => {
         errorMessage.value = '';
       }, 4000);
@@ -229,11 +240,18 @@
           :aria-label="t('approvals.refresh_aria', 'Refrescar bandeja de aprobaciones')"
           @click="loadApprovals"
         >
-          {{ isLoading ? t('approvals.btn_refreshing', '⏳ Refrescando...') : t('approvals.btn_refresh', '🔄 Refrescar') }}
+          {{
+            isLoading
+              ? t('approvals.btn_refreshing', '⏳ Refrescando...')
+              : t('approvals.btn_refresh', '🔄 Refrescar')
+          }}
         </button>
       </div>
     </header>
 
+    <div v-if="errorMessage" class="banner banner--error font-tabular" role="alert">
+      ⚠️ {{ errorMessage }}
+    </div>
     <div v-if="actionMessage" class="banner banner--success font-tabular" role="status">
       {{ actionMessage }}
     </div>
@@ -252,6 +270,7 @@
           :aria-label="t('approvals.inspect_aria', { id: appr.id })"
           @click="selectedRequest = appr"
           @keydown.enter="selectedRequest = appr"
+          @keydown.space.prevent="selectedRequest = appr"
         >
           <div class="card-header">
             <span class="badge-action">{{ appr.action_type }}</span>
@@ -265,7 +284,9 @@
             <span class="requester"
               >👤 @{{ appr.requested_by_username }} ({{ appr.requested_by_role }})</span
             >
-            <span v-if="isSelfApproval(appr)" class="self-flag font-bold">{{ t('approvals.your_request') }}</span>
+            <span v-if="isSelfApproval(appr)" class="self-flag font-bold">{{
+              t('approvals.your_request')
+            }}</span>
           </div>
         </div>
 
@@ -277,21 +298,26 @@
       <!-- Tarjeta de Inspección Técnica (JSON Previo vs Propuesto) -->
       <div v-if="selectedRequest" class="inspector-panel font-tabular">
         <div class="inspector-header">
-          <h2 class="inspector-title">{{ t('approvals.inspection_title', { id: selectedRequest.id }) }}</h2>
+          <h2 class="inspector-title">
+            {{ t('approvals.inspection_title', { id: selectedRequest.id }) }}
+          </h2>
           <span class="badge-status">{{ selectedRequest.status }}</span>
         </div>
 
         <div class="inspector-details">
           <p>
-            <strong>{{ t('approvals.target_device') }}</strong> {{ selectedRequest.router_name }} ({{
-              selectedRequest.router_id
-            }})
+            <strong>{{ t('approvals.target_device') }}</strong>
+            {{ selectedRequest.router_name }} ({{ selectedRequest.router_id }})
           </p>
           <p>
-            <strong>{{ t('approvals.requester') }}</strong> @{{ selectedRequest.requested_by_username }} ({{ t('approvals.role_label') }}
-            {{ selectedRequest.requested_by_role }})
+            <strong>{{ t('approvals.requester') }}</strong> @{{
+              selectedRequest.requested_by_username
+            }}
+            ({{ t('approvals.role_label') }} {{ selectedRequest.requested_by_role }})
           </p>
-          <p><strong>{{ t('approvals.justification') }}</strong> {{ selectedRequest.justification }}</p>
+          <p>
+            <strong>{{ t('approvals.justification') }}</strong> {{ selectedRequest.justification }}
+          </p>
         </div>
 
         <!-- Comparador JSON Previo vs Propuesto -->
@@ -318,12 +344,28 @@
           </div>
 
           <div class="comment-group">
-            <label for="review-comment" class="form-label">{{ t('approvals.review_comment_label') }}</label>
+            <label for="review-comment" class="form-label">{{
+              t('approvals.review_comment_label')
+            }}</label>
             <input
               id="review-comment"
               v-model="reviewComment"
               type="text"
               :placeholder="t('approvals.review_comment_placeholder')"
+              class="form-input"
+            />
+          </div>
+
+          <div class="comment-group">
+            <label for="approval-totp" class="form-label">{{ t('approvals.totp_label') }}</label>
+            <input
+              id="approval-totp"
+              v-model="approvalTotpCode"
+              type="text"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              :placeholder="t('approvals.totp_placeholder')"
               class="form-input"
             />
           </div>
@@ -353,11 +395,20 @@
         <div v-else-if="selectedRequest.execution_result" class="execution-result-panel">
           <div class="result-header">
             <span class="font-bold text-cyan">{{ t('approvals.execution_result_title') }}</span>
-            <span class="badge" :class="selectedRequest.status === 'APPROVED' ? 'badge--approved' : 'badge--rejected'">
-              {{ selectedRequest.status === 'APPROVED' ? t('approvals.status_executed') : t('approvals.status_failed') }}
+            <span
+              class="badge"
+              :class="selectedRequest.status === 'APPROVED' ? 'badge--approved' : 'badge--rejected'"
+            >
+              {{
+                selectedRequest.status === 'APPROVED'
+                  ? t('approvals.status_executed')
+                  : t('approvals.status_failed')
+              }}
             </span>
           </div>
-          <pre class="json-pre execution-json">{{ JSON.stringify(selectedRequest.execution_result, null, 2) }}</pre>
+          <pre class="json-pre execution-json">{{
+            JSON.stringify(selectedRequest.execution_result, null, 2)
+          }}</pre>
         </div>
       </div>
     </div>
@@ -444,6 +495,15 @@
     background: var(--rg-bg-elevated);
     color: var(--rg-accent-cyan);
     font-weight: 600;
+  }
+
+  .banner--error {
+    padding: 10px 14px;
+    background: var(--rg-status-critical-bg, rgba(239, 68, 68, 0.15));
+    border: 1px solid var(--rg-status-critical, #ef4444);
+    border-radius: 6px;
+    color: var(--rg-status-critical-text, #f87171);
+    font-size: 0.85rem;
   }
 
   .banner--success {

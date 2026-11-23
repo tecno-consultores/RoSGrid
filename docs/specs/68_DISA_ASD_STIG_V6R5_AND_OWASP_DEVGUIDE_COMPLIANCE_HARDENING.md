@@ -736,6 +736,8 @@ async def logout(
     response.delete_cookie("rg_csrf", path="/")
 ```
 
+> **Nota de Paridad RFC 6265bis (`v1.3.0`):** En `fastapi/src/api/v1/auth.py`, el refresh token emitido en `set_auth_cookies` utiliza `__Secure-rg_rt` (`Path=/api/v1/auth/refresh`), mientras que `logout` elimina tanto `__Secure-rg_rt` como la cookie legada `__Host-rg_rt`.
+
 ---
 
 ### Paso 8: Prohibición de Reúso de Contraseña (`V-222545`), Actualización de `password_changed_at` (`V-222543`) y Revocación de Sesiones (`OWASP 4.3.7 SM-8`) en `fastapi/src/api/v1/users.py`

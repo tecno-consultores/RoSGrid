@@ -115,6 +115,7 @@ async def test_check_github_release_once_cooldown_active() -> None:
     """Verifica que el cooldown manual de 60s impida llamadas reiteradas a GitHub."""
     fake_redis = AsyncMock()
     fake_redis.exists.return_value = True
+    fake_redis.hgetall.return_value = {}
 
     with patch("src.workers.version_check_worker.get_redis_client", return_value=fake_redis):
         with patch("httpx.AsyncClient.get") as mock_get:
@@ -241,7 +242,13 @@ async def test_version_check_worker_error_branches_and_sleep() -> None:
 
     # 3. _version_sleep_interval timeout normal con stop_event
     event = asyncio.Event()
-    with patch("asyncio.wait_for", AsyncMock(side_effect=TimeoutError())):
+
+    async def _timeout_wait(coro: object, **_kwargs: object) -> None:
+        if hasattr(coro, "close"):
+            coro.close()
+        raise TimeoutError
+
+    with patch("asyncio.wait_for", side_effect=_timeout_wait):
         slept_timeout = await _version_sleep_interval(event, 5)
         assert slept_timeout is False
 

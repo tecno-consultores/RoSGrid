@@ -291,4 +291,150 @@ describe('NotificationChannelsPanel.vue — Gestión de Canales de Alerta', () =
       setLocale('es');
     }
   });
+
+  it('permite crear y editar canales SMTP_EMAIL y GENERIC_WEBHOOK con todos sus campos y validaciones', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({
+      data: [mockChannels[1]],
+      status: 200,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      data: { ...mockChannels[1], id: 'ch-smtp-new' },
+      status: 201,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValueOnce({
+      data: { ...mockChannels[1], name: 'SMTP Actualizado' },
+      status: 200,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+
+    const wrapper = mount(NotificationChannelsPanel);
+    await flushPromises();
+
+    // Abrir creación y probar validaciones requeridas
+    const createBtn = wrapper
+      .findAll('.btn-tactical')
+      .find((b) => b.text().includes('Nuevo Canal'));
+    await createBtn?.trigger('click');
+
+    // Nombre vacío
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.text()).toContain('El nombre del canal es obligatorio');
+
+    // Telegram sin token/chat_id
+    await wrapper.find('#ch-name').setValue('Canal TG Incompleto');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.text()).toContain('El Bot Token y el Chat ID de Telegram son requeridos');
+
+    // Webhook sin URL
+    await wrapper.find('#ch-type').setValue('GENERIC_WEBHOOK');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.text()).toContain('La URL de destino del Webhook es requerida');
+
+    // SMTP sin host
+    await wrapper.find('#ch-type').setValue('SMTP_EMAIL');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.text()).toContain('El Host SMTP es requerido');
+
+    // Llenar todos los campos SMTP y enviar creación
+    await wrapper.find('#ch-name').setValue('SMTP NOC Nuevo');
+    await wrapper.find('#smtp-host').setValue('mail.rosgrid.local');
+    await wrapper.find('#smtp-port').setValue('465');
+    await wrapper.find('#smtp-user').setValue('alerts@rosgrid.local');
+    await wrapper.find('#smtp-pass').setValue('s3cret-pass');
+    await wrapper.find('#smtp-from').setValue('noreply@rosgrid.local');
+    await wrapper.find('#smtp-to').setValue('noc1@rosgrid.local, noc2@rosgrid.local');
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/operations/notification-channels',
+      expect.objectContaining({
+        name: 'SMTP NOC Nuevo',
+        channel_type: 'SMTP_EMAIL',
+        config: expect.objectContaining({
+          smtp_host: 'mail.rosgrid.local',
+          smtp_port: 465,
+          smtp_password: 's3cret-pass',
+          to_emails: ['noc1@rosgrid.local', 'noc2@rosgrid.local'],
+        }),
+      }),
+    );
+
+    // Editar el canal SMTP existente (cubre openEditModal SMTP_EMAIL + PATCH)
+    await wrapper.find('#btn-edit-channel-ch-smtp-3333-4444').trigger('click');
+    await flushPromises();
+    expect((wrapper.find('#smtp-host').element as HTMLInputElement).value).toBe('smtp.empresa.com');
+    await wrapper.find('#ch-name').setValue('SMTP Actualizado');
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(patchSpy).toHaveBeenCalledWith(
+      '/api/v1/operations/notification-channels/ch-smtp-3333-4444',
+      expect.objectContaining({
+        name: 'SMTP Actualizado',
+        config: expect.objectContaining({ smtp_host: 'smtp.empresa.com' }),
+      }),
+    );
+  });
+
+  it('maneja eliminación de canal (confirmación/cancelación) y errores HTTP en carga, guardado y prueba', async () => {
+    vi.spyOn(http, 'get')
+      .mockRejectedValueOnce({ detail: 'Error de lectura inicial' })
+      .mockResolvedValue({
+        data: [mockChannels[0]],
+        status: 200,
+        headers: new Headers(),
+      } as unknown as ApiResponse);
+
+    const wrapperError = mount(NotificationChannelsPanel);
+    await flushPromises();
+    expect(wrapperError.text()).toContain('Error de lectura inicial');
+
+    const wrapper = mount(NotificationChannelsPanel);
+    await flushPromises();
+
+    // Cancelar eliminación
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValueOnce({
+      status: 204,
+      data: undefined,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+    await wrapper.find('.btn-delete').trigger('click');
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Confirmar eliminación exitosa
+    confirmSpy.mockReturnValueOnce(true);
+    await wrapper.find('.btn-delete').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith(
+      `/api/v1/operations/notification-channels/${CH_TELEGRAM_ID}`,
+    );
+    expect(wrapper.text()).toContain('eliminado correctamente');
+
+    // Error en eliminación y en toggle
+    confirmSpy.mockReturnValueOnce(true);
+    deleteSpy.mockRejectedValueOnce({ detail: 'No se pudo borrar canal' });
+    await wrapper.find('.btn-delete').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('No se pudo borrar canal');
+
+    vi.spyOn(http, 'patch').mockRejectedValueOnce({ detail: 'Error en toggle' });
+    await wrapper.find('.btn-toggle').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Error en toggle');
+
+    // Error al despachar prueba
+    vi.spyOn(http, 'post').mockRejectedValueOnce({ detail: 'Timeout SMTP/Telegram' });
+    await wrapper.find('.btn-test').trigger('click');
+    const dispatchBtn = wrapper
+      .findAll('.btn-tactical')
+      .find((b) => b.text().includes('Despachar Prueba'));
+    await dispatchBtn?.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Timeout SMTP/Telegram');
+  });
 });

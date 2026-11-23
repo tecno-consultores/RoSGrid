@@ -201,4 +201,140 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     await router.push('/ruta-inexistente-404');
     expect(router.currentRoute.value.path).toBe('/');
   });
+
+  it('alinea guards requiredAction y allowedRoles entre POLICY_MATRIX, RgResponsiveShell y router (Spec 118)', async () => {
+    const auth = useAuthStore();
+
+    // INVENTORY_MANAGER bloqueado en /approvals y /subscribers/map, permitido en /backups con feature flag
+    auth.setAuth({
+      ...normalUser,
+      role: 'INVENTORY_MANAGER',
+      tenant_feature_flags: { nightly_backups_enabled: true, isp_module_enabled: true },
+    });
+    await router.push('/approvals');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+
+    await router.push('/subscribers/map');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+
+    await router.push('/backups');
+    expect(router.currentRoute.value.path).toBe('/backups');
+
+    // AUDITOR permitido en /approvals y /backups (read-only), bloqueado en /bulk-ops
+    auth.setAuth({
+      ...normalUser,
+      role: 'AUDITOR',
+      tenant_feature_flags: { nightly_backups_enabled: true, enforce_maker_checker: true },
+    });
+    await router.push('/approvals');
+    expect(router.currentRoute.value.path).toBe('/approvals');
+
+    await router.push('/backups');
+    expect(router.currentRoute.value.path).toBe('/backups');
+
+    await router.push('/bulk-ops');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+
+    // SUPPORT_L1 bloqueado en /backups aunque nightly_backups_enabled sea true
+    auth.setAuth({
+      ...normalUser,
+      role: 'SUPPORT_L1',
+      tenant_feature_flags: { nightly_backups_enabled: true },
+    });
+    await router.push('/backups');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+  });
+
+  it('rechaza fail-closed a SERVICE_ACCOUNT en todas las rutas de UI y limpia sesión (Spec 118)', async () => {
+    const auth = useAuthStore();
+    const uiRoutes = [
+      '/',
+      '/inventory',
+      '/inventory/cves',
+      '/noc-wallboard',
+      '/inventory/maintenance-windows',
+      '/enterprise/compliance',
+      '/routers/r-1/webfig/live',
+    ];
+
+    for (const targetRoute of uiRoutes) {
+      auth.setAuth({
+        ...normalUser,
+        role: 'SERVICE_ACCOUNT',
+        feature_flags_override: { LIVE_DIAGNOSTICS: 'ALLOW', TOPOLOGY_L2_CVE_SYSLOG_MCP: 'ALLOW' },
+        tenant_feature_flags: { cve_scanner_enabled: true },
+      });
+
+      await router.push(targetRoute);
+      expect(router.currentRoute.value.path).toBe('/login');
+      expect(router.currentRoute.value.query.reason).toBe('unauthorized');
+      expect(auth.isAuthenticated).toBe(false);
+    }
+  });
+
+  it('bloquea rutas cuando feature_flags_override es DENY o tenant feature flags están apagados (Spec 118)', async () => {
+    const auth = useAuthStore();
+
+    auth.setAuth({
+      ...adminUser,
+      tenant_feature_flags: {
+        enforce_maker_checker: true,
+        isp_module_enabled: true,
+        cve_scanner_enabled: true,
+      },
+      feature_flags_override: {
+        BULK_ACTIONS_UPGRADE_ROS: 'DENY',
+        USER_MANAGEMENT: 'DENY',
+        APPROVE_MAKER_CHECKER: 'DENY',
+        CONFIG_STANDARD_L1: 'DENY',
+        REBOOT_SHUTDOWN: 'DENY',
+        TOPOLOGY_L2_CVE_SYSLOG_MCP: 'DENY',
+        ENTERPRISE_CIS_DRIFT_COMPLIANCE: 'DENY',
+        ENTERPRISE_SDWAN_SLA_ROGUEDHCP: 'DENY',
+        AUDIT_LOGS_QUERY: 'DENY',
+        WIFI_CAPSMAN_PROVISIONING: 'DENY',
+      },
+    });
+
+    for (const deniedPath of [
+      '/bulk-ops',
+      '/users',
+      '/approvals',
+      '/enterprise/compliance',
+      '/inventory/cves',
+    ]) {
+      await router.push(deniedPath);
+      expect(router.currentRoute.value.path).toBe('/inventory');
+    }
+
+    // Tenant feature flags apagados bloquean /approvals, /subscribers/map y /inventory/cves
+    auth.setAuth({
+      ...adminUser,
+      tenant_feature_flags: {
+        enforce_maker_checker: false,
+        isp_module_enabled: false,
+        cve_scanner_enabled: false,
+      },
+    });
+    for (const disabledFlagPath of ['/approvals', '/subscribers/map', '/inventory/cves']) {
+      await router.push(disabledFlagPath);
+      expect(router.currentRoute.value.path).toBe('/inventory');
+    }
+
+    // C-05: /topology/l2 respeta requiredFeature: l2_topology_enabled
+    auth.setAuth({
+      ...adminUser,
+      tenant_feature_flags: { l2_topology_enabled: true },
+    });
+    await router.push('/topology/l2');
+    expect(router.currentRoute.value.path).toBe('/topology/l2');
+
+    await router.push('/inventory');
+    auth.setAuth({
+      ...adminUser,
+      tenant_feature_flags: { l2_topology_enabled: false },
+    });
+    await router.push('/topology/l2');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+  });
 });

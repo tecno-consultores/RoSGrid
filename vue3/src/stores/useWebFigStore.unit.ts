@@ -283,7 +283,8 @@ describe('useWebFigStore — Pestañas en RAM (Cola máx 5) y Safe Mode 60s 2 Fa
     vi.mocked(http.post).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolveConfirm = () => resolve({ status: 200, data: { status: 'CONFIRMED' }, headers: new Headers() });
+          resolveConfirm = () =>
+            resolve({ status: 200, data: { status: 'CONFIRMED' }, headers: new Headers() });
         }),
     );
     store.startSafeModeCountdown(1, { job_name: 'job-in-confirm' });

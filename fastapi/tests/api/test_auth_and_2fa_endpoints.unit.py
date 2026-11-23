@@ -519,33 +519,43 @@ async def test_refresh_token_success_and_reuse(
     from src.core.csrf import generate_csrf_token
 
     cookies = {"rg_rt": initial_rt, "rg_at": at}
+    async_client.cookies.update(cookies)
     # Sin X-CSRF-Token o desde cross-site debe ser rechazado con 403 (Hardening Spec 117)
-    res_no_csrf = await async_client.post("/api/v1/auth/refresh", cookies=cookies)
+    res_no_csrf = await async_client.post("/api/v1/auth/refresh")
     assert res_no_csrf.status_code == 403
 
     csrf_token = generate_csrf_token(session_id, str(sample_tenant.id))
     csrf_headers = {"X-CSRF-Token": csrf_token}
     res_cross_site = await async_client.post(
         "/api/v1/auth/refresh",
-        cookies=cookies,
         headers={**csrf_headers, "Sec-Fetch-Site": "cross-site"},
     )
     assert res_cross_site.status_code == 403
 
-    res = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
+    res = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
     assert res.status_code == 200
     assert res.json()["status"] == "refreshed"
 
     # Concurrent retry within grace period succeeds without killing session
-    res_grace = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
+    async_client.cookies.update(cookies)
+    res_grace = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
     assert res_grace.status_code == 200
     assert res_grace.json()["status"] == "refreshed"
 
     # Reuse attack: reutilizar el token anterior fuera del período de gracia (grace_period = 0)
-    monkeypatch.setattr(settings, "ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS", 0)
-    res_reuse = await async_client.post("/api/v1/auth/refresh", cookies=cookies, headers=csrf_headers)
-    assert res_reuse.status_code == 401
-    assert "Fallo de rotación" in res_reuse.json()["detail"]
+    session = MockAsyncSession(tenant=sample_tenant, user=sample_user)
+    app.dependency_overrides[get_db_session] = lambda: session
+    try:
+        monkeypatch.setattr(settings, "ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS", 0)
+        async_client.cookies.update(cookies)
+        res_reuse = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
+        assert res_reuse.status_code == 401
+        assert "Fallo de rotación" in res_reuse.json()["detail"]
+        assert session.committed is True
+        audit_events = [x for x in session.added if hasattr(x, "event_action")]
+        assert any(e.event_action == "REFRESH_TOKEN_REUSE_DETECTED" and e.status_code == 401 for e in audit_events)
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
 
 
 @pytest.mark.asyncio
@@ -662,7 +672,7 @@ async def test_register_user_success_with_single_tenant_fallback(
             "username": "nuevo_operador",
             "email": "operador@test.com",
             "full_name": "Nuevo Operador",
-            "password": "Password123!",
+            "password": "StigPassword123!#",
         }
         headers = {"Idempotency-Key": str(uuid.uuid4())}
         res = await async_client.post("/api/v1/auth/register", json=payload, headers=headers)
@@ -686,7 +696,7 @@ async def test_register_user_multi_tenant_not_found(async_client: AsyncClient) -
             "username": "operador_fail",
             "email": "fail@test.com",
             "full_name": "Operador Fail",
-            "password": "Password123!",
+            "password": "StigPassword123!#",
         }
         headers = {"Idempotency-Key": str(uuid.uuid4())}
         res = await async_client.post("/api/v1/auth/register", json=payload, headers=headers)
@@ -711,7 +721,7 @@ async def test_register_user_disabled(
             "username": "operador_off",
             "email": "off@test.com",
             "full_name": "Operador Off",
-            "password": "Password123!",
+            "password": "StigPassword123!#",
         }
         headers = {"Idempotency-Key": str(uuid.uuid4())}
         res = await async_client.post("/api/v1/auth/register", json=payload, headers=headers)
@@ -846,5 +856,110 @@ async def test_register_and_login_reject_mass_assignment(
         )
         assert res_login.status_code == 422
         assert "extra_forbidden" in str(res_login.json())
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_log_login_event_executes_rollback_when_commit_fails(sample_tenant: Tenant) -> None:
+    """Verifica que _log_login_event ejecuta db.rollback() si falla la escritura/commit de auditoría."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.api.v1.auth import _log_login_event
+
+    failing_db = AsyncMock()
+    failing_db.add = MagicMock()
+    failing_exec = MagicMock()
+    failing_exec.scalar_one_or_none.return_value = None
+    failing_db.execute.return_value = failing_exec
+    failing_db.commit = AsyncMock(side_effect=RuntimeError("simulated DB failure"))
+    failing_db.rollback = AsyncMock()
+
+    await _log_login_event(
+        db=failing_db,
+        tenant_id=sample_tenant.id,
+        actor_username="netadmin",
+        actor_role=SystemRoleEnum.TENANT_ADMIN,
+        event_action="LOGIN_SUCCESS",
+        status_code=200,
+    )
+    failing_db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rejects_missing_and_non_uuid_claims_with_401(
+    async_client: AsyncClient,
+    fake_redis: FakeAsyncRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica 401 sin 500 en /auth/refresh ante claims faltantes, UUID inválido y REUSE_DETECTED con tid no-UUID."""
+    import jwt as pyjwt
+
+    from src.core.audit import _ZERO_TENANT_UUID
+    from src.core.config import settings
+    from src.core.csrf import generate_csrf_token
+    from src.redis_layer.sessions import create_session
+
+    # 1. Missing required claim (sid absent) -> 401
+    token_missing_sid = pyjwt.encode(
+        {"tid": str(uuid.uuid4()), "sub": str(uuid.uuid4()), "rol": "TENANT_ADMIN", "iat": time.time()},
+        settings.ROSGRID_JWT_SECRET_KEY,
+        algorithm="HS256",
+    )
+    async_client.cookies.update({"rg_rt": "rt-missing-sid", "rg_at": token_missing_sid})
+    res_missing = await async_client.post("/api/v1/auth/refresh")
+    assert res_missing.status_code == 401
+    assert "claims requeridos faltantes" in res_missing.json()["detail"]
+
+    # 2. Non-UUID tid/sub with active session -> 401 BEFORE minting cookies
+    bad_tid = "not-a-uuid-tenant"
+    bad_sub = "not-a-uuid-user"
+    bad_sid, _bad_fam, initial_rt = await create_session(
+        bad_tid,
+        bad_sub,
+        "bad_user",
+        "Bad User",
+        SystemRoleEnum.TENANT_ADMIN.value,
+        "127.0.0.1",
+        "TestAgent",
+    )
+    bad_jwt = pyjwt.encode(
+        {
+            "tid": bad_tid,
+            "sid": bad_sid,
+            "sub": bad_sub,
+            "rol": SystemRoleEnum.TENANT_ADMIN.value,
+            "tslug": "acme",
+            "iat": time.time(),
+        },
+        settings.ROSGRID_JWT_SECRET_KEY,
+        algorithm="HS256",
+    )
+    csrf_bad = generate_csrf_token(bad_sid, bad_tid)
+    session_bad = MockAsyncSession()
+    app.dependency_overrides[get_db_session] = lambda: session_bad
+    try:
+        async_client.cookies.update({"rg_rt": initial_rt, "rg_at": bad_jwt})
+        res_bad_uuid = await async_client.post(
+            "/api/v1/auth/refresh",
+            headers={"X-CSRF-Token": csrf_bad},
+        )
+        assert res_bad_uuid.status_code == 401
+        assert "identificadores de sesión inválidos" in res_bad_uuid.json()["detail"]
+        assert not res_bad_uuid.headers.get_list("set-cookie")
+
+        # 3. REUSE_DETECTED with non-UUID tid -> 401 + logs audit with _ZERO_TENANT_UUID
+        monkeypatch.setattr(settings, "ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS", 0)
+        async_client.cookies.update({"rg_rt": initial_rt, "rg_at": bad_jwt})
+        res_reuse = await async_client.post(
+            "/api/v1/auth/refresh",
+            headers={"X-CSRF-Token": csrf_bad},
+        )
+        assert res_reuse.status_code == 401
+        assert "REUSE_DETECTED" in res_reuse.json()["detail"]
+        audit_events = [x for x in session_bad.added if hasattr(x, "event_action")]
+        assert any(
+            e.event_action == "REFRESH_TOKEN_REUSE_DETECTED" and e.tenant_id == _ZERO_TENANT_UUID for e in audit_events
+        )
     finally:
         app.dependency_overrides.pop(get_db_session, None)

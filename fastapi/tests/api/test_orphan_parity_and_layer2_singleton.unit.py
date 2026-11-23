@@ -47,7 +47,12 @@ def superadmin_claims():
 
 @pytest.fixture
 def mock_db():
-    return AsyncMock()
+    db = AsyncMock()
+    db.add = MagicMock()
+    exec_res = MagicMock()
+    exec_res.scalar_one_or_none.return_value = None
+    db.execute.return_value = exec_res
+    return db
 
 
 # ==============================================================================
@@ -124,8 +129,9 @@ async def test_sdwan_multi_wan_failover_validation(superadmin_claims, mock_db):
 
 
 @pytest.mark.asyncio
-async def test_update_resource_singleton_dedicated_endpoint(superadmin_claims, mock_db):
+async def test_update_resource_singleton_dedicated_endpoint(superadmin_claims, mock_db, fake_redis):
     """Verifica el endpoint dedicado PATCH /singleton/{ros_path}."""
+    await fake_redis.hset(f"rg:{superadmin_claims['tid']}:features", "auto_safemode_enforced", "0")
     router_id = uuid.uuid4()
     req = DynamicLayer2WriteRequest(attributes={"enabled": True}, enable_safemode=False)
     mock_req = MagicMock(spec=Request)
@@ -157,8 +163,9 @@ async def test_update_resource_singleton_dedicated_endpoint(superadmin_claims, m
 
 
 @pytest.mark.asyncio
-async def test_update_resource_singleton_fallback(superadmin_claims, mock_db):
+async def test_update_resource_singleton_fallback(superadmin_claims, mock_db, fake_redis):
     """Verifica el fallback a singleton cuando update_resource recibe una ruta conocida como 'ip/settings'."""
+    await fake_redis.hset(f"rg:{superadmin_claims['tid']}:features", "auto_safemode_enforced", "0")
     router_id = uuid.uuid4()
     req = DynamicLayer2WriteRequest(attributes={"ip-forward": True}, enable_safemode=False)
     mock_req = MagicMock(spec=Request)

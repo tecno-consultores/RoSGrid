@@ -176,7 +176,7 @@ Para consultar todos los manuales oficiales de producción de RoSGrid:
 - [05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR y grafos de arquitectura.
 - [06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Catálogo de endpoints REST, WebSockets, Aprovisionamiento QoS y Webhooks.
 - [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Integración de IA con Model Context Protocol (23 Tools).
-- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline local y suite de 28 contratos UI-API.
+- [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline local y suite Front-Back (76 verificaciones UI-API).
 - [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (88 casos de prueba E2E).
 - [10_REPORTE_INVESTIGACION_PYTHON_3_15.md](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Investigación y adopción de Python 3.15 (`sinfallas/base-python-uv:3.15`).
 - [11_REPORTE_INVESTIGACION_NODE_26.md](./11_REPORTE_INVESTIGACION_NODE_26.md) — Investigación y adopción de Node.js 26 LTS (`sinfallas/base-node-ionic:26`).

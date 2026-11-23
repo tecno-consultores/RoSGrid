@@ -7,7 +7,10 @@
   import { ref, computed, onMounted, onActivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
+  import { useI18n } from '@/composables/useI18n';
   import type { DiagnosticLogItem } from '@/types';
+
+  const { t } = useI18n();
 
   interface DiagnosticRow {
     seq: number;
@@ -91,7 +94,7 @@
           .filter((r: WebFigDynamic) => Boolean(r.address || r.last))
           .map((r: WebFigDynamic, idx: number) => ({
             seq: r['.section'] ? Number(r['.section']) : idx + 1,
-            host: String(r.address || '(sin respuesta)'),
+            host: String(r.address || t('webfig.live_tools.no_reply')),
             size: 56,
             ttl: idx + 1,
             time_ms: r.avg ? `${r.avg} ms` : String(r.last || '*'),
@@ -111,7 +114,7 @@
       pingResults.value = [];
       errorMessage.value = extractApiErrorMessage(
         rawErr,
-        `Error ejecutando herramienta ${activeTab.value.toUpperCase()} en el router.`,
+        t('webfig.live_tools.err_tool', { tool: activeTab.value.toUpperCase() }),
       );
     } finally {
       isRunning.value = false;
@@ -138,7 +141,7 @@
       }));
     } catch (rawErr: unknown) {
       logEntries.value = [];
-      errorMessage.value = extractApiErrorMessage(rawErr, 'Error al consultar el registro del router.');
+      errorMessage.value = extractApiErrorMessage(rawErr, t('webfig.live_tools.err_logs'));
     }
   }
 
@@ -171,19 +174,19 @@
   <div class="diagnostics-view">
     <header class="view-header">
       <div>
-        <h2 class="view-title">Herramientas de Diagnóstico & Registro del Router</h2>
+        <h2 class="view-title">{{ t('webfig.live_tools.title') }}</h2>
         <p class="view-subtitle">
-          Ejecución acotada de Ping, Traceroute, Torch y visualización del Log de eventos
+          {{ t('webfig.live_tools.subtitle') }}
         </p>
       </div>
 
-      <nav class="subtabs-bar" role="tablist" aria-label="Herramientas disponibles">
+      <nav class="subtabs-bar" role="tablist" :aria-label="t('webfig.live_tools.tabs_aria')">
         <button
           v-for="tool in [
             { id: 'ping', label: 'Ping' },
             { id: 'traceroute', label: 'Traceroute' },
-            { id: 'torch', label: 'Torch en Vivo' },
-            { id: 'logs', label: 'Router Log' },
+            { id: 'torch', label: t('webfig.live_tools.tab_torch') },
+            { id: 'logs', label: t('webfig.live_tools.tab_logs') },
           ]"
           :key="tool.id"
           type="button"
@@ -206,7 +209,12 @@
       id="diag-error-banner"
       class="tool-runner-card"
       role="alert"
-      style="border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1); color: #fca5a5; padding: 10px 14px;"
+      style="
+        border-color: rgba(239, 68, 68, 0.5);
+        background: rgba(239, 68, 68, 0.1);
+        color: #fca5a5;
+        padding: 10px 14px;
+      "
     >
       ⚠️ {{ errorMessage }}
     </div>
@@ -215,19 +223,23 @@
     <div v-if="activeTab !== 'logs'" class="tool-runner-card">
       <form class="runner-form" @submit.prevent="runDiagnostic">
         <div v-if="activeTab !== 'torch'" class="form-group">
-          <label for="diag-target" class="form-label">Destino (IP / Hostname):</label>
+          <label for="diag-target" class="form-label">{{
+            t('webfig.live_tools.lbl_target')
+          }}</label>
           <input
             id="diag-target"
             v-model="targetHost"
             type="text"
             required
             class="form-input font-tabular"
-            placeholder="ej. 8.8.8.8 o core.isp.net"
+            :placeholder="t('webfig.live_tools.ph_target')"
           />
         </div>
 
         <div v-if="activeTab === 'ping'" class="form-group">
-          <label for="diag-count" class="form-label">Paquetes:</label>
+          <label for="diag-count" class="form-label">{{
+            t('webfig.live_tools.lbl_packets')
+          }}</label>
           <input
             id="diag-count"
             v-model.number="pingCount"
@@ -239,7 +251,7 @@
         </div>
 
         <div v-if="activeTab === 'torch'" class="form-group">
-          <label for="diag-iface" class="form-label">Interfaz:</label>
+          <label for="diag-iface" class="form-label">{{ t('webfig.live_tools.lbl_iface') }}</label>
           <select id="diag-iface" v-model="selectedInterface" class="form-input font-tabular">
             <option v-for="iface in availableInterfaces" :key="iface" :value="iface">
               {{ iface }}
@@ -248,22 +260,24 @@
         </div>
 
         <button type="submit" class="btn-primary" :disabled="isRunning">
-          <span v-if="isRunning">⏳ Ejecutando...</span>
-          <span v-else>🚀 Iniciar {{ activeTab.toUpperCase() }}</span>
+          <span v-if="isRunning">⏳ {{ t('webfig.live_tools.running') }}</span>
+          <span v-else
+            >🚀 {{ t('webfig.live_tools.btn_start', { tool: activeTab.toUpperCase() }) }}</span
+          >
         </button>
       </form>
 
       <!-- Tabla de Resultados de la Herramienta -->
       <div v-if="pingResults.length > 0" class="results-table-container font-tabular">
-        <table class="rg-table" aria-label="Resultados de la prueba">
+        <table class="rg-table" :aria-label="t('webfig.live_tools.table_aria')">
           <thead>
             <tr>
               <th scope="col"># Seq</th>
               <th scope="col">Host</th>
-              <th scope="col">Tamaño</th>
+              <th scope="col">{{ t('webfig.live_tools.col_size') }}</th>
               <th scope="col">TTL</th>
-              <th scope="col">Latencia</th>
-              <th scope="col">Estado</th>
+              <th scope="col">{{ t('webfig.live_tools.col_latency') }}</th>
+              <th scope="col">{{ t('common.status') }}</th>
             </tr>
           </thead>
           <tbody>

@@ -44,7 +44,7 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
                 admin_state: 'PRODUCTION',
                 ssl_trust_status: 'TRUSTED_PINNED',
                 latitude: 10.48,
-                longitude: -66.90,
+                longitude: -66.9,
               },
             ],
           },
@@ -123,9 +123,7 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
     expect(refreshBtn.exists()).toBe(true);
 
     await refreshBtn.trigger('click');
-    expect(http.get).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/inventory/routers'),
-    );
+    expect(http.get).toHaveBeenCalledWith(expect.stringContaining('/api/v1/inventory/routers'));
   });
 
   it('renderiza la cinta de eventos como HUD flotante semitransparente (.wallboard-events-overlay) y permite minimizarlo y expandirlo (Hito 30.31 / Spec 108)', async () => {
@@ -216,11 +214,12 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
     expect(themesCss).toContain('--rg-hud-glass-border:');
 
     // Valida que el canal alfa de --rg-hud-glass-bg es < 0.60
-    const glassBgMatches = themesCss.match(/--rg-hud-glass-bg:\s*rgba\([^)]+,\s*([\d.]+)\);/g) || [];
+    const glassBgMatches =
+      themesCss.match(/--rg-hud-glass-bg:\s*rgba\([^)]+,\s*([\d.]+)\);/g) || [];
     expect(glassBgMatches.length).toBeGreaterThanOrEqual(3);
     for (const match of glassBgMatches) {
       const alphaVal = parseFloat(match.replace(/.*,\s*([\d.]+)\);/, '$1'));
-      expect(alphaVal).toBeLessThan(0.60);
+      expect(alphaVal).toBeLessThan(0.6);
     }
 
     // Verifica que NocWallboardView usa los tokens de cristal en lugar de opacidades >= 75%

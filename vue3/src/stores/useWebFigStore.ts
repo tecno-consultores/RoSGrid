@@ -202,6 +202,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     const rid = currentRouter.value?.id;
     if (!rid) return;
     isSafeModeBusy.value = true;
+    safeModeError.value = null;
     try {
       const { http } = await import('@/api/httpClient');
       const res = await http.post<{
@@ -217,8 +218,18 @@ export const useWebFigStore = defineStore('webfig', () => {
       if (res.data?.summary) safeModeSummary.value = res.data.summary;
       if (res.data?.rollback_cli) safeModeRollbackCli.value = res.data.rollback_cli;
       emitWebFigForceRefresh();
-    } catch {
+    } catch (err: unknown) {
       safeModeLiveVerified.value = false;
+      const httpMod = await import('@/api/httpClient');
+      const extractor = (httpMod as { extractApiErrorMessage?: (e: unknown, fb: string) => string })
+        .extractApiErrorMessage;
+      const fallback = 'No se pudo verificar el estado de Safe Mode en el router.';
+      safeModeError.value =
+        typeof extractor === 'function'
+          ? extractor(err, fallback)
+          : err instanceof Error
+            ? err.message
+            : fallback;
     } finally {
       isSafeModeBusy.value = false;
     }

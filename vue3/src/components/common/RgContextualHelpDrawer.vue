@@ -59,7 +59,9 @@
       <header class="help-drawer-header">
         <div class="help-header-title-row">
           <div class="help-badge-group">
-            <span class="help-context-badge">{{ t('help_drawer.badge', '❓ Ayuda Contextual In-App') }}</span>
+            <span class="help-context-badge">{{
+              t('help_drawer.badge', '❓ Ayuda Contextual In-App')
+            }}</span>
             <span class="help-shortcut-hint" aria-hidden="true">F1 / Alt+H</span>
           </div>
           <button
@@ -87,14 +89,12 @@
               id="help-topic-selector"
               class="help-topic-select"
               :value="activeHelpKey"
-              :aria-label="t('help_drawer.select_topic_aria', 'Seleccionar pantalla o módulo de ayuda')"
+              :aria-label="
+                t('help_drawer.select_topic_aria', 'Seleccionar pantalla o módulo de ayuda')
+              "
               @change="onTopicSelectChange"
             >
-              <option
-                v-for="topic in allHelpTopics"
-                :key="topic.routeKey"
-                :value="topic.routeKey"
-              >
+              <option v-for="topic in allHelpTopics" :key="topic.routeKey" :value="topic.routeKey">
                 {{ topic.title }}
               </option>
             </select>
@@ -115,7 +115,9 @@
             type="button"
             class="btn-copy-markdown"
             :class="{ 'btn-copy-markdown--copied': isMarkdownCopied }"
-            :aria-label="t('help_drawer.copy_markdown_aria', 'Copiar guía de ayuda actual como Markdown')"
+            :aria-label="
+              t('help_drawer.copy_markdown_aria', 'Copiar guía de ayuda actual como Markdown')
+            "
             @click="copyCurrentHelpAsMarkdown()"
           >
             {{
@@ -130,7 +132,10 @@
       <!-- Cuerpo de la Guía Contextual -->
       <div class="help-drawer-body">
         <!-- Resumen de Pantalla -->
-        <section class="help-section help-section--summary" :aria-label="t('help_drawer.summary_aria', 'Propósito de la pantalla')">
+        <section
+          class="help-section help-section--summary"
+          :aria-label="t('help_drawer.summary_aria', 'Propósito de la pantalla')"
+        >
           <p class="help-summary-text">{{ currentHelpEntry.summary }}</p>
         </section>
 
@@ -188,11 +193,7 @@
             {{ t('help_drawer.sec_roles', '👥 Roles RBAC con Acceso Operativo') }}
           </h3>
           <div class="help-roles-badges">
-            <span
-              v-for="role in currentHelpEntry.relatedRoles"
-              :key="role"
-              class="help-role-pill"
-            >
+            <span v-for="role in currentHelpEntry.relatedRoles" :key="role" class="help-role-pill">
               {{ role }}
             </span>
           </div>
@@ -202,7 +203,12 @@
       <!-- Pie del Cajón con Enlace al Portal Documental Oficial -->
       <footer class="help-drawer-footer">
         <span class="help-footer-hint">
-          {{ t('help_drawer.footer_hint', 'Manuales completos de Usuario y Administrador disponibles en el portal documental:') }}
+          {{
+            t(
+              'help_drawer.footer_hint',
+              'Manuales completos de Usuario y Administrador disponibles en el portal documental:',
+            )
+          }}
         </span>
         <a
           href="https://rosgrid.net/docs/quickstart"
@@ -210,7 +216,9 @@
           rel="noopener noreferrer"
           class="help-portal-link"
         >
-          {{ t('help_drawer.footer_portal_link', '🌐 Abrir Documentación Oficial en rosgrid.net ↗') }}
+          {{
+            t('help_drawer.footer_portal_link', '🌐 Abrir Documentación Oficial en rosgrid.net ↗')
+          }}
         </a>
       </footer>
     </aside>

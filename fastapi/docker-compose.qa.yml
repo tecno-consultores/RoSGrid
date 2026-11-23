@@ -185,6 +185,7 @@ services:
       ROSGRID_REDIS_URL: "redis://:cambiar_en_entorno_local@rosgrid-redis:6379/0"
     volumes:
       - .:/app
+      - ..:/workspace:ro
       - uv-cache:/tmp/uv-cache
     working_dir: /app
     command: bash -c "echo 'Contenedor QA Backend (Python 3.15) listo para Lint, Pytest y Mutmut'; sleep infinity"

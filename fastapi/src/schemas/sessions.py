@@ -31,3 +31,8 @@ class ActiveSessionsListResponse(BaseModel):
 class TerminateSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field("Revocación manual por el Administrador", max_length=255)
+
+
+class WallboardHeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_view_path: str = Field(default="", max_length=128)

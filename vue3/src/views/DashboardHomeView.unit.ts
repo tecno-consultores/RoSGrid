@@ -9,6 +9,13 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 import type { RouterItem } from '@/types';
 
+const TEST_OP_EMAIL = 'op@rosgrid.local';
+const TEST_TENANT_SLUG = 'tenant-demo';
+const LABEL_SUBSCRIBERS_MAP = 'Mapa de Abonados FTTH';
+const LABEL_FIELD_OPS = 'Operaciones de Campo';
+const LABEL_CVE_MATRIX = 'Matriz CVE de la Flota';
+const TILE_CARD_SELECTOR = '.tile-card';
+
 const pushMock = vi.fn();
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/', params: {}, query: {} }),
@@ -28,10 +35,10 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
     authStore.setAuth({
       id: 'usr-1',
       username: 'operador_noc',
-      email: 'op@rosgrid.local',
+      email: TEST_OP_EMAIL,
       role: 'SUPPORT_L2',
       tenant_id: 't-1',
-      tenant_slug: 'tenant-demo',
+      tenant_slug: TEST_TENANT_SLUG,
       totp_enabled: false,
     });
 
@@ -97,6 +104,15 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
 
   it('filtra dinámicamente baldosas según Feature Flags: oculta baldosas ISP si isp_module_enabled es false y muestra Matriz CVE si cve_scanner_enabled es true', async () => {
     const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-1',
+      username: 'operador_noc',
+      email: TEST_OP_EMAIL,
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+    });
     // Empresa no-ISP con escáner de CVE activado
     authStore.tenantFeatures = {
       isp_module_enabled: false,
@@ -114,14 +130,23 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
 
     const renderedText = wrapper.text();
     // CVEs sí debe aparecer
-    expect(renderedText).toContain('Matriz CVE de la Flota');
+    expect(renderedText).toContain(LABEL_CVE_MATRIX);
     // Baldosas exclusivas de ISP NO deben aparecer
-    expect(renderedText).not.toContain('Mapa de Abonados FTTH');
-    expect(renderedText).not.toContain('Operaciones de Campo');
+    expect(renderedText).not.toContain(LABEL_SUBSCRIBERS_MAP);
+    expect(renderedText).not.toContain(LABEL_FIELD_OPS);
   });
 
   it('muestra baldosas de ISP cuando la empresa tiene isp_module_enabled: true', async () => {
     const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-1',
+      username: 'operador_noc',
+      email: TEST_OP_EMAIL,
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+    });
     authStore.tenantFeatures = {
       isp_module_enabled: true,
       cve_scanner_enabled: false,
@@ -137,9 +162,9 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
     });
 
     const renderedText = wrapper.text();
-    expect(renderedText).toContain('Mapa de Abonados FTTH');
-    expect(renderedText).toContain('Operaciones de Campo');
-    expect(renderedText).not.toContain('Matriz CVE de la Flota');
+    expect(renderedText).toContain(LABEL_SUBSCRIBERS_MAP);
+    expect(renderedText).toContain(LABEL_FIELD_OPS);
+    expect(renderedText).not.toContain(LABEL_CVE_MATRIX);
   });
 
   it('la baldosa de equipos se titula "Equipos de la Flota" y contiene contenedor con scroll', () => {
@@ -166,7 +191,7 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
       email: 'admin@rosgrid.local',
       role: 'SUPERADMIN_GLOBAL',
       tenant_id: 't-1',
-      tenant_slug: 'tenant-demo',
+      tenant_slug: TEST_TENANT_SLUG,
       totp_enabled: false,
     });
     authStore.tenantFeatures = {
@@ -202,11 +227,11 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
     });
 
     // Encontrar tarjetas de herramientas
-    const toolCards = wrapper.findAll('.tile-card');
+    const toolCards = wrapper.findAll(TILE_CARD_SELECTOR);
     expect(toolCards.length).toBeGreaterThan(0);
 
     // Baldosa CVEs debe navegar a /enterprise/compliance?tab=cves
-    const cveCard = toolCards.find((c) => c.text().includes('Matriz CVE'));
+    const cveCard = toolCards.find((c) => c.text().includes(LABEL_CVE_MATRIX));
     expect(cveCard).toBeDefined();
     await cveCard?.trigger('click');
     expect(pushMock).toHaveBeenCalledWith('/enterprise/compliance?tab=cves');
@@ -319,5 +344,118 @@ describe('DashboardHomeView.vue — Centro de Mando Táctico 11X', () => {
     // Insignia visible
     expect(wrapper.text()).toContain('🛠️ MANTENIMIENTO');
   });
-});
 
+  it('usa fallback fail-closed NOC_MONITOR sin autenticar y alinea baldosas RBAC para INVENTORY_MANAGER y AUDITOR', () => {
+    const authStore = useAuthStore();
+
+    // 1. Sin sesión -> fallback fail-closed NOC_MONITOR (no AUDITOR)
+    const unauthWrapper = mount(DashboardHomeView, {
+      global: { stubs: { RouterView: true, RouterLink: true } },
+    });
+    expect(unauthWrapper.find('.section-count').text()).toContain('NOC_MONITOR');
+    expect(unauthWrapper.find('.section-count').text()).not.toContain('AUDITOR');
+
+    // 2. INVENTORY_MANAGER: no ve Maker-Checker ni Mapa de Abonados FTTH, sí ve Respaldos y Operaciones de Campo
+    authStore.setAuth({
+      id: 'usr-inv',
+      username: 'inv_mgr',
+      email: 'inv@rosgrid.local',
+      role: 'INVENTORY_MANAGER',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+      tenant_feature_flags: {
+        enforce_maker_checker: true,
+        isp_module_enabled: true,
+        nightly_backups_enabled: true,
+      },
+    });
+    const invWrapper = mount(DashboardHomeView, {
+      global: { stubs: { RouterView: true, RouterLink: true } },
+    });
+    const invText = invWrapper.text();
+    expect(invText).not.toContain(LABEL_SUBSCRIBERS_MAP);
+    expect(invText).toContain(LABEL_FIELD_OPS);
+    expect(invText).toContain('Respaldos');
+    expect(
+      invWrapper.findAll(TILE_CARD_SELECTOR).some((c) => c.text().includes('Aprobaciones')),
+    ).toBe(false);
+
+    // 3. AUDITOR: ve Maker-Checker, Auditoría y Sesiones, pero NO Operaciones Masivas ni Usuarios
+    authStore.setAuth({
+      id: 'usr-aud',
+      username: 'sec_auditor',
+      email: 'auditor@rosgrid.local',
+      role: 'AUDITOR',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+      tenant_feature_flags: {
+        enforce_maker_checker: true,
+        nightly_backups_enabled: true,
+      },
+    });
+    const audWrapper = mount(DashboardHomeView, {
+      global: { stubs: { RouterView: true, RouterLink: true } },
+    });
+    const audCards = audWrapper.findAll(TILE_CARD_SELECTOR).map((c) => c.text());
+    expect(
+      audCards.some((txt) => txt.includes('Maker-Checker') || txt.includes('Aprobaciones')),
+    ).toBe(true);
+    expect(audCards.some((txt) => txt.includes('Auditoría'))).toBe(true);
+    expect(audCards.some((txt) => txt.includes('Sesiones'))).toBe(true);
+    expect(audCards.some((txt) => txt.includes('Operaciones Masivas'))).toBe(false);
+    expect(
+      audCards.some(
+        (txt) => txt.includes('Gestión de Usuarios') || txt.includes('Usuarios y Roles'),
+      ),
+    ).toBe(false);
+  });
+
+  it('oculta todas las baldosas para SERVICE_ACCOUNT y respeta overrides DENY en maker-checker/bulk/users/compliance (Spec 118)', () => {
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-svc',
+      username: 'mcp_svc',
+      email: 'svc@rosgrid.local',
+      role: 'SERVICE_ACCOUNT',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+      feature_flags_override: { LIVE_DIAGNOSTICS: 'ALLOW' },
+    });
+
+    const svcWrapper = mount(DashboardHomeView, {
+      global: { stubs: { RouterView: true, RouterLink: true } },
+    });
+    expect(svcWrapper.findAll(TILE_CARD_SELECTOR)).toHaveLength(0);
+
+    authStore.setAuth({
+      id: 'usr-adm-deny',
+      username: 'admin_deny',
+      email: 'adm@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: TEST_TENANT_SLUG,
+      totp_enabled: false,
+      tenant_feature_flags: { enforce_maker_checker: true },
+      feature_flags_override: {
+        APPROVE_MAKER_CHECKER: 'DENY',
+        CONFIG_STANDARD_L1: 'DENY',
+        REBOOT_SHUTDOWN: 'DENY',
+        BULK_ACTIONS_UPGRADE_ROS: 'DENY',
+        USER_MANAGEMENT: 'DENY',
+      },
+    });
+
+    const admWrapper = mount(DashboardHomeView, {
+      global: { stubs: { RouterView: true, RouterLink: true } },
+    });
+    const cardsText = admWrapper.findAll(TILE_CARD_SELECTOR).map((c) => c.text());
+    expect(
+      cardsText.some((txt) => txt.includes('Maker-Checker') || txt.includes('Aprobaciones')),
+    ).toBe(false);
+    expect(cardsText.some((txt) => txt.includes('Operaciones Masivas'))).toBe(false);
+    expect(cardsText.some((txt) => txt.includes('Usuarios'))).toBe(false);
+  });
+});

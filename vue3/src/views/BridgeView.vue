@@ -8,8 +8,10 @@
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { TableColumn } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   interface BridgeRow extends Record<string, unknown> {
     id: string;
@@ -61,6 +63,7 @@
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
   const webFigStore = useWebFigStore();
+  const { t } = useI18n();
 
   const activeTab = ref<'bridges' | 'ports' | 'vlans' | 'hosts'>('bridges');
   const isLoading = ref(false);
@@ -142,53 +145,54 @@
     comment: '',
   });
 
-  const bridgeColumns: TableColumn<BridgeRow>[] = [
-    { key: 'name', label: 'Nombre Bridge', sortable: true },
-    { key: 'mac_address', label: 'Dirección MAC' },
-    { key: 'protocol_mode', label: 'Modo STP', align: 'center' },
+  const bridgeColumns = computed<TableColumn<BridgeRow>[]>(() => [
+    { key: 'name', label: t('webfig.bridge.col_bridge_name'), sortable: true },
+    { key: 'mac_address', label: t('webfig.bridge.col_mac') },
+    { key: 'protocol_mode', label: t('webfig.bridge.col_stp_mode'), align: 'center' },
     {
       key: 'vlan_filtering',
-      label: 'VLAN Filtering',
+      label: t('webfig.bridge.col_vlan_filtering'),
       align: 'center',
-      formatter: (row) => (row.vlan_filtering ? '✅ Activo' : '❌ Inactivo'),
+      formatter: (row) =>
+        row.vlan_filtering ? t('webfig.bridge.val_active') : t('webfig.bridge.val_inactive'),
     },
     { key: 'mtu', label: 'MTU', align: 'right' },
-    { key: 'comment', label: 'Comentario' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'comment', label: t('webfig.bridge.col_comment') },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
-  const portColumns: TableColumn<BridgePortRow>[] = [
-    { key: 'interface', label: 'Interfaz Puerto', sortable: true },
-    { key: 'bridge', label: 'Bridge Destino', sortable: true },
+  const portColumns = computed<TableColumn<BridgePortRow>[]>(() => [
+    { key: 'interface', label: t('webfig.bridge.col_port_iface'), sortable: true },
+    { key: 'bridge', label: t('webfig.bridge.col_dest_bridge'), sortable: true },
     { key: 'pvid', label: 'PVID', align: 'center' },
-    { key: 'frame_types', label: 'Frame Types', align: 'center' },
+    { key: 'frame_types', label: t('webfig.bridge.col_frame_types'), align: 'center' },
     {
       key: 'ingress_filtering',
-      label: 'Ingress Filtering',
+      label: t('webfig.bridge.col_ingress_filtering'),
       align: 'center',
-      formatter: (row) => (row.ingress_filtering ? 'Sí' : 'No'),
+      formatter: (row) => (row.ingress_filtering ? t('webfig.bridge.val_yes') : t('common.no')),
     },
-    { key: 'priority', label: 'Prioridad', align: 'right' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'priority', label: t('webfig.bridge.col_priority'), align: 'right' },
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
-  const vlanColumns: TableColumn<BridgeVlanRow>[] = [
+  const vlanColumns = computed<TableColumn<BridgeVlanRow>[]>(() => [
     { key: 'bridge', label: 'Bridge', sortable: true },
     { key: 'vlan_ids', label: 'VLAN IDs', sortable: true },
     { key: 'tagged', label: 'Tagged' },
     { key: 'untagged', label: 'Untagged' },
     { key: 'current_tagged', label: 'Current Tagged' },
     { key: 'current_untagged', label: 'Current Untagged' },
-    { key: 'actions', label: 'Acciones', align: 'center' },
-  ];
+    { key: 'actions', label: t('common.actions'), align: 'center' },
+  ]);
 
-  const hostColumns: TableColumn<BridgeHostRow>[] = [
-    { key: 'mac_address', label: 'Dirección MAC', sortable: true },
+  const hostColumns = computed<TableColumn<BridgeHostRow>[]>(() => [
+    { key: 'mac_address', label: t('webfig.bridge.col_mac'), sortable: true },
     { key: 'vid', label: 'VID', align: 'center' },
-    { key: 'interface', label: 'Interfaz', sortable: true },
+    { key: 'interface', label: t('webfig.bridge.col_interface'), sortable: true },
     { key: 'bridge', label: 'Bridge', sortable: true },
-    { key: 'age', label: 'Age', align: 'right' },
-  ];
+    { key: 'age', label: t('webfig.bridge.col_age'), align: 'right' },
+  ]);
 
   async function loadData(forceRefresh = false) {
     isLoading.value = true;
@@ -232,7 +236,11 @@
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         vlansList.value = items.map((v: WebFigDynamic) => ({
           ...v,
-          id: String(v.id || v['.id'] || `${String(v.bridge || '')}-${String(v.vlan_ids || v['vlan-ids'] || '')}`),
+          id: String(
+            v.id ||
+              v['.id'] ||
+              `${String(v.bridge || '')}-${String(v.vlan_ids || v['vlan-ids'] || '')}`,
+          ),
           bridge: String(v.bridge || ''),
           vlan_ids: String(v.vlan_ids || v['vlan-ids'] || ''),
           current_tagged: String(v.current_tagged || v['current-tagged'] || ''),
@@ -245,7 +253,11 @@
         const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
         hostsList.value = items.map((h: WebFigDynamic) => ({
           ...h,
-          id: String(h.id || h['.id'] || `${String(h.bridge || '')}-${String(h.mac_address || h['mac-address'] || '')}`),
+          id: String(
+            h.id ||
+              h['.id'] ||
+              `${String(h.bridge || '')}-${String(h.mac_address || h['mac-address'] || '')}`,
+          ),
           mac_address: String(h.mac_address || h['mac-address'] || ''),
           vid: h.vid ? Number(h.vid) : undefined,
           dynamic: h.dynamic === 'true' || h.dynamic === true,
@@ -254,8 +266,7 @@
       }
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value =
-        error.detail || error.message || 'Error al cargar datos del módulo Bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -271,8 +282,8 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de Bridge en espera de aprobación humana en Maker-Checker.'
-        : `Bridge "${newBridge.value.name}" creado exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge')
+        : t('webfig.bridge.msg_bridge_created', { name: newBridge.value.name });
       isCreateBridgeModalOpen.value = false;
       newBridge.value = {
         name: `bridge${bridgesList.value.length + 1}`,
@@ -284,7 +295,7 @@
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al crear el bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_create_bridge');
     } finally {
       isLoading.value = false;
     }
@@ -300,14 +311,14 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de puerto Bridge en espera de aprobación humana en Maker-Checker.'
-        : `Puerto agregado al Bridge "${newPort.value.bridge}" exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port')
+        : t('webfig.bridge.msg_port_added', { bridge: newPort.value.bridge });
       isCreatePortModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al agregar el puerto al bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_add_port');
     } finally {
       isLoading.value = false;
     }
@@ -337,23 +348,58 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de Bridge en espera de aprobación en Maker-Checker.'
-        : `Bridge "${editBridgeForm.value.name}" actualizado exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge_edit')
+        : t('webfig.bridge.msg_bridge_updated', { name: editBridgeForm.value.name });
       isEditBridgeModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al actualizar el bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_bridge');
     } finally {
       isLoading.value = false;
     }
   }
 
-  async function handleDeleteBridge(bridge: BridgeRow) {
-    if (!confirm(`¿Eliminar el Bridge "${bridge.name}"?`)) {
-      return;
+  type BridgePendingConfirm =
+    | { kind: 'delete-bridge'; bridge: BridgeRow }
+    | { kind: 'delete-port'; port: BridgePortRow }
+    | { kind: 'delete-vlan'; vlan: BridgeVlanRow };
+
+  const pendingConfirm = ref<BridgePendingConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  const confirmModalTitle = computed(() => {
+    const kind = pendingConfirm.value?.kind;
+    if (kind === 'delete-bridge') return t('webfig.bridge.confirm_delete_bridge_title');
+    if (kind === 'delete-port') return t('webfig.bridge.confirm_delete_port_title');
+    if (kind === 'delete-vlan') return t('webfig.bridge.confirm_delete_vlan_title');
+    return '';
+  });
+
+  const confirmModalMessage = computed(() => {
+    const item = pendingConfirm.value;
+    if (!item) return '';
+    if (item.kind === 'delete-bridge') {
+      return t('webfig.bridge.confirm_delete_bridge_msg', { name: item.bridge.name });
     }
+    if (item.kind === 'delete-port') {
+      return t('webfig.bridge.confirm_delete_port_msg', {
+        iface: item.port.interface,
+        bridge: item.port.bridge,
+      });
+    }
+    return t('webfig.bridge.confirm_delete_vlan_msg', {
+      vlanIds: item.vlan.vlan_ids || '',
+      bridge: item.vlan.bridge,
+    });
+  });
+
+  function handleDeleteBridge(bridge: BridgeRow) {
+    pendingConfirm.value = { kind: 'delete-bridge', bridge };
+  }
+
+  async function executeDeleteBridge(bridge: BridgeRow) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
@@ -362,13 +408,13 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Eliminación de Bridge en espera de aprobación en Maker-Checker.'
-        : `Bridge "${bridge.name}" eliminado exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge_delete')
+        : t('webfig.bridge.msg_bridge_deleted', { name: bridge.name });
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al eliminar el bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_delete_bridge');
     } finally {
       isLoading.value = false;
     }
@@ -400,23 +446,27 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de puerto Bridge en espera de aprobación en Maker-Checker.'
-        : `Puerto "${editPortForm.value.interface}" actualizado en Bridge "${editPortForm.value.bridge}".`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port_edit')
+        : t('webfig.bridge.msg_port_updated', {
+            iface: editPortForm.value.interface,
+            bridge: editPortForm.value.bridge,
+          });
       isEditPortModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al actualizar el puerto del bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_port');
     } finally {
       isLoading.value = false;
     }
   }
 
-  async function handleDeletePort(port: BridgePortRow) {
-    if (!confirm(`¿Sacar la interfaz "${port.interface}" del Bridge "${port.bridge}"?`)) {
-      return;
-    }
+  function handleDeletePort(port: BridgePortRow) {
+    pendingConfirm.value = { kind: 'delete-port', port };
+  }
+
+  async function executeDeletePort(port: BridgePortRow) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
@@ -425,13 +475,16 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud para sacar puerto del Bridge en espera de aprobación en Maker-Checker.'
-        : `Puerto "${port.interface}" liberado del Bridge "${port.bridge}" exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port_delete')
+        : t('webfig.bridge.msg_port_deleted', {
+            iface: port.interface,
+            bridge: port.bridge,
+          });
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al sacar el puerto del bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_delete_port');
     } finally {
       isLoading.value = false;
     }
@@ -461,14 +514,14 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Modificación de VLAN Bridge en espera de aprobación en Maker-Checker.'
-        : `VLAN "${editVlanForm.value.vlan_ids}" actualizada exitosamente.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_edit')
+        : t('webfig.bridge.msg_vlan_updated', { vlanIds: editVlanForm.value.vlan_ids });
       isEditVlanModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al actualizar la VLAN del bridge.';
+      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_vlan');
     } finally {
       isLoading.value = false;
     }
@@ -498,8 +551,11 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de Bridge VLAN en espera de aprobación humana en Maker-Checker.'
-        : `VLAN(s) "${newVlan.value.vlan_ids}" agregada(s) al Bridge "${newVlan.value.bridge}" bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_create')
+        : t('webfig.bridge.msg_vlan_created', {
+            vlanIds: newVlan.value.vlan_ids,
+            bridge: newVlan.value.bridge,
+          });
       isCreateVlanModalOpen.value = false;
       newVlan.value = {
         bridge: bridgesList.value[0]?.name || 'bridge',
@@ -512,18 +568,26 @@
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || 'Error al crear la VLAN en el bridge.';
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.bridge.err_create_vlan');
     } finally {
       isLoading.value = false;
     }
   }
 
-  async function handleDeleteVlan(vlan: BridgeVlanRow) {
-    if (!confirm(`¿Eliminar la entrada de VLAN "${vlan.vlan_ids}" del Bridge "${vlan.bridge}"?`)) {
-      return;
-    }
+  function handleDeleteVlan(vlan: BridgeVlanRow) {
+    pendingConfirm.value = { kind: 'delete-vlan', vlan };
+  }
+
+  async function executeDeleteVlan(vlan: BridgeVlanRow) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
@@ -532,16 +596,41 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de eliminación en espera de aprobación humana en Maker-Checker.'
-        : `VLAN "${vlan.vlan_ids}" eliminada del Bridge con éxito.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_delete')
+        : t('webfig.bridge.msg_vlan_deleted', { vlanIds: vlan.vlan_ids || '' });
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || 'Error al eliminar la VLAN del bridge.';
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.bridge.err_delete_vlan');
     } finally {
       isLoading.value = false;
+    }
+  }
+
+  async function confirmPendingAction() {
+    const item = pendingConfirm.value;
+    if (!item) return;
+    isConfirmBusy.value = true;
+    try {
+      if (item.kind === 'delete-bridge') {
+        await executeDeleteBridge(item.bridge);
+      } else if (item.kind === 'delete-port') {
+        await executeDeletePort(item.port);
+      } else {
+        await executeDeleteVlan(item.vlan);
+      }
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
     }
   }
 
@@ -555,8 +644,11 @@
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || 'Solicitud de subinterfaz VLAN en espera de aprobación humana en Maker-Checker.'
-        : `Subinterfaz VLAN "${newInterfaceVlan.value.name}" (ID ${newInterfaceVlan.value.vlan_id}) creada exitosamente bajo Safe Mode.`;
+        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_iface_vlan_create')
+        : t('webfig.bridge.msg_iface_vlan_created', {
+            name: newInterfaceVlan.value.name,
+            vlanId: newInterfaceVlan.value.vlan_id,
+          });
       isCreateInterfaceVlanModalOpen.value = false;
       newInterfaceVlan.value = {
         name: `vlan${Number(newInterfaceVlan.value.vlan_id) + 10}`,
@@ -568,9 +660,16 @@
       loadData(true);
     } catch (err: unknown) {
       webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string; response?: { data?: { detail?: string } } };
+      const error = err as {
+        message?: string;
+        detail?: string;
+        response?: { data?: { detail?: string } };
+      };
       errorMessage.value =
-        error.response?.data?.detail || error.detail || error.message || 'Error al crear la subinterfaz VLAN.';
+        error.response?.data?.detail ||
+        error.detail ||
+        error.message ||
+        t('webfig.bridge.err_create_iface_vlan');
     } finally {
       isLoading.value = false;
     }
@@ -622,10 +721,9 @@
   <div class="bridge-view">
     <header class="view-header">
       <div>
-        <h1 class="view-title">Gestor Bridge & VLAN Switching (Capa 2)</h1>
+        <h2 class="view-title">{{ t('webfig.bridge.title') }}</h2>
         <p class="view-subtitle">
-          Configuración de Bridges MikroTik v7, Puertos STP/RSTP, Tabla VLAN Filtering y FDB MAC
-          Hosts.
+          {{ t('webfig.bridge.subtitle') }}
         </p>
       </div>
 
@@ -636,7 +734,7 @@
           class="btn-primary"
           @click="isCreateBridgeModalOpen = true"
         >
-          + Crear Bridge
+          {{ t('webfig.bridge.btn_create_bridge') }}
         </button>
         <button
           v-if="activeTab === 'ports'"
@@ -644,7 +742,7 @@
           class="btn-primary"
           @click="isCreatePortModalOpen = true"
         >
-          + Agregar Puerto
+          {{ t('webfig.bridge.btn_add_port') }}
         </button>
         <button
           v-if="activeTab === 'vlans'"
@@ -652,7 +750,7 @@
           class="btn-primary"
           @click="openCreateVlanModal"
         >
-          + Definir VLAN en Bridge
+          {{ t('webfig.bridge.btn_define_vlan') }}
         </button>
         <button
           v-if="activeTab === 'vlans'"
@@ -660,17 +758,17 @@
           class="btn-secondary"
           @click="openCreateInterfaceVlanModal"
         >
-          + Subinterfaz 802.1Q
+          {{ t('webfig.bridge.btn_subiface_8021q') }}
         </button>
         <button
           id="btn-webfig-refresh"
           type="button"
           class="btn-refresh font-tabular"
           :disabled="isLoading"
-          aria-label="Refrescar datos directamente desde el router MikroTik"
+          :aria-label="t('webfig.bridge.aria_refresh')"
           @click="loadData(true)"
         >
-          {{ isLoading ? '🔄 Refrescando...' : '🔄 Refrescar' }}
+          {{ isLoading ? `🔄 ${t('webfig.bridge.refreshing')}` : `🔄 ${t('common.refresh')}` }}
         </button>
       </div>
     </header>
@@ -683,14 +781,14 @@
     </div>
 
     <!-- Navegación por pestañas -->
-    <nav class="tabs-nav" aria-label="Pestañas de configuración Bridge">
+    <nav class="tabs-nav" :aria-label="t('webfig.bridge.tabs_aria')">
       <button
         type="button"
         class="tab-btn"
         :class="{ 'tab-btn--active': activeTab === 'bridges' }"
         @click="setTab('bridges')"
       >
-        🌉 Bridges
+        🌉 {{ t('webfig.bridge.tab_bridges') }}
       </button>
       <button
         type="button"
@@ -698,7 +796,7 @@
         :class="{ 'tab-btn--active': activeTab === 'ports' }"
         @click="setTab('ports')"
       >
-        🔌 Puertos Miembro
+        🔌 {{ t('webfig.bridge.tab_ports') }}
       </button>
       <button
         type="button"
@@ -706,7 +804,7 @@
         :class="{ 'tab-btn--active': activeTab === 'vlans' }"
         @click="setTab('vlans')"
       >
-        🏷️ Tabla VLANs
+        🏷️ {{ t('webfig.bridge.tab_vlans') }}
       </button>
       <button
         type="button"
@@ -714,7 +812,7 @@
         :class="{ 'tab-btn--active': activeTab === 'hosts' }"
         @click="setTab('hosts')"
       >
-        💻 Hosts / FDB MAC
+        💻 {{ t('webfig.bridge.tab_hosts') }}
       </button>
     </nav>
 
@@ -724,7 +822,7 @@
         <RgDataTable
           :columns="bridgeColumns"
           :rows="bridgesList"
-          caption="Interfaces Bridge RouterOS"
+          :caption="t('webfig.bridge.cap_bridges')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -732,17 +830,17 @@
               <button
                 type="button"
                 class="btn-table-action"
-                title="Editar Bridge"
-                aria-label="Editar Bridge"
+                :title="t('webfig.bridge.act_edit_bridge')"
+                :aria-label="t('webfig.bridge.act_edit_bridge')"
                 @click="openEditBridgeModal(row as BridgeRow)"
               >
-                ✏️ Editar
+                ✏️ {{ t('common.edit') }}
               </button>
               <button
                 type="button"
                 class="btn-table-action btn-table-action--delete"
-                title="Eliminar Bridge"
-                aria-label="Eliminar Bridge"
+                :title="t('webfig.bridge.act_delete_bridge')"
+                :aria-label="t('webfig.bridge.act_delete_bridge')"
                 @click="handleDeleteBridge(row as BridgeRow)"
               >
                 🗑️
@@ -756,7 +854,7 @@
         <RgDataTable
           :columns="portColumns"
           :rows="portsList"
-          caption="Puertos Miembros Bridge"
+          :caption="t('webfig.bridge.cap_ports')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -764,20 +862,20 @@
               <button
                 type="button"
                 class="btn-table-action"
-                title="Editar parámetros de puerto en Bridge"
-                aria-label="Editar puerto de Bridge"
+                :title="t('webfig.bridge.act_edit_port_title')"
+                :aria-label="t('webfig.bridge.act_edit_port_aria')"
                 @click="openEditPortModal(row as BridgePortRow)"
               >
-                ✏️ Editar
+                ✏️ {{ t('common.edit') }}
               </button>
               <button
                 type="button"
                 class="btn-table-action btn-table-action--delete"
-                title="Sacar interfaz de este Bridge"
-                aria-label="Sacar puerto del Bridge"
+                :title="t('webfig.bridge.act_remove_port_title')"
+                :aria-label="t('webfig.bridge.act_remove_port_aria')"
                 @click="handleDeletePort(row as BridgePortRow)"
               >
-                ⏏ Sacar del Bridge
+                ⏏ {{ t('webfig.bridge.act_remove_port') }}
               </button>
             </div>
           </template>
@@ -788,7 +886,7 @@
         <RgDataTable
           :columns="vlanColumns"
           :rows="vlansList"
-          caption="Tabla VLAN Switching"
+          :caption="t('webfig.bridge.cap_vlans')"
           row-key="id"
         >
           <template #actions="{ row }">
@@ -796,17 +894,17 @@
               <button
                 type="button"
                 class="btn-table-action"
-                title="Editar regla de VLAN del Bridge"
-                aria-label="Editar regla de VLAN del Bridge"
+                :title="t('webfig.bridge.act_edit_vlan')"
+                :aria-label="t('webfig.bridge.act_edit_vlan')"
                 @click="openEditVlanModal(row as BridgeVlanRow)"
               >
-                ✏️ Editar
+                ✏️ {{ t('common.edit') }}
               </button>
               <button
                 type="button"
                 class="btn-table-action btn-table-action--delete"
-                title="Eliminar regla de VLAN del Bridge"
-                aria-label="Eliminar regla de VLAN del Bridge"
+                :title="t('webfig.bridge.act_delete_vlan')"
+                :aria-label="t('webfig.bridge.act_delete_vlan')"
                 @click="handleDeleteVlan(row as BridgeVlanRow)"
               >
                 🗑️
@@ -820,7 +918,7 @@
         <RgDataTable
           :columns="hostColumns"
           :rows="hostsList"
-          caption="Tabla de Direcciones MAC Hosts (FDB)"
+          :caption="t('webfig.bridge.cap_hosts')"
           row-key="id"
         />
       </div>
@@ -834,50 +932,55 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-bridge-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-bridge-title">Crear Nuevo Bridge MikroTik</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateBridgeModalOpen = false">
+          <h2 id="modal-bridge-title">{{ t('webfig.bridge.modal_create_bridge_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateBridgeModalOpen = false"
+          >
             ✕
           </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateBridge">
           <div class="form-group">
-            <label for="bridge-name">Nombre del Bridge:</label>
+            <label for="bridge-name">{{ t('webfig.bridge.lbl_bridge_name') }}</label>
             <input
               id="bridge-name"
               v-model="newBridge.name"
               required
-              placeholder="ej. bridge-lan"
+              :placeholder="t('webfig.bridge.ph_bridge_name')"
             />
           </div>
           <div class="form-group">
-            <label for="bridge-protocol">Protocolo Spanning Tree (STP):</label>
+            <label for="bridge-protocol">{{ t('webfig.bridge.lbl_stp_proto') }}</label>
             <select id="bridge-protocol" v-model="newBridge.protocol_mode">
-              <option value="rstp">RSTP (Rapid STP - Predeterminado)</option>
-              <option value="stp">STP Estándar</option>
-              <option value="mstp">MSTP (Multiple STP)</option>
-              <option value="none">Sin STP (None)</option>
+              <option value="rstp">{{ t('webfig.bridge.opt_rstp_default') }}</option>
+              <option value="stp">{{ t('webfig.bridge.opt_stp') }}</option>
+              <option value="mstp">{{ t('webfig.bridge.opt_mstp') }}</option>
+              <option value="none">{{ t('webfig.bridge.opt_none_stp') }}</option>
             </select>
           </div>
           <div class="form-group form-group--checkbox">
             <label>
               <input v-model="newBridge.vlan_filtering" type="checkbox" />
-              Activar VLAN Filtering (v7 Hardware Offload)
+              {{ t('webfig.bridge.lbl_vlan_filtering') }}
             </label>
           </div>
           <div class="form-group">
-            <label for="bridge-comment">Comentario:</label>
+            <label for="bridge-comment">{{ t('common.comment') }}</label>
             <input
               id="bridge-comment"
               v-model="newBridge.comment"
-              placeholder="ej. Bridge Anillo de Distribución"
+              :placeholder="t('webfig.bridge.ph_bridge_comment')"
             />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateBridgeModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Crear con Safe Mode
+              {{ t('webfig.bridge.btn_create_safemode') }}
             </button>
           </footer>
         </form>
@@ -892,30 +995,37 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-port-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-port-title">Agregar Puerto al Bridge</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreatePortModalOpen = false">✕</button>
+          <h2 id="modal-port-title">{{ t('webfig.bridge.modal_add_port_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreatePortModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreatePort">
           <div class="form-group">
-            <label for="port-iface">Interfaz Física:</label>
+            <label for="port-iface">{{ t('webfig.bridge.lbl_phys_iface') }}</label>
             <input
               id="port-iface"
               v-model="newPort.interface"
               required
-              placeholder="ej. ether2 o sfp-sfpplus1"
+              :placeholder="t('webfig.bridge.ph_phys_iface')"
             />
           </div>
           <div class="form-group">
-            <label for="port-bridge">Bridge Destino:</label>
+            <label for="port-bridge">{{ t('webfig.bridge.lbl_dest_bridge') }}</label>
             <input
               id="port-bridge"
               v-model="newPort.bridge"
               required
-              placeholder="ej. bridge-lan"
+              :placeholder="t('webfig.bridge.ph_bridge_name')"
             />
           </div>
           <div class="form-group">
-            <label for="port-pvid">PVID (Port VLAN ID):</label>
+            <label for="port-pvid">{{ t('webfig.bridge.lbl_pvid') }}</label>
             <input
               id="port-pvid"
               v-model.number="newPort.pvid"
@@ -926,27 +1036,29 @@
             />
           </div>
           <div class="form-group">
-            <label for="port-frame-types">Frame Types:</label>
+            <label for="port-frame-types">{{ t('webfig.bridge.lbl_frame_types') }}</label>
             <select id="port-frame-types" v-model="newPort.frame_types">
-              <option value="admit-all">Admit All (Tagged y Untagged)</option>
+              <option value="admit-all">{{ t('webfig.bridge.opt_admit_all') }}</option>
               <option value="admit-only-untagged-and-priority-tagged">
-                Solo Untagged (Acceso)
+                {{ t('webfig.bridge.opt_untagged_only') }}
               </option>
-              <option value="admit-only-vlan-tagged">Solo Tagged (Trunk)</option>
+              <option value="admit-only-vlan-tagged">
+                {{ t('webfig.bridge.opt_tagged_only') }}
+              </option>
             </select>
           </div>
           <div class="form-group form-group--checkbox">
             <label>
               <input v-model="newPort.ingress_filtering" type="checkbox" />
-              Ingress Filtering (Descartar VLANs no registradas)
+              {{ t('webfig.bridge.lbl_ingress_filtering') }}
             </label>
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreatePortModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Asignar con Safe Mode
+              {{ t('webfig.bridge.btn_assign_safemode') }}
             </button>
           </footer>
         </form>
@@ -961,12 +1073,19 @@
     >
       <div class="modal-card" role="dialog" aria-labelledby="modal-vlan-title" aria-modal="true">
         <header class="modal-header">
-          <h2 id="modal-vlan-title">Definir VLAN en Bridge (/interface/bridge/vlan)</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateVlanModalOpen = false">✕</button>
+          <h2 id="modal-vlan-title">{{ t('webfig.bridge.modal_define_vlan_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateVlanModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateVlan">
           <div class="form-group">
-            <label for="vlan-bridge">Bridge Destino:</label>
+            <label for="vlan-bridge">{{ t('webfig.bridge.lbl_dest_bridge') }}</label>
             <select id="vlan-bridge" v-model="newVlan.bridge" required>
               <option v-for="b in bridgesList" :key="b.name" :value="b.name">
                 {{ b.name }}
@@ -975,43 +1094,47 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="vlan-ids">VLAN IDs (Rango o Lista):</label>
+            <label for="vlan-ids">{{ t('webfig.bridge.lbl_vlan_ids_range') }}</label>
             <input
               id="vlan-ids"
               v-model="newVlan.vlan_ids"
               required
-              placeholder="ej. 10 o 10-20 o 10,20,30"
+              :placeholder="t('webfig.bridge.ph_vlan_ids')"
             />
-            <small class="form-help">Identificador 802.1Q de la VLAN (1-4094 o rango).</small>
+            <small class="form-help">{{ t('webfig.bridge.help_vlan_ids') }}</small>
           </div>
           <div class="form-group">
-            <label for="vlan-tagged">Puertos Tagged (Troncales / Trunk):</label>
+            <label for="vlan-tagged">{{ t('webfig.bridge.lbl_tagged_ports_trunk') }}</label>
             <input
               id="vlan-tagged"
               v-model="newVlan.tagged"
-              placeholder="ej. ether1,sfp-sfpplus1,bridge"
+              :placeholder="t('webfig.bridge.ph_tagged_ports')"
             />
-            <small class="form-help">Interfaces que transportan tráfico etiquetado separadas por coma.</small>
+            <small class="form-help">{{ t('webfig.bridge.help_tagged_ports') }}</small>
           </div>
           <div class="form-group">
-            <label for="vlan-untagged">Puertos Untagged (Acceso / Access):</label>
+            <label for="vlan-untagged">{{ t('webfig.bridge.lbl_untagged_ports_access') }}</label>
             <input
               id="vlan-untagged"
               v-model="newVlan.untagged"
-              placeholder="ej. ether2,ether3"
+              :placeholder="t('webfig.bridge.ph_untagged_ports')"
             />
-            <small class="form-help">Interfaces de acceso sin etiqueta para esta VLAN.</small>
+            <small class="form-help">{{ t('webfig.bridge.help_untagged_ports') }}</small>
           </div>
           <div class="form-group">
-            <label for="vlan-comment">Comentario:</label>
-            <input id="vlan-comment" v-model="newVlan.comment" placeholder="ej. VLAN Clientes Residenciales" />
+            <label for="vlan-comment">{{ t('common.comment') }}</label>
+            <input
+              id="vlan-comment"
+              v-model="newVlan.comment"
+              :placeholder="t('webfig.bridge.ph_vlan_comment')"
+            />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isCreateVlanModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Definir con Safe Mode
+              {{ t('webfig.bridge.btn_define_safemode') }}
             </button>
           </footer>
         </form>
@@ -1024,23 +1147,37 @@
       class="modal-backdrop"
       @click.self="isCreateInterfaceVlanModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-iface-vlan-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-iface-vlan-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-iface-vlan-title">Crear Subinterfaz VLAN (/interface/vlan)</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isCreateInterfaceVlanModalOpen = false">✕</button>
+          <h2 id="modal-iface-vlan-title">
+            {{ t('webfig.bridge.modal_create_iface_vlan_title') }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isCreateInterfaceVlanModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleCreateInterfaceVlan">
           <div class="form-group">
-            <label for="iface-vlan-name">Nombre de la Subinterfaz:</label>
+            <label for="iface-vlan-name">{{ t('webfig.bridge.lbl_subiface_name') }}</label>
             <input
               id="iface-vlan-name"
               v-model="newInterfaceVlan.name"
               required
-              placeholder="ej. vlan10-mgmt"
+              :placeholder="t('webfig.bridge.ph_subiface_name')"
             />
           </div>
           <div class="form-group">
-            <label for="iface-vlan-id">VLAN ID (Tag 802.1Q):</label>
+            <label for="iface-vlan-id">{{ t('webfig.bridge.lbl_vlan_id_tag') }}</label>
             <input
               id="iface-vlan-id"
               v-model.number="newInterfaceVlan.vlan_id"
@@ -1051,12 +1188,12 @@
             />
           </div>
           <div class="form-group">
-            <label for="iface-vlan-parent">Interfaz Base (Padre):</label>
+            <label for="iface-vlan-parent">{{ t('webfig.bridge.lbl_parent_iface') }}</label>
             <input
               id="iface-vlan-parent"
               v-model="newInterfaceVlan.interface"
               required
-              placeholder="ej. bridge o ether1"
+              :placeholder="t('webfig.bridge.ph_parent_iface')"
             />
           </div>
           <div class="form-group">
@@ -1071,15 +1208,23 @@
             />
           </div>
           <div class="form-group">
-            <label for="iface-vlan-comment">Comentario:</label>
-            <input id="iface-vlan-comment" v-model="newInterfaceVlan.comment" placeholder="ej. Subinterfaz Gateway para IP" />
+            <label for="iface-vlan-comment">{{ t('common.comment') }}</label>
+            <input
+              id="iface-vlan-comment"
+              v-model="newInterfaceVlan.comment"
+              :placeholder="t('webfig.bridge.ph_subiface_comment')"
+            />
           </div>
           <footer class="modal-footer">
-            <button type="button" class="btn-secondary" @click="isCreateInterfaceVlanModalOpen = false">
-              Cancelar
+            <button
+              type="button"
+              class="btn-secondary"
+              @click="isCreateInterfaceVlanModalOpen = false"
+            >
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Crear con Safe Mode
+              {{ t('webfig.bridge.btn_create_safemode') }}
             </button>
           </footer>
         </form>
@@ -1092,51 +1237,71 @@
       class="modal-backdrop"
       @click.self="isEditBridgeModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-bridge-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-bridge-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-bridge-title">Editar Bridge ({{ editBridgeForm.name }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditBridgeModalOpen = false">✕</button>
+          <h2 id="modal-edit-bridge-title">
+            {{ t('webfig.bridge.modal_edit_bridge_title', { name: editBridgeForm.name }) }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditBridgeModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateBridge">
           <div class="form-group">
-            <label for="edit-bridge-name">Nombre del Bridge:</label>
+            <label for="edit-bridge-name">{{ t('webfig.bridge.lbl_bridge_name') }}</label>
             <input id="edit-bridge-name" v-model="editBridgeForm.name" required />
           </div>
           <div class="form-group">
-            <label for="edit-bridge-protocol">Protocolo Spanning Tree (STP):</label>
+            <label for="edit-bridge-protocol">{{ t('webfig.bridge.lbl_stp_proto') }}</label>
             <select id="edit-bridge-protocol" v-model="editBridgeForm.protocol_mode">
-              <option value="rstp">RSTP (Rapid STP)</option>
-              <option value="stp">STP Estándar</option>
+              <option value="rstp">{{ t('webfig.bridge.opt_rstp') }}</option>
+              <option value="stp">{{ t('webfig.bridge.opt_stp') }}</option>
               <option value="mstp">MSTP</option>
-              <option value="none">Sin STP (None)</option>
+              <option value="none">{{ t('webfig.bridge.opt_none_stp') }}</option>
             </select>
           </div>
           <div class="form-group">
             <label for="edit-bridge-mtu">MTU:</label>
-            <input id="edit-bridge-mtu" v-model.number="editBridgeForm.mtu" type="number" min="68" max="65535" />
+            <input
+              id="edit-bridge-mtu"
+              v-model.number="editBridgeForm.mtu"
+              type="number"
+              min="68"
+              max="65535"
+            />
           </div>
           <div class="form-group form-group--checkbox">
             <label>
               <input v-model="editBridgeForm.vlan_filtering" type="checkbox" />
-              Activar VLAN Filtering (v7 Hardware Offload)
+              {{ t('webfig.bridge.lbl_vlan_filtering') }}
             </label>
           </div>
           <div class="form-group form-group--checkbox">
             <label>
               <input v-model="editBridgeForm.disabled" type="checkbox" />
-              Deshabilitado (Disabled)
+              {{ t('webfig.bridge.lbl_disabled_checkbox') }}
             </label>
           </div>
           <div class="form-group">
-            <label for="edit-bridge-comment">Comentario:</label>
+            <label for="edit-bridge-comment">{{ t('common.comment') }}</label>
             <input id="edit-bridge-comment" v-model="editBridgeForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditBridgeModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>
@@ -1149,48 +1314,73 @@
       class="modal-backdrop"
       @click.self="isEditPortModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-port-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-port-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-port-title">Editar Puerto de Bridge ({{ editPortForm.interface }})</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditPortModalOpen = false">✕</button>
+          <h2 id="modal-edit-port-title">
+            {{ t('webfig.bridge.modal_edit_port_title', { iface: editPortForm.interface }) }}
+          </h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditPortModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdatePort">
           <div class="form-group">
-            <label for="edit-port-iface">Interfaz Física:</label>
+            <label for="edit-port-iface">{{ t('webfig.bridge.lbl_phys_iface') }}</label>
             <input id="edit-port-iface" v-model="editPortForm.interface" required />
           </div>
           <div class="form-group">
-            <label for="edit-port-bridge">Bridge Destino:</label>
+            <label for="edit-port-bridge">{{ t('webfig.bridge.lbl_dest_bridge') }}</label>
             <input id="edit-port-bridge" v-model="editPortForm.bridge" required />
           </div>
           <div class="form-group">
-            <label for="edit-port-pvid">PVID (Port VLAN ID):</label>
-            <input id="edit-port-pvid" v-model.number="editPortForm.pvid" type="number" min="1" max="4094" required />
+            <label for="edit-port-pvid">{{ t('webfig.bridge.lbl_pvid') }}</label>
+            <input
+              id="edit-port-pvid"
+              v-model.number="editPortForm.pvid"
+              type="number"
+              min="1"
+              max="4094"
+              required
+            />
           </div>
           <div class="form-group">
-            <label for="edit-port-frame-types">Frame Types:</label>
+            <label for="edit-port-frame-types">{{ t('webfig.bridge.lbl_frame_types') }}</label>
             <select id="edit-port-frame-types" v-model="editPortForm.frame_types">
-              <option value="admit-all">Admit All (Tagged y Untagged)</option>
-              <option value="admit-only-untagged-and-priority-tagged">Solo Untagged (Acceso)</option>
-              <option value="admit-only-vlan-tagged">Solo Tagged (Trunk)</option>
+              <option value="admit-all">{{ t('webfig.bridge.opt_admit_all') }}</option>
+              <option value="admit-only-untagged-and-priority-tagged">
+                {{ t('webfig.bridge.opt_untagged_only') }}
+              </option>
+              <option value="admit-only-vlan-tagged">
+                {{ t('webfig.bridge.opt_tagged_only') }}
+              </option>
             </select>
           </div>
           <div class="form-group form-group--checkbox">
             <label>
               <input v-model="editPortForm.hw" type="checkbox" />
-              Hardware Offload (L2 Switch Chip)
+              {{ t('webfig.bridge.lbl_hw_offload') }}
             </label>
           </div>
           <div class="form-group">
-            <label for="edit-port-comment">Comentario:</label>
+            <label for="edit-port-comment">{{ t('common.comment') }}</label>
             <input id="edit-port-comment" v-model="editPortForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditPortModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>
@@ -1203,10 +1393,22 @@
       class="modal-backdrop"
       @click.self="isEditVlanModalOpen = false"
     >
-      <div class="modal-card" role="dialog" aria-labelledby="modal-edit-vlan-title" aria-modal="true">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-labelledby="modal-edit-vlan-title"
+        aria-modal="true"
+      >
         <header class="modal-header">
-          <h2 id="modal-edit-vlan-title">Editar VLAN en Bridge</h2>
-          <button type="button" class="btn-close" aria-label="Cerrar" @click="isEditVlanModalOpen = false">✕</button>
+          <h2 id="modal-edit-vlan-title">{{ t('webfig.bridge.modal_edit_vlan_title') }}</h2>
+          <button
+            type="button"
+            class="btn-close"
+            :aria-label="t('common.close')"
+            @click="isEditVlanModalOpen = false"
+          >
+            ✕
+          </button>
         </header>
         <form class="modal-form" @submit.prevent="handleUpdateVlan">
           <div class="form-group">
@@ -1214,28 +1416,38 @@
             <input id="edit-vlan-ids" v-model="editVlanForm.vlan_ids" required />
           </div>
           <div class="form-group">
-            <label for="edit-vlan-tagged">Puertos Tagged:</label>
+            <label for="edit-vlan-tagged">{{ t('webfig.bridge.lbl_tagged_ports') }}</label>
             <input id="edit-vlan-tagged" v-model="editVlanForm.tagged" />
           </div>
           <div class="form-group">
-            <label for="edit-vlan-untagged">Puertos Untagged:</label>
+            <label for="edit-vlan-untagged">{{ t('webfig.bridge.lbl_untagged_ports') }}</label>
             <input id="edit-vlan-untagged" v-model="editVlanForm.untagged" />
           </div>
           <div class="form-group">
-            <label for="edit-vlan-comment">Comentario:</label>
+            <label for="edit-vlan-comment">{{ t('common.comment') }}</label>
             <input id="edit-vlan-comment" v-model="editVlanForm.comment" />
           </div>
           <footer class="modal-footer">
             <button type="button" class="btn-secondary" @click="isEditVlanModalOpen = false">
-              Cancelar
+              {{ t('common.cancel') }}
             </button>
             <button type="submit" class="btn-primary" :disabled="isLoading">
-              Guardar Cambios
+              {{ t('common.save_changes') }}
             </button>
           </footer>
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="confirmModalTitle"
+      :message="confirmModalMessage"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="confirmPendingAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 

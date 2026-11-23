@@ -36,8 +36,8 @@ const mockRouters: RouterItem[] = [
     ros_version: '7.18',
     admin_state: 'PRODUCTION',
     is_reachable: false, // Router Caído
-    latitude: 10.4700,
-    longitude: -66.9100,
+    latitude: 10.47,
+    longitude: -66.91,
     network_role: 'DISTRIBUTION',
   },
 ];
@@ -53,8 +53,8 @@ const mockBoxes: OpticalBoxItem[] = [
     available_ports_count: 8,
     splitter_ratio: '1:16',
     installation_type: 'POSTE',
-    latitude: 10.4710,
-    longitude: -66.9110,
+    latitude: 10.471,
+    longitude: -66.911,
     status: 'ACTIVE',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
@@ -91,8 +91,8 @@ const mockSubscribers: SubscriberDeviceItem[] = [
     last_reachability_status: 'ONLINE',
     ping_latency_ms: 4.2,
     packet_loss_pct: 0,
-    latitude: 10.4810,
-    longitude: -66.9040,
+    latitude: 10.481,
+    longitude: -66.904,
     status: 'ACTIVE',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
@@ -337,7 +337,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     expect(wrapper.find('.router-detail-card').exists()).toBe(true);
     expect(wrapper.find('.rbac-restricted-box').exists()).toBe(true);
     expect(wrapper.find('.btn-open-webfig').exists()).toBe(false);
-    expect(wrapper.text()).toContain('Acceso a configuración WebFig restringido para ingenieros de NOC');
+    expect(wrapper.text()).toContain(
+      'Acceso a configuración WebFig restringido para ingenieros de NOC',
+    );
   });
 
   it('permite acceso a consola WebFig para administradores e ingenieros de NOC', async () => {
@@ -396,7 +398,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     // El botón de WebFig NUNCA debe existir en el DOM
     expect(wrapper.find('.btn-open-webfig').exists()).toBe(false);
     expect(wrapper.find('.field-view-indicator').exists()).toBe(true);
-    expect(wrapper.text()).toContain('Modo Operaciones de Campo: WebFig estrictamente deshabilitado');
+    expect(wrapper.text()).toContain(
+      'Modo Operaciones de Campo: WebFig estrictamente deshabilitado',
+    );
     // Muestra el semáforo de salud del router
     expect(wrapper.find('.router-health-pill').exists()).toBe(true);
     expect(wrapper.text()).toContain('ONLINE / OPERATIVO');
@@ -404,11 +408,61 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
   it('agrupa correctamente múltiples routers co-ubicados (ej. 5 equipos en Guacara) y despliega tarjeta de sitio compartido', async () => {
     const guacaraRouters: RouterItem[] = [
-      { id: 'r2', tenant_id: 't-1', display_name: 'r2', ip_address: '10.2.0.2', latitude: 10.230979, longitude: -67.880417, admin_state: 'PRODUCTION', is_reachable: true, serial_number: 'SN-R2' } as RouterItem,
-      { id: 'r3', tenant_id: 't-1', display_name: 'r3', ip_address: '10.2.0.3', latitude: 10.230970, longitude: -67.880410, admin_state: 'PRODUCTION', is_reachable: true, serial_number: 'SN-R3' } as RouterItem,
-      { id: 'r4', tenant_id: 't-1', display_name: 'r4', ip_address: '10.2.0.4', latitude: 10.230970, longitude: -67.880410, admin_state: 'PRODUCTION', is_reachable: true, serial_number: 'SN-R4' } as RouterItem,
-      { id: 'r5', tenant_id: 't-1', display_name: 'r5', ip_address: '10.2.0.5', latitude: 10.230970, longitude: -67.880410, admin_state: 'PRODUCTION', is_reachable: true, serial_number: 'SN-R5' } as RouterItem,
-      { id: 'r6', tenant_id: 't-1', display_name: 'r6', ip_address: '10.2.0.6', latitude: 10.230970, longitude: -67.880410, admin_state: 'PRODUCTION', is_reachable: true, serial_number: 'SN-R6' } as RouterItem,
+      {
+        id: 'r2',
+        tenant_id: 't-1',
+        display_name: 'r2',
+        ip_address: '10.2.0.2',
+        latitude: 10.230979,
+        longitude: -67.880417,
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        serial_number: 'SN-R2',
+      } as RouterItem,
+      {
+        id: 'r3',
+        tenant_id: 't-1',
+        display_name: 'r3',
+        ip_address: '10.2.0.3',
+        latitude: 10.23097,
+        longitude: -67.88041,
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        serial_number: 'SN-R3',
+      } as RouterItem,
+      {
+        id: 'r4',
+        tenant_id: 't-1',
+        display_name: 'r4',
+        ip_address: '10.2.0.4',
+        latitude: 10.23097,
+        longitude: -67.88041,
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        serial_number: 'SN-R4',
+      } as RouterItem,
+      {
+        id: 'r5',
+        tenant_id: 't-1',
+        display_name: 'r5',
+        ip_address: '10.2.0.5',
+        latitude: 10.23097,
+        longitude: -67.88041,
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        serial_number: 'SN-R5',
+      } as RouterItem,
+      {
+        id: 'r6',
+        tenant_id: 't-1',
+        display_name: 'r6',
+        ip_address: '10.2.0.6',
+        latitude: 10.23097,
+        longitude: -67.88041,
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        serial_number: 'SN-R6',
+      } as RouterItem,
     ];
 
     const wrapper = mount(UnifiedNetworkMap, {
@@ -423,7 +477,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     });
 
     const vm = wrapper.vm as unknown as {
-      buildLocationGroups: (r: RouterItem[]) => Array<{ lat: number; lng: number; routers: RouterItem[] }>;
+      buildLocationGroups: (
+        r: RouterItem[],
+      ) => Array<{ lat: number; lng: number; routers: RouterItem[] }>;
       activeLocationGroup: { lat: number; lng: number; routers: RouterItem[] } | null;
     };
 
@@ -542,8 +598,8 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       ros_version: '7.18',
       admin_state: 'MAINTENANCE',
       is_reachable: false, // Inalcanzable temporalmente debido al trabajo
-      latitude: 10.4900,
-      longitude: -66.9200,
+      latitude: 10.49,
+      longitude: -66.92,
       network_role: 'EDGE',
     };
 
@@ -697,8 +753,8 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
         ros_version: '7.18',
         admin_state: 'PRODUCTION',
         is_reachable: true,
-        latitude: 10.2450,
-        longitude: -67.8900,
+        latitude: 10.245,
+        longitude: -67.89,
         network_role: 'DISTRIBUTION',
       },
     ];
@@ -774,10 +830,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     });
 
     await wrapper.vm.$nextTick();
-    expect(mockMapInstance.setView).toHaveBeenCalledWith(
-      [10.2323, -67.8798],
-      expect.any(Number),
-    );
+    expect(mockMapInstance.setView).toHaveBeenCalledWith([10.2323, -67.8798], expect.any(Number));
   });
 
   it('encuadra sobre abonados y cajas NAP en modo subscribers', async () => {
@@ -839,11 +892,10 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
     await wrapper.vm.$nextTick();
 
-    (wrapper.vm as unknown as { fitMapToActiveNodes: (force?: boolean) => void }).fitMapToActiveNodes(true);
-    expect(mockMapInstance.setView).toHaveBeenCalledWith(
-      [10.25, -67.6],
-      expect.any(Number),
-    );
+    (
+      wrapper.vm as unknown as { fitMapToActiveNodes: (force?: boolean) => void }
+    ).fitMapToActiveNodes(true);
+    expect(mockMapInstance.setView).toHaveBeenCalledWith([10.25, -67.6], expect.any(Number));
 
     authStore.tenantFeatures = {
       hq_latitude: 10.4806,
@@ -851,10 +903,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     };
     await wrapper.vm.$nextTick();
 
-    expect(mockMapInstance.setView).toHaveBeenCalledWith(
-      [10.4806, -66.9036],
-      expect.any(Number),
-    );
+    expect(mockMapInstance.setView).toHaveBeenCalledWith([10.4806, -66.9036], expect.any(Number));
   });
 
   it('posiciona .unified-detail-drawer a la izquierda (.unified-detail-drawer--wallboard) en modo wallboard para no solapar el HUD de eventos (Spec 110)', async () => {
@@ -973,4 +1022,3 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     wrapper.unmount();
   });
 });
-

@@ -7,7 +7,9 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.core.dispatch_security import validate_no_reserved_internal_keys
 
 
 class StrictBaseModel(BaseModel):
@@ -26,6 +28,12 @@ class NotificationChannelCreateRequest(StrictBaseModel):
         default_factory=lambda: ["ROUTER_OFFLINE", "ROUTER_ONLINE", "DEGRADED_HIGH_LOAD", "SSL_MISMATCH"]
     )
 
+    @field_validator("config", mode="after")
+    @classmethod
+    def _reject_reserved_config(cls, v: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = validate_no_reserved_internal_keys(v, field_name="config")
+        return result
+
 
 class NotificationChannelUpdateRequest(StrictBaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -33,6 +41,13 @@ class NotificationChannelUpdateRequest(StrictBaseModel):
     is_enabled: bool | None = None
     config: dict[str, Any] | None = None
     subscribed_events: list[str] | None = None
+
+    @field_validator("config", mode="after")
+    @classmethod
+    def _reject_reserved_config(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is not None:
+            validate_no_reserved_internal_keys(v, field_name="config")
+        return v
 
 
 class NotificationChannelResponse(StrictBaseModel):

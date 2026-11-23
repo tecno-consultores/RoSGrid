@@ -4,6 +4,9 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t } = useI18n();
 
   const emit = defineEmits<{
     (e: 'close'): void;
@@ -51,13 +54,27 @@
         ip_family: 'IPv6',
         role: 'CUSTOMER_CORPORATE',
         default_child_prefix_len: 64,
-        description: `Corporativo: ${corpForm.value.clientName} (Contrato: ${corpForm.value.contractCode || 'N/A'}) - DNS: ${corpForm.value.reverseDnsNs}`,
+        description: t('ipam.corp_ipv6_modal.desc_template', {
+          client: corpForm.value.clientName,
+          contract: corpForm.value.contractCode || 'N/A',
+          dns: corpForm.value.reverseDnsNs,
+        }),
       });
-      alert(`Prefijo Corporativo ${calculatedPrefixPreview.value} asignado exitosamente.`);
+      alert(t('ipam.corp_ipv6_modal.msg_assigned', { prefix: calculatedPrefixPreview.value }));
       emit('close');
     } catch (rawErr: unknown) {
-      const err = rawErr as { detail?: string; message?: string; status?: number; response?: { status?: number; data?: { detail?: string; message?: string } } };
-      alert(err?.detail || err?.response?.data?.detail || err?.message || 'Error al asignar prefijo corporativo');
+      const err = rawErr as {
+        detail?: string;
+        message?: string;
+        status?: number;
+        response?: { status?: number; data?: { detail?: string; message?: string } };
+      };
+      alert(
+        err?.detail ||
+          err?.response?.data?.detail ||
+          err?.message ||
+          t('ipam.corp_ipv6_modal.err_assign'),
+      );
     }
   }
 
@@ -84,33 +101,37 @@
   <div class="rg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="corp-modal-title">
     <div class="rg-modal rg-modal--corp">
       <header class="modal-header">
-        <h3 id="corp-modal-title">🏢 Gestor de Asignación IPv6 Corporativo</h3>
-        <button type="button" class="btn-close" aria-label="Cerrar modal" @click="emit('close')">
+        <h3 id="corp-modal-title">{{ t('ipam.corp_ipv6_modal.title') }}</h3>
+        <button
+          type="button"
+          class="btn-close"
+          :aria-label="t('common.close')"
+          @click="emit('close')"
+        >
           ✕
         </button>
       </header>
 
       <form class="modal-body" @submit.prevent="handleAssignCorporatePrefix">
         <div class="info-banner">
-          Permite segmentar bloques dedicados (<strong>/48</strong>, <strong>/52</strong> o
-          <strong>/56</strong>) para empresas con múltiples VLANs, infraestructura interna o sesión
-          BGP directa.
+          {{ t('ipam.corp_ipv6_modal.info_banner_pre') }}<strong>/48</strong>, <strong>/52</strong>
+          {{ t('common.or') }} <strong>/56</strong>{{ t('ipam.corp_ipv6_modal.info_banner_post') }}
         </div>
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <label for="corp-client">Razón Social / Cliente Corporativo</label>
+            <label for="corp-client">{{ t('ipam.corp_ipv6_modal.lbl_client') }}</label>
             <input
               id="corp-client"
               v-model="corpForm.clientName"
               type="text"
               class="rg-input"
-              placeholder="Ej: Banco Mercantil / Torre Caracas"
+              :placeholder="t('ipam.corp_ipv6_modal.ph_client')"
               required
             />
           </div>
           <div class="form-group w-30">
-            <label for="corp-contract">Contrato / RIF</label>
+            <label for="corp-contract">{{ t('ipam.corp_ipv6_modal.lbl_contract') }}</label>
             <input
               id="corp-contract"
               v-model="corpForm.contractCode"
@@ -123,65 +144,67 @@
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <label for="corp-supernet">Supernet Padre (Bloque Proveedor)</label>
+            <label for="corp-supernet">{{ t('ipam.corp_ipv6_modal.lbl_supernet') }}</label>
             <select id="corp-supernet" v-model="corpForm.baseSupernetId" class="rg-input">
-              <option value="">Seleccionar Supernet IPv6...</option>
+              <option value="">{{ t('ipam.corp_ipv6_modal.opt_select_supernet') }}</option>
               <option v-for="sup in availableV6Supernets" :key="sup.id" :value="sup.id">
-                {{ sup.prefix }} ({{ sup.description || 'Corporativo' }})
+                {{ sup.prefix }} ({{
+                  sup.description || t('ipam.corp_ipv6_modal.corporate_fallback')
+                }})
               </option>
             </select>
           </div>
           <div class="form-group w-30">
-            <label for="corp-len">Tamaño de Bloque</label>
+            <label for="corp-len">{{ t('ipam.corp_ipv6_modal.lbl_block_size') }}</label>
             <select id="corp-len" v-model.number="corpForm.prefixLength" class="rg-input">
-              <option :value="48">/48 (Enterprise - 65k subredes)</option>
-              <option :value="52">/52 (Medium - 4k subredes)</option>
-              <option :value="56">/56 (Branch - 256 subredes)</option>
+              <option :value="48">{{ t('ipam.corp_ipv6_modal.opt_48') }}</option>
+              <option :value="52">{{ t('ipam.corp_ipv6_modal.opt_52') }}</option>
+              <option :value="56">{{ t('ipam.corp_ipv6_modal.opt_56') }}</option>
             </select>
           </div>
         </div>
 
         <div class="form-row">
           <div class="form-group flex-1">
-            <label for="corp-dns">Delegación Reverse DNS (ip6.arpa NS)</label>
+            <label for="corp-dns">{{ t('ipam.corp_ipv6_modal.lbl_reverse_dns') }}</label>
             <input
               id="corp-dns"
               v-model="corpForm.reverseDnsNs"
               type="text"
               class="rg-input"
-              placeholder="ns1.dominio-cliente.com"
+              :placeholder="t('ipam.corp_ipv6_modal.ph_reverse_dns')"
             />
           </div>
           <div class="form-group w-30">
-            <label for="corp-asn">ASN Propio (BGP)</label>
+            <label for="corp-asn">{{ t('ipam.corp_ipv6_modal.lbl_asn') }}</label>
             <input
               id="corp-asn"
               v-model="corpForm.bgpAsn"
               type="text"
               class="rg-input"
-              placeholder="Ej: AS65100"
+              :placeholder="t('ipam.corp_ipv6_modal.ph_asn')"
             />
           </div>
         </div>
 
         <!-- Preview del Prefijo -->
         <div class="preview-box">
-          <div class="preview-label">Prefijo Asignado a Delegar:</div>
+          <div class="preview-label">{{ t('ipam.corp_ipv6_modal.preview_label') }}</div>
           <div class="preview-cidr">{{ calculatedPrefixPreview }}</div>
-          <div class="preview-command-label">Comando RouterOS CLI generado:</div>
+          <div class="preview-command-label">{{ t('ipam.corp_ipv6_modal.preview_cmd_label') }}</div>
           <code class="preview-command">{{ generatedMikrotikCommand }}</code>
         </div>
 
         <footer class="modal-footer">
           <button type="button" class="btn-rg btn-rg--secondary" @click="emit('close')">
-            Cancelar
+            {{ t('common.cancel') }}
           </button>
           <button
             type="submit"
             class="btn-rg btn-rg--purple"
             :disabled="!corpForm.clientName.trim() || !calculatedPrefixPreview"
           >
-            ✅ Delegar Bloque Corporativo
+            {{ t('ipam.corp_ipv6_modal.btn_submit') }}
           </button>
         </footer>
       </form>

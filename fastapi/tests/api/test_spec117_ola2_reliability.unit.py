@@ -58,6 +58,7 @@ from src.redis_layer.sessions import (
     rotate_refresh_token,
     validate_and_touch_session_activity,
 )
+from src.schemas.sessions import WallboardHeartbeatRequest
 from src.services.cve_matcher import CVE_CATALOG_REDIS_KEY, load_cve_catalog_async
 from src.services.diagnostic_governor import DiagnosticGovernor
 from src.services.diagnostics_and_siem import (
@@ -251,7 +252,7 @@ async def test_sessions_idle_timeout_noc_heartbeat_lua_rotation_and_zremrangebys
             },
         )
         hb_res = await wallboard_session_heartbeat(
-            payload={"current_view_path": "/noc-wallboard"},
+            payload=WallboardHeartbeatRequest(current_view_path="/noc-wallboard"),
             claims={"tid": tid, "sid": sid_noc, "rol": SystemRoleEnum.NOC_MONITOR.value},
         )
         assert hb_res["status"] == "alive"
@@ -260,7 +261,7 @@ async def test_sessions_idle_timeout_noc_heartbeat_lua_rotation_and_zremrangebys
 
         with pytest.raises(HTTPException) as exc_hb_403:
             await wallboard_session_heartbeat(
-                payload={"current_view_path": "/inventory"},
+                payload=WallboardHeartbeatRequest(current_view_path="/inventory"),
                 claims={"tid": tid, "sid": sid_noc, "rol": SystemRoleEnum.NOC_MONITOR.value},
             )
         assert exc_hb_403.value.status_code == 403
@@ -595,6 +596,7 @@ async def test_workers_pool_release_two_phase_vault_poller_backup_runner_beacon_
     bad_http.__aenter__ = AsyncMock(return_value=bad_http)
     bad_http.__aexit__ = AsyncMock(return_value=None)
     bad_http.get = AsyncMock(return_value=bad_resp)
+    monkeypatch.setattr(settings, "ROSGRID_ENV", "qa_test")
     monkeypatch.setattr(settings, "ROSGRID_VERSION_CHECK_ENABLED", True)
     with (
         patch.object(version_check_worker, "get_redis_client", return_value=redis),
@@ -913,20 +915,20 @@ async def test_ola2_deep_branch_coverage_ssrf_safemode_governor_deps_and_webfig(
 
     with pytest.raises(HTTPException) as exc_hb_role:
         await sessions_api.wallboard_session_heartbeat(
-            payload={"current_view_path": "/noc-wallboard"},
+            payload=WallboardHeartbeatRequest(current_view_path="/noc-wallboard"),
             claims={"tid": str(tid), "sub": str(uuid.uuid4()), "sid": "s1", "rol": SystemRoleEnum.TENANT_ADMIN.value},
         )
     assert exc_hb_role.value.status_code == 403
     with pytest.raises(HTTPException) as exc_hb_view:
         await sessions_api.wallboard_session_heartbeat(
-            payload={"current_view_path": "/users"},
+            payload=WallboardHeartbeatRequest(current_view_path="/users"),
             claims={"tid": str(tid), "sub": str(uuid.uuid4()), "sid": "s1", "rol": SystemRoleEnum.NOC_MONITOR.value},
         )
     assert exc_hb_view.value.status_code == 403
     with patch("src.redis_layer.sessions.get_redis_client", return_value=redis):
         with pytest.raises(HTTPException) as exc_hb_sid:
             await sessions_api.wallboard_session_heartbeat(
-                payload={"current_view_path": "/noc-wallboard"},
+                payload=WallboardHeartbeatRequest(current_view_path="/noc-wallboard"),
                 claims={
                     "tid": str(tid),
                     "sub": str(uuid.uuid4()),

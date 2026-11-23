@@ -148,7 +148,9 @@ describe('useContextualHelp & helpCatalog — Ayuda Contextual en Pantalla (Hito
 
     setLocale('en');
     expect(help.currentHelpEntry.value.title).toContain('Router Inventory');
-    expect(help.allHelpTopics.value.some((topic) => topic.title.includes('Global Command Center'))).toBe(true);
+    expect(
+      help.allHelpTopics.value.some((topic) => topic.title.includes('Global Command Center')),
+    ).toBe(true);
 
     const fwEn = getHelpEntryByKey('FirewallRules', 'en');
     expect(fwEn.title).toContain('Firewall');

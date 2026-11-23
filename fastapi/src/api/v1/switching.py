@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_feature, require_roles
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
+from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
+from src.mikrotik.client import MikrotikConnectionError, MikrotikTimeoutError
+from src.mikrotik.ssl_tofu import MikrotikSSLError
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
 from src.schemas.enterprise import (
@@ -75,15 +78,20 @@ async def get_dhcp_snooping_state(
     if not router_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    _, client = await get_router_and_client(router_id, claims, db)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         bridges = await client.get("/interface/bridge")
         ports = await client.get("/interface/bridge/port")
 
         if isinstance(bridges, list):
             return _parse_bridge_snooping_states(bridges, ports if isinstance(ports, list) else [])
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Sondeo REST de DHCP Snooping: %s", exc)
+    finally:
+        if client is not None and hasattr(client, "close"):
+            await client.close()
 
     return []
 
@@ -126,6 +134,25 @@ def _parse_bridge_snooping_states(
     return states
 
 
+_TRANSPORT_ERRORS = (
+    ConnectionError,
+    TimeoutError,
+    OSError,
+    MikrotikConnectionError,
+    MikrotikTimeoutError,
+    MikrotikSSLError,
+)
+
+
+async def _post_port_trusted_best_effort(client: Any, port_name: str, trusted: str) -> None:
+    try:
+        await client.post("/interface/bridge/port/set", json_data={"numbers": port_name, "trusted": trusted})
+    except _TRANSPORT_ERRORS:
+        raise
+    except Exception as exc:
+        logger.debug("No se pudo marcar puerto %s como trusted=%s: %s", port_name, trusted, exc)
+
+
 async def _mutate_bridge_snooping_on_ros(
     client: Any,
     payload: DhcpSnoopingEnableRequest,
@@ -154,28 +181,52 @@ async def _mutate_bridge_snooping_on_ros(
                     "add-dhcp-option82": opt82_str,
                 },
             )
+        except _TRANSPORT_ERRORS:
+            raise
         except Exception as exc:
             logger.debug("RouterOS omitió add-dhcp-option82 en bridge %s: %s", payload.bridge_name, exc)
 
     # 3. Configurar puertos trusted / untrusted
     for p_trusted in trusted_list:
-        try:
-            await client.post(
-                "/interface/bridge/port/set",
-                json_data={"numbers": p_trusted, "trusted": "yes"},
-            )
-        except Exception as exc:
-            logger.debug("No se pudo marcar puerto %s como trusted: %s", p_trusted, exc)
+        await _post_port_trusted_best_effort(client, p_trusted, "yes")
 
     for p_untrusted in payload.untrusted_ports:
         if p_untrusted not in trusted_list:
-            try:
-                await client.post(
-                    "/interface/bridge/port/set",
-                    json_data={"numbers": p_untrusted, "trusted": "no"},
-                )
-            except Exception as exc:
-                logger.debug("No se pudo marcar puerto %s como untrusted: %s", p_untrusted, exc)
+            await _post_port_trusted_best_effort(client, p_untrusted, "no")
+
+
+async def _audit_switching_outcome(
+    db: AsyncSession,
+    claims: dict[str, Any],
+    request: Request,
+    tenant_id: uuid.UUID,
+    router_obj: Router,
+    *,
+    event_category: str,
+    event_action: str,
+    before_state: dict[str, Any],
+    after_state: dict[str, Any],
+    status_code: int,
+) -> Any:
+    actor = build_audit_actor(claims, request)
+    log_entry = await write_audit_log(
+        session=db,
+        tenant_id=tenant_id,
+        actor_user_id=actor["actor_user_id"],
+        actor_username=actor["actor_username"],
+        actor_role=actor["actor_role"],
+        actor_ip=actor["actor_ip"],
+        actor_user_agent=actor["actor_user_agent"],
+        event_category=event_category,
+        event_action=event_action,
+        router_id=router_obj.id,
+        router_display_name=router_obj.display_name,
+        before_state=before_state,
+        after_state=after_state,
+        status_code=status_code,
+    )
+    await db.commit()
+    return log_entry
 
 
 @router.post(
@@ -202,6 +253,8 @@ async def enable_dhcp_snooping(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     trusted_list = list(payload.trusted_ports)
+    action_name = "ENABLE_DHCP_SNOOPING" if payload.enabled else "DISABLE_DHCP_SNOOPING"
+    before_state = {"snooping": not payload.enabled}
 
     _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
@@ -216,25 +269,61 @@ async def enable_dhcp_snooping(
             action="enable_snooping",
             coro_fn=_apply_snooping,
         )
-    except HTTPException:
+    except HTTPException as http_exc:
+        await _audit_switching_outcome(
+            db,
+            claims,
+            request,
+            tenant_id,
+            router_obj,
+            event_category="SWITCHING_SECURITY",
+            event_action=action_name,
+            before_state=before_state,
+            after_state={
+                "bridge": payload.bridge_name,
+                "enabled": payload.enabled,
+                "status": "FAILED",
+                "error": str(http_exc.detail)[:255],
+            },
+            status_code=http_exc.status_code,
+        )
         raise
     except Exception as exc:
-        logger.warning("Simulación de configuración DHCP Snooping: %s", exc)
+        logger.warning("Fallo al ejecutar Safe Mode en DHCP Snooping: %s", exc)
+        await _audit_switching_outcome(
+            db,
+            claims,
+            request,
+            tenant_id,
+            router_obj,
+            event_category="SWITCHING_SECURITY",
+            event_action=action_name,
+            before_state=before_state,
+            after_state={
+                "bridge": payload.bridge_name,
+                "enabled": payload.enabled,
+                "status": "FAILED",
+                "error": str(exc)[:255],
+            },
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo configurar DHCP Snooping en el router bajo Safe Mode: {exc}",
+        ) from exc
+    finally:
+        if client is not None and hasattr(client, "close"):
+            await client.close()
 
-    actor = build_audit_actor(claims, request)
-    await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_user_id=actor["actor_user_id"],
-        actor_username=actor["actor_username"],
-        actor_role=actor["actor_role"],
-        actor_ip=actor["actor_ip"],
-        actor_user_agent=actor["actor_user_agent"],
+    await _audit_switching_outcome(
+        db,
+        claims,
+        request,
+        tenant_id,
+        router_obj,
         event_category="SWITCHING_SECURITY",
-        event_action="ENABLE_DHCP_SNOOPING" if payload.enabled else "DISABLE_DHCP_SNOOPING",
-        router_id=router_obj.id,
-        router_display_name=router_obj.display_name,
-        before_state={"snooping": not payload.enabled},
+        event_action=action_name,
+        before_state=before_state,
         after_state={
             "bridge": payload.bridge_name,
             "enabled": payload.enabled,
@@ -243,7 +332,6 @@ async def enable_dhcp_snooping(
         },
         status_code=200,
     )
-    await db.commit()
 
     remaining_untrusted = [p for p in payload.untrusted_ports if p not in trusted_list]
     return DhcpSnoopingState(
@@ -278,8 +366,8 @@ async def list_rogue_dhcp_alerts(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     alerts: list[RogueDhcpAlertItem] = []
+    _, client = await get_router_and_client(router_id, claims, db)
     try:
-        _, client = await get_router_and_client(router_id, claims, db)
         ros_alerts = await client.get("/ip/dhcp-server/alert")
         if isinstance(ros_alerts, list):
             for idx, a in enumerate(ros_alerts):
@@ -298,9 +386,14 @@ async def list_rogue_dhcp_alerts(
                         )
                     )
         return alerts
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.debug("Sondeo de /ip/dhcp-server/alert en router %s: %s", router_id, exc)
         return []
+    finally:
+        if client is not None and hasattr(client, "close"):
+            await client.close()
 
 
 @router.post(
@@ -318,6 +411,7 @@ async def isolate_rogue_port(
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> RogueDhcpIsolatePortResponse:
+    interface_name = validate_ros_item_id(payload.interface_name, field_name="interface_name")
     tenant_id = uuid.UUID(str(claims["tid"]))
 
     r_stmt = select(Router).where(Router.id == payload.router_id, Router.tenant_id == tenant_id)
@@ -326,11 +420,12 @@ async def isolate_rogue_port(
     if not router_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    before_state = {"interface": interface_name, "state": "UP"}
     _, client = await get_router_and_client(router_obj.id, claims, db, require_write=True)
     try:
 
         async def _disable_port() -> dict[str, Any]:
-            await client.patch(f"/interface/{payload.interface_name}", json_data={"disabled": "true"})
+            await client.patch(f"/interface/{interface_name}", json_data={"disabled": "true"})
             return {"isolated": True}
 
         await execute_safe_mutation(
@@ -339,33 +434,68 @@ async def isolate_rogue_port(
             action="isolate_port",
             coro_fn=_disable_port,
         )
-    except HTTPException:
+    except HTTPException as http_exc:
+        await _audit_switching_outcome(
+            db,
+            claims,
+            request,
+            tenant_id,
+            router_obj,
+            event_category="ROGUE_DHCP_MITIGATION",
+            event_action="ISOLATE_SWITCH_PORT",
+            before_state=before_state,
+            after_state={
+                "interface": interface_name,
+                "state": "ISOLATION_FAILED",
+                "reason": payload.reason,
+                "error": str(http_exc.detail)[:255],
+            },
+            status_code=http_exc.status_code,
+        )
         raise
     except Exception as exc:
-        logger.warning("Simulación de aislamiento de puerto rogue DHCP: %s", exc)
+        logger.warning("Fallo al ejecutar Safe Mode en puerto rogue DHCP en router %s: %s", router_obj.id, exc)
+        await _audit_switching_outcome(
+            db,
+            claims,
+            request,
+            tenant_id,
+            router_obj,
+            event_category="ROGUE_DHCP_MITIGATION",
+            event_action="ISOLATE_SWITCH_PORT",
+            before_state=before_state,
+            after_state={
+                "interface": interface_name,
+                "state": "ISOLATION_FAILED",
+                "reason": payload.reason,
+                "error": str(exc)[:255],
+            },
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo aislar el puerto afectado por Rogue DHCP bajo Safe Mode: {exc}",
+        ) from exc
+    finally:
+        if client is not None and hasattr(client, "close"):
+            await client.close()
 
-    actor = build_audit_actor(claims, request)
-    log_entry = await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_user_id=actor["actor_user_id"],
-        actor_username=actor["actor_username"],
-        actor_role=actor["actor_role"],
-        actor_ip=actor["actor_ip"],
-        actor_user_agent=actor["actor_user_agent"],
+    log_entry = await _audit_switching_outcome(
+        db,
+        claims,
+        request,
+        tenant_id,
+        router_obj,
         event_category="ROGUE_DHCP_MITIGATION",
         event_action="ISOLATE_SWITCH_PORT",
-        router_id=router_obj.id,
-        router_display_name=router_obj.display_name,
-        before_state={"interface": payload.interface_name, "state": "UP"},
-        after_state={"interface": payload.interface_name, "state": "ADMIN_DISABLED", "reason": payload.reason},
+        before_state=before_state,
+        after_state={"interface": interface_name, "state": "ADMIN_DISABLED", "reason": payload.reason},
         status_code=200,
     )
-    await db.commit()
 
     return RogueDhcpIsolatePortResponse(
         router_id=router_obj.id,
-        interface_name=payload.interface_name,
+        interface_name=interface_name,
         isolated=True,
         executed_under_safemode=True,
         audit_log_id=str(log_entry.id),

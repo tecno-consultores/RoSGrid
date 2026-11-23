@@ -4,7 +4,10 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
+  import { useI18n } from '@/composables/useI18n';
   import type { IPAMAddress, IPAMPrefix } from '@/types';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     prefix: IPAMPrefix;
@@ -79,7 +82,7 @@
         address: `${ipBase.value}.${octet}/32`,
         ip_family: 'IPv4',
         status: 'RESERVED',
-        description: 'Dirección Libre - Lista para aprovisionamiento',
+        description: t('ipam.ip_grid_modal.free_description'),
         created_at: '',
         updated_at: '',
       };
@@ -92,33 +95,47 @@
     <div class="rg-modal rg-modal--grid">
       <header class="modal-header">
         <div class="header-left">
-          <h3 id="grid-modal-title">🔲 Matriz Visual de Direcciones IP (/24)</h3>
+          <h3 id="grid-modal-title">{{ t('ipam.ip_grid_modal.title') }}</h3>
           <span class="prefix-tag">{{ prefix.prefix }}</span>
         </div>
-        <button type="button" class="btn-close" aria-label="Cerrar matriz" @click="emit('close')">
+        <button
+          type="button"
+          class="btn-close"
+          :aria-label="t('ipam.ip_grid_modal.close_aria')"
+          @click="emit('close')"
+        >
           ✕
         </button>
       </header>
 
       <!-- Leyenda de colores -->
       <div class="grid-legend">
-        <div class="legend-item"><span class="legend-dot tile--available" /> Disponible</div>
-        <div class="legend-item"><span class="legend-dot tile--allocated" /> Asignada / Fija</div>
-        <div class="legend-item"><span class="legend-dot tile--pool" /> Pool PPPoE/DHCP</div>
         <div class="legend-item">
-          <span class="legend-dot tile--soft-locked" /> Soft-Lock (5 min)
+          <span class="legend-dot tile--available" /> {{ t('ipam.ip_grid_modal.legend_available') }}
         </div>
-        <div class="legend-item"><span class="legend-dot tile--reserved" /> Red / Broadcast</div>
+        <div class="legend-item">
+          <span class="legend-dot tile--allocated" /> {{ t('ipam.ip_grid_modal.legend_allocated') }}
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot tile--pool" /> {{ t('ipam.ip_grid_modal.legend_pool') }}
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot tile--soft-locked" />
+          {{ t('ipam.ip_grid_modal.legend_soft_lock') }}
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot tile--reserved" /> {{ t('ipam.ip_grid_modal.legend_reserved') }}
+        </div>
       </div>
 
       <!-- Cuadrícula 16x16 (256 hosts) -->
-      <div class="grid-container" aria-label="Cuadrícula de 256 IPs">
+      <div class="grid-container" :aria-label="t('ipam.ip_grid_modal.grid_aria')">
         <button
           v-for="octet in 256"
           :key="octet - 1"
           type="button"
           :class="['ip-tile', getTileClass(octet - 1)]"
-          :title="`IP: .${octet - 1}`"
+          :title="t('ipam.ip_grid_modal.tile_title', { octet: octet - 1 })"
           @click="handleSelectTile(octet - 1)"
         >
           {{ octet - 1 }}
@@ -134,19 +151,23 @@
           </span>
         </div>
         <div class="detail-body">
-          <p><strong>Descripción:</strong> {{ selectedIpInfo.description || 'Sin notas' }}</p>
+          <p>
+            <strong>{{ t('ipam.ip_grid_modal.lbl_description') }}</strong>
+            {{ selectedIpInfo.description || t('ipam.ip_grid_modal.no_notes') }}
+          </p>
           <p v-if="selectedIpInfo.mac_address">
-            <strong>MAC:</strong> {{ selectedIpInfo.mac_address }}
+            <strong>{{ t('ipam.ip_grid_modal.lbl_mac') }}</strong> {{ selectedIpInfo.mac_address }}
           </p>
           <p v-if="selectedIpInfo.interface_name">
-            <strong>Interfaz:</strong> {{ selectedIpInfo.interface_name }}
+            <strong>{{ t('ipam.ip_grid_modal.lbl_interface') }}</strong>
+            {{ selectedIpInfo.interface_name }}
           </p>
         </div>
       </div>
 
       <footer class="modal-footer">
         <button type="button" class="btn-rg btn-rg--cyan" @click="emit('close')">
-          Cerrar Vista de Matriz
+          {{ t('ipam.ip_grid_modal.btn_close_footer') }}
         </button>
       </footer>
     </div>

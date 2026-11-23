@@ -36,4 +36,34 @@ describe('RgLayer2RscExportDiffModal.vue (Spec 54 — 27.16.6)', () => {
     await wrapper.find('.btn-close').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('emite refresh al cambiar opciones, muestra estado sin drift y cierra con Escape', async () => {
+    const wrapper = mount(RgLayer2RscExportDiffModal, {
+      props: {
+        isOpen: true,
+        isLoading: false,
+        exportData: {
+          ros_path: 'ip/dns',
+          exported_rsc: '/ip dns',
+          baseline_rsc: '/ip dns',
+          unified_diff: '',
+          has_drift: false,
+          backup_timestamp: '2026-10-30T12:00:00Z',
+        },
+      },
+    });
+
+    expect(wrapper.find('.drift-badge--ok').exists()).toBe(true);
+    await wrapper.find('#tab-rsc-diff').trigger('click');
+    expect(wrapper.find('.no-diff-msg').exists()).toBe(true);
+
+    const checkboxes = wrapper.findAll('.opt-label input[type="checkbox"]');
+    await checkboxes[0].setValue(false);
+    expect(wrapper.emitted('refresh')?.[0][0]).toEqual({ compact: false, hide_sensitive: true });
+
+    await wrapper.find('#btn-copy-rsc').trigger('click');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toBeTruthy();
+    wrapper.unmount();
+  });
 });

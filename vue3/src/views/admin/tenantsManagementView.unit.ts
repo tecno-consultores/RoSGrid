@@ -103,7 +103,7 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     await wrapper.find('#tenant-slug-new').setValue('isp-error');
     await wrapper.find('#admin-user').setValue('admin');
     await wrapper.find('#admin-email').setValue('admin@test.net');
-    await wrapper.find('#admin-pass').setValue('SecurePass123!');
+    await wrapper.find('#admin-pass').setValue('SecurePass2026!@#');
 
     await wrapper.find('.modal-form').trigger('submit');
     await flushPromises();
@@ -274,7 +274,6 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     expect(pushMock).toHaveBeenCalledWith('/admin/tenants/t-99/modules');
   });
 
-
   it('oculta el botón de registrar empresa si el usuario no tiene rol SUPERADMIN_GLOBAL', async () => {
     const authStore = useAuthStore();
     authStore.currentRole = 'TENANT_ADMIN';
@@ -355,7 +354,9 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
 
     const beaconCard = wrapper.find('.beacon-card');
     expect(beaconCard.exists()).toBe(true);
-    expect(beaconCard.text()).toContain('9ce21f55a851ed11a59d48b7c0ba02ad6fd2bdbe5ddf87bdaab637fb344c511f');
+    expect(beaconCard.text()).toContain(
+      '9ce21f55a851ed11a59d48b7c0ba02ad6fd2bdbe5ddf87bdaab637fb344c511f',
+    );
     expect(beaconCard.text()).toContain('7 routers (1-10)');
     expect(beaconCard.text()).toContain(new Date('2026-11-01T23:08:40Z').toLocaleString());
     expect(beaconCard.text()).not.toContain('[http_202]');
@@ -386,7 +387,9 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     await btnTrigger.trigger('click');
     await flushPromises();
 
-    expect(wrapper.find('.banner--success').text()).toContain('Latido de telemetría emitido con éxito.');
+    expect(wrapper.find('.banner--success').text()).toContain(
+      'Latido de telemetría emitido con éxito.',
+    );
     expect(beaconCard.text()).toContain(new Date('2026-11-01T23:15:00Z').toLocaleString());
   });
 
@@ -454,7 +457,9 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
         default_safemode_seconds: 45,
       }),
     );
-    expect(wrapper.text()).toContain('Datos y cuotas de "ISP Norte Renovado C.A." actualizados exitosamente.');
+    expect(wrapper.text()).toContain(
+      'Datos y cuotas de "ISP Norte Renovado C.A." actualizados exitosamente.',
+    );
   });
 
   it('permite registrar coordenadas GPS de sede principal y capturar ubicación al crear empresa (Spec 104)', async () => {
@@ -504,7 +509,7 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     await wrapper.find('#tenant-slug-new').setValue('isp-geoubicado');
     await wrapper.find('#admin-user').setValue('geoadmin');
     await wrapper.find('#admin-email').setValue('geoadmin@isp.test');
-    await wrapper.find('#admin-pass').setValue('Password123!');
+    await wrapper.find('#admin-pass').setValue('StrongPass2026!@#');
 
     const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 201,
@@ -539,6 +544,33 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     });
   });
 
+  it('rechaza contraseña de administrador débil o menor a 15 caracteres sin invocar POST (M1-E5 STIG)', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { items: [] },
+      headers: new Headers(),
+    });
+    const postSpy = vi.spyOn(http, 'post');
+
+    const wrapper = mount(TenantsManagementView);
+    await flushPromises();
+
+    await wrapper.find('#btn-open-create-tenant').trigger('click');
+    expect(wrapper.find('#admin-pass').attributes('minlength')).toBe('15');
+
+    await wrapper.find('#tenant-name').setValue('ISP Weak');
+    await wrapper.find('#tenant-slug-new').setValue('isp-weak');
+    await wrapper.find('#admin-user').setValue('weakadmin');
+    await wrapper.find('#admin-email').setValue('weak@isp.test');
+    await wrapper.find('#admin-pass').setValue('Short123!');
+
+    await wrapper.find('.modal-form').trigger('submit');
+    await flushPromises();
+
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(wrapper.find('.banner--error').text()).toContain('15 caracteres');
+  });
+
   it('permite editar coordenadas GPS de sede principal en modal de edición (Spec 104)', async () => {
     const mockTenants = [
       {
@@ -553,8 +585,8 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
         active_users_count: 1,
         default_safemode_seconds: 60,
         require_2fa_all_users: true,
-        hq_latitude: 10.200000,
-        hq_longitude: -67.800000,
+        hq_latitude: 10.2,
+        hq_longitude: -67.8,
       },
     ];
 

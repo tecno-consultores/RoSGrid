@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import RgMcpTokenModal from './RgMcpTokenModal.vue';
 import { http, type ApiResponse } from '@/api/httpClient';
+import { useI18n } from '@/composables/useI18n';
 import type { UserManagementItem, McpTokenResponse } from '@/types';
 
 const MOCK_USER_ID = 'usr-1111-2222-3333-4444';
@@ -39,8 +40,15 @@ const mockMcpResponse: McpTokenResponse = {
 };
 
 describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () => {
+  const { setLocale } = useI18n();
+
   beforeEach(() => {
+    setLocale('es');
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    setLocale('es');
   });
 
   it('no se renderiza en el DOM cuando isOpen es false', () => {
@@ -248,7 +256,9 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     expect(clientTabs.length).toBe(6);
 
     await wrapper.find('[data-client-id="claude-code"]').trigger('click');
-    expect(wrapper.find('.snippet-pre').text()).toContain('claude mcp add --transport http rosgrid');
+    expect(wrapper.find('.snippet-pre').text()).toContain(
+      'claude mcp add --transport http rosgrid',
+    );
 
     await wrapper.find('[data-client-id="codex"]').trigger('click');
     expect(wrapper.find('.snippet-pre').text()).toContain('[mcp_servers.rosgrid]');
@@ -261,5 +271,19 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
 
     await wrapper.find('[data-client-id="hermes"]').trigger('click');
     expect(wrapper.find('.snippet-pre').text()).toContain('transport: streamable_http');
+  });
+
+  it('renderiza la interfaz del modal en inglés cuando el locale es en', () => {
+    setLocale('en');
+    const wrapper = mount(RgMcpTokenModal, {
+      props: {
+        isOpen: true,
+        user: mockUser,
+      },
+    });
+
+    expect(wrapper.text()).toContain('MCP Token Generator (AI Agents)');
+    expect(wrapper.text()).toContain('Generate MCP Access Token');
+    expect(wrapper.text()).not.toContain('users_mgmt.mcp_modal.');
   });
 });

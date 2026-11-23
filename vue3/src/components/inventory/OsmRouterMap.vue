@@ -9,6 +9,9 @@
   import type { RouterItem } from '@/types';
   import { escapeHtml, sanitizeHtml } from '@/utils/security';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
+
+  const { t, locale } = useI18n();
 
   interface LocationGroup {
     lat: number;
@@ -39,7 +42,9 @@
   }>();
 
   const isHeadlessTest = computed(
-    () => typeof navigator !== 'undefined' && Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver),
+    () =>
+      typeof navigator !== 'undefined' &&
+      Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver),
   );
 
   function getTenantHqCoords(): [number, number] {
@@ -79,11 +84,11 @@
   }
 
   function createRouterIcon(color: string, label: string): L.DivIcon {
-    const safeLabel = escapeHtml(label);
+    const ariaLabel = escapeHtml(t('inventory.osm_map.pin_single_aria', { name: label }));
     return L.divIcon({
       className: 'rg-map-pin-container',
       html: `
-        <div class="rg-map-pin" style="--pin-color: ${color};" role="button" tabindex="0" aria-label="Router ${safeLabel}">
+        <div class="rg-map-pin" style="--pin-color: ${color};" role="button" tabindex="0" aria-label="${ariaLabel}">
           <div class="pin-pulse"></div>
           <div class="pin-dot"></div>
         </div>
@@ -95,11 +100,12 @@
 
   function createMultiRouterIcon(color: string, routers: RouterItem[]): L.DivIcon {
     const count = routers.length;
-    const label = escapeHtml(routers.map((r) => r.display_name).join(', '));
+    const names = routers.map((r) => r.display_name).join(', ');
+    const ariaLabel = escapeHtml(t('inventory.osm_map.pin_multi_aria', { count, names }));
     return L.divIcon({
       className: 'rg-map-pin-container',
       html: `
-        <div class="rg-map-pin rg-map-pin--multi" style="--pin-color: ${color};" role="button" tabindex="0" aria-label="Sitio con ${count} routers: ${label}">
+        <div class="rg-map-pin rg-map-pin--multi" style="--pin-color: ${color};" role="button" tabindex="0" aria-label="${ariaLabel}">
           <div class="pin-pulse pin-pulse--multi"></div>
           <div class="pin-dot pin-dot--multi">
             <span class="pin-count-badge">${count}</span>
@@ -123,12 +129,12 @@
 
     popupContent.innerHTML = sanitizeHtml(`
       <div class="popup-title"><strong>${displayName}</strong></div>
-      <div class="popup-identity">Identity: <code>${rosIdentity}</code></div>
-      <div class="popup-role">Rol: <span class="badge-role">${networkRole}</span></div>
+      <div class="popup-identity">${escapeHtml(t('inventory.osm_map.popup_identity'))} <code>${rosIdentity}</code></div>
+      <div class="popup-role">${escapeHtml(t('inventory.osm_map.popup_role'))} <span class="badge-role">${networkRole}</span></div>
       <div class="popup-meta">IP: <code>${ipAddress}</code> | v${rosVersion}</div>
       <div class="popup-actions">
         <button type="button" class="btn-popup-webfig" data-router-id="${routerId}">
-          Abrir WebFig →
+          ${escapeHtml(t('inventory.osm_map.popup_open_webfig'))}
         </button>
       </div>
     `);
@@ -154,11 +160,11 @@
     const itemsHtml = grp.routers
       .map((r) => {
         const color = getStatusColor(r);
-        let stateText = 'Operativo';
+        let stateText = t('inventory.osm_map.state_operational');
         if (!r.is_reachable) {
-          stateText = 'Desconectado';
+          stateText = t('inventory.osm_map.state_offline');
         } else if (r.admin_state === 'MAINTENANCE') {
-          stateText = 'Mantenimiento';
+          stateText = t('inventory.osm_map.state_maintenance');
         }
         const displayName = escapeHtml(r.display_name);
         const rosIdentity = escapeHtml(r.ros_identity || r.display_name);
@@ -170,20 +176,20 @@
         return `
           <div class="popup-router-item" data-router-id="${routerId}">
             <div class="router-item-header">
-              <span class="status-indicator" style="background-color: ${color};" title="${stateText}"></span>
+              <span class="status-indicator" style="background-color: ${color};" title="${escapeHtml(stateText)}"></span>
               <strong class="router-item-name" title="${displayName}">${displayName}</strong>
               <span class="badge-role">${networkRole}</span>
             </div>
             <div class="router-item-details">
-              <div>Identity: <code>${rosIdentity}</code></div>
+              <div>${escapeHtml(t('inventory.osm_map.popup_identity'))} <code>${rosIdentity}</code></div>
               <div>IP: <code>${ipAddress}</code> | v${rosVersion}</div>
             </div>
             <div class="router-item-actions">
               <button type="button" class="btn-popup-select" data-router-id="${routerId}">
-                🔍 Seleccionar
+                ${escapeHtml(t('inventory.osm_map.popup_select'))}
               </button>
               <button type="button" class="btn-popup-webfig" data-router-id="${routerId}">
-                ⚡ WebFig →
+                ${escapeHtml(t('inventory.osm_map.popup_webfig_short'))}
               </button>
             </div>
           </div>
@@ -193,8 +199,8 @@
 
     popupContent.innerHTML = sanitizeHtml(`
       <div class="popup-site-header">
-        <div class="site-badge">🏢 SITIO / NODO COMPARTIDO</div>
-        <div class="site-title">${grp.routers.length} Routers en la misma ubicación</div>
+        <div class="site-badge">${escapeHtml(t('inventory.osm_map.shared_site_badge'))}</div>
+        <div class="site-title">${escapeHtml(t('inventory.osm_map.shared_site_title', { count: grp.routers.length }))}</div>
         <div class="site-coords"><code>${Number(grp.lat).toFixed(5)}, ${Number(grp.lng).toFixed(5)}</code></div>
       </div>
       <div class="popup-routers-list">
@@ -490,6 +496,10 @@
     { deep: true },
   );
 
+  watch(locale, () => {
+    renderMarkers();
+  });
+
   watch(
     () => props.selectedRouterId,
     (id) => {
@@ -578,7 +588,7 @@
     <div
       v-if="isHeadlessTest"
       class="deterministic-grid-placeholder"
-      aria-label="Vista determinista de mapa para pruebas"
+      :aria-label="t('inventory.osm_map.deterministic_aria')"
     >
       <div v-for="r in routers" :key="r.id" class="deterministic-pin">
         {{ r.display_name }} ({{ r.latitude }}, {{ r.longitude }})
@@ -588,7 +598,7 @@
       v-else
       ref="mapContainer"
       class="osm-map-container"
-      aria-label="Mapa interactivo de routers MikroTik"
+      :aria-label="t('inventory.osm_map.map_aria')"
     ></div>
   </div>
 </template>

@@ -53,7 +53,7 @@ Esta especificación formaliza tres mejoras estructurales clave de experiencia d
 * **Componente:** `RgTenantSwitcher.vue` embebido en `RgResponsiveShell.vue`.
 * **Comportamiento por Rol:**
   - `SUPERADMIN_GLOBAL`: El recuadro es un botón interactivo con indicador de flecha `🏢 {tenantSlug} ▾`. Al hacer clic, despliega un *popover* flotante estilo Tactical NOC con buscador (`🔍 Buscar empresa...`) y lista de tenants activos.
-  - Otros Roles (`TENANT_ADMIN`, `OPERATOR`, `FIELD_TECH`): Se mantiene como un badge informativo estático sin interacción ni menú desplegable.
+  - Otros Roles (`TENANT_ADMIN`, `SUPPORT_L2`, `FIELD_TECH`): Se mantiene como un badge informativo estático sin interacción ni menú desplegable.
 * **Transición en Caliente:**
   - Al seleccionar un nuevo tenant, `authStore` actualiza el token y las llaves de tenant.
   - Se despachan automáticamente las acciones de refresco de Pinia: `inventoryStore.fetchRouters(true)`, recarga de alertas del NOC y telemetría, sin recargar la página ni perder la sesión.
@@ -108,7 +108,7 @@ Actualmente, `.rg-global-footer` es un hijo directo del flex container raíz `.r
 ### 4.1 Punto de Entrada en la Tabla de Empresas
 En `TenantsManagementView.vue`:
 * La columna de acciones de cada tenant incorpora:
-  - **Badge de Estado:** `[ 12/16 Módulos ]` (verde táctico si tiene módulos activos, gris si está en mínimos).
+  - **Badge de Estado:** `[ 12/19 Módulos ]` (verde táctico si tiene módulos activos, gris si está en mínimos).
   - **Botón Descriptivo:** `[ ⚙️ Módulos ]` (sustituyendo el ícono críptico anterior).
 
 ### 4.2 Sub-pantalla Táctica: `TenantModulesStudioView.vue`

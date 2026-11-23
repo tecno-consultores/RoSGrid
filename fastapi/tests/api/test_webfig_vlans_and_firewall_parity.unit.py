@@ -45,6 +45,10 @@ async def test_create_bridge_vlan_safe_mode(mock_claims: dict):
         disabled=False,
     )
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db_exec = MagicMock()
+    mock_db_exec.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_db_exec
     mock_client = AsyncMock()
     mock_client.put.return_value = {"ret": "*1"}
 
@@ -74,6 +78,10 @@ async def test_update_and_delete_bridge_vlan(mock_claims: dict):
         comment="Rango Expandido",
     )
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db_exec = MagicMock()
+    mock_db_exec.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_db_exec
     mock_client = AsyncMock()
     mock_client.get.return_value = {"vlan-ids": "10"}
 
@@ -112,6 +120,10 @@ async def test_create_and_delete_interface_vlan(mock_claims: dict):
         comment="Management VLAN",
     )
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db_exec = MagicMock()
+    mock_db_exec.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_db_exec
     mock_client = AsyncMock()
 
     with (
@@ -201,6 +213,10 @@ async def test_firewall_support_l2_maker_checker_interception():
     }
     mock_db = AsyncMock()
     mock_db.add = MagicMock()
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalar_one_or_none.return_value = None
+    mock_exec_res.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_exec_res
     fake_router = MagicMock(id=router_id)
     fake_client = AsyncMock()
     fake_client.__aenter__ = AsyncMock(return_value=fake_client)
@@ -305,6 +321,10 @@ async def test_webfig_vlan_l1_maker_checker_and_deduplication():
 
     mock_db = AsyncMock()
     mock_db.add = MagicMock()
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalar_one_or_none.return_value = None
+    mock_exec_res.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_exec_res
 
     # Caso negativo: usuario L1 sin permiso asignado sobre router recibe 403 antes de Maker-Checker
     mock_no_perm = MagicMock()
@@ -433,6 +453,10 @@ async def test_update_interface_invalidates_wireguard_vlan_and_bridge_caches(moc
 
     router_id = uuid.uuid4()
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db_exec = MagicMock()
+    mock_db_exec.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_db_exec
     mock_client = AsyncMock()
     mock_client.get.return_value = {".id": "*B", "name": "miprueba", "type": "wg", "mtu": "1420"}
 
@@ -474,6 +498,10 @@ async def test_ipv6_firewall_rules_and_connections_crud(mock_claims: dict) -> No
 
     router_id = uuid.uuid4()
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db_exec = MagicMock()
+    mock_db_exec.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_db_exec
     mock_client = AsyncMock()
     mock_client.get.return_value = {".id": "*v6_1", "chain": "forward", "action": "accept"}
 

@@ -32,7 +32,7 @@ async def _resolve_router_client(tenant_id: uuid.UUID, router_id: uuid.UUID) -> 
     from src.db.session import set_tenant_context
 
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, tenant_id, is_superadmin=False)
         stmt = (
             select(Router)

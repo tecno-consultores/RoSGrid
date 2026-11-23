@@ -58,9 +58,7 @@ export function useI18n() {
   ): string {
     const fallback = typeof fallbackOrParams === 'string' ? fallbackOrParams : undefined;
     const interpolationParams =
-      typeof fallbackOrParams === 'object' && fallbackOrParams !== null
-        ? fallbackOrParams
-        : params;
+      typeof fallbackOrParams === 'object' && fallbackOrParams !== null ? fallbackOrParams : params;
 
     const currentDict = dictionaries[activeLocale.value] || dictionaries.es;
     let val = getNestedValue(currentDict, key);

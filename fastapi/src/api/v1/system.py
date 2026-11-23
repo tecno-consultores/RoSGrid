@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_roles
+from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -59,7 +59,10 @@ def _resolve_tenant_key(claims: dict[str, Any]) -> str:
     "/telemetry-beacon/status",
     summary="Estado de Telemetría Anónima de Instancias Activas",
     description="Retorna el estado del latido Zero-PII, identificador anónimo irreversible y último envío.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
+        Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True)),
+    ],
 )
 async def get_beacon_status() -> dict[str, Any]:
     """Consulta el estado del latido de telemetría anónima de la instalación (CC = 1)."""
@@ -70,7 +73,10 @@ async def get_beacon_status() -> dict[str, Any]:
     "/telemetry-beacon/trigger",
     summary="Disparo Manual de Latido de Telemetría",
     description="Fuerza un envío inmediato fail-silent del latido anónimo hacia rosgrid-web (solo Superadmin Global).",
-    dependencies=[Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL))],
+    dependencies=[
+        Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
+        Depends(require_action("TENANT_MANAGEMENT")),
+    ],
 )
 async def trigger_beacon_now() -> dict[str, Any]:
     """Ejecuta de forma inmediata un latido anónimo de telemetría hacia el portal oficial (CC = 1)."""
@@ -82,6 +88,7 @@ async def trigger_beacon_now() -> dict[str, Any]:
     response_model=UiErrorTelemetryRecordResponse,
     summary="Registrar Evento de Telemetría de Error de UI (Multi-Operador L1/L2/L3/Admin)",
     description="Permite a cualquier operador autenticado del tenant reportar fallas de UI/HTTP al Ring Buffer compartido en KeyDB y al SIEM del ISP.",
+    dependencies=[Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True))],
 )
 async def report_ui_error_telemetry(
     payload: UiErrorTelemetryItem,
@@ -89,7 +96,7 @@ async def report_ui_error_telemetry(
 ) -> UiErrorTelemetryRecordResponse:
     """Registra un evento del Ring Buffer del navegador en KeyDB con trazabilidad de usuario y rol (CC = 1)."""
     role_val = str(claims.get("rol") or "UNKNOWN")
-    username_val = str(claims.get("usr") or claims.get("username") or "operator")
+    username_val = str(claims.get("preferred_username") or claims.get("usr") or claims.get("username") or "operator")
     return await record_ui_error_telemetry(
         _resolve_tenant_key(claims),
         payload,
@@ -103,7 +110,10 @@ async def report_ui_error_telemetry(
     response_model=DiagnosticBundleResponse,
     summary="Generar Paquete de Diagnóstico 1-Click (.zip / .tar.gz)",
     description="Genera un paquete comprimido sanitizado con logs de frontend, backend y estado del sistema.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
+        Depends(require_action("AUDIT_LOGS_QUERY")),
+    ],
 )
 async def create_diagnostic_support_bundle(
     payload: DiagnosticBundleRequest,
@@ -119,7 +129,10 @@ async def create_diagnostic_support_bundle(
     response_model=SiemForwarderConfigResponse,
     summary="Consultar Configuración del Conector SIEM del ISP",
     description="Retorna la configuración de reenvío hacia Graylog, Grafana Loki o Syslog del ISP.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
+        Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True)),
+    ],
 )
 async def read_isp_siem_config(
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -133,7 +146,10 @@ async def read_isp_siem_config(
     response_model=SiemForwarderConfigResponse,
     summary="Actualizar Configuración del Conector SIEM del ISP",
     description="Actualiza protocolo (GELF/Loki/Syslog), host, puerto y filtros de severidad del SIEM del ISP.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
+        Depends(require_action("AUDIT_LOGS_QUERY")),
+    ],
 )
 async def save_isp_siem_config(
     payload: SiemForwarderConfigUpdateRequest,
@@ -174,7 +190,10 @@ async def save_isp_siem_config(
     response_model=SiemTestDeliveryResponse,
     summary="Enviar Log de Prueba al Colector SIEM del ISP",
     description="Envía un mensaje de prueba hacia el servidor Graylog, Loki o Syslog configurado y retorna latencia.",
-    dependencies=[Depends(require_roles(*_SYSTEM_ADMIN_ROLES))],
+    dependencies=[
+        Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
+        Depends(require_action("AUDIT_LOGS_QUERY")),
+    ],
 )
 async def test_isp_siem_delivery(
     claims: dict[str, Any] = Depends(get_current_user_claims),
@@ -188,7 +207,10 @@ async def test_isp_siem_delivery(
     response_model=VersionCheckStatusResponse,
     summary="Consultar Estado del Comprobador de Versiones",
     description="Retorna el estado de la versión actual instalada frente a GitHub Releases (notificación pasiva).",
-    dependencies=[Depends(get_current_user_claims)],
+    dependencies=[
+        Depends(get_current_user_claims),
+        Depends(require_action("VIEW_OSM_MAP_NOC_CHARTS", allow_read_only=True)),
+    ],
 )
 async def read_version_check_status() -> VersionCheckStatusResponse:
     """Retorna el estado en caché del comprobador pasivo de nuevas versiones (CC = 1)."""
@@ -201,7 +223,10 @@ async def read_version_check_status() -> VersionCheckStatusResponse:
     response_model=VersionCheckStatusResponse,
     summary="Forzar Comprobación de Nuevas Versiones en GitHub",
     description="Consulta GitHub Releases bajo rate limit y actualiza el caché en KeyDB (solo Superadmin Global).",
-    dependencies=[Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL))],
+    dependencies=[
+        Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
+        Depends(require_action("TENANT_MANAGEMENT")),
+    ],
 )
 async def trigger_version_check_refresh() -> VersionCheckStatusResponse:
     """Fuerza la comprobación inmediata en GitHub Releases respetando cooldown (CC = 1)."""

@@ -508,6 +508,7 @@ async def test_nightly_backup_single_router_and_cycle() -> None:
     rsc_hash = hashlib.sha256(cleaned_rsc.encode("utf-8")).hexdigest()
     identical_b = MagicMock(rsc_sha256_hash=rsc_hash)
     session_dup = AsyncMock()
+    session_dup.add = MagicMock()
     session_dup.execute.return_value = MockDbResult([identical_b], single=identical_b)
     with patch("src.workers.nightly_backup_worker._create_client_from_vault", return_value=fake_client):
         await _backup_single_router(session_dup, router_obj)
@@ -565,6 +566,8 @@ async def test_vault_rotation_single_and_cycle() -> None:
     assert len(pwd) == 32
 
     session = AsyncMock()
+    session.add = MagicMock()
+    session.execute.return_value = MockDbResult([])
     router_obj, vault_obj = _build_test_router()
 
     fake_client = AsyncMock(spec=MikrotikRestClient)
@@ -639,6 +642,10 @@ async def test_workers_runner() -> None:
         patch("src.workers.runner.nightly_backup_worker_loop", new_callable=AsyncMock),
         patch("src.workers.runner.vault_rotation_worker_loop", new_callable=AsyncMock),
         patch("src.workers.runner.syslog_collector_worker_loop", new_callable=AsyncMock),
+        patch("src.workers.runner.subscriber_status_poller_worker_loop", new_callable=AsyncMock),
+        patch("src.workers.runner.session_lifecycle_worker_loop", new_callable=AsyncMock),
+        patch("src.workers.runner.telemetry_beacon_worker_loop", new_callable=AsyncMock),
+        patch("src.workers.runner.version_check_worker_loop", new_callable=AsyncMock),
         patch("src.workers.runner.close_redis_client", new_callable=AsyncMock),
     ):
         # Trigger stop_event immediately
@@ -650,16 +657,23 @@ async def test_workers_runner() -> None:
         except asyncio.CancelledError:
             pass
 
+    def _consume_run(coro: Any) -> None:
+        coro.close()
+
     with (
         patch("src.workers.runner.main_workers_runner", new_callable=AsyncMock),
-        patch("asyncio.run") as mock_run,
+        patch("asyncio.run", side_effect=_consume_run) as mock_run,
     ):
         main()
         mock_run.assert_called_once()
 
     # KeyboardInterrupt in main()
+    def _consume_run_kb(coro: Any) -> None:
+        coro.close()
+        raise KeyboardInterrupt
+
     with (
-        patch("asyncio.run", side_effect=KeyboardInterrupt),
+        patch("asyncio.run", side_effect=_consume_run_kb),
         patch("sys.exit") as mock_exit,
     ):
         main()
@@ -672,6 +686,8 @@ async def test_vault_rotation_individual_commits_and_error_truncation() -> None:
     from src.workers.vault_rotation_worker import _rotate_single_vault
 
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    mock_session.execute.return_value = MockDbResult([])
 
     # Router 1: Rotación exitosa
     vault1 = MagicMock()
@@ -711,6 +727,8 @@ async def test_vault_rotation_individual_commits_and_error_truncation() -> None:
 
     # Router 3: Fallos en rollback y commit en bloque except
     mock_session_failing = AsyncMock()
+    mock_session_failing.add = MagicMock()
+    mock_session_failing.execute.return_value = MockDbResult([])
     mock_session_failing.rollback.side_effect = RuntimeError("Rollback failed")
     mock_session_failing.commit.side_effect = RuntimeError("Commit failed")
     vault3 = MagicMock()
@@ -870,7 +888,13 @@ async def test_telemetry_beacon_worker_full() -> None:
 
     # Timeout en wait_for
     ev_to = asyncio.Event()
-    with patch("asyncio.wait_for", side_effect=TimeoutError):
+
+    async def _timeout_wait_for(coro: object, **_kwargs: object) -> None:
+        if hasattr(coro, "close"):
+            coro.close()
+        raise TimeoutError
+
+    with patch("asyncio.wait_for", side_effect=_timeout_wait_for):
         assert await _beacon_sleep_interval(ev_to, 1) is False
 
     # 5. _dispatch_beacon_http con fallback GET en 403/405

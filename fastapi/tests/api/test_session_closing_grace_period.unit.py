@@ -124,13 +124,12 @@ async def test_session_closing_endpoint_cookies_and_raw_body(
         all_routers=True,
     )
 
-    cookies = {"rg_at": token}
+    async_client.cookies.update({"rg_at": token})
     # Enviar simulando beacon con raw json
     response = await async_client.post(
         "/api/v1/auth/session-closing",
         content=f'{{"session_id": "{session_id}"}}',
         headers={"Content-Type": "application/json"},
-        cookies=cookies,
     )
 
     assert response.status_code == 202
@@ -163,12 +162,11 @@ async def test_session_closing_endpoint_with_current_keyword_resolves_cookie_sid
         all_routers=True,
     )
 
-    cookies = {"rg_at": token}
+    async_client.cookies.update({"rg_at": token})
     response = await async_client.post(
         "/api/v1/auth/session-closing",
         content='{"session_id": "current", "client_timestamp": 1730000000000}',
         headers={"Content-Type": "application/json"},
-        cookies=cookies,
     )
 
     assert response.status_code == 202

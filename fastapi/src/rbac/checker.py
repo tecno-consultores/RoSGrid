@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import posixpath
+import unicodedata
 from typing import Any
+from urllib.parse import unquote
 
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
@@ -105,11 +108,21 @@ def _check_interface_or_ip(method: str, path: str, payload: dict[str, Any]) -> b
     return False
 
 
+def _normalize_critical_ros_path(ros_path: str) -> str:
+    raw = unquote(unicodedata.normalize("NFKC", ros_path))
+    base = raw.split("?", 1)[0].split("#", 1)[0].strip().lower().replace("\\", "/")
+    while "//" in base:
+        base = base.replace("//", "/")
+    if not base:
+        return ""
+    return posixpath.normpath(base).rstrip("/")
+
+
 def classify_critical_mikrotik_operation(
     method: str, ros_path: str, payload: dict[str, Any] | None = None
 ) -> CriticalActionTypeEnum | None:
     data = payload or {}
-    clean_path = ros_path.split("?", 1)[0].strip().lower().rstrip("/")
+    clean_path = _normalize_critical_ros_path(ros_path)
 
     if clean_path in ("/rest/system/reboot", "/rest/system/shutdown", "/rest/system/reset-configuration"):
         return CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN

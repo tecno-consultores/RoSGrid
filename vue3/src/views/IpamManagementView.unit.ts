@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import IpamManagementView from './IpamManagementView.vue';
 import { useIpamStore } from '@/stores/useIpamStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
+import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 
 vi.mock('vue-router', () => ({
@@ -14,12 +15,39 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {}, query: {} }),
 }));
 
+const SEL_DIALOG = '[role="alertdialog"]';
+const SEL_ACCEPT = '.btn-confirm-accept';
+const SEL_CANCEL = '.btn-confirm-cancel';
+const SEL_STATUS_BANNER = '.banner--success[role="status"]';
+const SEL_ERROR_BANNER = '.banner--error[role="alert"]';
+const TAB_BTN_CLS = '.tab-btn';
+const BTN_SIMULATE_DHCP = '#btn-simulate-dhcp-subscribers';
+
+const mockSubscriber = {
+  id: 'sub-01',
+  tenant_id: 't-01',
+  router_id: 'r-01',
+  customer_name: 'Cliente Demo FTTH',
+  endpoint_identifier: 'cli-01',
+  service_type: 'DHCP' as const,
+  auth_backend: 'LOCAL_SECRET' as const,
+  onu_mode: 'ROUTER' as const,
+  last_reachability_status: 'ONLINE' as const,
+  status: 'ACTIVE' as const,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
 describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
+    useI18n().setLocale('es');
     vi.spyOn(http, 'get').mockResolvedValue({ data: [] } as never);
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
   });
 
   it('renderiza la cabecera IPAM, métricas KPI y las pestañas operativas', async () => {
@@ -57,7 +85,7 @@ describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes
     // Click en la pestaña de Abonados
     await tabs[1].trigger('click');
     expect(wrapper.find('.subscribers-section').exists()).toBe(true);
-    expect(wrapper.find('#btn-simulate-dhcp-subscribers').exists()).toBe(true);
+    expect(wrapper.find(BTN_SIMULATE_DHCP).exists()).toBe(true);
 
     // Click en la pestaña de Sincronización MikroTik
     await tabs[2].trigger('click');
@@ -67,5 +95,146 @@ describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes
     await tabs[3].trigger('click');
     await flushPromises();
     expect(wrapper.find('.bandwidth-section').exists()).toBe(true);
+  });
+
+  it('usa RgConfirmModal y banners reactivos en simulate-dhcp, isolate-service y restore-service', async () => {
+    const ipamStore = useIpamStore();
+    const invStore = useInventoryStore();
+
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchCustomerServices').mockImplementation(async () => {
+      ipamStore.customerServices = [mockSubscriber];
+    });
+    vi.spyOn(invStore, 'fetchRouters').mockResolvedValue();
+
+    const postSpy = vi.spyOn(http, 'post').mockImplementation(async (url: string) => {
+      if (url.includes('simulate-from-dhcp')) {
+        return {
+          data: { total_simulated: 3, subscribers_created: 2, message: 'Simulación DHCP lista' },
+        } as never;
+      }
+      if (url.includes('/isolate')) {
+        return {
+          data: { status: 'ISOLATED', message: 'Servicio suspendido en RouterOS' },
+        } as never;
+      }
+      return { data: { status: 'ACTIVE', message: 'Servicio restaurado en RouterOS' } } as never;
+    });
+
+    const wrapper = mount(IpamManagementView);
+    await flushPromises();
+    postSpy.mockClear();
+
+    await wrapper.findAll(TAB_BTN_CLS)[1].trigger('click');
+    await flushPromises();
+
+    // 1. simulate-dhcp: cancelar no llama POST; aceptar llama POST y muestra banner success
+    await wrapper.find(BTN_SIMULATE_DHCP).trigger('click');
+    await flushPromises();
+    expect(wrapper.find(SEL_DIALOG).exists()).toBe(true);
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await wrapper.find(SEL_CANCEL).trigger('click');
+    await flushPromises();
+    expect(wrapper.find(SEL_DIALOG).exists()).toBe(false);
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await wrapper.find(BTN_SIMULATE_DHCP).trigger('click');
+    await flushPromises();
+    await wrapper.find(SEL_ACCEPT).trigger('click');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/subscriber-devices/simulate-from-dhcp?reset_existing=false',
+    );
+    expect(wrapper.find(SEL_STATUS_BANNER).text()).toContain('Simulación DHCP lista');
+
+    // 2. isolate-service: cancelar no llama POST; aceptar llama POST y muestra banner success
+    postSpy.mockClear();
+    const isolateBtn = wrapper.find('button[title="Suspender servicio en RouterOS"]');
+    await isolateBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find(SEL_DIALOG).exists()).toBe(true);
+    await wrapper.find(SEL_CANCEL).trigger('click');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await isolateBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find(SEL_ACCEPT).trigger('click');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/network-services/sub-01/isolate');
+    expect(wrapper.find(SEL_STATUS_BANNER).text()).toContain('Servicio suspendido en RouterOS');
+
+    // 3. restore-service: confirmar llama POST y error muestra banner--error
+    postSpy.mockClear();
+    const restoreBtn = wrapper.find('button[title="Restaurar servicio en RouterOS"]');
+    await restoreBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find(SEL_ACCEPT).trigger('click');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/network-services/sub-01/restore');
+    expect(wrapper.find(SEL_STATUS_BANNER).text()).toContain('Servicio restaurado en RouterOS');
+
+    postSpy.mockRejectedValueOnce({ detail: 'Fallo al restaurar servicio' });
+    await restoreBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find(SEL_ACCEPT).trigger('click');
+    await flushPromises();
+    expect(wrapper.find(SEL_ERROR_BANNER).text()).toContain('Fallo al restaurar servicio');
+  });
+
+  it('usa RgConfirmModal y banners reactivos al eliminar perfiles QoS (delete-profile) y soporta setLocale("en")', async () => {
+    const ipamStore = useIpamStore();
+    const invStore = useInventoryStore();
+
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchCustomerServices').mockResolvedValue();
+    vi.spyOn(invStore, 'fetchRouters').mockResolvedValue();
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/bandwidth-profiles')) {
+        return {
+          data: [
+            {
+              id: 'prof-50m',
+              name: 'Plan Fibra 50M',
+              rate_down_kbps: 51200,
+              rate_up_kbps: 25600,
+              queue_type: 'pcq-download-default',
+            },
+          ],
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValue({ data: {} } as never);
+
+    const wrapper = mount(IpamManagementView);
+    await flushPromises();
+
+    await wrapper.findAll(TAB_BTN_CLS)[3].trigger('click');
+    await flushPromises();
+
+    const delBtn = wrapper.find('button[title="Eliminar perfil"]');
+    expect(delBtn.exists()).toBe(true);
+    await delBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find(SEL_DIALOG).exists()).toBe(true);
+
+    await wrapper.find(SEL_CANCEL).trigger('click');
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await delBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find(SEL_ACCEPT).trigger('click');
+    await flushPromises();
+
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/bandwidth-profiles/prof-50m');
+    expect(wrapper.find(SEL_STATUS_BANNER).text()).toContain('Plan Fibra 50M');
+
+    useI18n().setLocale('en');
+    await flushPromises();
+    expect(wrapper.find('.view-title').text()).toContain('IPAM Manager & Subscriber Services');
+    expect(wrapper.findAll(TAB_BTN_CLS)[3].text()).toContain('Bandwidth Plans (QoS)');
   });
 });

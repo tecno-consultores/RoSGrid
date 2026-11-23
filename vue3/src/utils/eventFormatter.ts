@@ -254,10 +254,7 @@ export function formatEventAction(
   }
 
   // Fallback amigable: transformar SCREAMING_SNAKE_CASE a Texto legible
-  const words = trimmed
-    .toLowerCase()
-    .split('_')
-    .filter(Boolean);
+  const words = trimmed.toLowerCase().split('_').filter(Boolean);
 
   if (words.length === 0) return trimmed;
   const sentence = words.join(' ');

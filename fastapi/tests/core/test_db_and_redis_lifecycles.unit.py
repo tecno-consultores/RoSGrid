@@ -60,20 +60,22 @@ async def test_db_session_lifecycles() -> None:
 
 
 def test_create_app_configurations() -> None:
-    from fastapi.responses import ORJSONResponse
+    from fastapi.responses import JSONResponse
 
     from src.main import create_app
 
     with patch("src.main.settings.ROSGRID_ENV", "qa_test"):
         app_dev = create_app()
-        assert app_dev.router.default_response_class is ORJSONResponse
+        dev_resp_cls = getattr(app_dev.router.default_response_class, "value", app_dev.router.default_response_class)
+        assert dev_resp_cls is JSONResponse
         assert app_dev.docs_url == "/docs"
         assert app_dev.redoc_url == "/redoc"
         assert app_dev.openapi_url == "/openapi.json"
 
     with patch("src.main.settings.ROSGRID_ENV", "production"):
         app_prod = create_app()
-        assert app_prod.router.default_response_class is ORJSONResponse
+        prod_resp_cls = getattr(app_prod.router.default_response_class, "value", app_prod.router.default_response_class)
+        assert prod_resp_cls is JSONResponse
         assert app_prod.docs_url is None
         assert app_prod.redoc_url is None
         assert app_prod.openapi_url is None

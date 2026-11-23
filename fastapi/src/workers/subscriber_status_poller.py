@@ -287,10 +287,10 @@ async def _load_router_subscriber_devices(
 
 async def _load_devices_detached(tenant_id: uuid.UUID, router_id: uuid.UUID) -> list[SubscriberDevice]:
     async with async_session_maker() as r_session:
-        if type(r_session) is AsyncSession:
+        if isinstance(r_session, AsyncSession):
             await set_tenant_context(r_session, tenant_id, is_superadmin=False)
         devices = await _load_router_subscriber_devices(r_session, tenant_id, router_id)
-        if type(r_session) is AsyncSession:
+        if isinstance(r_session, AsyncSession):
             r_session.expunge_all()
         return devices
 
@@ -307,7 +307,7 @@ async def _persist_detached_deltas(
     if not has_changes:
         return 0
     async with async_session_maker() as w_session:
-        if type(w_session) is AsyncSession:
+        if isinstance(w_session, AsyncSession):
             await set_tenant_context(w_session, tenant_id, is_superadmin=False)
         attached = await _load_router_subscriber_devices(w_session, tenant_id, router.id)
         target_devices = attached if attached else devices
@@ -370,7 +370,7 @@ async def _poll_single_router_sessions(
 async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool) -> None:
     """Ejecuta el ciclo de sondeo híbrido escalonado para todos los routers de un tenant."""
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, tenant_id, is_superadmin=False)
         else:
             await set_tenant_context(session, tenant_id, is_superadmin=False)
@@ -385,7 +385,7 @@ async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool)
             .order_by(Router.display_name.asc())
         )
         routers = list((await session.execute(stmt_routers)).scalars().all())
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             session.expunge_all()
 
     if not routers:

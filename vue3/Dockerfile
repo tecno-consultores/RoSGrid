@@ -17,6 +17,8 @@ RUN pnpm run build
 # --- Etapa 2: Servidor Nginx Endurecido (Non-Root) ---
 FROM nginx:1.27-alpine
 
+RUN apk upgrade --no-cache
+
 ARG BUILD_DATE="unknown"
 LABEL org.opencontainers.image.title="RoSGrid Frontend UI" \
       org.opencontainers.image.description="Consola WebFig Multi-Tenant y Wallboard NOC para MikroTik RouterOS v7+" \

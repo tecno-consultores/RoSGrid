@@ -354,7 +354,9 @@ describe('RgDataTable.vue — WinBox 32px / Táctil 44px & RouterOS Flags', () =
 
     setLocale('en');
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.rg-density-toggle').attributes('aria-label')).toContain('Comfortable (44px)');
+    expect(wrapper.find('.rg-density-toggle').attributes('aria-label')).toContain(
+      'Comfortable (44px)',
+    );
     expect(wrapper.find('.btn-arrow[disabled]').attributes('aria-label')).toContain('row 1');
     setLocale('es');
   });

@@ -230,4 +230,68 @@ describe('useInventoryStore — Inventario Flota MikroTik (shallowRef)', () => {
     expect(store.searchQuery).toBe('');
     expect(store.filterRole).toBeNull();
   });
+
+  it('consulta roles de red y crea/elimina roles personalizados sincronizando el catálogo', async () => {
+    const store = useInventoryStore();
+    const { http } = await import('@/api/httpClient');
+
+    const getSpy = vi
+      .spyOn(http, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: {
+          roles: ['CORE', 'BNG', 'OLT_MGMT'],
+          custom_roles: [{ id: 'cr-1', role_name: 'OLT_MGMT', description: 'OLT GPON' }],
+        },
+      })
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: {
+          roles: ['CORE', 'EDGE'],
+          custom_roles: [{ id: 'cr-2', role_name: 'EDGE', description: 'Borde BGP' }],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: { roles: ['CORE'], custom_roles: [] },
+      });
+
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 201,
+      headers: new Headers(),
+      data: { id: 'cr-2', role_name: 'EDGE' },
+    });
+    const delSpy = vi.spyOn(http, 'delete').mockResolvedValueOnce({
+      status: 204,
+      headers: new Headers(),
+      data: undefined,
+    });
+
+    await store.fetchNetworkRoles();
+    expect(store.networkRoles).toEqual(['CORE', 'BNG', 'OLT_MGMT']);
+    expect(store.customRoles).toHaveLength(1);
+
+    // Fallback mantiene roles actuales si la red falla
+    await store.fetchNetworkRoles();
+    expect(store.networkRoles).toEqual(['CORE', 'BNG', 'OLT_MGMT']);
+
+    await store.createCustomRole('EDGE', 'Borde BGP');
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/network-roles', {
+      role_name: 'EDGE',
+      description: 'Borde BGP',
+    });
+    expect(store.networkRoles).toEqual(['CORE', 'EDGE']);
+
+    await store.deleteCustomRole('EDGE');
+    expect(delSpy).toHaveBeenCalledWith('/api/v1/inventory/network-roles/EDGE');
+    expect(store.networkRoles).toEqual(['CORE']);
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
+    delSpy.mockRestore();
+  });
 });

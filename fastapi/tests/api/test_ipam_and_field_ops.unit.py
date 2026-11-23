@@ -159,6 +159,19 @@ class MockIpamDbSession:
                     pass
             return MockResult(self.customer_services)
         elif "field_installation_orders" in stmt_str:
+            if "customer_service_id" in stmt_str:
+                try:
+                    p_dict = stmt.compile().params
+                    target_svc_id = next((v for k, v in p_dict.items() if "customer_service_id" in k), None)
+                    if target_svc_id is not None:
+                        matched = [
+                            o
+                            for o in self.field_orders
+                            if str(getattr(o, "customer_service_id", None)) == str(target_svc_id)
+                        ]
+                        return MockResult(matched)
+                except Exception:
+                    pass
             return MockResult(self.field_orders)
         elif "fiber_cut_incidents" in stmt_str:
             return MockResult(self.fiber_cuts)
@@ -388,7 +401,13 @@ async def test_field_ops_verification_and_fiber_cuts(async_client: AsyncClient, 
 
         # 1. Verificación 1-Click desde Campo con cliente MikroTik simulado
         mock_mt_client = AsyncMock()
-        mock_mt_client.get.return_value = [{"address": "100.64.10.155", "caller-id": "48:8F:5A:11:22:33"}]
+        mock_mt_client.get.return_value = [
+            {"address": "100.64.10.155", "caller-id": "48:8F:5A:11:22:33", "uptime": "02:30:00"}
+        ]
+        mock_mt_client.post.side_effect = [
+            [{"time": "2ms500us", "packet-loss": "0"}],
+            [{"rx-bits-per-second": "1024000", "tx-bits-per-second": "512000"}],
+        ]
         with patch("src.api.v1.field_ops._create_client_from_vault") as mock_factory:
             mock_factory.return_value.__aenter__.return_value = mock_mt_client
             resp_verify = await async_client.post(
@@ -400,6 +419,8 @@ async def test_field_ops_verification_and_fiber_cuts(async_client: AsyncClient, 
             ver_data = resp_verify.json()
             assert ver_data["session_active"] is True
             assert ver_data["ping_success"] is True
+            assert ver_data["uptime_seconds"] == 9000
+            assert ver_data["ping_avg_ms"] == "2.50"
 
         # 1b. Sin bóveda de credenciales -> HTTP 400 (sin simulación falsa)
         resp_no_vault = await async_client.post(
@@ -669,13 +690,37 @@ async def test_field_ops_orders_and_certification(
         assert resp_cert.status_code == 200
         assert resp_cert.json()["status"] == "CERTIFIED"
 
-        # 4. Certificación directa por customer_service_id con firma táctil (Spec 90 / Hito 30.13)
+        # 3b. Re-certificar orden ya CERTIFIED debe fallar con 409 Conflict (inmutabilidad WORM)
+        resp_recert = await async_client.post(
+            "/api/v1/field-ops/certify",
+            headers=make_headers(token_tech),
+            json={
+                "customer_service_id": str(svc.id),
+                "onu_scanned_serial": "SN-OVERWRITE-FAIL",
+                "customer_signature_svg": "<svg/>",
+            },
+        )
+        assert resp_recert.status_code == 409
+
+        # 4. Certificación directa por customer_service_id con firma táctil en servicio nuevo (Spec 90 / Hito 30.13)
+        svc_direct = CustomerService(
+            id=uuid.uuid4(),
+            tenant_id=uuid.UUID(tenant_id),
+            router_id=router_id,
+            endpoint_identifier="SUB-DIRECT-02",
+            device_serial="SN-DIRECT-02",
+            service_type=CustomerServiceTypeEnum.PPPOE,
+            onu_mode=ONUModeEnum.ROUTER,
+            status=CustomerServiceStatusEnum.PENDING_INSTALL,
+            last_reachability_status="ONLINE",
+        )
+        mock_db.add(svc_direct)
         mock_sig = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         resp_cert_direct = await async_client.post(
             "/api/v1/field-ops/certify",
             headers=make_headers(token_tech),
             json={
-                "customer_service_id": str(svc.id),
+                "customer_service_id": str(svc_direct.id),
                 "onu_scanned_serial": "SN-TOUCH-SIGNED-999",
                 "customer_signature_svg": mock_sig,
                 "notes": "Certificación táctil directa sin orden previa",

@@ -5,6 +5,8 @@
 import type { WebFigDynamic } from '@/types';
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { useAuthStore } from '@/stores/useAuthStore';
 import RgFirewallRuleModal from './RgFirewallRuleModal.vue';
 
 describe('RgFirewallRuleModal.vue — Creación y Edición de Reglas de Firewall', () => {
@@ -186,5 +188,50 @@ describe('RgFirewallRuleModal.vue — Creación y Edición de Reglas de Firewall
 
     await wrapper.find('.modal-backdrop').trigger('keydown', { key: 'Escape' });
     expect(wrapper.emitted('close')?.length).toBe(2);
+  });
+
+  it('soporta tablas mangle/raw, protocolo ipv6, place_before y rol Maker-Checker', async () => {
+    setActivePinia(createPinia());
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-l2',
+      username: 'soporte_l2',
+      email: 'l2@rosgrid.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'demo',
+      totp_enabled: false,
+    });
+
+    const mangleWrapper = mount(RgFirewallRuleModal, {
+      props: {
+        isOpen: true,
+        isEditing: false,
+        tableType: 'mangle',
+        proto: 'ipv6',
+        existingRules: sampleRules,
+      },
+    });
+    expect(mangleWrapper.find('.table-badge').text()).toBe('[IPv6 / MANGLE]');
+    expect(mangleWrapper.find('.btn-submit').text()).toContain('Maker-Checker');
+    await mangleWrapper.find('#rule-place-before').setValue('*1');
+    await mangleWrapper.find('#rule-comment').setValue('Mangle v6');
+    await mangleWrapper.find('form').trigger('submit.prevent');
+    const mangleSaved = mangleWrapper.emitted('save')?.[0]?.[0] as Record<string, unknown>;
+    expect(mangleSaved.place_before).toBe('*1');
+    mangleWrapper.unmount();
+
+    const rawWrapper = mount(RgFirewallRuleModal, {
+      props: {
+        isOpen: true,
+        isEditing: false,
+        tableType: 'raw',
+        existingRules: [],
+      },
+    });
+    expect(rawWrapper.find('.table-badge').text()).toBe('[IPv4 / RAW]');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(rawWrapper.emitted('close')).toBeTruthy();
+    rawWrapper.unmount();
   });
 });

@@ -39,8 +39,8 @@ class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     email: EmailStr
     full_name: str = Field(default="", max_length=150)
-    temporary_password: str | None = Field(None, min_length=8, max_length=256)
-    password: str | None = Field(None, min_length=8, max_length=256)
+    temporary_password: str | None = Field(None, min_length=15, max_length=256)
+    password: str | None = Field(None, min_length=15, max_length=256)
     role: SystemRoleEnum
     tenant_id: uuid.UUID | None = Field(
         default=None,
@@ -58,7 +58,7 @@ class CreateUserRequest(BaseModel):
     def validate_password_and_fullname(self) -> "CreateUserRequest":
         if not self.temporary_password and not self.password:
             raise ValueError(
-                "Se requiere una contraseña temporal ('temporary_password' o 'password') de al menos 8 caracteres."
+                "Se requiere una contraseña temporal ('temporary_password' o 'password') de al menos 15 caracteres."
             )
         if not self.temporary_password:
             self.temporary_password = self.password
@@ -99,7 +99,7 @@ class ChangePasswordRequest(BaseModel):
     current_password: str | None = Field(
         default=None, max_length=256, description="Contraseña actual (obligatoria para auto-cambio)"
     )
-    new_password: str = Field(..., min_length=8, max_length=256, description="Nueva contraseña")
+    new_password: str = Field(..., min_length=15, max_length=256, description="Nueva contraseña")
 
 
 class RouterAssignmentItem(BaseModel):

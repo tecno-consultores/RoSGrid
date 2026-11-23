@@ -218,7 +218,7 @@ async def run_vault_rotation_cycle() -> None:
 
     now_utc = datetime.now(UTC)
     async with async_session_maker() as session:
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, None, is_superadmin=True)
         stmt = (
             select(RouterCredentialsVault)
@@ -233,7 +233,7 @@ async def run_vault_rotation_cycle() -> None:
 
     for router_id, tenant_id, fallback_vault in targets:
         async with async_session_maker() as v_session:
-            is_real_session = type(v_session) is AsyncSession
+            is_real_session = isinstance(v_session, AsyncSession)
             if is_real_session:
                 await set_tenant_context(v_session, tenant_id, is_superadmin=False)
             reload_stmt = (

@@ -56,7 +56,7 @@ RoSGrid implementa compatibilidad bimodal transparente, detectando el subsistema
 ## 3. Especificación de Endpoints Backend (`fastapi/src/api/v1/wifi.py`)
 
 Todos los endpoints de mutación requieren:
-- Autenticación JWT (`Bearer`) con perfil `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `NETWORK_ENGINEER` o `SUPPORT_L2`.
+- Autenticación JWT (`Bearer`) con perfil `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3` (y `SUPPORT_L2` en reprovisión y expulsión de clientes).
 - Cabecera obligatoria `Idempotency-Key: {uuid}` para operaciones `POST` y `PATCH`.
 - Freno de seguridad transaccional: **Safe Mode automático de 60 segundos** en RouterOS v7.
 - Intercepción **Maker-Checker (HTTP 202)** si el tenant tiene configurado `enforce_maker_checker = True` y la operación involucra borrado de SSIDs o alteración de credenciales globales.

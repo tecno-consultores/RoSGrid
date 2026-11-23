@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.core.config import settings
-from src.core.crypto import encrypt_aes_gcm, hash_password
+from src.core.crypto import encrypt_aes_gcm, hash_password, validate_stig_password_complexity
 from src.db.session import set_tenant_context
 from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
 
@@ -33,7 +33,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tenant-slug", help="Identificador único (slug) del tenant (ej: master)", default=None)
     parser.add_argument("--username", help="Nombre de usuario del Super Administrador", default=None)
     parser.add_argument("--email", help="Correo electrónico corporativo del Super Administrador", default=None)
-    parser.add_argument("--password", help="Contraseña segura (mínimo 12 caracteres)", default=None)
+    parser.add_argument("--password", help="Contraseña segura (mínimo 15 caracteres)", default=None)
     parser.add_argument("--full-name", help="Nombre completo del Super Administrador", default=None)
     parser.add_argument("--check-only", help="Solo verificar si el sistema ya está inicializado", action="store_true")
     return parser.parse_args()
@@ -77,13 +77,15 @@ async def create_superadmin(
     ct, iv, tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), aad)
 
     # 3. Crear Usuario Super Administrador
+    admin_pwd_hash = hash_password(password)
     admin_user = User(
         id=admin_id,
         tenant_id=tenant.id,
         username=username,
         email=email,
         full_name=full_name,
-        password_hash=hash_password(password),
+        password_hash=admin_pwd_hash,
+        password_history_hashes=[admin_pwd_hash],
         role=SystemRoleEnum.SUPERADMIN_GLOBAL,
         is_active=True,
         is_locked=False,
@@ -147,10 +149,15 @@ async def main() -> None:
             full_name = full_name or "Super Administrador"
 
             password = args.password
-            while not password or len(password) < 12:
-                if password and len(password) < 12:
-                    print("[ERROR] La contraseña debe tener al menos 12 caracteres.")
-                password = getpass.getpass("Contraseña del Super Administrador (mínimo 12 caracteres): ")
+            while True:
+                if password:
+                    ok_pwd, pwd_err = validate_stig_password_complexity(password)
+                    if ok_pwd:
+                        break
+                    print(f"[ERROR] {pwd_err}")
+                password = getpass.getpass(
+                    "Contraseña del Super Administrador (mínimo 15 caracteres, mayús/minús/número/símbolo): "
+                )
 
             print("\nAprovisionando organización y Super Administrador...")
             tenant, user, totp_secret, backup_codes = await create_superadmin(

@@ -141,7 +141,7 @@ async def _verify_ws_router_permission(claims: dict[str, Any], router_id: uuid.U
 
                 from src.db.session import set_tenant_context
 
-                if type(session) is AsyncSession:
+                if isinstance(session, AsyncSession):
                     await set_tenant_context(session, tenant_uuid, is_superadmin=False)
                 stmt_r = select(Router.id).where(Router.id == router_id, Router.tenant_id == tenant_uuid)
                 res_r = await session.execute(stmt_r)
@@ -169,7 +169,7 @@ async def _verify_ws_router_permission(claims: dict[str, Any], router_id: uuid.U
 
         from src.db.session import set_tenant_context
 
-        if type(session) is AsyncSession:
+        if isinstance(session, AsyncSession):
             await set_tenant_context(session, tenant_uuid, is_superadmin=False)
         stmt = select(UserRouterPermission).where(
             UserRouterPermission.tenant_id == tenant_uuid,

@@ -3,6 +3,7 @@
 
 """Utilidades comunes para endpoints WebFig: resolución de router, RBAC, caché Redis y Safe Mode."""
 
+import base64
 import hashlib
 import json
 import logging
@@ -17,6 +18,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.core.audit import sanitize_sensitive_data
+from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
+from src.core.dispatch_security import (
+    DEFERRED_OP_KEY,
+    DISPATCH_SIG_KEY,
+    ENCRYPTED_META_KEY,
+    TRUSTED_DEFERRED_OPS,
+    assert_no_reserved_internal_keys,
+    sign_internal_dispatch,
+    strip_reserved_internal_keys,
+)
 from src.mikrotik.client import MikrotikClientError, MikrotikRestClient
 from src.mikrotik.safemode import build_rollback_command, execute_with_safemode
 from src.mikrotik.ssl_tofu import MikrotikSSLError
@@ -168,7 +180,7 @@ async def get_router_and_client(
                 r.is_reachable = True
                 r.last_seen_at = datetime.now(UTC)
                 if not r.ros_version or not r.ros_identity:
-                    from src.api.v1.inventory_helpers import discover_hardware
+                    from src.mikrotik.discovery import discover_hardware
 
                     await discover_hardware(client, r)
                     r.last_discovery_sync_at = datetime.now(UTC)
@@ -212,7 +224,7 @@ async def cached_mikrotik_get(
         ) from exc
     if data is not None:
         try:
-            await redis.setex(cache_key, ttl_seconds, json.dumps(data))
+            await redis.set(cache_key, json.dumps(data), ex=ttl_seconds)
         except Exception as exc:
             logger.debug("Fallo al escribir en caché Redis: %s", exc)
     return data
@@ -247,6 +259,238 @@ _MAKER_CHECKER_INTERCEPT_ROLES = {
 }
 
 
+async def _resolve_tenant_governance_flag(tenant_id: uuid.UUID, flag_name: str) -> bool:
+    """Resuelve un flag booleano de gobernanza en Tenant vía KeyDB L2 o PostgreSQL (fail-safe True si no existe)."""
+    from src.api.deps import _read_cached_feature, _store_cached_feature
+
+    cache_key = f"rg:{tenant_id}:features"
+    cached = await _read_cached_feature(cache_key, flag_name)
+    if cached is not None:
+        return cached
+    try:
+        from sqlalchemy import select
+
+        from src.db.session import async_session_maker
+        from src.models.core import Tenant
+
+        column = getattr(Tenant, flag_name)
+        async with async_session_maker() as session:
+            row = (await session.execute(select(column).where(Tenant.id == tenant_id))).fetchone()
+        if row is not None and isinstance(row[0], bool):
+            await _store_cached_feature(cache_key, flag_name, row[0])
+            return row[0]
+    except Exception:
+        pass
+    return True
+
+
+async def _is_maker_checker_enforced(tenant_id: uuid.UUID) -> bool:
+    """Resuelve Tenant.enforce_maker_checker vía KeyDB L2 o PostgreSQL (fail-safe True si no existe)."""
+    return await _resolve_tenant_governance_flag(tenant_id, "enforce_maker_checker")
+
+
+async def is_auto_safemode_enforced(tenant_id: uuid.UUID) -> bool:
+    """Resuelve Tenant.auto_safemode_enforced vía KeyDB L2 o PostgreSQL (fail-safe True si no existe)."""
+    return await _resolve_tenant_governance_flag(tenant_id, "auto_safemode_enforced")
+
+
+def _infer_maker_checker_action_key(
+    ros_rest_path: str,
+    action_type: CriticalActionTypeEnum,
+    explicit_action_key: str | None = None,
+) -> str:
+    if explicit_action_key:
+        return explicit_action_key
+    norm_path = f"/{ros_rest_path.strip('/')}".lower()
+    if norm_path.startswith(("/system/reboot", "/system/shutdown", "/system/reset-configuration")) or (
+        action_type == CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
+    ):
+        return "REBOOT_SHUTDOWN"
+    if norm_path.startswith(("/system/script", "/system/scheduler", "/system/backup/load", "/import")) or (
+        action_type == CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT
+    ):
+        return "RESTORE_BACKUP_CUSTOM_SCRIPT"
+    if norm_path.startswith(
+        ("/ip/firewall", "/ipv6/firewall", "/routing", "/ip/service", "/ip/address", "/ipv6/address")
+    ):
+        return "CRITICAL_NETWORK_ACTIONS"
+    if norm_path.startswith(("/interface/wifi", "/caps-man")):
+        return "WIFI_CAPSMAN_PROVISIONING"
+    return "CONFIG_STANDARD_L1"
+
+
+_APPROVAL_ENCRYPTED_META_KEY = ENCRYPTED_META_KEY
+_APPROVAL_SCRUB_SKIP_KEYS = frozenset({_APPROVAL_ENCRYPTED_META_KEY, DEFERRED_OP_KEY, DISPATCH_SIG_KEY})
+_APPROVAL_SENSITIVE_KEY_TOKENS = (
+    "password",
+    "secret",
+    "preshared",
+    "private",
+    "passphrase",
+    "auth_key",
+    "auth-key",
+    "wpa_key",
+    "wpa-key",
+    "encryption_key",
+    "master_key",
+    "token",
+)
+
+
+def _is_sensitive_approval_key(key: str) -> bool:
+    if key == _APPROVAL_ENCRYPTED_META_KEY:
+        return False
+    lower_k = key.lower()
+    return any(tok in lower_k for tok in _APPROVAL_SENSITIVE_KEY_TOKENS)
+
+
+def _encrypt_approval_list(items: list[Any], aad: bytes) -> list[Any]:
+    result: list[Any] = []
+    for item in items:
+        if isinstance(item, dict):
+            result.append(encrypt_approval_payload_secrets(item, aad))
+        elif isinstance(item, list):
+            result.append(_encrypt_approval_list(item, aad))
+        else:
+            result.append(item)
+    return result
+
+
+def encrypt_approval_payload_secrets(payload: dict[str, Any], aad: bytes) -> dict[str, Any]:
+    """Cifra claves sensibles con AES-256-GCM en __encrypted_fields__ y redacta la clave visible."""
+    out: dict[str, Any] = {}
+    encrypted_fields: dict[str, dict[str, str]] = {}
+    for k, v in payload.items():
+        key_str = str(k)
+        if key_str in (_APPROVAL_ENCRYPTED_META_KEY, DISPATCH_SIG_KEY):
+            continue
+        if _is_sensitive_approval_key(key_str) and isinstance(v, str) and v and v != "[REDACTED]":
+            ct, iv, tag = encrypt_aes_gcm(v.encode("utf-8"), aad)
+            out[key_str] = "[REDACTED]"
+            encrypted_fields[key_str] = {
+                "ct": base64.b64encode(ct).decode("ascii"),
+                "iv": base64.b64encode(iv).decode("ascii"),
+                "tag": base64.b64encode(tag).decode("ascii"),
+            }
+        elif isinstance(v, dict):
+            out[key_str] = encrypt_approval_payload_secrets(v, aad)
+        elif isinstance(v, list):
+            out[key_str] = _encrypt_approval_list(v, aad)
+        elif _is_sensitive_approval_key(key_str) and v is not None:
+            out[key_str] = "[REDACTED]"
+        else:
+            out[key_str] = v
+    if encrypted_fields:
+        out[_APPROVAL_ENCRYPTED_META_KEY] = encrypted_fields
+    return out
+
+
+def _decrypt_approval_list(items: list[Any], aad: bytes) -> list[Any]:
+    result: list[Any] = []
+    for item in items:
+        if isinstance(item, dict):
+            result.append(decrypt_approval_payload_secrets(item, aad))
+        elif isinstance(item, list):
+            result.append(_decrypt_approval_list(item, aad))
+        else:
+            result.append(item)
+    return result
+
+
+def decrypt_approval_payload_secrets(payload: dict[str, Any], aad: bytes) -> dict[str, Any]:
+    """Descifra en memoria __encrypted_fields__ para ejecutar la mutación diferida aprobada."""
+    enc_map = payload.get(_APPROVAL_ENCRYPTED_META_KEY)
+    enc_dict = enc_map if isinstance(enc_map, dict) else {}
+    out: dict[str, Any] = {}
+    for k, v in payload.items():
+        key_str = str(k)
+        if key_str in (_APPROVAL_ENCRYPTED_META_KEY, DISPATCH_SIG_KEY):
+            continue
+        if isinstance(v, dict):
+            out[key_str] = decrypt_approval_payload_secrets(v, aad)
+        elif isinstance(v, list):
+            out[key_str] = _decrypt_approval_list(v, aad)
+        else:
+            out[key_str] = v
+    for field_name, blob in enc_dict.items():
+        if isinstance(blob, dict) and all(isinstance(blob.get(part), str) for part in ("ct", "iv", "tag")):
+            ct = base64.b64decode(blob["ct"])
+            iv = base64.b64decode(blob["iv"])
+            tag = base64.b64decode(blob["tag"])
+            out[str(field_name)] = decrypt_aes_gcm(ct, iv, tag, aad).decode("utf-8")
+    return out
+
+
+def _scrub_approval_list(items: list[Any]) -> list[Any]:
+    result: list[Any] = []
+    for item in items:
+        if isinstance(item, dict):
+            result.append(scrub_approval_payload(item))
+        elif isinstance(item, list):
+            result.append(_scrub_approval_list(item))
+        else:
+            result.append(item)
+    return result
+
+
+def scrub_approval_payload(payload: Any) -> dict[str, Any]:
+    """Elimina metadatos internos y enmascara claves sensibles para respuestas HTTP y auditoría WORM."""
+    if not isinstance(payload, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for k, v in payload.items():
+        key_str = str(k)
+        if key_str in _APPROVAL_SCRUB_SKIP_KEYS:
+            continue
+        if _is_sensitive_approval_key(key_str):
+            out[key_str] = "[REDACTED]"
+        elif isinstance(v, dict):
+            out[key_str] = scrub_approval_payload(v)
+        elif isinstance(v, list):
+            out[key_str] = _scrub_approval_list(v)
+        else:
+            out[key_str] = v
+    return out
+
+
+def _prepare_trusted_approval_payload(
+    *,
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+    ros_rest_method: str,
+    clean_path: str,
+    effective_action_type: CriticalActionTypeEnum,
+    request_payload: dict[str, Any],
+    trusted_deferred_op: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Valida, cifra secretos y firma metadatos internos únicamente para llamadores de confianza."""
+    aad = f"{tenant_id}:{router_id}".encode("utf-8")
+    if trusted_deferred_op is not None:
+        if trusted_deferred_op not in TRUSTED_DEFERRED_OPS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Operación diferida interna no reconocida: '{trusted_deferred_op}'",
+            )
+        clean_req = strip_reserved_internal_keys(request_payload)
+        stored_payload = encrypt_approval_payload_secrets(clean_req, aad)
+        stored_payload[DEFERRED_OP_KEY] = trusted_deferred_op
+        stored_payload[DISPATCH_SIG_KEY] = sign_internal_dispatch(
+            tenant_id=tenant_id,
+            router_id=router_id,
+            ros_rest_method=ros_rest_method.upper(),
+            ros_rest_path=clean_path,
+            action_type=effective_action_type,
+            dispatch_kind="deferred_op",
+            dispatch_op=trusted_deferred_op,
+            payload=stored_payload,
+        )
+        expected_plain = {**clean_req, DEFERRED_OP_KEY: trusted_deferred_op}
+        return stored_payload, expected_plain
+    assert_no_reserved_internal_keys(request_payload, field_name="request_payload")
+    stored_payload = encrypt_approval_payload_secrets(request_payload, aad)
+    return stored_payload, request_payload
+
+
 async def intercept_maker_checker_if_needed(
     db: AsyncSession,
     claims: dict[str, Any],
@@ -259,17 +503,75 @@ async def intercept_maker_checker_if_needed(
     previous_state_snapshot: dict[str, Any] | None = None,
     requester_justification: str | None = None,
     intercept_roles: set[str] | None = None,
+    action_key: str | None = None,
+    *,
+    trusted_deferred_op: str | None = None,
 ) -> JSONResponse | None:
-    """Intercepta mutaciones sensibles realizadas por roles L1/L2 y las envía a la bandeja Maker-Checker (HTTP 202)."""
+    """Intercepta mutaciones según POLICY_MATRIX, overrides dinámicos, Tenant.enforce_maker_checker y firma crítica."""
+    from src.api.deps import _load_role_and_user_overrides
+    from src.rbac.checker import classify_critical_mikrotik_operation, evaluate_role_permission
+    from src.rbac.policy_matrix import MAKER_CHECKER
+
+    if trusted_deferred_op is None:
+        assert_no_reserved_internal_keys(request_payload, field_name="request_payload")
+
     role = str(claims.get("rol", ""))
-    target_roles = intercept_roles if intercept_roles is not None else _MAKER_CHECKER_INTERCEPT_ROLES
-    if role not in target_roles:
+    try:
+        role_enum = SystemRoleEnum(role)
+    except ValueError:
+        return None
+    if role_enum == SystemRoleEnum.SUPERADMIN_GLOBAL:
         return None
 
     tenant_id = uuid.UUID(str(claims["tid"]))
     user_id = uuid.UUID(str(claims["sub"]))
-    now_utc = datetime.now(UTC)
+
+    if not await _is_maker_checker_enforced(tenant_id):
+        return None
+
     clean_path = f"/{ros_rest_path.strip('/')}"
+    overrides = await _load_role_and_user_overrides(str(tenant_id), str(user_id), role_enum.value, fail_closed=False)
+    effective_action_key = _infer_maker_checker_action_key(ros_rest_path, action_type, action_key)
+    decision = evaluate_role_permission(role_enum, effective_action_key, overrides=overrides or None)
+
+    critical_cls = classify_critical_mikrotik_operation(ros_rest_method, f"/rest{clean_path}", request_payload)
+    effective_action_type = action_type
+    if critical_cls is not None:
+        effective_action_type = critical_cls
+        if effective_action_key in {
+            "L1_OPERATIONS",
+            "CONFIG_STANDARD_L1",
+            "WEBFIG_L2_UNIVERSAL",
+            "WEBFIG_L2_BULK_OPS",
+            "WEBFIG_L2_RPC_COMMANDS",
+        }:
+            if critical_cls == CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN:
+                crit_key = "REBOOT_SHUTDOWN"
+            elif critical_cls == CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT:
+                crit_key = "RESTORE_BACKUP_CUSTOM_SCRIPT"
+            else:
+                crit_key = "CRITICAL_NETWORK_ACTIONS"
+            if evaluate_role_permission(role_enum, crit_key, overrides=overrides or None) == MAKER_CHECKER:
+                decision = MAKER_CHECKER
+
+    if intercept_roles is not None and role in intercept_roles:
+        decision = MAKER_CHECKER
+
+    if decision != MAKER_CHECKER:
+        return None
+
+    now_utc = datetime.now(UTC)
+    aad = f"{tenant_id}:{router_id}".encode("utf-8")
+    stored_payload, expected_plain = _prepare_trusted_approval_payload(
+        tenant_id=tenant_id,
+        router_id=router_id,
+        ros_rest_method=ros_rest_method,
+        clean_path=clean_path,
+        effective_action_type=effective_action_type,
+        request_payload=request_payload,
+        trusted_deferred_op=trusted_deferred_op,
+    )
+    safe_snapshot = sanitize_sensitive_data(previous_state_snapshot) if previous_state_snapshot is not None else None
 
     try:
         perm_stmt = select(UserRouterPermission).where(
@@ -296,11 +598,15 @@ async def intercept_maker_checker_if_needed(
         candidates = scalars_obj.all() if scalars_obj is not None and hasattr(scalars_obj, "all") else []
         if isinstance(candidates, list):
             for existing in candidates:
-                if (
-                    isinstance(existing, ApprovalRequest)
-                    and existing.request_payload == request_payload
-                    and existing.expires_at > now_utc
-                ):
+                if not isinstance(existing, ApprovalRequest) or existing.expires_at <= now_utc:
+                    continue
+                existing_payload = existing.request_payload if isinstance(existing.request_payload, dict) else {}
+                existing_without_sig = {k: v for k, v in existing_payload.items() if k != DISPATCH_SIG_KEY}
+                try:
+                    decrypted_existing = decrypt_approval_payload_secrets(existing_payload, aad)
+                except ValueError:
+                    decrypted_existing = existing_without_sig
+                if existing_without_sig == expected_plain or decrypted_existing == expected_plain:
                     return JSONResponse(
                         status_code=status.HTTP_202_ACCEPTED,
                         content={
@@ -324,14 +630,14 @@ async def intercept_maker_checker_if_needed(
         id=approval_id,
         tenant_id=tenant_id,
         router_id=router_id,
-        action_type=action_type,
+        action_type=effective_action_type,
         status=ApprovalStatusEnum.PENDING,
         summary=summary[:255],
         requester_justification=justification,
         ros_rest_method=ros_rest_method.upper(),
         ros_rest_path=clean_path,
-        request_payload=request_payload,
-        previous_state_snapshot=previous_state_snapshot,
+        request_payload=stored_payload,
+        previous_state_snapshot=safe_snapshot,
         requested_by=user_id,
         expires_at=now_utc + timedelta(hours=24),
         created_at=now_utc,
@@ -401,9 +707,9 @@ async def _store_active_safemode_job(
             return
         tid_prefix = str(tenant_id) if tenant_id is not None else "default"
         raw_json = json.dumps(job_data)
-        await redis.setex(f"rg:{tid_prefix}:safemode:host:{host}", 90, raw_json)
+        await redis.set(f"rg:{tid_prefix}:safemode:host:{host}", raw_json, ex=90)
         if router_id is not None:
-            await redis.setex(f"rg:{tid_prefix}:safemode:router:{router_id}", 90, raw_json)
+            await redis.set(f"rg:{tid_prefix}:safemode:router:{router_id}", raw_json, ex=90)
     except Exception as exc:
         logger.debug("No se pudo persistir metadatos de Safe Mode en KeyDB: %s", exc)
 

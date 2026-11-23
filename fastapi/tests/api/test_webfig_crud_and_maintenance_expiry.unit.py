@@ -84,6 +84,10 @@ async def test_bridge_and_ports_delete_and_edit_parity(
     """Verifica eliminar un bridge, editar un puerto de bridge y sacar un puerto de un bridge (DELETE /bridge/ports/{id})."""
     r, client = fake_router_and_client
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
 
     with (
         patch("src.api.v1.webfig_interfaces.get_router_and_client", return_value=(r, client)),
@@ -137,6 +141,10 @@ async def test_wireguard_tunnel_and_peers_edit_and_delete_parity(
     """Verifica editar y eliminar interfaces de túnel WireGuard y sus Peers."""
     r, client = fake_router_and_client
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
 
     with (
         patch("src.api.v1.webfig_interfaces.get_router_and_client", return_value=(r, client)),
@@ -200,6 +208,10 @@ async def test_ip_pools_dns_arp_and_dhcp_full_edit_delete_parity(
     """Verifica edición y eliminación de Pools IP, parámetros DNS, registros DNS estáticos, ARP y redes/clientes DHCP."""
     r, client = fake_router_and_client
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     fake_redis = AsyncMock(get=AsyncMock(return_value=None), delete=AsyncMock())
 
     with (
@@ -306,6 +318,10 @@ async def test_ppp_ipv6_routing_and_firewall_edit_delete_parity(
     """Verifica edición y eliminación completa en PPPoE, IPv6, Routing y Firewall Address-Lists."""
     r, client = fake_router_and_client
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     fake_redis = AsyncMock(get=AsyncMock(return_value=None), delete=AsyncMock())
 
     # 1. PPPoE Secrets, Profiles y PPPoE Servers

@@ -117,7 +117,7 @@ class RegisterUserRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     email: EmailStr
     full_name: str = Field(..., min_length=3, max_length=128)
-    password: str = Field(..., min_length=8, max_length=256)
+    password: str = Field(..., min_length=15, max_length=256)
 
     @field_validator("tenant_slug", "username", "full_name", mode="before")
     @classmethod

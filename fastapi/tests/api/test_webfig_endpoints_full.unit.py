@@ -106,6 +106,10 @@ def fake_client_and_router() -> tuple[Router, AsyncMock]:
 async def test_webfig_interfaces_endpoints(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     with (
@@ -190,6 +194,10 @@ async def test_webfig_interfaces_endpoints(fake_client_and_router: tuple[Router,
 async def test_webfig_ip_endpoints(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     with (
@@ -265,6 +273,10 @@ async def test_webfig_ip_endpoints(fake_client_and_router: tuple[Router, AsyncMo
 async def test_webfig_firewall_endpoints(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     with (
@@ -310,6 +322,10 @@ async def test_webfig_firewall_endpoints(fake_client_and_router: tuple[Router, A
 async def test_webfig_routing_endpoints(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     with (
@@ -379,6 +395,10 @@ async def test_webfig_routing_endpoints(fake_client_and_router: tuple[Router, As
 async def test_webfig_ppp_and_queues_endpoints(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {"tid": str(r.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     with (
@@ -453,6 +473,10 @@ async def test_webfig_ppp_and_queues_endpoints(fake_client_and_router: tuple[Rou
 async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     claims = {
         "tid": str(r.tenant_id),
         "sub": str(uuid.uuid4()),
@@ -620,6 +644,10 @@ async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, 
 async def test_webfig_common_helpers(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     t_id = r.tenant_id
     u_id = uuid.uuid4()
     claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.SUPPORT_L1.value}
@@ -681,6 +709,10 @@ async def test_webfig_common_helpers(fake_client_and_router: tuple[Router, Async
 async def test_webfig_safemode_lifecycle(fake_client_and_router: tuple[Router, AsyncMock]) -> None:
     r, client = fake_client_and_router
     db = AsyncMock()
+    db.add = MagicMock()
+    _res = MagicMock()
+    _res.scalar_one_or_none.return_value = None
+    db.execute.return_value = _res
     t_id = r.tenant_id
     u_id = uuid.uuid4()
     claims = {"tid": str(t_id), "sub": str(u_id), "rol": SystemRoleEnum.TENANT_ADMIN.value}

@@ -89,7 +89,7 @@ Para proteger todas las rutas mutables (POST, PUT, PATCH, DELETE) contra ataques
    - El middleware `CSRFProtectionMiddleware` opera antes del enrutador de FastAPI y desacopla la extracción del JWT del ciclo de inyección de dependencias `request.state`.
    - **Ámbito Exclusivo de Navegador:** Se inspecciona la presencia de cookies de sesión (`__Host-rg_at` o `rg_at`). Si la petición no utiliza cookies del navegador y en su lugar se autentica puramente mediante cabecera `Authorization: Bearer <JWT>` (como agentes de IA, scripts de automatización o el endpoint MCP `/api/v1/mcp`), la validación CSRF se omite de forma segura (conforme a OWASP CSRF Prevention Cheat Sheet, las peticiones sin credenciales ambientales en cookies son inmunes a CSRF).
    - Para toda petición mutable originada desde navegador (con cookie de sesión), el middleware extrae:
-     - El valor de la cabecera `X-CSRF-Token` enviada por el interceptor Axios/Fetch de Vue 3.
+     - El valor de la cabecera `X-CSRF-Token` enviada por el interceptor Fetch (`httpClient.ts`) de Vue 3.
      - El `session_id` y `tenant_id` decodificados del JWT presente en la cookie de sesión.
    - Recalcula el HMAC-SHA256 en tiempo constante (`hmac.compare_digest`).
    - Si falta la cabecera o la firma no coincide con la sesión activa del usuario, rechaza la petición con HTTP 403 Forbidden (`{"detail": "Fallo de validación criptográfica CSRF"}`) y escribe en audit_logs.

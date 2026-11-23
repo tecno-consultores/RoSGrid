@@ -6,8 +6,11 @@
   import { ref, computed, onMounted } from 'vue';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import { useI18n } from '@/composables/useI18n';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type { RbacRoleItem, RbacActionItem } from '@/types';
 
+  const { t } = useI18n();
   const authStore = useAuthStore();
 
   const isWriteAuthorized = computed(() => {
@@ -18,6 +21,7 @@
   const isLoading = ref(false);
   const isSaving = ref(false);
   const isResetting = ref(false);
+  const isResetConfirmOpen = ref(false);
   const errorMessage = ref('');
   const successMessage = ref('');
 
@@ -75,9 +79,13 @@
       ]);
 
       const rawRoles = resRoles?.data;
-      rolesList.value = Array.isArray(rawRoles) ? rawRoles : (rawRoles as { items?: RbacRoleItem[] })?.items || [];
+      rolesList.value = Array.isArray(rawRoles)
+        ? rawRoles
+        : (rawRoles as { items?: RbacRoleItem[] })?.items || [];
       const rawActions = resActions?.data;
-      actionsList.value = Array.isArray(rawActions) ? rawActions : (rawActions as { items?: RbacActionItem[] })?.items || [];
+      actionsList.value = Array.isArray(rawActions)
+        ? rawActions
+        : (rawActions as { items?: RbacActionItem[] })?.items || [];
 
       if (
         Array.isArray(rolesList.value) &&
@@ -88,8 +96,7 @@
       }
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value =
-        error.detail || error.message || 'Error al cargar la matriz de roles y permisos.';
+      errorMessage.value = error.detail || error.message || t('users_mgmt.rbac_matrix.err_load');
     } finally {
       isLoading.value = false;
     }
@@ -133,28 +140,28 @@
       selectedRole.value.has_custom_overrides = true;
       successMessage.value =
         res.data.message ||
-        `Permisos del rol "${selectedRole.value.title}" guardados exitosamente.`;
+        t('users_mgmt.rbac_matrix.msg_saved', { title: selectedRole.value.title });
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value =
-        error.detail || error.message || 'Error al guardar los permisos del rol.';
+      errorMessage.value = error.detail || error.message || t('users_mgmt.rbac_matrix.err_save');
     } finally {
       isSaving.value = false;
     }
   }
 
-  async function handleResetPermissions() {
+  function handleResetPermissions() {
     if (!selectedRole.value || selectedRole.value.is_system_reserved || !isWriteAuthorized.value) {
       return;
     }
-    if (
-      !confirm(
-        `¿Deseas restaurar los permisos del rol "${selectedRole.value.title}" a los valores predeterminados de fábrica?`,
-      )
-    ) {
+    isResetConfirmOpen.value = true;
+  }
+
+  async function confirmResetPermissions() {
+    if (!selectedRole.value || selectedRole.value.is_system_reserved || !isWriteAuthorized.value) {
+      isResetConfirmOpen.value = false;
       return;
     }
 
@@ -170,15 +177,17 @@
       selectedRole.value.permissions = res.data.permissions || {};
       selectedRole.value.has_custom_overrides = false;
       successMessage.value =
-        res.data.message || `Permisos del rol "${selectedRole.value.title}" restaurados a fábrica.`;
+        res.data.message ||
+        t('users_mgmt.rbac_matrix.msg_reset', { title: selectedRole.value.title });
       setTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al restaurar los permisos.';
+      errorMessage.value = error.detail || error.message || t('users_mgmt.rbac_matrix.err_reset');
     } finally {
       isResetting.value = false;
+      isResetConfirmOpen.value = false;
     }
   }
 
@@ -199,8 +208,12 @@
 
     <!-- Selector Visual de Roles con Descripción Rápida -->
     <div class="roles-selector-container">
-      <span class="selector-title">Seleccionar Perfil o Rol a Configurar:</span>
-      <div class="roles-chips-grid" role="tablist" aria-label="Listado de Roles Disponibles">
+      <span class="selector-title">{{ t('users_mgmt.rbac_matrix.selector_title') }}</span>
+      <div
+        class="roles-chips-grid"
+        role="tablist"
+        :aria-label="t('users_mgmt.rbac_matrix.roles_list_aria')"
+      >
         <button
           v-for="r in rolesList"
           :key="r.role"
@@ -215,12 +228,16 @@
           :aria-selected="r.role === selectedRoleKey"
           @click="selectedRoleKey = r.role"
         >
-          <span class="role-chip-level">Niv. {{ r.level }}</span>
-          <span class="role-chip-title">{{ r.title }}</span>
-          <span v-if="r.is_system_reserved" class="role-chip-badge badge--reserved">Master</span>
-          <span v-else-if="r.has_custom_overrides" class="role-chip-badge badge--custom"
-            >Personalizado</span
+          <span class="role-chip-level"
+            >{{ t('users_mgmt.rbac_matrix.level_prefix') }} {{ r.level }}</span
           >
+          <span class="role-chip-title">{{ r.title }}</span>
+          <span v-if="r.is_system_reserved" class="role-chip-badge badge--reserved">{{
+            t('users_mgmt.rbac_matrix.badge_master')
+          }}</span>
+          <span v-else-if="r.has_custom_overrides" class="role-chip-badge badge--custom">{{
+            t('users_mgmt.rbac_matrix.badge_custom')
+          }}</span>
         </button>
       </div>
     </div>
@@ -233,35 +250,42 @@
             <h2 class="role-heading-title">{{ selectedRole.title }}</h2>
             <code class="role-code-badge">{{ selectedRole.role }}</code>
             <span v-if="selectedRole.is_system_reserved" class="badge-pill badge-pill--warning">
-              🔒 Inmutable (Núcleo de Seguridad)
+              🔒 {{ t('users_mgmt.rbac_matrix.badge_immutable') }}
             </span>
             <span v-else-if="selectedRole.has_custom_overrides" class="badge-pill badge-pill--info">
-              ⚡ Matriz Personalizada en este Tenant
+              ⚡ {{ t('users_mgmt.rbac_matrix.badge_custom_tenant') }}
             </span>
           </div>
           <!-- Descripción detallada orientada al administrador -->
           <p class="role-description-text">
-            <strong>Descripción del Alcance:</strong> {{ selectedRole.description }}
+            <strong>{{ t('users_mgmt.rbac_matrix.scope_description_label') }}</strong>
+            {{ selectedRole.description }}
           </p>
         </div>
 
         <!-- Estadísticas de Privilegios del Rol -->
         <div class="role-stats-summary">
-          <div class="stat-badge stat-badge--allow" title="Acciones Permitidas Directamente">
+          <div
+            class="stat-badge stat-badge--allow"
+            :title="t('users_mgmt.rbac_matrix.stat_allow_title')"
+          >
             <span class="stat-num">{{ rolePermissionStats.allow }}</span>
-            <span class="stat-label">Permitidas</span>
+            <span class="stat-label">{{ t('users_mgmt.rbac_matrix.stat_allow_label') }}</span>
           </div>
-          <div class="stat-badge stat-badge--mc" title="Acciones bajo Maker-Checker (4 Ojos)">
+          <div class="stat-badge stat-badge--mc" :title="t('users_mgmt.rbac_matrix.stat_mc_title')">
             <span class="stat-num">{{ rolePermissionStats.makerChecker }}</span>
-            <span class="stat-label">Maker-Checker</span>
+            <span class="stat-label">{{ t('users_mgmt.rbac_matrix.stat_mc_label') }}</span>
           </div>
-          <div class="stat-badge stat-badge--ro" title="Acciones de Solo Lectura">
+          <div class="stat-badge stat-badge--ro" :title="t('users_mgmt.rbac_matrix.stat_ro_title')">
             <span class="stat-num">{{ rolePermissionStats.readOnly }}</span>
-            <span class="stat-label">Solo Lectura</span>
+            <span class="stat-label">{{ t('users_mgmt.rbac_matrix.stat_ro_label') }}</span>
           </div>
-          <div class="stat-badge stat-badge--deny" title="Acciones Denegadas">
+          <div
+            class="stat-badge stat-badge--deny"
+            :title="t('users_mgmt.rbac_matrix.stat_deny_title')"
+          >
             <span class="stat-num">{{ rolePermissionStats.deny }}</span>
-            <span class="stat-label">Denegadas</span>
+            <span class="stat-label">{{ t('users_mgmt.rbac_matrix.stat_deny_label') }}</span>
           </div>
         </div>
       </div>
@@ -269,14 +293,14 @@
       <!-- Barra de herramientas de edición en lote y guardado -->
       <div class="role-toolbar">
         <div class="bulk-tools">
-          <span class="tools-label">Asignación Rápida:</span>
+          <span class="tools-label">{{ t('users_mgmt.rbac_matrix.bulk_label') }}</span>
           <button
             type="button"
             class="btn-bulk"
             :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="applyBulkLevel('ALLOW')"
           >
-            ✅ Permitir Todo
+            ✅ {{ t('users_mgmt.rbac_matrix.bulk_allow') }}
           </button>
           <button
             type="button"
@@ -284,7 +308,7 @@
             :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="applyBulkLevel('MAKER_CHECKER')"
           >
-            🛡️ Todo Maker-Checker
+            🛡️ {{ t('users_mgmt.rbac_matrix.bulk_mc') }}
           </button>
           <button
             type="button"
@@ -292,7 +316,7 @@
             :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="applyBulkLevel('READ_ONLY')"
           >
-            👁️ Todo Solo Lectura
+            👁️ {{ t('users_mgmt.rbac_matrix.bulk_ro') }}
           </button>
           <button
             type="button"
@@ -300,7 +324,7 @@
             :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="applyBulkLevel('DENY')"
           >
-            🚫 Denegar Todo
+            🚫 {{ t('users_mgmt.rbac_matrix.bulk_deny') }}
           </button>
         </div>
 
@@ -312,7 +336,7 @@
             :disabled="isResetting || selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="handleResetPermissions"
           >
-            🔄 Restaurar a Fábrica
+            🔄 {{ t('users_mgmt.rbac_matrix.btn_reset_factory') }}
           </button>
           <button
             type="button"
@@ -320,8 +344,8 @@
             :disabled="isSaving || selectedRole.is_system_reserved || !isWriteAuthorized"
             @click="handleSavePermissions"
           >
-            <span v-if="isSaving">💾 Guardando...</span>
-            <span v-else>💾 Guardar Permisos del Rol</span>
+            <span v-if="isSaving">💾 {{ t('common.saving') }}</span>
+            <span v-else>💾 {{ t('users_mgmt.rbac_matrix.btn_save') }}</span>
           </button>
         </div>
       </div>
@@ -346,7 +370,7 @@
                   class="btn-perm btn-perm--allow"
                   :class="{ 'btn-perm--active': selectedRole.permissions[act.key] === 'ALLOW' }"
                   :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
-                  title="Permitido Directo (Sin Restricciones)"
+                  :title="t('users_mgmt.rbac_matrix.perm_allow_title')"
                   @click="setActionPermission(act.key, 'ALLOW')"
                 >
                   ALLOW
@@ -358,7 +382,7 @@
                     'btn-perm--active': selectedRole.permissions[act.key] === 'MAKER_CHECKER',
                   }"
                   :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
-                  title="Requiere Aprobación Formal de Supervisor (Maker-Checker)"
+                  :title="t('users_mgmt.rbac_matrix.perm_mc_title')"
                   @click="setActionPermission(act.key, 'MAKER_CHECKER')"
                 >
                   MAKER-CHECKER
@@ -368,7 +392,7 @@
                   class="btn-perm btn-perm--ro"
                   :class="{ 'btn-perm--active': selectedRole.permissions[act.key] === 'READ_ONLY' }"
                   :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
-                  title="Acceso de Solo Lectura (Inspección sin Modificar)"
+                  :title="t('users_mgmt.rbac_matrix.perm_ro_title')"
                   @click="setActionPermission(act.key, 'READ_ONLY')"
                 >
                   READ ONLY
@@ -378,7 +402,7 @@
                   class="btn-perm btn-perm--deny"
                   :class="{ 'btn-perm--active': selectedRole.permissions[act.key] === 'DENY' }"
                   :disabled="selectedRole.is_system_reserved || !isWriteAuthorized"
-                  title="Denegado Totalmente"
+                  :title="t('users_mgmt.rbac_matrix.perm_deny_title')"
                   @click="setActionPermission(act.key, 'DENY')"
                 >
                   DENY
@@ -389,6 +413,16 @@
         </div>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="isResetConfirmOpen"
+      :title="t('users_mgmt.rbac_matrix.confirm_reset_title')"
+      :message="t('users_mgmt.rbac_matrix.confirm_reset_msg', { title: selectedRole?.title || '' })"
+      variant="warning"
+      :is-busy="isResetting"
+      @confirm="confirmResetPermissions"
+      @cancel="isResetConfirmOpen = false"
+    />
   </div>
 </template>
 

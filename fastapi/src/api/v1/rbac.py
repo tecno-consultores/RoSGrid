@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_roles
+from src.api.deps import get_client_ip, require_action, require_roles
 from src.core.audit import write_audit_log
 from src.db.session import get_db_session, set_tenant_context
 from src.models.core import SystemRoleEnum
@@ -309,7 +309,10 @@ async def _get_tenant_role_overrides(tenant_id: str, role_value: str) -> dict[st
     return None
 
 
-@router.get("/roles")
+@router.get(
+    "/roles",
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def list_roles_and_permissions(
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -352,7 +355,10 @@ async def list_roles_and_permissions(
     return result
 
 
-@router.get("/actions")
+@router.get(
+    "/actions",
+    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
+)
 async def list_actions_metadata(
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -367,7 +373,10 @@ async def list_actions_metadata(
     return ACTIONS_METADATA
 
 
-@router.put("/roles/{role_name}/permissions")
+@router.put(
+    "/roles/{role_name}/permissions",
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def update_role_permissions(
     role_name: str,
     payload: UpdateRolePermissionsRequest,
@@ -416,7 +425,7 @@ async def update_role_permissions(
         if hasattr(db, "execute"):
             is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
             await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
-        actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
+        actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None
         await write_audit_log(
@@ -448,7 +457,10 @@ async def update_role_permissions(
     }
 
 
-@router.post("/roles/{role_name}/reset")
+@router.post(
+    "/roles/{role_name}/reset",
+    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
+)
 async def reset_role_permissions(
     role_name: str,
     request: Request = None,  # type: ignore[assignment]
@@ -481,7 +493,7 @@ async def reset_role_permissions(
         if hasattr(db, "execute"):
             is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
             await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
-        actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
+        actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None
         await write_audit_log(

@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import RbacRoleMatrixPanel from './RbacRoleMatrixPanel.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useI18n } from '@/composables/useI18n';
 import { http } from '@/api/httpClient';
 
 const mockRoles = [
@@ -79,6 +80,7 @@ describe('RbacRoleMatrixPanel.vue — Matriz de Roles y Políticas RBAC', () => 
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
+    useI18n().setLocale('es');
 
     const authStore = useAuthStore();
     authStore.setAuth({
@@ -95,14 +97,14 @@ describe('RbacRoleMatrixPanel.vue — Matriz de Roles y Políticas RBAC', () => 
       if (url.includes('/api/v1/rbac/roles')) {
         return Promise.resolve({
           status: 200,
-          data: mockRoles,
+          data: structuredClone(mockRoles),
           headers: new Headers(),
         });
       }
       if (url.includes('/api/v1/rbac/actions')) {
         return Promise.resolve({
           status: 200,
-          data: mockActions,
+          data: structuredClone(mockActions),
           headers: new Headers(),
         });
       }
@@ -184,11 +186,10 @@ describe('RbacRoleMatrixPanel.vue — Matriz de Roles y Políticas RBAC', () => 
     const auditorChip = roleChips.find((c) => c.text().includes('Auditor de Seguridad'));
     await auditorChip?.trigger('click');
 
-    // Clic en "Restablecer Valores de Fábrica"
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Clic en "Restablecer Valores de Fábrica" -> abre RgConfirmModal sin llamar POST todavía
     const resetSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
-      data: { message: 'Permisos restablecidos' },
+      data: { permissions: {}, message: 'Permisos restablecidos' },
       headers: new Headers(),
     });
 
@@ -197,8 +198,60 @@ describe('RbacRoleMatrixPanel.vue — Matriz de Roles y Políticas RBAC', () => 
     await resetBtn.trigger('click');
     await flushPromises();
 
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    // Cancelar en el modal cierra el diálogo sin ejecutar POST .../reset
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    // Reabrir modal y confirmar restauración
+    await resetBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
     expect(resetSpy).toHaveBeenCalledWith(
       expect.stringContaining('/api/v1/rbac/roles/AUDITOR/reset'),
     );
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(wrapper.find('.banner--success[role="status"]').text()).toContain(
+      'Permisos restablecidos',
+    );
+  });
+
+  it('traduce la interfaz RBAC Matrix y el modal de confirmación al inglés con setLocale("en")', async () => {
+    const { setLocale } = useI18n();
+    setLocale('en');
+
+    const wrapper = mount(RbacRoleMatrixPanel);
+    await flushPromises();
+
+    expect(wrapper.find('.selector-title').text()).toContain(
+      'Select Profile or Role to Configure:',
+    );
+    expect(wrapper.text()).toContain('Allowed');
+    expect(wrapper.text()).toContain('Maker-Checker');
+    expect(wrapper.text()).toContain('Read Only');
+    expect(wrapper.text()).toContain('Denied');
+    expect(wrapper.find('.btn-save').text()).toContain('Save Role Permissions');
+    expect(wrapper.text()).not.toContain('Seleccionar Perfil o Rol');
+
+    const auditorChip = wrapper
+      .findAll('.role-chip')
+      .find((c) => c.text().includes('Auditor de Seguridad'));
+    await auditorChip?.trigger('click');
+    await wrapper.find('.btn-reset').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain('Restore factory permissions');
+  });
+
+  afterEach(() => {
+    useI18n().setLocale('es');
   });
 });

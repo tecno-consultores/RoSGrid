@@ -63,7 +63,9 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
         broadcastChannel.postMessage({
           status: status.value,
           latencyMs: latencyMs.value,
-          lastCheckedIso: lastChecked.value ? lastChecked.value.toISOString() : new Date().toISOString(),
+          lastCheckedIso: lastChecked.value
+            ? lastChecked.value.toISOString()
+            : new Date().toISOString(),
           services: services.value,
         });
       } catch {

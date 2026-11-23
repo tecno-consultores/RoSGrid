@@ -602,7 +602,7 @@ async def test_subscribers_provisioning_csv_live_candidates_and_ping() -> None:
     big_file = UploadFile(filename="big.csv", file=io.BytesIO(b"a" * (2 * 1024 * 1024 + 10)))
     with pytest.raises(HTTPException) as exc_big:
         await import_subscribers_csv_dry_run(file=big_file, db=db, claims=claims)
-    assert exc_big.value.status_code == 400
+    assert exc_big.value.status_code == 413
 
     bad_utf8 = UploadFile(filename="bad.csv", file=io.BytesIO(b"\xff\xfe\x00\x00"))
     with pytest.raises(HTTPException) as exc_utf8:
@@ -1470,7 +1470,7 @@ async def test_webfig_layer2_missing_branches() -> None:
     assert await _get_cached_l2_schema(None, "k") is None
     bad_redis = AsyncMock()
     bad_redis.get = AsyncMock(side_effect=RuntimeError("r err"))
-    bad_redis.setex = AsyncMock(side_effect=RuntimeError("r err"))
+    bad_redis.set = AsyncMock(side_effect=RuntimeError("r err"))
     assert await _get_cached_l2_schema(bad_redis, "k") is None
     await _set_cached_l2_schema(None, "k", [])
     await _set_cached_l2_schema(
@@ -1833,7 +1833,7 @@ async def test_auth_governor_and_syslog_collector_missing_branches() -> None:
                 username="u_inact",
                 email="u@a.c",
                 full_name="User Test",
-                password="Password123!",
+                password="StigPassword123!#",  # qa-secret-fixture-ok
             ),
             db=db,
         )

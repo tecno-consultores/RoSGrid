@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from src.core.config import settings
+from src.core.ssrf import is_safe_outbound_url_async
 from src.redis_layer.client import get_redis_client
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,13 @@ async def check_github_release_once(force: bool = False) -> dict[str, Any]:
         "Accept": "application/vnd.github+json",
         "User-Agent": f"RoSGrid/{settings.VERSION}",
     }
+    if not await is_safe_outbound_url_async(settings.ROSGRID_GITHUB_RELEASES_API_URL, allow_private_cidrs=[]):
+        logger.warning(
+            "URL de GitHub Releases bloqueada por política Anti-SSRF: %s", settings.ROSGRID_GITHUB_RELEASES_API_URL
+        )
+        await _save_version_check_result("ssrf_blocked")
+        return await get_version_check_status()
+
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
             resp = await client.get(settings.ROSGRID_GITHUB_RELEASES_API_URL)

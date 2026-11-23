@@ -83,12 +83,23 @@
   const canAccessWebFig = computed<boolean>(() => {
     if (!props.allowWebfig) return false;
     const role = authStore.currentRole || authStore.user?.role || '';
-    const privileged = ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'SUPPORT_L3', 'SUPPORT_L2'];
+    const privileged = [
+      'SUPERADMIN_GLOBAL',
+      'TENANT_ADMIN',
+      'SUPERVISOR',
+      'SUPPORT_L3',
+      'SUPPORT_L2',
+    ];
     return privileged.includes(role);
   });
 
   // Semáforo de salud de Routers: Verde (Online), Naranja (Mantenimiento/Provisión), Rojo (Caído)
-  function getRouterHealth(r: RouterItem): { color: string; label: string; badgeClass: string; pulseClass: string } {
+  function getRouterHealth(r: RouterItem): {
+    color: string;
+    label: string;
+    badgeClass: string;
+    pulseClass: string;
+  } {
     if (!r.is_reachable || r.admin_state === 'DECOMMISSIONED') {
       return {
         color: '#EF4444', // Rojo
@@ -143,7 +154,8 @@
 
   const downRouters = computed<RouterItem[]>(() => {
     return props.routers.filter(
-      (r) => (!r.is_reachable && r.admin_state !== 'MAINTENANCE') || r.admin_state === 'DECOMMISSIONED',
+      (r) =>
+        (!r.is_reachable && r.admin_state !== 'MAINTENANCE') || r.admin_state === 'DECOMMISSIONED',
     );
   });
 
@@ -231,7 +243,12 @@
     return groups;
   }
 
-  function getGroupStatus(routers: RouterItem[]): { color: string; label: string; badgeClass: string; pulseClass: string } {
+  function getGroupStatus(routers: RouterItem[]): {
+    color: string;
+    label: string;
+    badgeClass: string;
+    pulseClass: string;
+  } {
     if (routers.some((r) => !r.is_reachable || r.admin_state === 'DECOMMISSIONED')) {
       return {
         color: '#EF4444',
@@ -547,7 +564,8 @@
     const filteredMapRouters = props.routers.filter((r) => {
       if (statusFilter.value === 'MAINTENANCE') return r.admin_state === 'MAINTENANCE';
       if (statusFilter.value === 'ONLINE') return r.is_reachable && r.admin_state !== 'MAINTENANCE';
-      if (statusFilter.value === 'OFFLINE') return !r.is_reachable && r.admin_state !== 'MAINTENANCE';
+      if (statusFilter.value === 'OFFLINE')
+        return !r.is_reachable && r.admin_state !== 'MAINTENANCE';
       return true;
     });
     const groups = buildLocationGroups(filteredMapRouters);
@@ -626,22 +644,31 @@
       props.opticalBoxes.forEach((b, boxIdx) => {
         const baseLat = Number(b.latitude);
         const baseLng = Number(b.longitude);
-        if (Number.isNaN(baseLat) || Number.isNaN(baseLng) || (baseLat === 0 && baseLng === 0)) return;
+        if (Number.isNaN(baseLat) || Number.isNaN(baseLng) || (baseLat === 0 && baseLng === 0))
+          return;
 
         let lat = baseLat;
         let lng = baseLng;
-        const collidesWithRouter = groups.some((g) => getDistanceMeters(g.lat, g.lng, baseLat, baseLng) <= 18);
+        const collidesWithRouter = groups.some(
+          (g) => getDistanceMeters(g.lat, g.lng, baseLat, baseLng) <= 18,
+        );
         if (collidesWithRouter) {
           const angle = Math.PI / 4 + boxIdx * (Math.PI / 3);
           lat = baseLat + 0.00022 * Math.sin(angle);
           lng = baseLng + 0.00022 * Math.cos(angle);
           try {
-            const feederLine = L.polyline([[baseLat, baseLng], [lat, lng]], {
-              color: '#10B981',
-              weight: 1.5,
-              opacity: 0.65,
-              dashArray: '4, 4',
-            });
+            const feederLine = L.polyline(
+              [
+                [baseLat, baseLng],
+                [lat, lng],
+              ],
+              {
+                color: '#10B981',
+                weight: 1.5,
+                opacity: 0.65,
+                dashArray: '4, 4',
+              },
+            );
             linesLayer?.addLayer(feederLine);
           } catch {
             // Ignorar en entorno JSDOM sin motor vectorial
@@ -712,7 +739,9 @@
           lat = originLat + radiusDeg * Math.sin(angle);
           lng = originLng + radiusDeg * Math.cos(angle);
 
-          const parentBoxRendered = s.optical_box_id ? renderedBoxCoords.get(s.optical_box_id) : undefined;
+          const parentBoxRendered = s.optical_box_id
+            ? renderedBoxCoords.get(s.optical_box_id)
+            : undefined;
           const lineStart: [number, number] = parentBoxRendered || [originLat, originLng];
           try {
             const dropLine = L.polyline([lineStart, [lat, lng]], {
@@ -806,8 +835,12 @@
 
   function focusAffectedZone(): void {
     if (!mapInstance || affectedSubscribers.value.length === 0) return;
-    const lats = affectedSubscribers.value.map((s) => Number(s.latitude)).filter((n) => !isNaN(n) && n !== 0);
-    const lngs = affectedSubscribers.value.map((s) => Number(s.longitude)).filter((n) => !isNaN(n) && n !== 0);
+    const lats = affectedSubscribers.value
+      .map((s) => Number(s.latitude))
+      .filter((n) => !isNaN(n) && n !== 0);
+    const lngs = affectedSubscribers.value
+      .map((s) => Number(s.longitude))
+      .filter((n) => !isNaN(n) && n !== 0);
     if (lats.length > 0 && lngs.length > 0) {
       const avgLat = lats.reduce((a, b) => a + b, 0) / lats.length;
       const avgLng = lngs.reduce((a, b) => a + b, 0) / lngs.length;
@@ -815,9 +848,22 @@
     }
   }
 
-  watch([showRouters, showBoxes, showSubscribers, showL2Links, statusFilter, () => props.routers, () => props.opticalBoxes, () => props.subscribers], () => {
-    renderAllLayers();
-  }, { deep: true });
+  watch(
+    [
+      showRouters,
+      showBoxes,
+      showSubscribers,
+      showL2Links,
+      statusFilter,
+      () => props.routers,
+      () => props.opticalBoxes,
+      () => props.subscribers,
+    ],
+    () => {
+      renderAllLayers();
+    },
+    { deep: true },
+  );
 
   watch(
     () => props.subscribers,
@@ -971,7 +1017,9 @@
         <select v-model="statusFilter" class="rg-select-filter" aria-label="Filtrar por estado">
           <option value="ALL">{{ t('network_map.filter_all') }}</option>
           <option value="ONLINE">{{ t('network_map.filter_online') }}</option>
-          <option value="MAINTENANCE">{{ t('enums.admin_state.MAINTENANCE', 'En Mantenimiento') }}</option>
+          <option value="MAINTENANCE">
+            {{ t('enums.admin_state.MAINTENANCE', 'En Mantenimiento') }}
+          </option>
           <option value="OFFLINE">{{ t('network_map.filter_offline') }}</option>
         </select>
         <button
@@ -998,7 +1046,9 @@
         <div class="rca-text">
           <strong>{{ t('network_map.rca_title') }}</strong>
           <span>{{ t('network_map.rca_desc', { name: downRouters[0].display_name }) }}</span>
-          <span class="rca-affected">{{ t('network_map.rca_affected', { count: affectedSubscribers.length }) }}</span>
+          <span class="rca-affected">{{
+            t('network_map.rca_affected', { count: affectedSubscribers.length })
+          }}</span>
         </div>
       </div>
       <div class="rca-actions">
@@ -1018,7 +1068,13 @@
 
     <!-- Contenedor del Mapa Cartográfico -->
     <div class="map-view-body" role="region" aria-label="Visor cartográfico de red">
-      <div ref="mapContainer" class="unified-leaflet-container" role="application" tabindex="0" aria-label="Mapa de Red Unificado"></div>
+      <div
+        ref="mapContainer"
+        class="unified-leaflet-container"
+        role="application"
+        tabindex="0"
+        aria-label="Mapa de Red Unificado"
+      ></div>
 
       <!-- Drawer Lateral de Detalle con Gobernanza RBAC y Prevención de Colisiones -->
       <aside
@@ -1031,15 +1087,34 @@
         <div v-if="activeL2Edge" class="drawer-card l2-edge-detail-card">
           <div class="card-header">
             <h3>🔗 Enlace Físico Capa 2 ({{ activeL2Edge.protocol }})</h3>
-            <button type="button" class="btn-close-card" aria-label="Cerrar" title="Cerrar" @click="activeL2Edge = null">✖</button>
+            <button
+              type="button"
+              class="btn-close-card"
+              aria-label="Cerrar"
+              title="Cerrar"
+              @click="activeL2Edge = null"
+            >
+              ✖
+            </button>
           </div>
           <div class="card-body">
-            <p><strong>Interfaz Origen:</strong> <code>{{ activeL2Edge.source_interface }}</code></p>
-            <p><strong>Interfaz Destino:</strong> <code>{{ activeL2Edge.target_interface }}</code></p>
-            <p v-if="activeL2Edge.link_speed"><strong>Velocidad:</strong> {{ activeL2Edge.link_speed }}</p>
+            <p>
+              <strong>Interfaz Origen:</strong> <code>{{ activeL2Edge.source_interface }}</code>
+            </p>
+            <p>
+              <strong>Interfaz Destino:</strong> <code>{{ activeL2Edge.target_interface }}</code>
+            </p>
+            <p v-if="activeL2Edge.link_speed">
+              <strong>Velocidad:</strong> {{ activeL2Edge.link_speed }}
+            </p>
             <p>
               <strong>Alimentación PoE:</strong>
-              <span v-if="activeL2Edge.is_poe_delivering">⚡ {{ activeL2Edge.poe_power_watts ?? activeL2Edge.poe_watts ?? 0 }}W <template v-if="activeL2Edge.poe_status">({{ activeL2Edge.poe_status }})</template></span>
+              <span v-if="activeL2Edge.is_poe_delivering"
+                >⚡ {{ activeL2Edge.poe_power_watts ?? activeL2Edge.poe_watts ?? 0 }}W
+                <template v-if="activeL2Edge.poe_status"
+                  >({{ activeL2Edge.poe_status }})</template
+                ></span
+              >
               <span v-else>Solo Datos</span>
             </p>
           </div>
@@ -1049,26 +1124,44 @@
         <div v-if="activeLocationGroup" class="drawer-card location-group-card">
           <div class="card-header">
             <h3>🏢 Sitio Compartido ({{ activeLocationGroup.routers.length }} Equipos)</h3>
-            <button type="button" class="btn-close-card" aria-label="Cerrar" title="Cerrar" @click="activeLocationGroup = null; clearSpiderLayer()">✖</button>
+            <button
+              type="button"
+              class="btn-close-card"
+              aria-label="Cerrar"
+              title="Cerrar"
+              @click="
+                activeLocationGroup = null;
+                clearSpiderLayer();
+              "
+            >
+              ✖
+            </button>
           </div>
           <div class="card-body">
             <p class="site-location-meta">
-              <strong>Ubicación:</strong> <code>{{ Number(activeLocationGroup.lat).toFixed(5) }}, {{ Number(activeLocationGroup.lng).toFixed(5) }}</code>
+              <strong>Ubicación:</strong>
+              <code
+                >{{ Number(activeLocationGroup.lat).toFixed(5) }},
+                {{ Number(activeLocationGroup.lng).toFixed(5) }}</code
+              >
             </p>
             <div class="group-routers-list">
-              <div
-                v-for="r in activeLocationGroup.routers"
-                :key="r.id"
-                class="group-router-item"
-              >
+              <div v-for="r in activeLocationGroup.routers" :key="r.id" class="group-router-item">
                 <div class="group-router-header">
-                  <span class="router-status-dot" :style="{ backgroundColor: getRouterHealth(r).color }"></span>
+                  <span
+                    class="router-status-dot"
+                    :style="{ backgroundColor: getRouterHealth(r).color }"
+                  ></span>
                   <strong class="group-router-name">{{ r.display_name }}</strong>
                   <span class="badge-role">{{ r.network_role || 'DISTRIBUTION' }}</span>
                 </div>
                 <div class="group-router-info">
-                  <span>IP: <code>{{ r.ip_address || r.api_base_url || '--' }}</code></span>
-                  <span class="group-router-status" :class="getRouterHealth(r).badgeClass">{{ getRouterHealth(r).label }}</span>
+                  <span
+                    >IP: <code>{{ r.ip_address || r.api_base_url || '--' }}</code></span
+                  >
+                  <span class="group-router-status" :class="getRouterHealth(r).badgeClass">{{
+                    getRouterHealth(r).label
+                  }}</span>
                 </div>
                 <div class="group-router-actions">
                   <button
@@ -1095,15 +1188,32 @@
         <div v-if="activeRouter" class="drawer-card router-detail-card">
           <div class="card-header">
             <h3>🏢 {{ activeRouter.display_name }}</h3>
-            <button type="button" class="btn-close-card" aria-label="Cerrar" title="Cerrar" @click="activeRouter = null">✖</button>
+            <button
+              type="button"
+              class="btn-close-card"
+              aria-label="Cerrar"
+              title="Cerrar"
+              @click="activeRouter = null"
+            >
+              ✖
+            </button>
           </div>
           <div class="card-body">
-            <p><strong>IP / Endpoint:</strong> {{ activeRouter.ip_address || activeRouter.api_base_url || '--' }}</p>
+            <p>
+              <strong>IP / Endpoint:</strong>
+              {{ activeRouter.ip_address || activeRouter.api_base_url || '--' }}
+            </p>
             <p><strong>Rol de Red:</strong> {{ activeRouter.network_role || 'DISTRIBUTION' }}</p>
-            <p><strong>Identidad ROS:</strong> {{ activeRouter.ros_identity || activeRouter.board_name || 'MikroTik Router' }}</p>
+            <p>
+              <strong>Identidad ROS:</strong>
+              {{ activeRouter.ros_identity || activeRouter.board_name || 'MikroTik Router' }}
+            </p>
             <p>
               <strong>Salud del Router:</strong>
-              <span class="router-health-pill font-mono" :class="getRouterHealth(activeRouter).badgeClass">
+              <span
+                class="router-health-pill font-mono"
+                :class="getRouterHealth(activeRouter).badgeClass"
+              >
                 ● {{ getRouterHealth(activeRouter).label }}
               </span>
             </p>
@@ -1123,8 +1233,13 @@
               </div>
             </div>
             <div v-else class="field-view-indicator">
-              <span class="field-indicator-dot" :style="{ backgroundColor: getRouterHealth(activeRouter).color }"></span>
-              <span class="field-indicator-text">Modo Operaciones de Campo: WebFig estrictamente deshabilitado.</span>
+              <span
+                class="field-indicator-dot"
+                :style="{ backgroundColor: getRouterHealth(activeRouter).color }"
+              ></span>
+              <span class="field-indicator-text"
+                >Modo Operaciones de Campo: WebFig estrictamente deshabilitado.</span
+              >
             </div>
           </div>
         </div>
@@ -1133,10 +1248,21 @@
         <div v-if="activeBox" class="drawer-card box-detail-card">
           <div class="card-header">
             <h3>📦 Caja NAP: {{ activeBox.box_code }}</h3>
-            <button type="button" class="btn-close-card" aria-label="Cerrar" title="Cerrar" @click="activeBox = null">✖</button>
+            <button
+              type="button"
+              class="btn-close-card"
+              aria-label="Cerrar"
+              title="Cerrar"
+              @click="activeBox = null"
+            >
+              ✖
+            </button>
           </div>
           <div class="card-body">
-            <p><strong>Capacidad:</strong> {{ activeBox.occupied_ports_count || 0 }} / {{ activeBox.capacity_ports || 16 }} Puertos</p>
+            <p>
+              <strong>Capacidad:</strong> {{ activeBox.occupied_ports_count || 0 }} /
+              {{ activeBox.capacity_ports || 16 }} Puertos
+            </p>
             <p><strong>Splitter:</strong> {{ activeBox.splitter_ratio || '1:16' }}</p>
             <p><strong>Potencia Entrada:</strong> {{ activeBox.input_power_dbm || '--' }} dBm</p>
             <p><strong>Anclaje:</strong> {{ activeBox.installation_type || 'POSTE' }}</p>
@@ -1147,7 +1273,15 @@
         <div v-if="activeSubscriber" class="drawer-card subscriber-detail-card">
           <div class="card-header">
             <h3>💻 {{ activeSubscriber.endpoint_identifier }}</h3>
-            <button type="button" class="btn-close-card" aria-label="Cerrar" title="Cerrar" @click="activeSubscriber = null">✖</button>
+            <button
+              type="button"
+              class="btn-close-card"
+              aria-label="Cerrar"
+              title="Cerrar"
+              @click="activeSubscriber = null"
+            >
+              ✖
+            </button>
           </div>
           <div class="card-body">
             <!-- Aviso de Prevención de Colisiones (Lock de otro técnico) -->
@@ -1155,7 +1289,10 @@
               <span class="warning-icon">👥</span>
               <div class="lock-text">
                 <strong>ATENCIÓN EN CURSO:</strong>
-                <span>El técnico <strong>{{ operationalLock.technician_name }}</strong> ya atendió este cliente hace {{ operationalLock.minutes_ago || 0 }}m.</span>
+                <span
+                  >El técnico <strong>{{ operationalLock.technician_name }}</strong> ya atendió este
+                  cliente hace {{ operationalLock.minutes_ago || 0 }}m.</span
+                >
               </div>
             </div>
 
@@ -1169,8 +1306,14 @@
             </div>
 
             <p><strong>IP Asignada:</strong> {{ activeSubscriber.assigned_ipv4 || 'Sin IP' }}</p>
-            <p><strong>Estado:</strong> {{ getEffectiveSubscriberStatus(activeSubscriber) || 'UNKNOWN' }}</p>
-            <p v-if="activeSubscriber.optical_box"><strong>Caja NAP:</strong> {{ activeSubscriber.optical_box }} (Puerto: {{ activeSubscriber.optical_box_port || '--' }})</p>
+            <p>
+              <strong>Estado:</strong>
+              {{ getEffectiveSubscriberStatus(activeSubscriber) || 'UNKNOWN' }}
+            </p>
+            <p v-if="activeSubscriber.optical_box">
+              <strong>Caja NAP:</strong> {{ activeSubscriber.optical_box }} (Puerto:
+              {{ activeSubscriber.optical_box_port || '--' }})
+            </p>
 
             <button
               type="button"
@@ -1178,7 +1321,12 @@
               :disabled="Boolean(operationalLock?.root_cause)"
               @click="emit('diagnose-subscriber', activeSubscriber)"
             >
-              ⚡ {{ operationalLock?.root_cause ? 'Diagnóstico Suprimido (Cabecera Caída)' : 'Ejecutar Diagnóstico 1-Click' }}
+              ⚡
+              {{
+                operationalLock?.root_cause
+                  ? 'Diagnóstico Suprimido (Cabecera Caída)'
+                  : 'Ejecutar Diagnóstico 1-Click'
+              }}
             </button>
           </div>
         </div>
@@ -1188,732 +1336,738 @@
 </template>
 
 <style scoped>
-.unified-network-map-wrapper {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  width: 100%;
-  background: var(--rg-bg-canvas);
-  position: relative;
-  overflow: hidden;
-}
+  .unified-network-map-wrapper {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    background: var(--rg-bg-canvas);
+    position: relative;
+    overflow: hidden;
+  }
 
-.unified-map-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.625rem 1rem;
-  background: var(--rg-bg-surface);
-  border-bottom: 1px solid var(--rg-border-panel);
-  z-index: 10;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
+  .unified-map-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.625rem 1rem;
+    background: var(--rg-bg-surface);
+    border-bottom: 1px solid var(--rg-border-panel);
+    z-index: 10;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
 
-.layers-toggles-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}
+  .layers-toggles-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
 
-.btn-layer-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.75rem;
-  background: var(--rg-bg-elevated);
-  border: 1px solid var(--rg-border-panel);
-  border-radius: 4px;
-  color: var(--rg-text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
+  .btn-layer-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.375rem 0.75rem;
+    background: var(--rg-bg-elevated);
+    border: 1px solid var(--rg-border-panel);
+    border-radius: 4px;
+    color: var(--rg-text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
 
-.btn-layer-toggle:hover {
-  background: var(--rg-btn-action-bg);
-  color: var(--rg-text-primary);
-}
+  .btn-layer-toggle:hover {
+    background: var(--rg-btn-action-bg);
+    color: var(--rg-text-primary);
+  }
 
-.btn-layer-toggle--active {
-  background: color-mix(in srgb, var(--rg-accent-cyan) 15%, var(--rg-bg-surface));
-  border-color: var(--rg-accent-cyan);
-  color: var(--rg-accent-cyan);
-  box-shadow: var(--rg-cyan-glow);
-}
+  .btn-layer-toggle--active {
+    background: color-mix(in srgb, var(--rg-accent-cyan) 15%, var(--rg-bg-surface));
+    border-color: var(--rg-accent-cyan);
+    color: var(--rg-accent-cyan);
+    box-shadow: var(--rg-cyan-glow);
+  }
 
-.counter {
-  font-size: 0.75rem;
-  opacity: 0.92;
-}
+  .counter {
+    font-size: 0.75rem;
+    opacity: 0.92;
+  }
 
-.filter-controls-group {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
+  .filter-controls-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
 
-.rg-select-filter {
-  padding: 0.375rem 0.625rem;
-  background: var(--rg-bg-input);
-  border: 1px solid var(--rg-border-panel);
-  color: var(--rg-text-primary);
-  border-radius: 4px;
-  font-size: 0.8125rem;
-}
+  .rg-select-filter {
+    padding: 0.375rem 0.625rem;
+    background: var(--rg-bg-input);
+    border: 1px solid var(--rg-border-panel);
+    color: var(--rg-text-primary);
+    border-radius: 4px;
+    font-size: 0.8125rem;
+  }
 
-.rca-header-alert-strip {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  background: rgba(220, 38, 38, 0.9);
-  color: #FFFFFF;
-  padding: 0.5rem 1rem;
-  border-bottom: 2px solid #EF4444;
-  z-index: 10;
-  animation: pulse-border 2s infinite;
-}
+  .rca-header-alert-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    background: rgba(220, 38, 38, 0.9);
+    color: #ffffff;
+    padding: 0.5rem 1rem;
+    border-bottom: 2px solid #ef4444;
+    z-index: 10;
+    animation: pulse-border 2s infinite;
+  }
 
-.rca-alert-content {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  font-size: 0.875rem;
-}
+  .rca-alert-content {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 0.875rem;
+  }
 
-.rca-actions {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
+  .rca-actions {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
 
-.btn-rca-focus {
-  padding: 0.25rem 0.625rem;
-  background: #FFFFFF;
-  color: #991B1B;
-  border: none;
-  border-radius: 3px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  cursor: pointer;
-}
+  .btn-rca-focus {
+    padding: 0.25rem 0.625rem;
+    background: #ffffff;
+    color: #991b1b;
+    border: none;
+    border-radius: 3px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
 
-.btn-rca-close {
-  background: transparent;
-  border: none;
-  color: #FFFFFF;
-  cursor: pointer;
-}
+  .btn-rca-close {
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    cursor: pointer;
+  }
 
-.map-view-body {
-  position: relative;
-  flex: 1;
-  width: 100%;
-  height: 100%;
-}
+  .map-view-body {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+  }
 
-.unified-leaflet-container {
-  width: 100%;
-  height: 100%;
-  background: #090D16;
-}
+  .unified-leaflet-container {
+    width: 100%;
+    height: 100%;
+    background: #090d16;
+  }
 
-.unified-detail-drawer {
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-  width: 20rem;
-  max-width: calc(100% - 2rem);
-  max-height: calc(100% - 2rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: color-mix(in srgb, var(--rg-bg-surface) 94%, transparent);
-  border: 1px solid var(--rg-border-panel);
-  border-radius: 6px;
-  box-shadow: var(--rg-shadow-lg);
-  color: var(--rg-text-primary);
-  z-index: 1000;
-  backdrop-filter: blur(8px);
-}
-
-.unified-detail-drawer--wallboard {
-  left: 1rem;
-  right: auto;
-}
-
-@media (max-width: 640px) {
   .unified-detail-drawer {
-    left: 0.5rem;
-    right: 0.5rem;
-    top: auto;
-    bottom: 0.5rem;
-    width: auto;
-    max-width: calc(100% - 1rem);
-    max-height: 60%;
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    width: 20rem;
+    max-width: calc(100% - 2rem);
+    max-height: calc(100% - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: color-mix(in srgb, var(--rg-bg-surface) 94%, transparent);
+    border: 1px solid var(--rg-border-panel);
+    border-radius: 6px;
+    box-shadow: var(--rg-shadow-lg);
+    color: var(--rg-text-primary);
+    z-index: 1000;
+    backdrop-filter: blur(8px);
   }
-}
 
-.drawer-card {
-  padding: 1rem;
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.75rem;
-  border-bottom: 1px solid var(--rg-border-grid);
-  padding-bottom: 0.5rem;
-}
-
-.card-header h3 {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--rg-accent-cyan);
-  margin: 0;
-}
-
-.btn-close-card {
-  background: transparent;
-  border: none;
-  color: var(--rg-text-muted);
-  cursor: pointer;
-  font-size: 0.875rem;
-}
-
-.btn-open-webfig {
-  display: block;
-  text-align: center;
-  margin-top: 1rem;
-  padding: 0.5rem;
-  background: #00F0FF;
-  color: #0B0F19;
-  font-weight: 700;
-  border-radius: 4px;
-  text-decoration: none;
-  font-size: 0.8125rem;
-}
-
-.rbac-restricted-box {
-  margin-top: 1rem;
-  padding: 0.5rem;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #F87171;
-  font-size: 0.75rem;
-  border-radius: 4px;
-  display: flex;
-  gap: 0.375rem;
-  align-items: center;
-}
-
-.operational-lock-banner {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid #F59E0B;
-  color: #FBBF24;
-  padding: 0.5rem;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  margin-bottom: 0.75rem;
-  display: flex;
-  gap: 0.5rem;
-}
-
-.rca-suppressed-banner {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid #EF4444;
-  color: #F87171;
-  padding: 0.5rem;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  margin-bottom: 0.75rem;
-  display: flex;
-  gap: 0.5rem;
-}
-
-.btn-ping-live {
-  width: 100%;
-  margin-top: 0.75rem;
-  padding: 0.5rem;
-  background: #00F0FF;
-  color: #0B0F19;
-  border: none;
-  border-radius: 4px;
-  font-weight: 700;
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-
-.btn-ping-live:disabled {
-  background: #475569;
-  color: #94A3B8;
-  cursor: not-allowed;
-}
-
-.badge-online {
-  color: #10B981;
-  font-weight: 600;
-}
-
-.badge-warning {
-  color: #F59E0B;
-  font-weight: 600;
-}
-
-.badge-offline {
-  color: #EF4444;
-  font-weight: 600;
-}
-
-.router-health-pill {
-  padding: 0.15rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid currentColor;
-}
-
-.field-view-indicator {
-  margin-top: 1rem;
-  padding: 0.5rem 0.75rem;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px dashed rgba(148, 163, 184, 0.3);
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.field-indicator-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.field-indicator-text {
-  font-size: 0.725rem;
-  color: #94A3B8;
-}
-
-.router-pulse-warning {
-  animation: pulse-orange 1.5s infinite;
-}
-
-@keyframes pulse-orange {
-  0% {
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+  .unified-detail-drawer--wallboard {
+    left: 1rem;
+    right: auto;
   }
-  70% {
-    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+
+  @media (max-width: 640px) {
+    .unified-detail-drawer {
+      left: 0.5rem;
+      right: 0.5rem;
+      top: auto;
+      bottom: 0.5rem;
+      width: auto;
+      max-width: calc(100% - 1rem);
+      max-height: 60%;
+    }
   }
-  100% {
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+
+  .drawer-card {
+    padding: 1rem;
   }
-}
 
-.site-location-meta {
-  font-size: 0.75rem;
-  color: #94A3B8;
-  margin-bottom: 0.75rem;
-}
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid var(--rg-border-grid);
+    padding-bottom: 0.5rem;
+  }
 
-.site-location-meta code {
-  color: #00F0FF;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-}
+  .card-header h3 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--rg-accent-cyan);
+    margin: 0;
+  }
 
-.group-routers-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  max-height: 320px;
-  overflow-y: auto;
-}
+  .btn-close-card {
+    background: transparent;
+    border: none;
+    color: var(--rg-text-muted);
+    cursor: pointer;
+    font-size: 0.875rem;
+  }
 
-.group-router-item {
-  background: rgba(30, 41, 59, 0.7);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 4px;
-  padding: 0.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  transition: border-color 0.2s;
-}
+  .btn-open-webfig {
+    display: block;
+    text-align: center;
+    margin-top: 1rem;
+    padding: 0.5rem;
+    background: #00f0ff;
+    color: #0b0f19;
+    font-weight: 700;
+    border-radius: 4px;
+    text-decoration: none;
+    font-size: 0.8125rem;
+  }
 
-.group-router-item:hover {
-  border-color: rgba(0, 240, 255, 0.4);
-}
+  .rbac-restricted-box {
+    margin-top: 1rem;
+    padding: 0.5rem;
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #f87171;
+    font-size: 0.75rem;
+    border-radius: 4px;
+    display: flex;
+    gap: 0.375rem;
+    align-items: center;
+  }
 
-.group-router-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
+  .operational-lock-banner {
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid #f59e0b;
+    color: #fbbf24;
+    padding: 0.5rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    margin-bottom: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+  }
 
-.router-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
+  .rca-suppressed-banner {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid #ef4444;
+    color: #f87171;
+    padding: 0.5rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    margin-bottom: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+  }
 
-.group-router-name {
-  font-size: 0.8125rem;
-  color: #F8FAFC;
-  flex: 1;
-}
+  .btn-ping-live {
+    width: 100%;
+    margin-top: 0.75rem;
+    padding: 0.5rem;
+    background: #00f0ff;
+    color: #0b0f19;
+    border: none;
+    border-radius: 4px;
+    font-weight: 700;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
 
-.badge-role {
-  font-size: 0.625rem;
-  background: rgba(0, 240, 255, 0.15);
-  color: #00F0FF;
-  padding: 1px 4px;
-  border-radius: 3px;
-  font-weight: 600;
-}
+  .btn-ping-live:disabled {
+    background: #475569;
+    color: #94a3b8;
+    cursor: not-allowed;
+  }
 
-.group-router-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.6875rem;
-  color: #94A3B8;
-}
+  .badge-online {
+    color: #10b981;
+    font-weight: 600;
+  }
 
-.group-router-info code {
-  color: #E2E8F0;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-}
+  .badge-warning {
+    color: #f59e0b;
+    font-weight: 600;
+  }
 
-.group-router-actions {
-  display: flex;
-  gap: 0.375rem;
-  margin-top: 0.25rem;
-}
+  .badge-offline {
+    color: #ef4444;
+    font-weight: 600;
+  }
 
-.btn-select-group-router {
-  flex: 1;
-  padding: 0.25rem 0.5rem;
-  background: rgba(148, 163, 184, 0.2);
-  color: #F8FAFC;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 3px;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s;
-}
+  .router-health-pill {
+    padding: 0.15rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid currentColor;
+  }
 
-.btn-select-group-router:hover {
-  background: rgba(0, 240, 255, 0.2);
-  border-color: #00F0FF;
-  color: #00F0FF;
-}
+  .field-view-indicator {
+    margin-top: 1rem;
+    padding: 0.5rem 0.75rem;
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px dashed rgba(148, 163, 184, 0.3);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
 
-.btn-webfig-group-router {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.25rem 0.5rem;
-  background: #00F0FF;
-  color: #0B0F19;
-  border-radius: 3px;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  text-decoration: none;
-  transition: opacity 0.15s;
-}
+  .field-indicator-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
 
-.btn-webfig-group-router:hover {
-  opacity: 0.9;
-}
+  .field-indicator-text {
+    font-size: 0.725rem;
+    color: #94a3b8;
+  }
+
+  .router-pulse-warning {
+    animation: pulse-orange 1.5s infinite;
+  }
+
+  @keyframes pulse-orange {
+    0% {
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+    }
+    70% {
+      box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+    }
+    100% {
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+    }
+  }
+
+  .site-location-meta {
+    font-size: 0.75rem;
+    color: #94a3b8;
+    margin-bottom: 0.75rem;
+  }
+
+  .site-location-meta code {
+    color: #00f0ff;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+
+  .group-routers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .group-router-item {
+    background: rgba(30, 41, 59, 0.7);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 4px;
+    padding: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    transition: border-color 0.2s;
+  }
+
+  .group-router-item:hover {
+    border-color: rgba(0, 240, 255, 0.4);
+  }
+
+  .group-router-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .router-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .group-router-name {
+    font-size: 0.8125rem;
+    color: #f8fafc;
+    flex: 1;
+  }
+
+  .badge-role {
+    font-size: 0.625rem;
+    background: rgba(0, 240, 255, 0.15);
+    color: #00f0ff;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+
+  .group-router-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.6875rem;
+    color: #94a3b8;
+  }
+
+  .group-router-info code {
+    color: #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+
+  .group-router-actions {
+    display: flex;
+    gap: 0.375rem;
+    margin-top: 0.25rem;
+  }
+
+  .btn-select-group-router {
+    flex: 1;
+    padding: 0.25rem 0.5rem;
+    background: rgba(148, 163, 184, 0.2);
+    color: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    border-radius: 3px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-select-group-router:hover {
+    background: rgba(0, 240, 255, 0.2);
+    border-color: #00f0ff;
+    color: #00f0ff;
+  }
+
+  .btn-webfig-group-router {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.5rem;
+    background: #00f0ff;
+    color: #0b0f19;
+    border-radius: 3px;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    text-decoration: none;
+    transition: opacity 0.15s;
+  }
+
+  .btn-webfig-group-router:hover {
+    opacity: 0.9;
+  }
 </style>
 
 <!-- Clases globales para marcadores inyectados dinámicamente en el DOM de Leaflet (Estilo Wallboard NOC) -->
 <style>
-.rg-map-pin-container {
-  background: transparent !important;
-  border: none !important;
-}
-
-.rg-map-pin {
-  width: 24px;
-  height: 24px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.pin-dot {
-  width: 14px;
-  height: 14px;
-  background-color: var(--pin-color, #10B981);
-  border-radius: 50%;
-  border: 2px solid #0B0F19;
-  box-shadow: 0 0 10px var(--pin-color, #10B981);
-  z-index: 2;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.rg-map-pin:hover .pin-dot {
-  transform: scale(1.25);
-  box-shadow: 0 0 16px var(--pin-color, #10B981);
-}
-
-.pin-pulse {
-  position: absolute;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background-color: var(--pin-color, #10B981);
-  opacity: 0.4;
-  animation: pin-pulsate 2s infinite ease-out;
-}
-
-.pin-pulse.router-pulse-danger {
-  animation: pin-pulsate-danger 1.2s infinite ease-out;
-}
-
-.pin-pulse.router-pulse-warning {
-  animation: pin-pulsate-warning 1.6s infinite ease-out;
-}
-
-.pin-router-label {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 4px;
-  background: rgba(11, 15, 25, 0.9);
-  color: #F1F5F9;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.7rem;
-  padding: 1px 5px;
-  border-radius: 3px;
-  white-space: nowrap;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  pointer-events: none;
-  z-index: 3;
-}
-
-/* Pin para Múltiples Equipos en la Misma Ubicación (Co-ubicados) */
-.rg-map-pin--multi {
-  width: 28px;
-  height: 28px;
-}
-
-.pin-dot--multi {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background-color: var(--pin-color, #00F0FF);
-  border: 2px solid #0B0F19;
-  box-shadow: 0 0 12px var(--pin-color, #00F0FF);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 3;
-}
-
-.pin-count-badge {
-  font-size: 11px;
-  font-weight: 800;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #0B0F19;
-  line-height: 1;
-  user-select: none;
-}
-
-.pin-pulse--multi {
-  width: 36px;
-  height: 36px;
-}
-
-.pin-router-label--multi {
-  border-color: rgba(0, 240, 255, 0.4);
-  color: #00F0FF;
-}
-
-/* Marcadores Geométricos de Cajas NAP (■ Cuadrados de Colores) */
-.rg-box-marker-container {
-  background: transparent !important;
-  border: none !important;
-}
-
-.rg-box-marker {
-  width: 24px;
-  height: 24px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.box-square {
-  width: 15px;
-  height: 15px;
-  background-color: var(--box-color, #10B981);
-  border: 2px solid #0B0F19;
-  border-radius: 3px;
-  box-shadow: 0 0 10px var(--box-color, #10B981);
-  z-index: 2;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.rg-box-marker:hover .box-square {
-  transform: scale(1.25);
-  box-shadow: 0 0 15px var(--box-color, #10B981);
-}
-
-.box-badge {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 3px;
-  background: rgba(11, 15, 25, 0.92);
-  color: #E2E8F0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.65rem;
-  font-weight: 700;
-  padding: 1px 4px;
-  border-radius: 3px;
-  white-space: nowrap;
-  border: 1px solid var(--box-color, #10B981);
-  pointer-events: none;
-  z-index: 3;
-}
-
-/* Marcadores Geométricos de Clientes / ONUs (▲ Triángulos de Colores) */
-.rg-sub-marker-container {
-  background: transparent !important;
-  border: none !important;
-}
-
-.rg-sub-marker {
-  width: 22px;
-  height: 22px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.sub-triangle-svg {
-  filter: drop-shadow(0 0 6px var(--sub-color, #10B981));
-  z-index: 2;
-  transition: transform 0.2s ease, filter 0.2s ease;
-}
-
-.rg-sub-marker:hover .sub-triangle-svg {
-  transform: scale(1.28);
-  filter: drop-shadow(0 0 12px var(--sub-color, #10B981));
-}
-
-.sub-dot {
-  display: none;
-}
-
-.sub-label {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 2px;
-  background: rgba(11, 15, 25, 0.9);
-  color: #F8FAFC;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.64rem;
-  padding: 1px 4px;
-  border-radius: 3px;
-  white-space: nowrap;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  pointer-events: none;
-  z-index: 3;
-}
-
-.sub-rca-pulse .sub-triangle-svg {
-  animation: pin-pulsate-danger 1.2s infinite ease-out;
-}
-
-.shape-legend {
-  font-size: 0.95rem;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-}
-
-.shape-legend--circle {
-  color: var(--rg-primary, #00F0FF);
-}
-
-.shape-legend--square {
-  color: #10B981;
-}
-
-.shape-legend--triangle {
-  color: #38BDF8;
-}
-
-.shape-legend--line {
-  color: #06B6D4;
-  font-weight: 900;
-}
-
-.btn-layer-l2.btn-layer-toggle--active {
-  background: rgba(6, 182, 212, 0.18);
-  border-color: #06B6D4;
-  color: var(--rg-accent-cyan, #22d3ee);
-  box-shadow: 0 0 8px rgba(6, 182, 212, 0.3);
-}
-
-.l2-edge-detail-card {
-  border-left: 3px solid #06B6D4;
-}
-
-@keyframes pin-pulsate {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.8;
+  .rg-map-pin-container {
+    background: transparent !important;
+    border: none !important;
   }
-  100% {
-    transform: scale(2.2);
-    opacity: 0;
-  }
-}
 
-@keyframes pin-pulsate-danger {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.9;
+  .rg-map-pin {
+    width: 24px;
+    height: 24px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
   }
-  100% {
-    transform: scale(2.4);
-    opacity: 0;
-  }
-}
 
-@keyframes pin-pulsate-warning {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.8;
+  .pin-dot {
+    width: 14px;
+    height: 14px;
+    background-color: var(--pin-color, #10b981);
+    border-radius: 50%;
+    border: 2px solid #0b0f19;
+    box-shadow: 0 0 10px var(--pin-color, #10b981);
+    z-index: 2;
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
   }
-  100% {
-    transform: scale(2.0);
-    opacity: 0;
+
+  .rg-map-pin:hover .pin-dot {
+    transform: scale(1.25);
+    box-shadow: 0 0 16px var(--pin-color, #10b981);
   }
-}
+
+  .pin-pulse {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background-color: var(--pin-color, #10b981);
+    opacity: 0.4;
+    animation: pin-pulsate 2s infinite ease-out;
+  }
+
+  .pin-pulse.router-pulse-danger {
+    animation: pin-pulsate-danger 1.2s infinite ease-out;
+  }
+
+  .pin-pulse.router-pulse-warning {
+    animation: pin-pulsate-warning 1.6s infinite ease-out;
+  }
+
+  .pin-router-label {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-top: 4px;
+    background: rgba(11, 15, 25, 0.9);
+    color: #f1f5f9;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.7rem;
+    padding: 1px 5px;
+    border-radius: 3px;
+    white-space: nowrap;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* Pin para Múltiples Equipos en la Misma Ubicación (Co-ubicados) */
+  .rg-map-pin--multi {
+    width: 28px;
+    height: 28px;
+  }
+
+  .pin-dot--multi {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background-color: var(--pin-color, #00f0ff);
+    border: 2px solid #0b0f19;
+    box-shadow: 0 0 12px var(--pin-color, #00f0ff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3;
+  }
+
+  .pin-count-badge {
+    font-size: 11px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #0b0f19;
+    line-height: 1;
+    user-select: none;
+  }
+
+  .pin-pulse--multi {
+    width: 36px;
+    height: 36px;
+  }
+
+  .pin-router-label--multi {
+    border-color: rgba(0, 240, 255, 0.4);
+    color: #00f0ff;
+  }
+
+  /* Marcadores Geométricos de Cajas NAP (■ Cuadrados de Colores) */
+  .rg-box-marker-container {
+    background: transparent !important;
+    border: none !important;
+  }
+
+  .rg-box-marker {
+    width: 24px;
+    height: 24px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .box-square {
+    width: 15px;
+    height: 15px;
+    background-color: var(--box-color, #10b981);
+    border: 2px solid #0b0f19;
+    border-radius: 3px;
+    box-shadow: 0 0 10px var(--box-color, #10b981);
+    z-index: 2;
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .rg-box-marker:hover .box-square {
+    transform: scale(1.25);
+    box-shadow: 0 0 15px var(--box-color, #10b981);
+  }
+
+  .box-badge {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-top: 3px;
+    background: rgba(11, 15, 25, 0.92);
+    color: #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+    white-space: nowrap;
+    border: 1px solid var(--box-color, #10b981);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* Marcadores Geométricos de Clientes / ONUs (▲ Triángulos de Colores) */
+  .rg-sub-marker-container {
+    background: transparent !important;
+    border: none !important;
+  }
+
+  .rg-sub-marker {
+    width: 22px;
+    height: 22px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .sub-triangle-svg {
+    filter: drop-shadow(0 0 6px var(--sub-color, #10b981));
+    z-index: 2;
+    transition:
+      transform 0.2s ease,
+      filter 0.2s ease;
+  }
+
+  .rg-sub-marker:hover .sub-triangle-svg {
+    transform: scale(1.28);
+    filter: drop-shadow(0 0 12px var(--sub-color, #10b981));
+  }
+
+  .sub-dot {
+    display: none;
+  }
+
+  .sub-label {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-top: 2px;
+    background: rgba(11, 15, 25, 0.9);
+    color: #f8fafc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.64rem;
+    padding: 1px 4px;
+    border-radius: 3px;
+    white-space: nowrap;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .sub-rca-pulse .sub-triangle-svg {
+    animation: pin-pulsate-danger 1.2s infinite ease-out;
+  }
+
+  .shape-legend {
+    font-size: 0.95rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .shape-legend--circle {
+    color: var(--rg-primary, #00f0ff);
+  }
+
+  .shape-legend--square {
+    color: #10b981;
+  }
+
+  .shape-legend--triangle {
+    color: #38bdf8;
+  }
+
+  .shape-legend--line {
+    color: #06b6d4;
+    font-weight: 900;
+  }
+
+  .btn-layer-l2.btn-layer-toggle--active {
+    background: rgba(6, 182, 212, 0.18);
+    border-color: #06b6d4;
+    color: var(--rg-accent-cyan, #22d3ee);
+    box-shadow: 0 0 8px rgba(6, 182, 212, 0.3);
+  }
+
+  .l2-edge-detail-card {
+    border-left: 3px solid #06b6d4;
+  }
+
+  @keyframes pin-pulsate {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.8;
+    }
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
+    }
+  }
+
+  @keyframes pin-pulsate-danger {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+  }
+
+  @keyframes pin-pulsate-warning {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.8;
+    }
+    100% {
+      transform: scale(2);
+      opacity: 0;
+    }
+  }
 </style>

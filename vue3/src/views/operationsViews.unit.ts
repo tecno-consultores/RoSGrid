@@ -7,6 +7,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import { http } from '@/api/httpClient';
 import { useInventoryStore } from '@/stores/useInventoryStore';
+import { useI18n } from '@/composables/useI18n';
 
 import ApprovalsInboxView from './ApprovalsInboxView.vue';
 import RscGitDiffViewer from './RscGitDiffViewer.vue';
@@ -51,10 +52,12 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     setActivePinia(createPinia());
     mockRouteParams = { routerId: 'r-01' };
     vi.restoreAllMocks();
+    useI18n().setLocale('es');
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    useI18n().setLocale('es');
   });
 
   it('ApprovalsInboxView — aprueba solicitudes con Safe Mode y filtra subpestañas', async () => {
@@ -150,16 +153,24 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       await cards[0].trigger('keydown.enter');
     }
 
-    // Escribir comentario y aprobar (éxito)
+    // Escribir comentario + código Step-Up TOTP opcional y aprobar (éxito)
     const commentInput = wrapper.find('#review-comment');
     if (commentInput.exists()) {
       await commentInput.setValue('Aprobado conforme al ticket de soporte #1234');
+    }
+    const totpInput = wrapper.find('#approval-totp');
+    if (totpInput.exists()) {
+      await totpInput.setValue('654321');
     }
 
     const approveBtn = wrapper.find('.btn-approve');
     if (approveBtn.exists()) {
       await approveBtn.trigger('click');
       await flushPromises();
+      expect(http.post).toHaveBeenCalledWith(
+        expect.stringContaining('/approve'),
+        expect.objectContaining({ totp_code: '654321' }),
+      );
     }
 
     // Seleccionar solicitud 1 de la lista y rechazar con éxito
@@ -232,7 +243,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       headers: new Headers(),
     });
 
-    // Probar fallo en rechazo para cubrir catch block
+    // Probar fallo en rechazo para cubrir catch block y verificar banner role="alert"
     vi.spyOn(http, 'post').mockRejectedValueOnce(new Error('Network reject fail'));
 
     const wrapper = mount(ApprovalsInboxView);
@@ -244,11 +255,12 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       await rejectBtn.trigger('click');
       await flushPromises();
     }
+    expect(wrapper.find('.banner--error[role="alert"]').text()).toContain('Network reject fail');
 
-    // Seleccionar segunda solicitud para probar fallo en aprobación
+    // Seleccionar segunda solicitud usando Space para probar fallo en aprobación
     const cards = wrapper.findAll('.inbox-card');
     if (cards.length > 0) {
-      await cards[0].trigger('click');
+      await cards[0].trigger('keydown.space');
       await flushPromises();
     }
 
@@ -1060,7 +1072,9 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     if (exportBtns.length > 0) {
       await exportBtns[0].trigger('click'); // CSV
       await flushPromises();
-      expect(getSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/audit/logs/export?format=csv'));
+      expect(getSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/audit/logs/export?format=csv'),
+      );
       expect(createObjUrl).toHaveBeenCalled();
       const csvBlob = createObjUrl.mock.calls[0][0] as Blob;
       expect(csvBlob.type).toContain('text/csv');
@@ -1068,7 +1082,9 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     if (exportBtns.length > 1) {
       await exportBtns[1].trigger('click'); // JSON
       await flushPromises();
-      expect(getSpy).toHaveBeenCalledWith(expect.stringContaining('/api/v1/audit/logs/export?format=json'));
+      expect(getSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/audit/logs/export?format=json'),
+      );
       expect(createObjUrl).toHaveBeenCalledTimes(2);
       const jsonBlob = createObjUrl.mock.calls[1][0] as Blob;
       expect(jsonBlob.type).toContain('application/json');
@@ -1162,7 +1178,9 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     await flushPromises();
 
     expect((radioInputs[2].element as HTMLInputElement).checked).toBe(true);
-    expect(wrapper.find('.vars-empty-state').text()).toContain('no requiere parámetros adicionales');
+    expect(wrapper.find('.vars-empty-state').text()).toContain(
+      'no requiere parámetros adicionales',
+    );
   });
 
   it('BulkOperationsAndUpdatesView — selecciona plantilla ACTUALIZACION_ROUTEROS_Y_FIRMWARE, sondea canal y detecta CHR (Hito 28.1)', async () => {
@@ -1220,9 +1238,21 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
                 { key: 'upgrade_firmware', label: 'Actualizar Firmware', default_val: 'yes' },
               ],
               rest_steps_template: [
-                { method: 'POST', endpoint: 'system/package/update/set', payload: { channel: '{{ update_channel }}' } },
-                { method: 'POST', endpoint: 'system/package/update/check-for-updates', payload: {} },
-                { method: 'POST', endpoint: 'system/routerboard/settings/set', payload: { 'auto-upgrade': '{{ upgrade_firmware }}' } },
+                {
+                  method: 'POST',
+                  endpoint: 'system/package/update/set',
+                  payload: { channel: '{{ update_channel }}' },
+                },
+                {
+                  method: 'POST',
+                  endpoint: 'system/package/update/check-for-updates',
+                  payload: {},
+                },
+                {
+                  method: 'POST',
+                  endpoint: 'system/routerboard/settings/set',
+                  payload: { 'auto-upgrade': '{{ upgrade_firmware }}' },
+                },
                 { method: 'POST', endpoint: 'system/routerboard/upgrade', payload: {} },
                 { method: 'POST', endpoint: 'system/package/update/install', payload: {} },
               ],
@@ -1259,7 +1289,9 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     );
 
     expect(wrapper.find('#channel-update-discovery-box').text()).toContain('CHR (Solo OS)');
-    expect(wrapper.find('#channel-update-discovery-box').text()).toContain('RouterBOARD (OS + Firmware)');
+    expect(wrapper.find('#channel-update-discovery-box').text()).toContain(
+      'RouterBOARD (OS + Firmware)',
+    );
     expect(wrapper.find('#channel-update-discovery-box').text()).toContain('CHR_OS_ONLY');
   });
 
@@ -1339,7 +1371,9 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     await wrapper.find('.rg-stepup-modal form').trigger('submit');
     await flushPromises();
 
-    expect(bulkVm.updateSuccess).toContain('Error al actualizar caps1 (caps): Timeout descargando NPK');
+    expect(bulkVm.updateSuccess).toContain(
+      'Error al actualizar caps1 (caps): Timeout descargando NPK',
+    );
     expect(firstRouter.upgraded_in_session).toBeFalsy();
     expect(firstRouter.ros_version).toBe('7.25');
     expect(wrapper.find('.alert--error').exists()).toBe(true);
@@ -1464,5 +1498,108 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     expect(tzVm.previewPayload).toContain(
       '/system clock set time-zone-autodetect=no time-zone-name=UTC',
     );
+  });
+
+  it('BulkOperationsAndUpdatesView — usa RgConfirmModal en deleteSelectedTemplate, banners en seedDefaultTemplates/triggerFleetPoeUpdate y setLocale("en")', async () => {
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/operations/templates')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: 'tpl-del-1',
+              name: 'CUSTOM_DNS_TPL',
+              category: 'NETWORK',
+              description: 'Plantilla editable',
+              variables_schema: [],
+              rest_steps_template: [],
+              requires_safemode: true,
+            },
+          ],
+          headers: new Headers(),
+        };
+      }
+      return { status: 200, data: [], headers: new Headers() };
+    });
+
+    const deleteSpy = vi
+      .spyOn(http, 'delete')
+      .mockResolvedValue({ status: 200, data: {} } as never);
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: [
+        {
+          id: 'tpl-del-1',
+          name: 'CUSTOM_DNS_TPL',
+          category: 'NETWORK',
+          description: 'Plantilla editable',
+          variables_schema: [],
+          rest_steps_template: [],
+        },
+      ],
+    } as never);
+
+    const wrapper = mount(BulkOperationsAndUpdatesView);
+    await flushPromises();
+
+    const bulkVm = wrapper.vm as unknown as BulkOpsTestVm;
+    bulkVm.wizardStep = 2;
+    bulkVm.onSelectTemplate('tpl-del-1');
+    await flushPromises();
+
+    // 1. deleteSelectedTemplate abre RgConfirmModal y cancel no llama DELETE
+    const delBtn = wrapper.find('.btn-danger-sm');
+    expect(delBtn.exists()).toBe(true);
+    await delBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Confirmar borrado ejecuta DELETE y muestra banner--success
+    await delBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/operations/templates/tpl-del-1');
+    expect(wrapper.find('.alert--success[role="status"]').exists()).toBe(true);
+
+    // 2. seedDefaultTemplates muestra banner reactivo en éxito y en fallo
+    const seedBtn = wrapper
+      .findAll('.btn-secondary-sm')
+      .find((b) => b.text().includes('Sincronizar Presets'));
+    expect(seedBtn).toBeDefined();
+    await seedBtn!.trigger('click');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/operations/templates/seed-defaults');
+    expect(wrapper.find('.alert--success[role="status"]').exists()).toBe(true);
+
+    postSpy.mockRejectedValueOnce({ detail: 'Error sincronizando presets' });
+    await seedBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.alert--error[role="alert"]').text()).toContain(
+      'Error sincronizando presets',
+    );
+
+    // 3. triggerFleetPoeUpdate sin routers seleccionados muestra banner .alert--error[role="alert"] sin alert()
+    await wrapper.findAll('.tab-btn')[1].trigger('click');
+    await flushPromises();
+    await bulkVm.triggerFleetPoeUpdate();
+    await flushPromises();
+    expect(bulkVm.updateSuccess).toContain('Error');
+    expect(wrapper.find('.alert--error[role="alert"]').exists()).toBe(true);
+
+    // 4. Paridad inglés setLocale('en')
+    useI18n().setLocale('en');
+    await flushPromises();
+    expect(wrapper.find('#bulk-title').text()).toContain('Bulk Operations & Fleet Updates');
+    expect(wrapper.findAll('.tab-btn')[0].text()).toContain('Golden Config Templates');
+    expect(wrapper.findAll('.tab-btn')[1].text()).toContain('RouterOS Upgrades');
   });
 });

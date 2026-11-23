@@ -134,7 +134,7 @@ async def test_cached_mikrotik_get() -> None:
         ttl_seconds=30,
     )
     assert res == [{"name": "ether1"}]
-    fake_redis.setex.assert_awaited_once()
+    fake_redis.set.assert_awaited_once()
 
     # Second call hits cache
     fake_redis.get.return_value = '[{"name": "ether1"}]'

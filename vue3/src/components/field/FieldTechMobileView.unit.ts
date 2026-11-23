@@ -244,37 +244,40 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
         updated_at: '2026-01-01',
       },
     ];
-    const pingSpy = vi.spyOn(fieldStore, 'pingSubscriberLive').mockResolvedValueOnce({
-      device_id: 'dev-1',
-      assigned_ipv4: '100.64.0.15',
-      last_reachability_status: 'ONLINE',
-      ping_latency_ms: 15,
-      packet_loss_pct: 0,
-      message: 'Ping previo en caché',
-      is_cached: true,
-      cache_ttl_remaining: 10,
-      operational_lock: {
-        technician_id: 'tech-99',
-        technician_name: 'Carlos Mendoza',
-        action: 'DIAGNOSTICO_ACTIVO',
-        locked_at: '2026-10-24T16:00:00Z',
-        minutes_ago: 3,
-        is_locked_by_other: true,
-      },
-    }).mockResolvedValueOnce({
-      device_id: 'dev-1',
-      assigned_ipv4: '100.64.0.15',
-      last_reachability_status: 'ONLINE',
-      ping_latency_ms: 12,
-      packet_loss_pct: 0,
-      message: 'Diagnóstico 360 forzado',
-      is_cached: false,
-      cache_ttl_remaining: 15,
-      gateway_ping: { status: 'PASS', latency_ms: 0.8, target: '10.0.0.1' },
-      internet_ping: { status: 'PASS', latency_ms: 14.5, target: '1.1.1.1' },
-      dns_check: { status: 'PASS', domain: 'google.com', resolved_ip: '142.250.190.46' },
-      mtu_test: { status: 'PASS', size_bytes: 1500 },
-    });
+    const pingSpy = vi
+      .spyOn(fieldStore, 'pingSubscriberLive')
+      .mockResolvedValueOnce({
+        device_id: 'dev-1',
+        assigned_ipv4: '100.64.0.15',
+        last_reachability_status: 'ONLINE',
+        ping_latency_ms: 15,
+        packet_loss_pct: 0,
+        message: 'Ping previo en caché',
+        is_cached: true,
+        cache_ttl_remaining: 10,
+        operational_lock: {
+          technician_id: 'tech-99',
+          technician_name: 'Carlos Mendoza',
+          action: 'DIAGNOSTICO_ACTIVO',
+          locked_at: '2026-10-24T16:00:00Z',
+          minutes_ago: 3,
+          is_locked_by_other: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        device_id: 'dev-1',
+        assigned_ipv4: '100.64.0.15',
+        last_reachability_status: 'ONLINE',
+        ping_latency_ms: 12,
+        packet_loss_pct: 0,
+        message: 'Diagnóstico 360 forzado',
+        is_cached: false,
+        cache_ttl_remaining: 15,
+        gateway_ping: { status: 'PASS', latency_ms: 0.8, target: '10.0.0.1' },
+        internet_ping: { status: 'PASS', latency_ms: 14.5, target: '1.1.1.1' },
+        dns_check: { status: 'PASS', domain: 'google.com', resolved_ip: '142.250.190.46' },
+        mtu_test: { status: 'PASS', size_bytes: 1500 },
+      });
 
     const wrapper = mount(FieldTechMobileView);
     await wrapper.find('#tab-btn-diagnostics').trigger('click');
@@ -335,7 +338,12 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       ports: [
-        { port_number: 1, is_occupied: true, subscriber_identifier: 'CLI-001', reachability_status: 'ONLINE' },
+        {
+          port_number: 1,
+          is_occupied: true,
+          subscriber_identifier: 'CLI-001',
+          reachability_status: 'ONLINE',
+        },
         { port_number: 2, is_occupied: false, reachability_status: 'FREE' },
       ],
       subscribers: [],
@@ -490,5 +498,90 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
     const mapComp = wrapper.findComponent({ name: 'UnifiedNetworkMap' });
     expect(mapComp.exists()).toBe(true);
     expect(mapComp.props('centerCoordinates')).toEqual([10.232345, -67.879812]);
+  });
+
+  it('bloquea recertificación de orden CERTIFIED (WORM), maneja 409/422, evita falso positivo y cumple A11y (F-M1-10)', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ isp_module_enabled: true });
+
+    const fieldStore = useFieldOpsStore();
+    const fetchOrdersSpy = vi.spyOn(fieldStore, 'fetchOrders').mockResolvedValue();
+    fieldStore.recentInstallations = [
+      {
+        id: 'sub-cert-1',
+        tenant_id: 't-1',
+        router_id: 'r-1',
+        endpoint_identifier: 'CLI-CERT-1',
+        onu_serial_number: 'HWTC-CERT-1',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+    ];
+    fieldStore.orders = [
+      {
+        id: 'ord-cert-1',
+        tenant_id: 't-1',
+        customer_service_id: 'sub-cert-1',
+        status: 'CERTIFIED',
+        customer_signature_svg: '<svg></svg>',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+    ];
+
+    const wrapper = mount(FieldTechMobileView);
+    await flushPromises();
+    expect(fetchOrdersSpy).toHaveBeenCalled();
+
+    await wrapper.find('#tab-btn-diagnostics').trigger('click');
+    await wrapper.find('#diag-target-select').setValue('sub-cert-1');
+
+    // A11y canvas y tarjeta reciente
+    const canvas = wrapper.find('#signature-canvas');
+    expect(canvas.attributes('role')).toBe('img');
+    expect(canvas.attributes('aria-label')).toBeTruthy();
+    const recentCard = wrapper.find('.box-mini-card');
+    expect(recentCard.attributes('role')).toBe('button');
+    expect(recentCard.attributes('tabindex')).toBe('0');
+
+    // Botón bloqueado por WORM
+    const btnCertify = wrapper.find('#btn-certify-order');
+    expect((btnCertify.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.text()).toContain('sellada en auditoría WORM');
+
+    // Sin destino ni orden válida: NO muestra éxito falso positivo
+    fieldStore.orders = [];
+    fieldStore.recentInstallations = [];
+    await wrapper.find('#diag-target-select').setValue('');
+    await canvas.trigger('mousedown', { clientX: 10, clientY: 10 });
+    await canvas.trigger('mousemove', { clientX: 40, clientY: 40 });
+    await canvas.trigger('mouseup');
+    await btnCertify.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Seleccione un abonado u orden de campo válida');
+    expect(wrapper.text()).not.toContain('Instalación certificada con éxito');
+
+    // Error 409 Conflict muestra error inline y refresca órdenes
+    fieldStore.recentInstallations = [
+      {
+        id: 'sub-open-1',
+        tenant_id: 't-1',
+        router_id: 'r-1',
+        endpoint_identifier: 'CLI-OPEN-1',
+        onu_serial_number: 'HWTC-OPEN-1',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+    ];
+    await wrapper.vm.$nextTick();
+    await wrapper.find('#diag-target-select').setValue('sub-open-1');
+    vi.spyOn(fieldStore, 'certifyInstallation').mockRejectedValueOnce({
+      status: 409,
+      detail: 'Orden ya certificada en WORM',
+    });
+    await btnCertify.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Orden ya certificada en WORM');
+    expect(fetchOrdersSpy).toHaveBeenCalledTimes(2);
   });
 });

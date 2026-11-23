@@ -4,6 +4,7 @@
 """Bandeja de Aprobación Maker-Checker: Segregación estricta de funciones y ejecución diferida con Safe Mode."""
 
 import logging
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -15,12 +16,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import get_current_user_claims, require_action, require_roles
 from src.api.v1.bulk_and_updates import execute_bulk_job_on_fleet
 from src.api.v1.webfig_common import (
+    decrypt_approval_payload_secrets,
     execute_safe_mutation,
     get_router_and_client,
     invalidate_webfig_cache,
     publish_maker_checker_event,
+    scrub_approval_payload,
 )
-from src.core.audit import write_audit_log
+from src.core.audit import sanitize_sensitive_data, write_audit_log
+from src.core.dispatch_security import (
+    DEFERRED_OP_KEY,
+    DISPATCH_SIG_KEY,
+    MCP_TOOL_KEY,
+    strip_reserved_internal_keys,
+    validate_ros_item_id_value,
+    verify_internal_dispatch_signature,
+)
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum, User
@@ -83,44 +94,77 @@ def _verify_pending_and_not_expired(approval: ApprovalRequest) -> None:
         )
 
 
+def _normalize_rest_path(raw_path: str) -> str:
+    path = unicodedata.normalize("NFKC", raw_path).strip().strip("/")
+    return path[5:].strip("/") if path.lower().startswith("rest/") else path
+
+
+def _decrypt_approval_payload(approval: ApprovalRequest) -> dict[str, Any]:
+    raw_payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
+    aad = f"{approval.tenant_id}:{approval.router_id}".encode("utf-8")
+    return decrypt_approval_payload_secrets(raw_payload, aad)
+
+
+def _validate_deferred_rest_path(raw_path: str) -> str:
+    path = _normalize_rest_path(raw_path)
+    if not path:
+        raise ValueError(f"Ruta REST vacía en aprobación diferida: '{raw_path}'")
+    for seg in path.split("/"):
+        validate_ros_item_id_value(seg, field_name="ros_rest_path")
+    return path
+
+
+def _extract_validated_dot_id(payload: Any) -> str | None:
+    if not isinstance(payload, dict) or payload.get(".id") is None:
+        return None
+    raw_id = payload.get(".id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return None
+    return validate_ros_item_id_value(raw_id, field_name=".id")
+
+
+def _resolve_deferred_target(method: str, path: str, dot_id: str | None) -> tuple[str, str | None, str]:
+    if method not in ("PATCH", "DELETE"):
+        return path, dot_id, path
+    if "/" not in path:
+        return path, dot_id, (f"{path}/{dot_id}" if dot_id else path)
+    parent, last_seg = path.rsplit("/", 1)
+    if last_seg.startswith("*") or last_seg.isdigit() or (dot_id is not None and dot_id == last_seg):
+        if dot_id is not None and dot_id != last_seg:
+            raise ValueError("El campo .id del payload no puede sobrescribir el identificador de la ruta")
+        return parent, last_seg, path
+    return path, dot_id, (f"{path}/{dot_id}" if dot_id else path)
+
+
 async def _execute_deferred_operation(
     client: MikrotikRestClient,
     approval: ApprovalRequest,
 ) -> Any:
     method = approval.ros_rest_method.upper()
-    path = approval.ros_rest_path.strip("/")
-    if path.startswith("rest/"):
-        path = path[5:].strip("/")
-    payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
-    keep_dot_id = method == "POST" and (path.endswith("/remove") or "/remove" in path or "mcp_tool" in payload)
+    path = _validate_deferred_rest_path(approval.ros_rest_path)
+    payload = _decrypt_approval_payload(approval)
+    keep_dot_id = method == "POST" and (path.endswith(("/remove", "/run", "/enable", "/disable")) or "/remove" in path)
+    stripped = strip_reserved_internal_keys(payload)
     clean_payload = (
-        {k: v for k, v in payload.items() if k not in ("mcp_tool", "pppoe_username")}
-        if keep_dot_id
-        else {k: v for k, v in payload.items() if k != ".id"}
+        stripped if keep_dot_id else {k: v for k, v in stripped.items() if k.strip().lower() not in {".id", "id"}}
     )
 
-    menu_path = path
-    inferred_id = (
-        str(payload.get(".id")).strip()
-        if isinstance(payload, dict) and payload.get(".id") is not None and str(payload.get(".id")).strip()
-        else None
-    )
-    if method in ("PATCH", "DELETE") and "/" in path:
-        parts = path.rsplit("/", 1)
-        if parts[1].startswith("*") or parts[1].isdigit():
-            menu_path = parts[0]
-            inferred_id = inferred_id or parts[1]
+    dot_id = _extract_validated_dot_id(payload)
+    if keep_dot_id and dot_id is not None and ".id" in clean_payload:
+        clean_payload[".id"] = dot_id
 
-    target_path = f"{menu_path}/{inferred_id}" if method in ("PATCH", "DELETE") and inferred_id else path
+    menu_path, inferred_id, target_path = _resolve_deferred_target(method, path, dot_id)
 
     async def _action() -> Any:
         if method == "PUT":
             return await client.put(f"/{target_path}", clean_payload)
-        elif method == "PATCH":
+        if method == "PATCH":
             return await client.patch(f"/{target_path}", clean_payload)
-        elif method == "DELETE":
+        if method == "DELETE":
             return await client.delete(f"/{target_path}")
-        elif method == "POST":
+        if method == "POST":
+            if path == "system/reboot":
+                return await client.post(f"/{target_path}")
             return await client.post(f"/{target_path}", clean_payload)
         raise ValueError(f"Método REST no soportado: {method}")
 
@@ -165,7 +209,7 @@ async def list_approvals(
 
     users_map: dict[uuid.UUID, User] = {}
     routers_map: dict[uuid.UUID, Router] = {}
-    if type(db) is AsyncSession and records:
+    if isinstance(db, AsyncSession) and records:
         req_uids = {r.requested_by for r in records if r.requested_by}
         req_rids = {r.router_id for r in records if r.router_id}
         if req_uids:
@@ -186,7 +230,7 @@ async def list_approvals(
             req_role = u_cached.role.value if hasattr(u_cached.role, "value") else str(u_cached.role)
         if r.router_id and r.router_id in routers_map:
             r_name = routers_map[r.router_id].display_name
-        if type(db) is not AsyncSession:
+        if not isinstance(db, AsyncSession):
             try:
                 u_obj = await db.get(User, r.requested_by)
                 if isinstance(u_obj, User):
@@ -211,8 +255,10 @@ async def list_approvals(
                 requester_justification=r.requester_justification,
                 ros_rest_method=r.ros_rest_method,
                 ros_rest_path=r.ros_rest_path,
-                request_payload=r.request_payload,
-                previous_state_snapshot=r.previous_state_snapshot,
+                request_payload=scrub_approval_payload(r.request_payload),
+                previous_state_snapshot=(
+                    scrub_approval_payload(r.previous_state_snapshot) if r.previous_state_snapshot is not None else None
+                ),
                 requested_by=r.requested_by,
                 requested_by_username=req_username,
                 requested_by_role=req_role,
@@ -221,7 +267,9 @@ async def list_approvals(
                 expires_at=r.expires_at,
                 reviewed_at=r.reviewed_at,
                 executed_at=r.executed_at,
-                execution_result=r.execution_result,
+                execution_result=(
+                    scrub_approval_payload(r.execution_result) if r.execution_result is not None else None
+                ),
                 created_at=r.created_at,
             )
         )
@@ -236,7 +284,7 @@ async def _execute_deferred_pppoe_reconnect(
     db: AsyncSession,
     client: MikrotikRestClient | None = None,
 ) -> dict[str, Any]:
-    from src.api.v1.mcp import _find_pppoe_item_id
+    from src.services.mcp_tools.helpers import find_pppoe_item_id
 
     username = str(payload.get("pppoe_username") or "").strip()
     if not approval.router_id or not username:
@@ -247,14 +295,22 @@ async def _execute_deferred_pppoe_reconnect(
         _, active_client = await get_router_and_client(approval.router_id, claims, db, require_write=True)
     try:
         active_rows = await active_client.get("ppp/active") or []
-        live_id = _find_pppoe_item_id(active_rows, username)
+        live_id = find_pppoe_item_id(active_rows, username)
         if not live_id:
             return {
                 "status": "SESSION_ALREADY_DISCONNECTED",
                 "pppoe_username": username,
                 "message": "La sesión PPPoE ya no se encontraba activa al momento de ejecutar",
             }
-        await active_client.post("/ppp/active/remove", {".id": live_id})
+        await execute_safe_mutation(
+            client=active_client,
+            menu="ppp/active",
+            action="reconnect",
+            coro_fn=lambda: active_client.post("/ppp/active/remove", {".id": live_id}),
+            item_id=live_id,
+            router_id=approval.router_id,
+            summary=f"Reconectar sesión PPPoE {username}",
+        )
         return {"status": "RECONNECTED", "pppoe_username": username, "removed_session_id": live_id}
     finally:
         if owns_client and active_client is not None:
@@ -310,22 +366,96 @@ async def _execute_deferred_subscriber_mutation(
     ik = str(payload.get("idempotency_key") or uuid.uuid4())
     sub_id = uuid.UUID(str(raw_sub_id))
     if mcp_tool == "rosgrid_isolate_subscriber":
-        from src.api.v1.network_services import isolate_network_service
+        from src.api.v1.network_services import _execute_isolate_network_service
 
-        res = await isolate_network_service(sub_id, ik, db, claims)
-        return res.model_dump()
+        res = await _execute_isolate_network_service(
+            sub_id, ik, db, claims, bypass_maker_checker=True, commit_changes=False
+        )
+        return res.model_dump(mode="json")
     if mcp_tool == "rosgrid_restore_subscriber":
-        from src.api.v1.network_services import restore_network_service
+        from src.api.v1.network_services import _execute_restore_network_service
 
-        res = await restore_network_service(sub_id, ik, db, claims)
-        return res.model_dump()
-    from src.api.v1.network_services import change_network_service_rate_limit
+        res = await _execute_restore_network_service(
+            sub_id, ik, db, claims, bypass_maker_checker=True, commit_changes=False
+        )
+        return res.model_dump(mode="json")
+    from src.api.v1.network_services import _execute_change_network_service_rate_limit
     from src.schemas.network_services import ChangeRateLimitRequest
 
     prof_id = uuid.UUID(str(payload["bandwidth_profile_id"]))
     req = ChangeRateLimitRequest(bandwidth_profile_id=prof_id)
-    res_limit = await change_network_service_rate_limit(sub_id, req, ik, db, claims)
-    return res_limit.model_dump()
+    res_limit = await _execute_change_network_service_rate_limit(
+        sub_id, req, ik, db, claims, bypass_maker_checker=True, commit_changes=False
+    )
+    return res_limit.model_dump(mode="json")
+
+
+_MCP_DEFERRED_ORIGIN_CONTRACTS: dict[str, tuple[str, str, CriticalActionTypeEnum, bool]] = {
+    "rosgrid_reconnect_pppoe_client": (
+        "POST",
+        "ppp/active/remove",
+        CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        True,
+    ),
+    "rosgrid_isolate_subscriber": (
+        "POST",
+        "ip/firewall/address-list",
+        CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        False,
+    ),
+    "rosgrid_restore_subscriber": (
+        "DELETE",
+        "ip/firewall/address-list",
+        CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        False,
+    ),
+    "rosgrid_change_rate_limit": (
+        "PATCH",
+        "queue/simple",
+        CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        False,
+    ),
+    "rosgrid_change_subscriber_rate_limit": (
+        "PATCH",
+        "queue/simple",
+        CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
+        False,
+    ),
+    "rosgrid_execute_poe_aware_upgrade": (
+        "POST",
+        "system/package/update/install",
+        CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION,
+        True,
+    ),
+}
+
+
+def _is_valid_mcp_deferred_approval(approval: ApprovalRequest) -> bool:
+    payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
+    mcp_tool = payload.get(MCP_TOOL_KEY)
+    if not isinstance(mcp_tool, str) or mcp_tool not in _MCP_DEFERRED_ORIGIN_CONTRACTS:
+        return False
+    exp_method, exp_path, exp_action, requires_router = _MCP_DEFERRED_ORIGIN_CONTRACTS[mcp_tool]
+    if approval.ros_rest_method.upper() != exp_method:
+        return False
+    if _normalize_rest_path(approval.ros_rest_path) != exp_path:
+        return False
+    if approval.action_type != exp_action:
+        return False
+    if requires_router and approval.router_id is None:
+        return False
+    return verify_internal_dispatch_signature(approval, dispatch_kind="mcp_tool", dispatch_op=mcp_tool)
+
+
+def _is_valid_l2_bulk_deferred_approval(approval: ApprovalRequest) -> bool:
+    if not approval.router_id or approval.ros_rest_method.upper() not in ("PATCH", "DELETE"):
+        return False
+    if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION:
+        return False
+    payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
+    if payload.get(DEFERRED_OP_KEY) != "webfig_l2_bulk":
+        return False
+    return verify_internal_dispatch_signature(approval, dispatch_kind="deferred_op", dispatch_op="webfig_l2_bulk")
 
 
 async def _execute_mcp_deferred_tool(
@@ -336,15 +466,427 @@ async def _execute_mcp_deferred_tool(
     checker_user_id: uuid.UUID,
     client: MikrotikRestClient | None = None,
 ) -> dict[str, Any] | None:
-    payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
-    mcp_tool = payload.get("mcp_tool")
-    if not mcp_tool:
+    if not _is_valid_mcp_deferred_approval(approval):
         return None
+    payload = approval.request_payload
+    mcp_tool = str(payload[MCP_TOOL_KEY])
     if mcp_tool == "rosgrid_reconnect_pppoe_client":
         return await _execute_deferred_pppoe_reconnect(approval, payload, claims, db, client=client)
     if mcp_tool == "rosgrid_execute_poe_aware_upgrade":
         return await _execute_deferred_upgrade(payload, claims, db, tenant_id, checker_user_id)
     return await _execute_deferred_subscriber_mutation(mcp_tool, payload, claims, db)
+
+
+async def _execute_deferred_l2_bulk(
+    approval: ApprovalRequest,
+    client: MikrotikRestClient,
+) -> dict[str, Any] | None:
+    if not _is_valid_l2_bulk_deferred_approval(approval):
+        return None
+    payload = _decrypt_approval_payload(approval)
+    path = _normalize_rest_path(approval.ros_rest_path)
+    from src.api.v1.webfig_layer2 import _execute_bulk_on_client
+
+    return await _execute_bulk_on_client(
+        client=client,
+        tenant_id=approval.tenant_id,
+        clean_path=path,
+        action=str(payload["action"]),
+        item_ids=[str(item) for item in payload.get("item_ids", [])],
+        comment=payload.get("comment"),
+        enable_safemode=bool(payload.get("enable_safemode", True)),
+    )
+
+
+def _to_ros_bool(val: Any, default: bool | None = None) -> bool | None:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).lower() in ("yes", "true", "1")
+
+
+def _wifi_cfg_from_payload(payload: dict[str, Any]) -> Any:
+    from src.schemas.enterprise import WifiConfigurationCreate
+
+    vlan_raw = (
+        payload.get("datapath.vlan-id") if payload.get("datapath.vlan-id") is not None else payload.get("vlan_id")
+    )
+    sec_prof = payload.get("security") or payload.get("security-profile") or payload.get("security_profile")
+    return WifiConfigurationCreate(
+        name=str(payload["name"]),
+        ssid=str(payload["ssid"]),
+        security_profile=str(sec_prof) if sec_prof else None,
+        vlan_id=int(vlan_raw) if vlan_raw is not None else None,
+        client_isolation=bool(_to_ros_bool(payload.get("datapath.client-isolation"), False)),
+        disabled=bool(_to_ros_bool(payload.get("disabled"), False)),
+        hide_ssid=bool(_to_ros_bool(payload.get("hide-ssid"), False)),
+        comment=payload.get("comment"),
+    )
+
+
+def _wifi_patch_from_payload(payload: dict[str, Any]) -> Any:
+    from src.schemas.enterprise import WifiConfigurationUpdate
+
+    vlan_raw = (
+        payload.get("datapath.vlan-id") if payload.get("datapath.vlan-id") is not None else payload.get("vlan_id")
+    )
+    sec_prof = payload.get("security") or payload.get("security-profile") or payload.get("security_profile")
+    iso_val = (
+        payload.get("datapath.client-isolation")
+        if "datapath.client-isolation" in payload
+        else payload.get("client_isolation")
+    )
+    hide_val = payload.get("hide-ssid") if "hide-ssid" in payload else payload.get("hide_ssid")
+    return WifiConfigurationUpdate(
+        ssid=payload.get("ssid"),
+        security_profile=str(sec_prof) if sec_prof else None,
+        vlan_id=int(vlan_raw) if vlan_raw is not None else None,
+        client_isolation=_to_ros_bool(iso_val),
+        disabled=_to_ros_bool(payload.get("disabled")),
+        hide_ssid=_to_ros_bool(hide_val),
+        comment=payload.get("comment"),
+    )
+
+
+def _wifi_sec_from_payload(payload: dict[str, Any]) -> Any:
+    from src.schemas.enterprise import WifiSecurityProfileCreate
+
+    auth_raw = str(payload.get("authentication-types") or "wpa2-psk,wpa3-psk")
+    auth_types = [a.strip() for a in auth_raw.split(",") if a.strip()] or ["wpa2-psk", "wpa3-psk"]
+    return WifiSecurityProfileCreate(
+        name=str(payload["name"]),
+        authentication_types=auth_types,
+        passphrase=str(payload.get("passphrase") or ""),
+        wps_disabled=payload.get("wps", "disable") in ("disable", "disabled", False, "no"),
+        ft_enabled=bool(_to_ros_bool(payload.get("ft", "yes"), True)),
+        comment=payload.get("comment"),
+    )
+
+
+def _wifi_prov_from_payload(payload: dict[str, Any]) -> Any:
+    from src.schemas.enterprise import WifiProvisioningRuleCreate
+
+    slaves_raw = str(payload.get("slave-configurations") or "")
+    bands_raw = str(payload.get("supported-bands") or "")
+    return WifiProvisioningRuleCreate(
+        name=str(payload.get("name") or "prov-rule"),
+        action=str(payload.get("action") or "create-dynamic-enabled"),
+        master_configuration=str(payload.get("master-configuration") or payload.get("master_configuration") or ""),
+        slave_configurations=[s.strip() for s in slaves_raw.split(",") if s.strip()],
+        supported_bands=[b.strip() for b in bands_raw.split(",") if b.strip()] or ["2ghz-ax", "5ghz-ax"],
+        identity_regex=str(payload.get("identity-regex") or ".*"),
+        comment=payload.get("comment"),
+    )
+
+
+async def _deferred_wifi_toggle(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+    from src.schemas.enterprise import CapsmanToggleRequest
+
+    req = CapsmanToggleRequest(
+        enabled=bool(_to_ros_bool(payload.get("enabled"), False)),
+        require_peer_certificate=bool(_to_ros_bool(payload.get("require-peer-certificate"), False)),
+        auto_certificates=payload.get("ca-certificate") == "auto" or payload.get("auto-certificate") == "yes",
+    )
+    return await wifi_api._execute_toggle_capsman_manager(
+        router_id, req, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+
+
+async def _deferred_wifi_create_cfg(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+
+    return await wifi_api._execute_create_capsman_configuration(
+        router_id,
+        _wifi_cfg_from_payload(payload),
+        db,
+        claims,
+        bypass_maker_checker=True,
+        commit_changes=False,
+        client=client,
+    )
+
+
+async def _deferred_wifi_create_sec(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+
+    return await wifi_api._execute_create_security_profile(
+        router_id,
+        _wifi_sec_from_payload(payload),
+        db,
+        claims,
+        bypass_maker_checker=True,
+        commit_changes=False,
+        client=client,
+    )
+
+
+async def _deferred_wifi_create_prov(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+
+    return await wifi_api._execute_create_provisioning_rule(
+        router_id,
+        _wifi_prov_from_payload(payload),
+        db,
+        claims,
+        bypass_maker_checker=True,
+        commit_changes=False,
+        client=client,
+    )
+
+
+async def _deferred_wifi_reprovision(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+
+    return await wifi_api._execute_reprovision_capsman_fleet(
+        router_id, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+
+
+async def _deferred_wifi_quick_setup(
+    router_id: uuid.UUID,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+    from src.schemas.enterprise import WifiQuickSetupRequest
+
+    qs_req = WifiQuickSetupRequest(
+        corporate_ssid=str(payload["corporate_ssid"]),
+        corporate_passphrase=str(payload.get("corporate_passphrase") or ""),
+        guest_ssid_enabled=bool(payload.get("guest_ssid_enabled", False)),
+        guest_ssid=payload.get("guest_ssid"),
+        guest_passphrase=payload.get("guest_passphrase"),
+        guest_vlan_id=payload.get("guest_vlan_id", 200),
+        bridge_name=str(payload.get("bridge_name") or "bridge"),
+    )
+    return await wifi_api._execute_quick_setup_wifi(
+        router_id, qs_req, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+
+
+_WIFI_COLLECTION_HANDLERS: dict[tuple[str, str], Any] = {
+    ("POST", "interface/wifi/capsman/set"): _deferred_wifi_toggle,
+    ("PUT", "interface/wifi/configuration"): _deferred_wifi_create_cfg,
+    ("PUT", "interface/wifi/security"): _deferred_wifi_create_sec,
+    ("PUT", "interface/wifi/provisioning"): _deferred_wifi_create_prov,
+    ("POST", "interface/wifi/radio/provision"): _deferred_wifi_reprovision,
+    ("POST", "interface/wifi/quick-setup"): _deferred_wifi_quick_setup,
+}
+
+
+async def _deferred_wifi_patch_cfg(
+    router_id: uuid.UUID,
+    item_id: str,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> Any:
+    from src.api.v1 import wifi as wifi_api
+
+    return await wifi_api._execute_update_capsman_configuration(
+        router_id,
+        item_id,
+        _wifi_patch_from_payload(payload),
+        db,
+        claims,
+        bypass_maker_checker=True,
+        commit_changes=False,
+        client=client,
+    )
+
+
+async def _deferred_wifi_del_cfg(
+    router_id: uuid.UUID,
+    item_id: str,
+    _payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> dict[str, Any]:
+    from src.api.v1 import wifi as wifi_api
+
+    await wifi_api._execute_delete_capsman_configuration(
+        router_id, item_id, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+    return {"status": "DELETED", "id": item_id}
+
+
+async def _deferred_wifi_del_sec(
+    router_id: uuid.UUID,
+    item_id: str,
+    _payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> dict[str, Any]:
+    from src.api.v1 import wifi as wifi_api
+
+    await wifi_api._execute_delete_security_profile(
+        router_id, item_id, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+    return {"status": "DELETED", "id": item_id}
+
+
+async def _deferred_wifi_del_prov(
+    router_id: uuid.UUID,
+    item_id: str,
+    _payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> dict[str, Any]:
+    from src.api.v1 import wifi as wifi_api
+
+    await wifi_api._execute_delete_provisioning_rule(
+        router_id, item_id, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+    return {"status": "DELETED", "id": item_id}
+
+
+async def _deferred_wifi_del_client(
+    router_id: uuid.UUID,
+    item_id: str,
+    _payload: dict[str, Any],
+    db: AsyncSession,
+    claims: dict[str, Any],
+    client: MikrotikRestClient | None,
+) -> dict[str, Any]:
+    from src.api.v1 import wifi as wifi_api
+
+    await wifi_api._execute_delete_wifi_client(
+        router_id, item_id, db, claims, bypass_maker_checker=True, commit_changes=False, client=client
+    )
+    return {"status": "DELETED", "id": item_id}
+
+
+_WIFI_ITEM_HANDLERS: dict[tuple[str, str], Any] = {
+    ("PATCH", "interface/wifi/configuration"): _deferred_wifi_patch_cfg,
+    ("DELETE", "interface/wifi/configuration"): _deferred_wifi_del_cfg,
+    ("DELETE", "interface/wifi/security"): _deferred_wifi_del_sec,
+    ("DELETE", "interface/wifi/provisioning"): _deferred_wifi_del_prov,
+    ("DELETE", "interface/wifi/registration-table"): _deferred_wifi_del_client,
+}
+
+
+_WIFI_COLLECTION_DEFERRED_OPS: dict[tuple[str, str], str] = {
+    ("POST", "interface/wifi/capsman/set"): "wifi_toggle",
+    ("PUT", "interface/wifi/configuration"): "wifi_create_cfg",
+    ("PUT", "interface/wifi/security"): "wifi_create_sec",
+    ("PUT", "interface/wifi/provisioning"): "wifi_create_prov",
+    ("POST", "interface/wifi/radio/provision"): "wifi_reprovision_fleet",
+    ("POST", "interface/wifi/quick-setup"): "wifi_quick_setup",
+}
+
+_WIFI_ITEM_DEFERRED_OPS: dict[tuple[str, str], str] = {
+    ("PATCH", "interface/wifi/configuration"): "wifi_patch_cfg",
+    ("DELETE", "interface/wifi/configuration"): "wifi_del_cfg",
+    ("DELETE", "interface/wifi/security"): "wifi_del_sec",
+    ("DELETE", "interface/wifi/provisioning"): "wifi_del_prov",
+    ("DELETE", "interface/wifi/registration-table"): "wifi_del_client",
+}
+
+
+def _is_valid_wifi_deferred_approval(approval: ApprovalRequest) -> bool:
+    if not approval.router_id:
+        return False
+    method = approval.ros_rest_method.upper()
+    path = _normalize_rest_path(approval.ros_rest_path)
+    if not path.startswith("interface/wifi/"):
+        return False
+    raw_payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
+    deferred_op = raw_payload.get(DEFERRED_OP_KEY)
+    if not isinstance(deferred_op, str) or not deferred_op:
+        return False
+    col_match = _WIFI_COLLECTION_DEFERRED_OPS.get((method, path)) == deferred_op
+    item_match = "/" in path and _WIFI_ITEM_DEFERRED_OPS.get((method, path.rsplit("/", 1)[0])) == deferred_op
+    if not (col_match or item_match):
+        return False
+    return verify_internal_dispatch_signature(approval, dispatch_kind="deferred_op", dispatch_op=deferred_op)
+
+
+def _has_untrusted_internal_dispatch_metadata(approval: ApprovalRequest) -> bool:
+    payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
+    if MCP_TOOL_KEY in payload:
+        return not _is_valid_mcp_deferred_approval(approval)
+    if DEFERRED_OP_KEY in payload:
+        return not (_is_valid_l2_bulk_deferred_approval(approval) or _is_valid_wifi_deferred_approval(approval))
+    return DISPATCH_SIG_KEY in payload
+
+
+async def _execute_deferred_wifi_operation(
+    approval: ApprovalRequest,
+    claims: dict[str, Any],
+    db: AsyncSession,
+    client: MikrotikRestClient | None = None,
+) -> dict[str, Any] | None:
+    if not _is_valid_wifi_deferred_approval(approval):
+        return None
+    method = approval.ros_rest_method.upper()
+    path = _normalize_rest_path(approval.ros_rest_path)
+    payload = _decrypt_approval_payload(approval)
+    deferred_op = str(payload.get(DEFERRED_OP_KEY) or "")
+    col_handler = _WIFI_COLLECTION_HANDLERS.get((method, path))
+    if col_handler is not None and _WIFI_COLLECTION_DEFERRED_OPS.get((method, path)) == deferred_op:
+        res = await col_handler(approval.router_id, payload, db, claims, client)
+        return res.model_dump(mode="json") if hasattr(res, "model_dump") else dict(res)
+    prefix, item_id = path.rsplit("/", 1)
+    item_handler = _WIFI_ITEM_HANDLERS.get((method, prefix))
+    if item_handler is None or _WIFI_ITEM_DEFERRED_OPS.get((method, prefix)) != deferred_op:
+        return None
+    item_res = await item_handler(approval.router_id, item_id, payload, db, claims, client)
+    return item_res.model_dump(mode="json") if hasattr(item_res, "model_dump") else dict(item_res)
+
+
+async def _try_domain_deferred_dispatch(
+    client: MikrotikRestClient | None,
+    approval: ApprovalRequest,
+    claims: dict[str, Any] | None,
+    db: AsyncSession | None,
+    tenant_id: uuid.UUID | None,
+    checker_user_id: uuid.UUID | None,
+) -> dict[str, Any] | None:
+    if not (claims and db and tenant_id and checker_user_id):
+        return None
+    mcp_res = await _execute_mcp_deferred_tool(approval, claims, db, tenant_id, checker_user_id, client=client)
+    if mcp_res is not None:
+        return mcp_res
+    wifi_res = await _execute_deferred_wifi_operation(approval, claims, db, client=client)
+    return scrub_approval_payload(wifi_res) if wifi_res is not None else None
 
 
 async def _execute_approval_lifecycle(
@@ -357,16 +899,22 @@ async def _execute_approval_lifecycle(
     checker_user_id: uuid.UUID | None = None,
 ) -> tuple[str, int]:
     try:
-        if claims and db and tenant_id and checker_user_id:
-            mcp_res = await _execute_mcp_deferred_tool(approval, claims, db, tenant_id, checker_user_id, client=client)
-            if mcp_res is not None:
-                approval.execution_result = mcp_res
-                approval.status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
-                approval.executed_at = now_utc
-                return "MAKER_CHECKER_APPROVED_AND_EXECUTED", 200
+        domain_res = await _try_domain_deferred_dispatch(client, approval, claims, db, tenant_id, checker_user_id)
+        if domain_res is not None:
+            approval.execution_result = domain_res
+            approval.status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
+            approval.executed_at = now_utc
+            return "MAKER_CHECKER_APPROVED_AND_EXECUTED", 200
+        if _has_untrusted_internal_dispatch_metadata(approval):
+            raise ValueError("Metadato de despacho diferido no autorizado o firma de integridad inválida")
         if client:
-            exec_res = await _execute_deferred_operation(client, approval)
-            approval.execution_result = exec_res if isinstance(exec_res, dict) else {"response": exec_res}
+            bulk_res = await _execute_deferred_l2_bulk(approval, client)
+            exec_res = bulk_res if bulk_res is not None else await _execute_deferred_operation(client, approval)
+            approval.execution_result = (
+                scrub_approval_payload(exec_res)
+                if isinstance(exec_res, dict)
+                else {"response": sanitize_sensitive_data(exec_res)}
+            )
         approval.status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
         approval.executed_at = now_utc
         return "MAKER_CHECKER_APPROVED_AND_EXECUTED", 200
@@ -396,7 +944,7 @@ async def _log_approval_audit(
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
-        actor_username=claims.get("preferred_username", "checker"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "checker"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="MAKER_CHECKER",
@@ -406,8 +954,12 @@ async def _log_approval_audit(
         router_display_name=router_name,
         ros_rest_method=approval.ros_rest_method,
         ros_rest_endpoint=approval.ros_rest_path,
-        before_state=approval.previous_state_snapshot,
-        after_state=approval.request_payload,
+        before_state=(
+            scrub_approval_payload(approval.previous_state_snapshot)
+            if approval.previous_state_snapshot is not None
+            else None
+        ),
+        after_state=scrub_approval_payload(approval.request_payload),
         status_code=stat_code,
         error_message=err_msg,
     )
@@ -439,7 +991,7 @@ async def approve_request(
 
     from src.api.v1.vault import _verify_admin_totp
 
-    checker_user = await db.get(User, checker_user_id) if type(db) is AsyncSession else None
+    checker_user = await db.get(User, checker_user_id) if isinstance(db, AsyncSession) else None
     if isinstance(checker_user, User) and getattr(checker_user, "totp_enabled", False):
         if not payload.totp_code:
             raise HTTPException(
@@ -450,7 +1002,7 @@ async def approve_request(
     elif payload.totp_code:
         await _verify_admin_totp(db, tenant_id, checker_user_id, payload.totp_code)
 
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         stmt_lock = (
             select(ApprovalRequest)
             .where(ApprovalRequest.id == approval_id, ApprovalRequest.tenant_id == tenant_id)
@@ -476,6 +1028,30 @@ async def approve_request(
             await db.commit()
         raise
 
+    if _has_untrusted_internal_dispatch_metadata(approval):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solicitud Maker-Checker rechazada: metadato de despacho diferido no autorizado o firma inválida",
+        )
+
+    is_mcp_upgrade = (
+        _is_valid_mcp_deferred_approval(approval)
+        and approval.request_payload.get(MCP_TOOL_KEY) == "rosgrid_execute_poe_aware_upgrade"
+    )
+    is_valid_bulk_job = (
+        approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION
+        and not is_mcp_upgrade
+        and approval.ros_rest_method.upper() in ("BULK", "POST")
+        and _normalize_rest_path(approval.ros_rest_path) == "operations/bulk-jobs"
+    )
+    if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION and not (
+        is_mcp_upgrade or is_valid_bulk_job
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solicitud BULK_MULTI_ROUTER_EXECUTION con origen o método REST no autorizado",
+        )
+
     client: MikrotikRestClient | None = None
     router_name: str | None = None
     if approval.router_id:
@@ -487,12 +1063,8 @@ async def approve_request(
     approval.reviewed_at = now_utc
     approval.review_comment = payload.review_comment
 
-    is_mcp_upgrade = (
-        isinstance(approval.request_payload, dict)
-        and approval.request_payload.get("mcp_tool") == "rosgrid_execute_poe_aware_upgrade"
-    )
     try:
-        if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION and not is_mcp_upgrade:
+        if is_valid_bulk_job:
             stmt_job = select(BulkJob).where(BulkJob.approval_request_id == approval.id)
             job_obj = (await db.execute(stmt_job)).scalar_one_or_none()
             if job_obj:
@@ -560,15 +1132,21 @@ async def approve_request(
         requester_justification=approval.requester_justification,
         ros_rest_method=approval.ros_rest_method,
         ros_rest_path=approval.ros_rest_path,
-        request_payload=approval.request_payload,
-        previous_state_snapshot=approval.previous_state_snapshot,
+        request_payload=scrub_approval_payload(approval.request_payload),
+        previous_state_snapshot=(
+            scrub_approval_payload(approval.previous_state_snapshot)
+            if approval.previous_state_snapshot is not None
+            else None
+        ),
         requested_by=approval.requested_by,
         reviewed_by=approval.reviewed_by,
         review_comment=approval.review_comment,
         expires_at=approval.expires_at,
         reviewed_at=approval.reviewed_at,
         executed_at=approval.executed_at,
-        execution_result=approval.execution_result,
+        execution_result=(
+            scrub_approval_payload(approval.execution_result) if approval.execution_result is not None else None
+        ),
         created_at=approval.created_at,
     )
 
@@ -591,7 +1169,7 @@ async def reject_request(
 
     from src.api.v1.vault import _verify_admin_totp
 
-    checker_user = await db.get(User, checker_user_id) if type(db) is AsyncSession else None
+    checker_user = await db.get(User, checker_user_id) if isinstance(db, AsyncSession) else None
     if isinstance(checker_user, User) and getattr(checker_user, "totp_enabled", False):
         if not payload.totp_code:
             raise HTTPException(
@@ -602,7 +1180,7 @@ async def reject_request(
     elif payload.totp_code:
         await _verify_admin_totp(db, tenant_id, checker_user_id, payload.totp_code)
 
-    if type(db) is AsyncSession:
+    if isinstance(db, AsyncSession):
         stmt_lock = (
             select(ApprovalRequest)
             .where(ApprovalRequest.id == approval_id, ApprovalRequest.tenant_id == tenant_id)
@@ -636,7 +1214,7 @@ async def reject_request(
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
-        actor_username=claims.get("preferred_username", "checker"),
+        actor_username=str(claims.get("preferred_username") or claims.get("username") or "checker"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
         actor_ip=request.client.host if request.client else "127.0.0.1",
         event_category="MAKER_CHECKER",
@@ -672,14 +1250,20 @@ async def reject_request(
         requester_justification=approval.requester_justification,
         ros_rest_method=approval.ros_rest_method,
         ros_rest_path=approval.ros_rest_path,
-        request_payload=approval.request_payload,
-        previous_state_snapshot=approval.previous_state_snapshot,
+        request_payload=scrub_approval_payload(approval.request_payload),
+        previous_state_snapshot=(
+            scrub_approval_payload(approval.previous_state_snapshot)
+            if approval.previous_state_snapshot is not None
+            else None
+        ),
         requested_by=approval.requested_by,
         reviewed_by=approval.reviewed_by,
         review_comment=approval.review_comment,
         expires_at=approval.expires_at,
         reviewed_at=approval.reviewed_at,
         executed_at=approval.executed_at,
-        execution_result=approval.execution_result,
+        execution_result=(
+            scrub_approval_payload(approval.execution_result) if approval.execution_result is not None else None
+        ),
         created_at=approval.created_at,
     )

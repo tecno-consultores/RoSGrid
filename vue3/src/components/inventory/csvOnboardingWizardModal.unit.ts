@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import CsvOnboardingWizardModal from './CsvOnboardingWizardModal.vue';
-import { http } from '@/api/httpClient';
+import { ApiError, http } from '@/api/httpClient';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 
 describe('CsvOnboardingWizardModal.vue — Asistente de Importación CSV en 2 Pasos', () => {
@@ -240,5 +240,34 @@ describe('CsvOnboardingWizardModal.vue — Asistente de Importación CSV en 2 Pa
 
     await wrapper.find('.btn-download-template').trigger('click');
     expect(wrapper.exists()).toBe(true);
+  });
+
+  it('rechaza CSV >2MB localmente y maneja HTTP 413 del servidor en dry-run (F-M1-09)', async () => {
+    const wrapper = mount(CsvOnboardingWizardModal, {
+      props: { isOpen: true },
+    });
+    const postSpy = vi.spyOn(http, 'post');
+
+    const bigFile = new File(['x'], 'oversized.csv', { type: 'text/csv' });
+    Object.defineProperty(bigFile, 'size', { value: 2 * 1024 * 1024 + 1 });
+    const fileInput = wrapper.find('#csv-file-input');
+    Object.defineProperty(fileInput.element, 'files', { value: [bigFile], configurable: true });
+    await fileInput.trigger('change');
+
+    expect(wrapper.find('.banner--error').text()).toContain('2 MB');
+    await wrapper.find('.btn-primary').trigger('click');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // Archivo válido que recibe HTTP 413 del backend
+    const validFile = new File(['display_name,ip_address\nR1,10.0.0.1'], 'ok.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(fileInput.element, 'files', { value: [validFile], configurable: true });
+    await fileInput.trigger('change');
+    postSpy.mockRejectedValueOnce(new ApiError(413, 'Payload Too Large', null, ''));
+
+    await wrapper.find('.btn-primary').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toContain('413');
   });
 });

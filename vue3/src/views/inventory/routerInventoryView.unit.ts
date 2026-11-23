@@ -292,7 +292,10 @@ describe('RouterInventoryView.vue — Inventario y Modos Tabla, Mapa y Dividido'
     });
 
     const dt = wrapper.findComponent({ name: 'RgDataTable' });
-    const cols = dt.props('columns') as Array<{ key: string; formatter?: (row: Record<string, unknown>) => string }>;
+    const cols = dt.props('columns') as Array<{
+      key: string;
+      formatter?: (row: Record<string, unknown>) => string;
+    }>;
     const sslCol = cols.find((c) => c.key === 'ssl_trust_status');
     expect(sslCol).toBeDefined();
     expect(sslCol?.formatter).toBeDefined();
