@@ -15,15 +15,23 @@ import os
 import re
 import subprocess
 import sys
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import release_readiness_gate as rrg
-import track_findings_state as tfs
-import verify_diff_coverage as vdc
-from _budgets import STRUCTURAL_AST_RELATIONS, is_manifest_tracked_doc
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import release_readiness_gate as rrg  # noqa: E402
+import track_findings_state as tfs  # noqa: E402
+import verify_diff_coverage as vdc  # noqa: E402
+from _budgets import (  # noqa: E402
+    CANONICAL_IGNORED_DIRS,
+    STRUCTURAL_AST_RELATIONS,
+    is_manifest_tracked_doc,
+)
+from _common import atomic_write_text, build_git_command  # noqa: E402
 
 EXIT_OK = 0
 EXIT_BLOCKED = 30
@@ -46,18 +54,7 @@ CRITICAL_RISK_RE = re.compile(
     r"auth|vault|rls|rbac|dockerfile|manifest\.json)",
     re.IGNORECASE,
 )
-IGNORED_AST_DIRS = frozenset(
-    {
-        "node_modules",
-        ".git",
-        ".venv",
-        "__pycache__",
-        "dist",
-        ".cache",
-        "vendor",
-        "target",
-    }
-)
+IGNORED_AST_DIRS = CANONICAL_IGNORED_DIRS - {"graphify-out"}
 IGNORED_CODE_FP_PREFIXES = (
     ".agents/.cache/",
     ".agents/artifacts/",
@@ -161,7 +158,7 @@ def resolve_contained_path(
 def _run_git(workspace_real: Path, args: list[str]) -> str:
     try:
         res = subprocess.run(
-            ["git", "-C", str(workspace_real), "-c", "core.quotePath=false", *args],
+            build_git_command(workspace_real, *args),
             capture_output=True,
             text=True,
             shell=False,
@@ -487,13 +484,20 @@ def _qualify_graph_path(raw_file: str, prefix: str) -> str:
 
 def _collect_graph_files(workspace_real: Path) -> list[Path]:
     found: list[Path] = []
-    for candidate in sorted(workspace_real.rglob("graph.json")):
-        rel_parts = candidate.relative_to(workspace_real).parts
-        if any(part in IGNORED_AST_DIRS for part in rel_parts):
-            continue
-        resolve_contained_path(workspace_real, candidate.as_posix(), must_exist=True)
-        found.append(candidate)
-    return found
+    for dirpath, dirnames, filenames in os.walk(workspace_real):
+        cur_dir = Path(dirpath)
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in IGNORED_AST_DIRS and not (cur_dir / d).is_symlink()
+        )
+        if cur_dir.name == "graphify-out" and "graph.json" in filenames:
+            candidate = cur_dir / "graph.json"
+            resolve_contained_path(
+                workspace_real, candidate.as_posix(), must_exist=True
+            )
+            found.append(candidate)
+    return sorted(found)
 
 
 def _build_graph_nodes_map(
@@ -597,7 +601,10 @@ def _normalize_timestamp(raw_ts: str | None) -> str:
     try:
         dt = datetime.datetime.fromisoformat(iso_str)
     except ValueError:
-        return cleaned
+        safe = re.sub(r"[^A-Za-z0-9:._T+-]", "", cleaned)[:64]
+        return safe or datetime.datetime.now(datetime.UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.UTC)
     return dt.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -635,27 +642,11 @@ def _collect_blocking_reasons(
 
 
 def _write_private_json(target: Path, payload: dict[str, Any]) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
     raw = (
         json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         + "\n"
     )
-    tmp_path = (
-        target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    )
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(tmp_path, flags, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, target)
-        os.chmod(target, 0o600)
-    except OSError:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_text(target, raw, mode=0o600, fsync=True)
 
 
 def _group_modules(
@@ -892,8 +883,7 @@ def generate_pr_verdict(
     )
     md_text = _render_pr_verdict_markdown(attestation, diff_cov)
     try:
-        safe_md.parent.mkdir(parents=True, exist_ok=True)
-        safe_md.write_text(md_text, encoding="utf-8")
+        atomic_write_text(safe_md, md_text)
         _write_private_json(safe_json, attestation)
     except OSError as exc:
         raise VerdictDivergenceError(

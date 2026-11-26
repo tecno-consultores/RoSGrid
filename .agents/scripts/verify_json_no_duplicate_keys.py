@@ -17,26 +17,13 @@ import os
 import sys
 from pathlib import Path
 
-_IGNORED_DIRS: frozenset[str] = frozenset(
-    {
-        "node_modules",
-        ".venv",
-        ".git",
-        ".trivycache",
-        "dist",
-        "coverage",
-        "vendor",
-        "target",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".cache",
-        "artifacts",
-        "__pycache__",
-        ".stryker-tmp",
-        "build",
-        "graphify-out",
-    }
-)
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import CANONICAL_IGNORED_DIRS  # noqa: E402
+
+_IGNORED_DIRS: frozenset[str] = CANONICAL_IGNORED_DIRS | {"artifacts"}
 
 
 def detect_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -108,7 +95,7 @@ def main(target_root: Path | None = None, exit_skipped_code: int = 0) -> int:
 
     all_errors = _collect_json_errors(filtered_files)
     if all_errors:
-        print("❌ ERROR: Colisiones de claves duplicadas en archivos JSON:")
+        print("❌ ERROR: Errores de integridad o claves duplicadas en archivos JSON:")
         for err in all_errors:
             print(f"   - {err}")
         return 1

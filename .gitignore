@@ -162,3 +162,9 @@ ACTIVE_TASK.md
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# QA-11X Ephemeral & Governance Hygiene
+.agents/artifacts/
+.agents/tmp/
+.agents/mcp_config.json
+*.11x-incoming

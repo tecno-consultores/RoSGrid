@@ -9,6 +9,7 @@
 
 ---
 
+
 ## 1. The Mock Blindness Anti-Pattern & Trimodal Fixtures
 
 Synthetic unit test mocks created ad-hoc by developers invariably introduce **Mock Blindness**:
@@ -18,6 +19,7 @@ Synthetic unit test mocks created ad-hoc by developers invariably introduce **Mo
 - All RouterOS integrations MUST validate against 3 raw JSON fixtures in `fastapi/tests/fixtures/mikrotik/` (Factory Default asserting negative, Nominal asserting active, Degraded asserting graceful handling).
 
 ---
+
 
 ## 2. Subsystem Coverage Catalog (The 8 Protected Domains)
 
@@ -42,6 +44,7 @@ The trimodal fixture standard and negative invariant validation MUST be enforced
 
 ---
 
+
 ## 3. Real-Fleet Smoke Test Enforcement (`make smoke-fleet`)
 
 Unit tests with fixtures are necessary but insufficient alone. Before concluding any milestone:
@@ -51,6 +54,7 @@ Unit tests with fixtures are necessary but insufficient alone. Before concluding
 2. **Fail-Closed Rule:** If any factory router (`r4, r5, r6`) returns a false positive for any configured service, the test suite aborts with exit code 1. Git commit and push are strictly blocked.
 
 ---
+
 
 ## 4. Mandatory 11X Test Creation (Using `docs/examples/` as Blueprints)
 
@@ -67,9 +71,11 @@ Any modification, addition, or bugfix in source code (`fastapi/src/` or `vue3/sr
 | **7. Visual Geometry** | DOM Hierarchy & Viewport Layout | [`docs/examples/vue3/e2e/`](../../docs/examples/vue3/e2e/) | **Anti-JSDOM Blindness:** JSDOM does not render Flexbox/Grid boxes. Test DOM order and inspect viewports in real browser sessions. |
 | **8. Trimodal Fixtures & Fleet Smoke** | `fastapi/tests/fixtures/mikrotik/` & `scripts/validar-flota-real.py` | §1–§2 of this file & [`docs/specs/43_REAL_FLEET_SMOKE_TESTS_GROUND_TRUTH_FIXTURES_AND_DETERMINISTIC_SENSING.md`](../../docs/specs/43_REAL_FLEET_SMOKE_TESTS_GROUND_TRUTH_FIXTURES_AND_DETERMINISTIC_SENSING.md) | **Universal Ground-Truth Invariant:** All RouterOS integrations MUST validate against 3 raw JSON fixtures (Factory Default asserting negative, Nominal asserting active, Degraded asserting graceful handling). |
 
+
 ### 4.1 Zero-Orphan Vue Component Invariant
 
 Every `.vue` file located in `vue3/src/` (views, components, modals, widgets) **MUST** possess a co-located or dedicated `.unit.ts` unit test suite verified by `.agents/scripts/verify_zero_orphan_vue_components.py`, maintaining 100% Vitest pass rate and 0 errors in `vue-tsc --noEmit`.
+
 
 ### 4.2 Zero-Blindness Telemetry Invariant
 
@@ -79,21 +85,6 @@ When interacting with RouterOS v7 telemetry or Syslog:
 
 ---
 
-## 5. Mandatory Ephemeral Docker Test Execution (`Rule Zero`)
-
-Execute all tests and linters strictly inside ephemeral Docker containers (as defined in [`Makefile`](../../Makefile)) before concluding any code task:
-
-```bash
-# Backend unit tests & linters (Rule Zero)
-docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src -v "$(pwd)/fastapi:/app" -v "$(pwd):/workspace:ro" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with pytest --with pytest-asyncio --with pytest-cov pytest -o addopts="" -o cache_dir=/tmp/pytest-cache --import-mode=importlib -m "not integration" --cov=src --cov-fail-under=95 tests/
-docker run --rm --entrypoint ruff -v "$(pwd)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test check --no-cache src/ tests/
-docker run --rm --entrypoint uv -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_CACHE_DIR=/tmp/uv-cache -v "$(pwd)/fastapi:/app" -w /app sinfallas/rosgrid-backend:local-test run --frozen --with mypy mypy --strict --cache-dir=/tmp/mypy src/
-
-# Frontend unit tests & type check (Rule Zero)
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd)/vue3:/app" -w /app sinfallas/base-node-ionic:26 sh -c "pnpm install --frozen-lockfile && npx vitest run --coverage && npx vue-tsc --noEmit"
-```
-
----
 
 ## 6. Autonomous & Mandatory Documentation Sync
 
@@ -105,6 +96,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
 4. **Canonical Location Invariant for `ACTIVE_TASK.md`:** The agent task diary MUST reside strictly at `.agents/ACTIVE_TASK.md` (never in the repository root), stay `<= 40` lines, and include `- **Estado:** IN_PROGRESS (XX%)` or `COMPLETED (100%)` / `CERTIFIED_CLEAN`.
 
 ---
+
 
 ## 7. Multi-Layer Testing, Anti-Mock Blindness & Blast-Radius Governance
 
@@ -122,6 +114,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Prohibit fixed floating bottom footers that steal vertical pixels; place footers in-flow inside `<main>` (`margin-top: auto`).
 
 ---
+
 
 ## 8. Security-by-Design, Zero-Trust MCP & OWASP / STIG Guidelines
 
@@ -147,14 +140,3 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Enforce lockout after 3 failed login attempts (`15m`), 15-character minimum password complexity without reuse, constant-time Argon2id dummy verification (`verify_dummy_password`), role-based idle timeouts (`10m` privileged / `15m` operator), WORM session lifecycle auditing with `sanitize_log_string()` and `Clear-Site-Data`, OWASP OSHP headers, `ConfigDict(extra="forbid")` on all request schemas, and live evaluation of all **28 CIS Benchmark directives** in `run_cis_audit`.
 
 ---
-
-## 9. Operational Separation & Critical Execution Gate
-
-1. **Local Test Images (`local-test`) vs. Official Release (`scripts/build.sh`):**
-   - For local testing (`docker-compose.prod.local.yml`), build `sinfallas/rosgrid-backend:local-test` and `sinfallas/rosgrid-frontend:local-test`.
-   - **NEVER run `./scripts/build.sh` for intermediate local testing**; `build.sh` is reserved strictly for official release publication to Docker Hub.
-2. **Container Ephemeral Coverage Redirection (`Rule Zero`):**
-   - When running coverage in read-only ephemeral containers, pass `-e COVERAGE_FILE=/tmp/.coverage` and module dot-notation (`--cov=src...`).
-3. **Explicit User Authorization Gate & `QA-GIT-GATE-01`:**
-   - Never modify code based on IDE timeouts or automatic signals during planning; wait for explicit user approval.
-   - Commit locally only after 100% certification (`certify_task_completion.sh`), and never execute automatic `git push` without explicit user authorization.

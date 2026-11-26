@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-"""Auditoría Post-Deploy Google PageSpeed Insights v5 (Lab, CrUX y Anti-SSRF SEC-03)."""
+"""Auditoría Post-Deploy PageSpeed Insights v5 (Lab, CrUX y Anti-SSRF Patrón 4)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeGuard
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import atomic_write_json  # noqa: E402
 
 PSI_API_ENDPOINT = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
 CATEGORIES: tuple[str, ...] = ("performance", "accessibility", "best-practices", "seo")
@@ -80,7 +86,11 @@ def _parse_ip(raw_host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | 
     try:
         return ipaddress.ip_address(raw_host)
     except ValueError:
-        return None
+        try:
+            packed = socket.inet_aton(raw_host)
+            return ipaddress.IPv4Address(packed)
+        except OSError:
+            return None
 
 
 def _is_unsafe_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -120,9 +130,14 @@ def _default_dns_resolver(host: str) -> list[str]:
 
 
 def _check_resolved_ips(host: str, resolver: DNSResolver) -> str | None:
-    for ip_str in resolver(host):
+    ips = resolver(host)
+    if not ips:
+        return f"BLOCKED_SSRF: no se pudo resolver el host público '{host}'."
+    for ip_str in ips:
         parsed_ip = _parse_ip(ip_str)
-        if parsed_ip is not None and _is_unsafe_ip(parsed_ip):
+        if parsed_ip is None:
+            return f"BLOCKED_SSRF: dirección IP inválida resuelta ({ip_str})."
+        if _is_unsafe_ip(parsed_ip):
             return (
                 f"BLOCKED_SSRF: el host '{host}' resolvió a IP interna o "
                 f"reservada ({ip_str})."
@@ -142,7 +157,7 @@ def validate_public_https_url(
     raw_url: str,
     resolver: DNSResolver | None = None,
 ) -> tuple[bool, str]:
-    """Valida que la URL sea HTTPS pública y libre de vectores SSRF (SEC-03)."""
+    """Valida que la URL sea HTTPS pública y libre de vectores SSRF (Patrón 4)."""
     trimmed = raw_url.strip()
     parsed = urllib.parse.urlsplit(trimmed)
     scheme_err = _validate_url_scheme_and_auth(parsed)
@@ -171,6 +186,9 @@ def resolve_safe_output_path(raw_path: str, base_dir: Path) -> Path:
     resolved_base = base_dir.resolve()
     resolved_tmp = Path(tempfile.gettempdir()).resolve()
     candidate = Path(raw_path)
+    probe = candidate if candidate.is_absolute() else (resolved_base / candidate)
+    if probe.is_symlink():
+        raise ValueError(f"Symlink no permitido en --output: {raw_path}")
     target = (
         candidate.resolve()
         if candidate.is_absolute()
@@ -243,6 +261,16 @@ def _extract_crux_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _safe_float(raw_val: Any) -> float:
+    if isinstance(raw_val, bool) or raw_val is None:
+        return 0.0
+    try:
+        parsed = float(raw_val)
+    except (TypeError, ValueError):
+        return 0.0
+    return parsed
+
+
 def _to_opportunity_item(audit_id: str, audit: dict[str, Any]) -> dict[str, Any] | None:
     score = audit.get("score")
     details = audit.get("details")
@@ -254,8 +282,8 @@ def _to_opportunity_item(audit_id: str, audit: dict[str, Any]) -> dict[str, Any]
         "id": audit_id,
         "title": str(audit.get("title") or audit_id),
         "score": round(float(score), 4),
-        "savings_ms": float(details.get("overallSavingsMs") or 0.0),
-        "savings_bytes": float(details.get("overallSavingsBytes") or 0.0),
+        "savings_ms": _safe_float(details.get("overallSavingsMs")),
+        "savings_bytes": _safe_float(details.get("overallSavingsBytes")),
     }
 
 
@@ -323,7 +351,7 @@ def _parse_psi_http_response(
             strategy, "QUOTA_EXCEEDED_NO_API_KEY", status="SKIPPED"
         )
     if http_status < 200 or http_status >= 300:
-        safe_body = redact_secrets(raw_body[:240], api_key)
+        safe_body = redact_secrets(raw_body, api_key)[:240]
         return _build_strategy_error(
             strategy, f"HTTP {http_status} desde PSI: {safe_body}"
         )
@@ -342,8 +370,11 @@ def _audit_single_strategy(
     opts: AuditOptions,
     strategy: str,
     fetcher: HttpFetcher,
+    target_url: str | None = None,
 ) -> dict[str, Any]:
-    req_url = build_psi_request_url(opts.url, strategy, opts.api_key)
+    req_url = build_psi_request_url(
+        target_url or opts.url.strip(), strategy, opts.api_key
+    )
     try:
         http_status, raw_body = fetcher(req_url, opts.timeout_seconds)
     except (
@@ -410,9 +441,7 @@ def _persist_report_if_requested(opts: AuditOptions, report: dict[str, Any]) -> 
     if not opts.output_path:
         return
     dest = resolve_safe_output_path(opts.output_path, opts.base_dir)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    dest.write_text(serialized, encoding="utf-8")
+    atomic_write_json(dest, report)
 
 
 def run_pagespeed_audit(
@@ -452,7 +481,10 @@ def run_pagespeed_audit(
 
     http_fn = fetcher or _default_http_fetcher
     strategies = _resolve_strategies(opts.strategy)
-    results = [_audit_single_strategy(opts, strat, http_fn) for strat in strategies]
+    results = [
+        _audit_single_strategy(opts, strat, http_fn, url_or_reason)
+        for strat in strategies
+    ]
     overall_status, reason = _aggregate_overall_status(results)
     strategy_statuses, passed_strategies = _summarize_strategies(results)
     final_report = {
@@ -503,6 +535,20 @@ def format_human_summary(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _parse_score_threshold(raw: str) -> float:
+    val = float(raw)
+    if not (0.0 <= val <= 1.0):
+        raise argparse.ArgumentTypeError("El umbral debe estar entre 0.0 y 1.0.")
+    return val
+
+
+def _parse_positive_timeout(raw: str) -> int:
+    val = int(raw)
+    if val <= 0:
+        raise argparse.ArgumentTypeError("--timeout debe ser mayor que 0.")
+    return val
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     """Construye el parser CLI de PageSpeed Insights."""
     parser = argparse.ArgumentParser(
@@ -524,11 +570,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--api-key", default=os.environ.get("PAGESPEED_API_KEY", "")
     )
-    parser.add_argument("--min-performance", type=float, default=None)
-    parser.add_argument("--min-accessibility", type=float, default=0.95)
-    parser.add_argument("--min-best-practices", type=float, default=0.90)
-    parser.add_argument("--min-seo", type=float, default=0.90)
-    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument(
+        "--min-performance", type=_parse_score_threshold, default=None
+    )
+    parser.add_argument(
+        "--min-accessibility", type=_parse_score_threshold, default=0.95
+    )
+    parser.add_argument(
+        "--min-best-practices", type=_parse_score_threshold, default=0.90
+    )
+    parser.add_argument("--min-seo", type=_parse_score_threshold, default=0.90)
+    parser.add_argument("--timeout", type=_parse_positive_timeout, default=60)
     parser.add_argument("--require-url", action="store_true")
     parser.add_argument("--output", default="")
     parser.add_argument(
@@ -557,7 +609,11 @@ def main(argv: list[str] | None = None) -> int:
         output_path=str(args.output or ""),
         base_dir=Path.cwd(),
     )
-    code, report = run_pagespeed_audit(opts)
+    try:
+        code, report = run_pagespeed_audit(opts)
+    except (ValueError, OSError) as exc:
+        print(f"❌ [PSI] {redact_secrets(str(exc), opts.api_key)}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

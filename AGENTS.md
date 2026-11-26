@@ -44,22 +44,29 @@ Welcome to the **RoSGrid** repository. All AI coding assistants (Google Antigrav
 ---
 
 
-## 4. Automation Scripts in `.agents/scripts/` (19 Active Scripts)
+## 4. Automation Scripts in `.agents/scripts/` (29 Active Scripts)
 
 - `_budgets.py`: Token and quality budget constants for QA 11X scripts.
+- `_common.py`: Shared path/ignored-dir helpers for QA 11X verification scripts.
+- `_docs_invariants_bilingual.py`, `_docs_invariants_catalogs.py`, `_docs_invariants_config.py`, `_docs_invariants_counts.py`: Modular helpers for `verify_docs_invariants.py`.
 - `audit_pagespeed_insights.py`: PageSpeed Insights / Core Web Vitals automated audit script.
 - `certify_task_completion.sh`: End-to-end 10-step certification gate (`--strict` supported).
 - `checkpoint_ctl.py`: Session checkpoint and progress state controller.
 - `compact_context_11x.py`: Context window compaction helper for QA 11X artifacts.
 - `generate_pr_verdict.py`: Automated PR readiness verdict generator.
 - `inspect_blast_radius.py`: Calculates incoming dependency edges across the codebase prior to refactoring.
+- `lint_docs_gate.py`: Static documentation gate linter for QA 11X invariants.
 - `lint_test_antipatterns.py`: Static linter detecting test anti-patterns across Python and TypeScript suites.
+- `lint_workflows.py`: Static linter for GitHub Actions workflow hardening rules.
+- `normalize_kcov_cobertura.py`: Rootless Bash `kcov` Cobertura XML normalizer.
 - `release_readiness_gate.py`: Release readiness evaluator for 11X quality gates.
 - `select_tests_by_blast_radius.py`: Selects affected test suites based on AST blast radius.
 - `track_findings_state.py`: Tracks audit remediation findings across waves.
+- `validate_calm_architecture.sh`: FINOS CALM architecture-as-code validator wrapper.
 - `verify_alembic_orm_parity.py`: Validates parity between SQLAlchemy ORM models and Alembic migrations.
 - `verify_anti_silo_test_quality.py`: Prohibits blind `write_audit_log` mocks and enforces anti-UUID semantic audit verification.
 - `verify_diff_coverage.py`: Verifies unit test coverage over modified diffs.
+- `verify_docs_invariants.py`: Bilingual documentation, catalog, and count invariants checker.
 - `verify_json_no_duplicate_keys.py`: Detects duplicate keys in i18n JSON locale files.
 - `verify_no_orphan_api_endpoints.py`: Certifies 100% bidirectional parity between FastAPI endpoints and Vue 3 HTTP calls.
 - `verify_roadmap_consistency.py`: Validates consistency between `ROADMAP.md` and `.agents/ACTIVE_TASK.md`.
@@ -78,25 +85,11 @@ Welcome to the **RoSGrid** repository. All AI coding assistants (Google Antigrav
 ---
 
 <!-- QA_11X_MCP_CONNECTOR_START -->
-## 🤖 Central QA 11X Skill & MCP Server Connector (`@sinfallas/mcp-qa-11x`)
+## 🤖 QA 11X Thin-Repo Connector (`@sinfallas/mcp-qa-11x`)
 
-> **OUTPUT LANGUAGE & HIGH-IQ TOKEN ECONOMY:** Interact and explain reasoning in the **user's prompt language**; write commit messages and human-facing docs matching the **existing language of `README.md` and `CHANGELOG.md`** (explicitly ignoring `AGENTS.md` and `.agents/**`, which remain in concise English for token economy; default to prompt language on empty repos). Apply *3-Tier Progressive Disclosure* (load global skill `references/*.md` and local `.agents/rules/domain_*.md` on-demand only), *Graphify AST-First & Windowed-Read-Second* (for ANY code/architecture Q&A or pre-change, query `graphify-out/graph.json` & `GRAPH_REPORT.md` via `inspect_ast_blast_radius` / `inspect_blast_radius.py` BEFORE `grep` or `read_file` with `StartLine`/`EndLine` 40–80 lines; never read full files `>150` lines blindly), *Zero Redundant Re-Read*, *Parallel Tool Batching*, and *Subagent Context Isolation* (`<=20` line summary return).
+Project `RoSGrid` enforces **Standard QA-11X** (stacks: `fastapi, vue3, bash-scripts`). Do NOT duplicate global skills/rules into local `.agents/skills/` or `.agents/rules/`.
 
-This project (`RoSGrid`) enforces the **Level-11X Quality & DevSecOps Standard** (stacks: `fastapi, vue3, bash-scripts`).
-
-1. **3-Path Proportional Execution (`DOCS_ONLY` vs. `MICRO_CHANGE` vs. `CODE_CHANGE` / `FULL_11X`):**
-   - **`DOCS_ONLY` Fast-Path (ONLY `*.md` / `docs/` changed):** DO NOT run test suites (`run_ephemeral_qa`) and DO NOT rebuild AST graphs (`./scripts/actualizar-grafos-graphify.sh`). Only sync docs/`CHANGELOG.md`, run `certify_11x_gate`, and create a certified local `git commit` (NEVER run `git push` without explicit human authorization under `QA-GIT-GATE-01`).
-   - **`MICRO_CHANGE` Surgical-Path (`<= 3` files, 0 new API/ORM changes, `LOW` AST Blast Radius `< 5` callers):** Use an inline 3-line plan, run `inspect_ast_blast_radius`, create/update affected existing unit, integration, and BDD tests (`QA-TEST-SYNC-01`), execute affected stack `run_ephemeral_qa` in Docker (**Rule Zero**), update stack AST graph, sync `CHANGELOG.md`, run `certify_11x_gate`, and create a certified local `git commit` (`QA-GIT-GATE-01`).
-   - **`CODE_CHANGE` (`FULL_11X`) Architectural-Path (`> 3` files, new API/UI, ORM migrations, security, or `MED`/`HIGH` Blast Radius):** Execute all 11 steps below inside ephemeral Docker (**Rule Zero** — never run `pytest`, `vitest`, `npm`, `pnpm`, `uv`, or linters on host OS).
-2. **Global Corporate Skills & MCP Tools (`@sinfallas/mcp-qa-11x`):** Consume the 10 modular global skills (`qa-11x-architect`, `qa-11x-devsecops-hardener`, `qa-11x-systematic-debugging`, `qa-11x-screenplay-builder`, `qa-11x-llm-evaluator`, `qa-11x-vibe-rescue`, `qa-11x-docker-certifier`, `docker-trivy-keydb-hardening`, `graphify-ast-navigator`, `refactoring-ui`) without duplicating them in local `.agents/skills/`. Use `inspect_project_config`, `audit_test_pyramid_gaps`, `inspect_ast_blast_radius`, `audit_security_stig_owasp`, `run_ephemeral_qa` (`skip_if_docs_only: true` supported), `certify_11x_gate`, `clean_workspace_11x`, `reconcile_agents_governance`, and `propose_skill_evolution_pr` (on QA-escape bug fixes, proactively include `💡 Oportunidad de Mejora Detectada para el Estándar QA 11X` and invoke `propose_skill_evolution_pr`).
-3. **Mandatory 11-Step Execution & Closure Workflow (Non-Negotiable for Architectural Code Changes):**
-   - **Step 1 (Plan):** Invoke `/plan` or plan artifact before modifying code.
-   - **Step 2 (Active Task):** Track real-time progress (`- [ ]` -> `- [x]`) in `.agents/ACTIVE_TASK.md` (compact `<= 40 lines`).
-   - **Step 3 (AST Graph Q&A & Pre-Change):** Query `inspect_ast_blast_radius` (`inspect_blast_radius.py`); if `graphify-out/graph.json` is missing, create it first via `./scripts/actualizar-grafos-graphify.sh`.
-   - **Step 4 (Governance & Cleanup):** Sync `AGENTS.md`, `.agents/`, `scripts/limpieza.sh`, and `.gitignore`.
-   - **Step 5 (11X Tests, Co-Evolution `QA-TEST-SYNC-01` + Karate Labs):** Create new tests AND audit/update all affected pre-existing unit (`>= 95%` coverage), integration, BATS, and **Karate Labs BDD (`.feature`)** tests/counts/contracts (`QA-TEST-SYNC-01`).
-   - **Step 6 (Full Suite Execution):** Run all suites in ephemeral Docker (`Rule Zero` / `run_ephemeral_qa`, 0 warnings).
-   - **Step 7–9 (Docs, Changelog & Roadmap):** Sync `docs/specs/`, `README.md`, `TESTING.md`, `CHANGELOG.md`, and `ROADMAP.md`.
-   - **Step 10 (Post-Change AST Graph):** Run `./scripts/actualizar-grafos-graphify.sh` (incremental per modified stack).
-   - **Step 11 (Certify & Local Commit — `QA-GIT-GATE-01`):** Run `certify_11x_gate` and `clean_workspace_11x`, mark `.agents/ACTIVE_TASK.md` `COMPLETED (100%)` (suggest `/compact`), and create a certified local `git commit` (NEVER `git push` automatically).
+- **Language Policy:** Interact in user's prompt language; commits & human docs match README.md/CHANGELOG.md (keep AGENTS.md & .agents/** concise English).
+- **Routing (`qa-11x-architect` + MCP `qa-11x`):** Classify every task as `DOCS_ONLY` (`0` Docker QA / `0` AST rebuild), `MICRO_CHANGE` (`<=3` files, `<5` callers: 3-line plan + stack Docker QA), or `FULL_11X` (`/plan` + `session_flight_recorder` + full 11-step workflow from `qa-11x-architect`).
+- **Hard Gates:** (1) **Rule Zero** — run all tests/linters/migrations in non-root ephemeral Docker (`run_ephemeral_qa` / `make`, serialized 1 container at a time; zero parallel subagent `docker run`; `--rm --restart=no --network none` offline); (2) **AST-First & Objective Critique** — query `inspect_ast_blast_radius` (`graphify-out/graph.json`) before `grep`/edits, skip praise openers, and verify non-trivial premises/simpler options before coding (without debating routine commands); (3) **`QA-TEST-SYNC-01`** — update & re-run all affected unit (`>=95%`), integration, BATS, and Karate `.feature` suites; (4) **`QA-GIT-GATE-01`** — run `certify_11x_gate` and stop at local `git commit` (NEVER auto-`git push`).
 <!-- QA_11X_MCP_CONNECTOR_END -->

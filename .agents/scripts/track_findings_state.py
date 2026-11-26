@@ -12,11 +12,23 @@ import os
 import re
 import subprocess
 import sys
-import uuid
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
+    SECRET_PATTERNS as SECRET_PATTERNS,
+)
+from _common import (  # noqa: E402
+    atomic_write_json,
+    build_git_command,
+)
 
 EXIT_PASS = 0
 EXIT_FAIL = 1
@@ -36,30 +48,11 @@ ISO_TS_RE = re.compile(
 DURATION_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b", re.IGNORECASE)
 TMP_PATH_RE = re.compile(r"/tmp/[^\s\"':)]+")
 MSG_LINE_REF_RE = re.compile(
-    r"(?::\d+(?::\d+)?|\(\d+,\s*\d+\)|\b(?:line|línea|linea|col|column)\s+\d+\b|\bL\d+\b)",
+    r"(?::\d+(?::\d+)?|\(\d+,\s*\d+\)|\b(?:line|línea|linea|col|column)\s+\d+\b|"
+    r"\bL(?!0[1-9]\b|1[0-3]\b)\d+\b)",
     re.IGNORECASE,
 )
 WHITESPACE_RE = re.compile(r"\s+")
-
-SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b(Bearer|Basic)\s+[^\s\"']+", re.IGNORECASE), r"\1 [REDACTED]"),
-    (re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)"), r"\1[REDACTED]\2"),
-    (
-        re.compile(
-            r"\b(token|access_token|api_key|apikey|secret|password|passwd)=[^\s\"'&]+",
-            re.IGNORECASE,
-        ),
-        r"\1=[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(--(?:token|api-key|apikey|secret|password|passwd))\s+[^\s\"']+",
-            re.IGNORECASE,
-        ),
-        r"\1 [REDACTED]",
-    ),
-    (re.compile(r"\b(?:ghp|gho|ghs|npm)_[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
-)
 
 
 @dataclass(frozen=True)
@@ -190,8 +183,7 @@ def validate_base_ref(base_ref: str | None) -> str | None:
 def _run_git(workspace: Path, args: list[str]) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", *args],
-            cwd=workspace,
+            build_git_command(workspace, *args),
             capture_output=True,
             text=True,
             timeout=5,
@@ -226,13 +218,32 @@ def resolve_session_key(workspace: Path, base_ref: str | None = None) -> str:
     return f"{branch}:{merge_base}"
 
 
-def _ensure_no_symlink(target: Path) -> None:
-    if target.is_symlink() or target.parent.is_symlink():
-        raise ValueError(f"Ruta symlink rechazada por seguridad: {target}")
+def _find_safe_anchor(target_abs: Path, workspace: Path | None) -> Path:
+    candidates: list[Path] = []
+    if workspace is not None:
+        candidates.extend((Path(os.path.abspath(workspace)), workspace.resolve()))
+    for base in (Path.cwd(), Path.home(), Path(tempfile.gettempdir())):
+        candidates.extend((Path(os.path.abspath(base)), base.resolve()))
+    for candidate in candidates:
+        if target_abs.is_relative_to(candidate):
+            return candidate
+    return Path(target_abs.anchor)
 
 
-def _load_state_doc(state_file: Path) -> dict[str, Any]:
-    _ensure_no_symlink(state_file)
+def _ensure_no_symlink(target: Path, workspace: Path | None = None) -> None:
+    target_abs = Path(os.path.abspath(target))
+    anchor = _find_safe_anchor(target_abs, workspace)
+    cursor = anchor
+    for part in target_abs.relative_to(anchor).parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise ValueError(f"Ruta symlink rechazada por seguridad: {target}")
+
+
+def _load_state_doc(
+    state_file: Path, workspace: Path | None = None
+) -> dict[str, Any]:
+    _ensure_no_symlink(state_file, workspace=workspace)
     if not state_file.is_file():
         return {"version": STATE_SCHEMA_VERSION, "sessions": {}}
     try:
@@ -245,35 +256,22 @@ def _load_state_doc(state_file: Path) -> dict[str, Any]:
 
 
 def _ensure_private_parent(parent: Path) -> None:
+    existed = parent.exists()
     parent.mkdir(parents=True, exist_ok=True)
     if (
-        parent.stat().st_uid == os.geteuid()
+        (not existed or parent.name == ".cache")
+        and parent.stat().st_uid == os.geteuid()
         and parent.resolve() != Path.cwd().resolve()
     ):
         os.chmod(parent, 0o700)
 
 
-def _save_state_doc(state_file: Path, state_doc: dict[str, Any]) -> None:
-    _ensure_no_symlink(state_file)
+def _save_state_doc(
+    state_file: Path, state_doc: dict[str, Any], workspace: Path | None = None
+) -> None:
+    _ensure_no_symlink(state_file, workspace=workspace)
     _ensure_private_parent(state_file.parent)
-    payload = json.dumps(state_doc, indent=2, ensure_ascii=False) + "\n"
-    tmp_path = (
-        state_file.parent
-        / f".{state_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    )
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(tmp_path, flags, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, state_file)
-        os.chmod(state_file, 0o600)
-    except OSError:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_json(state_file, state_doc, mode=0o600, fsync=True)
 
 
 def _extract_raw_findings(payload: Any) -> tuple[str, list[dict[str, Any]]]:
@@ -502,7 +500,7 @@ def evaluate_and_record(
     if max_streak < 1:
         raise ValueError("--max-streak debe ser >= 1")
     session_key = resolve_session_key(workspace, base_ref=base_ref)
-    state_doc = _load_state_doc(state_file)
+    state_doc = _load_state_doc(state_file, workspace=workspace)
     if reset_state:
         state_doc.setdefault("sessions", {}).pop(session_key, None)
     payload_stage, raw_items = _extract_raw_findings(payload)
@@ -524,7 +522,7 @@ def evaluate_and_record(
             report=report,
         ),
     )
-    _save_state_doc(state_file, state_doc)
+    _save_state_doc(state_file, state_doc, workspace=workspace)
     return report
 
 
@@ -533,9 +531,9 @@ def reset_session_state(
 ) -> str:
     """Limpia la memoria de hallazgos de la sesión activa (uso humano explícito)."""
     session_key = resolve_session_key(workspace, base_ref=base_ref)
-    state_doc = _load_state_doc(state_file)
+    state_doc = _load_state_doc(state_file, workspace=workspace)
     state_doc.setdefault("sessions", {}).pop(session_key, None)
-    _save_state_doc(state_file, state_doc)
+    _save_state_doc(state_file, state_doc, workspace=workspace)
     return session_key
 
 

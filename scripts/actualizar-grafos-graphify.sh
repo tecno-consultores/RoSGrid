@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 IMAGE_NAME="sinfallas/remote-graphify@sha256:08aa6a6fc5e72f25bb6a37da632932fe295ba0d72fd971ae5b365eeea3f778b0"
 FORCE_ALL=false
 TARGET_STACK=""
@@ -58,19 +58,25 @@ extract_graph_in_dir() {
   log_file="$(mktemp /tmp/graphify_ast.XXXXXX.log)"
   trap 'rm -f "${log_file}"' RETURN
   if ! docker run --rm --network none \
+    --security-opt=no-new-privileges:true \
+    -u "$(id -u):$(id -g)" \
+    -e HOME=/tmp \
     -e OLLAMA_BASE_URL="" \
     -v "${target_dir}:/app" \
     -w /app \
     "${IMAGE_NAME}" \
-    sh -c "graphify extract . --code-only && graphify cluster-only ." >"${log_file}" 2>&1; then
+    sh -c "graphify extract . --code-only --allow-dedup-shrink && graphify cluster-only ." >"${log_file}" 2>&1; then
     echo "❌ [Graphify AST] Error al extraer el grafo en '${target_dir}':" >&2
     cat "${log_file}" >&2
     return 1
   fi
   docker run --rm --network none \
+    --security-opt=no-new-privileges:true \
+    -u "$(id -u):$(id -g)" \
+    -e HOME=/tmp \
     -v "${target_dir}:/work" \
     "${IMAGE_NAME}" \
-    sh -c "rm -rf /work/graphify-out/cache /work/graphify-out/20* /work/graphify-out/.graphify_* /work/graphify-out/.cloud-cta-shown 2>/dev/null || true; chown -R $(id -u):$(id -g) /work/graphify-out 2>/dev/null || true" >/dev/null 2>&1 || true
+    sh -c "rm -rf /work/graphify-out/cache /work/graphify-out/20* /work/graphify-out/.graphify_* /work/graphify-out/.cloud-cta-shown 2>/dev/null || true" >/dev/null 2>&1 || true
 }
 
 stack_needs_update() {
@@ -93,9 +99,9 @@ stack_needs_update() {
   fi
 
   # 2. Revisar git status para cambios de código (excluyendo *.md y graphify-out)
-  if command -v git &>/dev/null && [ -d "${REPO_ROOT}/.git" ]; then
+  if command -v git &>/dev/null && [ -e "${REPO_ROOT}/.git" ]; then
     local git_code_changes
-    git_code_changes=$(git -C "${REPO_ROOT}" status --porcelain "${rel_name}" 2>/dev/null |
+    git_code_changes=$(git -c core.quotePath=false -C "${REPO_ROOT}" status --porcelain --untracked-files=all "${rel_name}" 2>/dev/null |
       grep -vE '(\.md$|graphify-out/)' || true)
     if [ -n "${git_code_changes}" ]; then
       return 0
@@ -105,13 +111,33 @@ stack_needs_update() {
   return 1
 }
 
-if [ -n "${TARGET_STACK}" ] && [ -d "${REPO_ROOT}/${TARGET_STACK}" ]; then
-  extract_graph_in_dir "${REPO_ROOT}/${TARGET_STACK}"
+if [ -n "${TARGET_STACK}" ]; then
+  case "${TARGET_STACK}" in
+    /* | .. | ../* | */../* | */..)
+      echo "❌ Error: TARGET_STACK inválido o fuera de REPO_ROOT: ${TARGET_STACK}" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -d "${REPO_ROOT}/${TARGET_STACK}" ]; then
+    echo "❌ Error: Directorio de stack inexistente: ${TARGET_STACK}" >&2
+    exit 1
+  fi
+  RESOLVED_STACK="$(cd "${REPO_ROOT}/${TARGET_STACK}" 2>/dev/null && pwd -P)" || {
+    echo "❌ Error: No se pudo resolver TARGET_STACK: ${TARGET_STACK}" >&2
+    exit 1
+  }
+  case "${RESOLVED_STACK}" in
+    "${REPO_ROOT}" | "${REPO_ROOT}/"*)
+      :
+      ;;
+    *)
+      echo "❌ Error: Ruta TARGET_STACK escapa de REPO_ROOT: ${TARGET_STACK}" >&2
+      exit 1
+      ;;
+  esac
+  extract_graph_in_dir "${RESOLVED_STACK}"
   echo "✔ [Graphify AST] Grafo semántico actualizado para '${TARGET_STACK}' -> ${TARGET_STACK}/graphify-out/graph.json."
   exit 0
-elif [ -n "${TARGET_STACK}" ]; then
-  echo "❌ Error: Directorio de stack inexistente: ${TARGET_STACK}" >&2
-  exit 1
 fi
 
 is_active_code_stack() {

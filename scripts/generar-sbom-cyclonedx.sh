@@ -20,6 +20,7 @@ fi
 
 echo "[SBOM] Generando CycloneDX SBOM v${VERSION} para Backend (fastapi/) y Frontend (vue3/) en contenedor efímero Trivy..."
 docker run --rm \
+  --security-opt=no-new-privileges:true \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e TRIVY_CACHE_DIR=/tmp/trivy-cache \
@@ -32,7 +33,7 @@ docker run --rm \
   --output /out/rosgrid-sbom.cdx.json \
   /workspace
 
-PYPI_COUNT=$(docker run --rm --network none --entrypoint python3 \
+PYPI_COUNT=$(docker run --rm --network none --security-opt=no-new-privileges:true --entrypoint python3 \
   -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "${OUT_DIR}:/out:ro" \
   sinfallas/base-python-uv:3.15 -c '

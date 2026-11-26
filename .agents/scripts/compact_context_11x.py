@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-"""Compactador determinista de contexto Zero-LLM en 2 niveles para QA-11X v3.2."""
+"""Compactador determinista de contexto Zero-LLM en 2 niveles para QA-11X v3.9."""
 
 from __future__ import annotations
 
@@ -9,12 +9,16 @@ import argparse
 import copy
 import json
 import math
-import os
 import sys
-import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import atomic_write_json  # noqa: E402
 
 CLEARED_TOOL_MARKER = "[tool result cleared]"
 DEFAULT_CONTEXT_WINDOW = 200_000
@@ -170,16 +174,13 @@ def _find_root_prefix(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     first_user_idx = _find_first_user_index(messages)
     if first_user_idx is None:
-        return [], list(messages)
-    prefix: list[dict[str, Any]] = []
-    rest: list[dict[str, Any]] = []
-    for idx, msg in enumerate(messages):
-        is_root_system = idx < first_user_idx and msg.get("role") == "system"
-        if idx == first_user_idx or is_root_system:
-            prefix.append(msg)
-        else:
-            rest.append(msg)
-    return prefix, rest
+        prefix: list[dict[str, Any]] = []
+        idx = 0
+        while idx < len(messages) and messages[idx].get("role") == "system":
+            prefix.append(messages[idx])
+            idx += 1
+        return prefix, list(messages[idx:])
+    return list(messages[: first_user_idx + 1]), list(messages[first_user_idx + 1 :])
 
 
 def _group_atomic_units(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -313,6 +314,9 @@ def compact_context(
     tier_applied = 1 if masked_count > 0 else 0
 
     if after_t1 <= threshold_tokens:
+        oversized_t1 = any(
+            estimate_message_tokens(msg) > context_window for msg in tier1_msgs
+        )
         return CompactionResult(
             messages=tier1_msgs,
             tier_applied=tier_applied,
@@ -322,7 +326,7 @@ def compact_context(
             context_window=context_window,
             masked_tool_results=masked_count,
             dropped_messages=0,
-            uncompactable_single_message=oversized,
+            uncompactable_single_message=oversized_t1,
         )
 
     tier2_msgs, dropped_count = apply_tier2_atomic_prune(
@@ -333,6 +337,9 @@ def compact_context(
     )
     raw_after_t2 = estimate_messages_tokens(tier2_msgs)
     after_t2 = max(raw_after_t2, before_tokens - max(0, raw_before - raw_after_t2))
+    oversized_t2 = any(
+        estimate_message_tokens(msg) > context_window for msg in tier2_msgs
+    )
     if dropped_count > 0:
         tier_applied = 2
 
@@ -345,7 +352,7 @@ def compact_context(
         context_window=context_window,
         masked_tool_results=masked_count,
         dropped_messages=dropped_count,
-        uncompactable_single_message=oversized,
+        uncompactable_single_message=oversized_t2,
     )
 
 
@@ -396,29 +403,14 @@ def _write_output_atomic(output_path: str, result: CompactionResult) -> None:
     if raw_dest.is_symlink():
         raise ValueError("Symlink no permitido en --output.")
     dest = raw_dest.resolve()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dest.parent / f".compact-{uuid.uuid4().hex}.tmp"
-    payload = json.dumps(asdict(result), indent=2, ensure_ascii=False) + "\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(tmp_path, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, dest)
-        os.chmod(dest, 0o600)
-    except OSError:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_json(dest, asdict(result), mode=0o600, fsync=True)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Compactador determinista de contexto Zero-LLM en 2 niveles "
-            "(QA-11X v3.2)."
+            "(QA-11X v3.9)."
         )
     )
     parser.add_argument(

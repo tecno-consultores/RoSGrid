@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from _common import git_safe_directory_args
+
 EXIT_OK = 0
 EXIT_COVERAGE_FAIL = 10
 EXIT_EVASION_DETECTED = 11
@@ -26,16 +28,20 @@ SAFE_GIT_REF_RE = re.compile(r"^[a-zA-Z0-9._/~^-]+$")
 HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 CONDITION_COV_RE = re.compile(r"\((\d+)/(\d+)\)")
 APPROVED_EXCLUSION_RE = re.compile(r"QA11X-APPROVED-EXCLUSION\(\s*[^)\s][^)]*\)")
-CONTAINER_PREFIX_RE = re.compile(r"^(?:/app/|/workspace/|/repo/)")
+CONTAINER_PREFIX_RE = re.compile(r"^(?:/app|/workspace|/repo)(?:/|$)")
+_CDATA_RE = re.compile(r"<!\[CDATA\[[\s\S]*?\]\]>")
+QUOTED_HEREDOC_RE = re.compile(
+    r"""<<(-?)\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")"""
+)
 
 EVASION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "pragma no cov" + "er",
-        re.compile(r"#\s*pragma:\s*no\s+cov" + r"er\b", re.IGNORECASE),
+        re.compile(r"#\s*pragma:\s*no\s+(?:cov" + r"er|branch)\b", re.IGNORECASE),
     ),
     (
         "v8/c8 ig" + "nore",
-        re.compile(r"(?:/\*|//)\s*(?:v8|c8)\s+ig" + r"nore\b", re.IGNORECASE),
+        re.compile(r"(?:/\*|//)\s*(?:v8|c8|istanbul)\s+ig" + r"nore\b", re.IGNORECASE),
     ),
     (
         "codeCoverageIg" + "nore",
@@ -65,6 +71,18 @@ NON_PRODUCTIVE_BASENAME_RE = re.compile(
 )
 GENERIC_REPORT_STEMS = frozenset(
     {"python", "cobertura", "node-cobertura", "php", "bash", "lcov", "coverage"}
+)
+VENDORED_QA11X_PATHS = frozenset(
+    {
+        "instalar-hooks.sh",
+        "scripts/actualizar-grafos-graphify.sh",
+        "scripts/auditar-infra.sh",
+        "scripts/auditar-pagespeed.sh",
+        "scripts/generar-sbom-cyclonedx.sh",
+        "scripts/install-skill.sh",
+        "scripts/limpieza.sh",
+        "scripts/verificar-secretos.sh",
+    }
 )
 
 
@@ -276,8 +294,8 @@ def _resolve_safe_xml_fromstring() -> Callable[[str], ET.Element]:
 
 
 def _parse_xml_strict(raw_xml: str) -> ET.Element:
-    upper = raw_xml.upper()
-    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+    outside_cdata = _CDATA_RE.sub("", raw_xml).upper()
+    if "<!DOCTYPE" in outside_cdata or "<!ENTITY" in outside_cdata:
         raise SecurityValidationError(
             "Violación Anti-XXE (APSC-DV-002390/002550): "
             "<!DOCTYPE/<!ENTITY prohibido en XML."
@@ -440,8 +458,7 @@ def load_coverage_reports(
 def _git_cmd(workspace_root: Path, *args: str) -> list[str]:
     return [
         "git",
-        "-c",
-        f"safe.directory={workspace_root}",
+        *git_safe_directory_args(workspace_root),
         "-c",
         "core.quotePath=false",
         *args,
@@ -498,6 +515,14 @@ def _handle_diff_metadata(line: str, state: _DiffParseState) -> bool:
     return False
 
 
+def _apply_hunk_line(line: str, state: _DiffParseState) -> None:
+    if line.startswith("+"):
+        state.lines[state.next_line] = line[1:]
+        state.next_line += 1
+    elif line.startswith(" "):
+        state.next_line += 1
+
+
 def _process_diff_line(line: str, state: _DiffParseState) -> None:
     if _handle_diff_metadata(line, state):
         return
@@ -506,9 +531,8 @@ def _process_diff_line(line: str, state: _DiffParseState) -> None:
         state.next_line = int(match.group(1)) if match else 0
         state.in_hunk = state.next_line > 0
         return
-    if state.current_path and state.in_hunk and line.startswith("+"):
-        state.lines[state.next_line] = line[1:]
-        state.next_line += 1
+    if state.current_path and state.in_hunk:
+        _apply_hunk_line(line, state)
 
 
 def parse_unified_diff(diff_text: str) -> dict[str, DiffFileChange]:
@@ -517,6 +541,32 @@ def parse_unified_diff(diff_text: str) -> dict[str, DiffFileChange]:
         _process_diff_line(line, state)
     state.flush()
     return state.changes
+
+
+_BINARY_UNTRACKED_EXTS = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".gz",
+        ".tar",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".eot",
+        ".pyc",
+        ".so",
+        ".dll",
+        ".exe",
+        ".bin",
+        ".wasm",
+    }
+)
 
 
 def _collect_untracked_files(
@@ -537,7 +587,10 @@ def _collect_untracked_files(
         candidate = _ensure_contained_path(
             workspace_root, workspace_root / clean, clean
         )
-        if not candidate.is_file():
+        if (
+            not candidate.is_file()
+            or candidate.suffix.lower() in _BINARY_UNTRACKED_EXTS
+        ):
             continue
         lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
         if lines:
@@ -623,26 +676,53 @@ def collect_git_changes(
     return changes
 
 
+def _normalize_rel_path(rel_path: str) -> str:
+    norm = rel_path.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.lstrip("/")
+
+
+def _is_blueprint_repo(workspace_root: Path) -> bool:
+    return (
+        workspace_root / "scripts" / "generar-manifiesto.py"
+    ).is_file() and (workspace_root / "mcp-server" / "package.json").is_file()
+
+
+def _is_vendored_qa11x_tooling(
+    norm_path: str, workspace_root: Path | None
+) -> bool:
+    if workspace_root is None or _is_blueprint_repo(workspace_root):
+        return False
+    if norm_path.startswith(".agents/scripts/") or norm_path in VENDORED_QA11X_PATHS:
+        return True
+    return Path(norm_path).name == "limpieza.sh"
+
+
 def is_doc_file(rel_path: str) -> bool:
-    norm = rel_path.replace("\\", "/").lstrip("./").lower()
+    norm = _normalize_rel_path(rel_path).lower()
     if norm.endswith((".md", ".mdx")):
         return True
     return norm.startswith("docs/") or "/docs/" in norm
 
 
 def is_test_file(rel_path: str) -> bool:
-    norm = rel_path.replace("\\", "/").lstrip("./")
+    norm = _normalize_rel_path(rel_path)
     parts = norm.split("/")
     if any(seg in NON_PRODUCTIVE_DIR_SEGMENTS for seg in parts[:-1]):
         return True
     return bool(NON_PRODUCTIVE_BASENAME_RE.match(parts[-1]))
 
 
-def is_productive_source_file(rel_path: str) -> bool:
-    norm = rel_path.replace("\\", "/").lstrip("./")
+def is_productive_source_file(
+    rel_path: str, workspace_root: Path | None = None
+) -> bool:
+    norm = _normalize_rel_path(rel_path)
     if norm.endswith(".d.ts") or "alembic/versions/" in norm:
         return False
     if is_doc_file(norm) or is_test_file(norm):
+        return False
+    if _is_vendored_qa11x_tooling(norm, workspace_root):
         return False
     return Path(norm).suffix.lower() in PRODUCTIVE_EXTENSIONS
 
@@ -662,13 +742,42 @@ def _match_evasion_label(line_text: str) -> str | None:
     return None
 
 
-def _scan_file_evasions(rel_path: str, added: dict[int, str]) -> list[str]:
+def _read_prev_source_line(
+    workspace_root: Path | None,
+    rel_path: str,
+    line_no: int,
+    file_cache: dict[str, list[str]],
+) -> str:
+    if workspace_root is None or line_no <= 1:
+        return ""
+    if rel_path not in file_cache:
+        candidate = workspace_root / rel_path
+        if candidate.is_file():
+            file_cache[rel_path] = candidate.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
+        else:
+            file_cache[rel_path] = []
+    lines = file_cache[rel_path]
+    idx = line_no - 2
+    return lines[idx] if 0 <= idx < len(lines) else ""
+
+
+def _scan_file_evasions(
+    rel_path: str,
+    added: dict[int, str],
+    workspace_root: Path | None = None,
+    file_cache: dict[str, list[str]] | None = None,
+) -> list[str]:
     findings: list[str] = []
+    cache = file_cache if file_cache is not None else {}
     for line_no in sorted(added):
         label = _match_evasion_label(added[line_no])
         if label is None:
             continue
-        prev_line = added.get(line_no - 1, "")
+        prev_line = added.get(line_no - 1)
+        if prev_line is None:
+            prev_line = _read_prev_source_line(workspace_root, rel_path, line_no, cache)
         if APPROVED_EXCLUSION_RE.search(added[line_no]) or APPROVED_EXCLUSION_RE.search(
             prev_line
         ):
@@ -680,12 +789,19 @@ def _scan_file_evasions(rel_path: str, added: dict[int, str]) -> list[str]:
     return findings
 
 
-def detect_diff_evasions(changes: dict[str, DiffFileChange]) -> tuple[str, ...]:
+def detect_diff_evasions(
+    changes: dict[str, DiffFileChange], workspace_root: Path | None = None
+) -> tuple[str, ...]:
     findings: list[str] = []
+    file_cache: dict[str, list[str]] = {}
     for rel_path in sorted(changes):
         if is_doc_file(rel_path) or is_test_file(rel_path):
             continue
-        findings.extend(_scan_file_evasions(rel_path, changes[rel_path].added_lines))
+        findings.extend(
+            _scan_file_evasions(
+                rel_path, changes[rel_path].added_lines, workspace_root, file_cache
+            )
+        )
     return tuple(findings)
 
 
@@ -743,17 +859,121 @@ def _evaluate_productive_file(
     return None
 
 
+def _skip_sh_quoted(line: str, idx: int, quote: str, escaped: bool) -> int:
+    idx += 1
+    n = len(line)
+    while idx < n:
+        ch = line[idx]
+        if escaped and ch == "\\" and idx + 1 < n:
+            idx += 2
+            continue
+        if ch == quote:
+            return idx + 1
+        idx += 1
+    return n
+
+
+def _is_heredoc_prefix(buf: list[str]) -> bool:
+    return "".join(buf).rstrip().endswith(("<<", "<<-"))
+
+
+def _consume_heredoc_delim(
+    line: str, idx: int, quote: str, buf: list[str]
+) -> int:
+    end = line.find(quote, idx + 1)
+    if end == -1:
+        buf.extend(line[idx:])
+        return len(line)
+    buf.extend(line[idx : end + 1])
+    return end + 1
+
+
+def _consume_sh_token(line: str, idx: int, buf: list[str]) -> int:
+    ch = line[idx]
+    if ch == "\\" and idx + 1 < len(line):
+        buf.extend((ch, line[idx + 1]))
+        return idx + 2
+    if ch == "#" and (idx == 0 or line[idx - 1] in " \t;&|({"):
+        return len(line)
+    if ch in ("'", '"'):
+        if _is_heredoc_prefix(buf):
+            return _consume_heredoc_delim(line, idx, ch, buf)
+        esc = ch == '"' or (bool(buf) and buf[-1] == "$")
+        return _skip_sh_quoted(line, idx, ch, escaped=esc)
+    buf.append(ch)
+    return idx + 1
+
+
+def _extract_quoted_heredoc_start(line: str) -> tuple[str, bool] | None:
+    buf: list[str] = []
+    idx, n = 0, len(line)
+    while idx < n:
+        idx = _consume_sh_token(line, idx, buf)
+    match = QUOTED_HEREDOC_RE.search("".join(buf))
+    if match is None:
+        return None
+    marker = match.group(2) or match.group(3)
+    return marker, bool(match.group(1))
+
+
+def _is_heredoc_end(line: str, marker: str, strip_tabs: bool) -> bool:
+    candidate = line.lstrip("\t") if strip_tabs else line
+    return candidate == marker
+
+
+def _sh_quoted_heredoc_lines(file_path: Path) -> set[int]:
+    ignored: set[int] = set()
+    pending: list[int] = []
+    active: tuple[str, bool] | None = None
+    raw_lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    for idx, line in enumerate(raw_lines, start=1):
+        if active is not None:
+            if _is_heredoc_end(line, active[0], active[1]):
+                ignored.update(pending)
+                pending.clear()
+                active = None
+            else:
+                pending.append(idx)
+            continue
+        active = _extract_quoted_heredoc_start(line)
+    return ignored
+
+
+def _filter_sh_heredoc_change(
+    rel_path: str, change: DiffFileChange, workspace_root: Path | None
+) -> DiffFileChange:
+    if workspace_root is None or not rel_path.endswith(".sh"):
+        return change
+    full_path = workspace_root / rel_path
+    if not full_path.is_file():
+        return change
+    ignored = _sh_quoted_heredoc_lines(full_path)
+    if not ignored:
+        return change
+    return DiffFileChange(
+        path=change.path,
+        is_new_file=change.is_new_file,
+        added_lines={
+            ln: txt for ln, txt in change.added_lines.items() if ln not in ignored
+        },
+    )
+
+
 def _evaluate_file_metrics(
     changes: dict[str, DiffFileChange],
     cov_map: dict[str, FileCoverageData],
+    workspace_root: Path | None = None,
 ) -> tuple[list[FileDeltaMetrics], list[str]]:
     metrics: list[FileDeltaMetrics] = []
     missing_reports: list[str] = []
     for rel_path in sorted(changes):
-        if not is_productive_source_file(rel_path):
+        if not is_productive_source_file(rel_path, workspace_root):
             continue
+        effective_change = _filter_sh_heredoc_change(
+            rel_path, changes[rel_path], workspace_root
+        )
         delta = _evaluate_productive_file(
-            rel_path, changes[rel_path], cov_map.get(rel_path)
+            rel_path, effective_change, cov_map.get(rel_path)
         )
         if delta is not None:
             metrics.append(delta)
@@ -805,15 +1025,24 @@ def _compute_global_totals(
         if config.min_line_cov >= 100.0
         else line_pct < config.min_line_cov
     )
-    failed_cov = line_failed or (
-        tot_branches > 0 and branch_pct < config.min_branch_cov
+    branch_failed = tot_branches > 0 and (
+        cov_branches < tot_branches
+        if config.min_branch_cov >= 100.0
+        else branch_pct < config.min_branch_cov
     )
-    exit_code = (
-        EXIT_SECURITY_OR_MISSING_REPORT
-        if missing_reports
-        else (EXIT_COVERAGE_FAIL if failed_cov else EXIT_OK)
-    )
-    status = "FAILED" if exit_code != EXIT_OK else "PASSED"
+    failed_cov = line_failed or branch_failed
+    if missing_reports:
+        exit_code = EXIT_SECURITY_OR_MISSING_REPORT
+        status = "FAILED"
+    elif failed_cov:
+        exit_code = EXIT_COVERAGE_FAIL
+        status = "FAILED"
+    elif tot_lines == 0 and tot_branches == 0:
+        exit_code = EXIT_OK
+        status = "SKIPPED"
+    else:
+        exit_code = EXIT_OK
+        status = "PASSED"
     summary = (
         f"{'✔' if exit_code == EXIT_OK else '❌'} [Diff Coverage] {status} | "
         f"líneas={line_pct:.2f}% ({cov_lines}/{tot_lines}) | "
@@ -882,7 +1111,7 @@ def evaluate_diff_coverage(config: DiffCoverageConfig) -> DiffCoverageReport:
             config.min_branch_cov,
         )
 
-    evasions = detect_diff_evasions(changes)
+    evasions = detect_diff_evasions(changes, workspace_root=workspace_root)
     if evasions:
         return _build_failure_report(
             EXIT_EVASION_DETECTED,
@@ -901,7 +1130,9 @@ def evaluate_diff_coverage(config: DiffCoverageConfig) -> DiffCoverageReport:
             error_detail=str(exc),
         )
 
-    metrics, missing_reports = _evaluate_file_metrics(changes, cov_map)
+    metrics, missing_reports = _evaluate_file_metrics(
+        changes, cov_map, workspace_root
+    )
     return _compute_global_totals(metrics, missing_reports, config)
 
 

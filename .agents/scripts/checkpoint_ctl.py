@@ -12,12 +12,25 @@ import os
 import re
 import subprocess
 import sys
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
+    SECRET_PATTERNS as SECRET_PATTERNS,
+)
+from _common import (  # noqa: E402
+    atomic_write_text as _common_atomic_write_text,
+)
+from _common import (  # noqa: E402
+    build_git_command,
+)
 
 
 def _load_budgets_module() -> ModuleType:
@@ -38,12 +51,9 @@ ACTIVE_TASK_MAX_LINES: int = int(_load_budgets_module().ACTIVE_TASK_MAX_LINES)
 
 SCHEMA_VERSION = "1.0"
 STATUS_IN_PROGRESS = "IN_PROGRESS"
-STATUS_BLOCKED = "BLOCKED"
-STATUS_FAILED_GATE = "FAILED_GATE"
 STATUS_CERTIFIED_CLEAN = "CERTIFIED_CLEAN"
 MAX_INTENT_LEN = 140
 MAX_TASK_ID_LEN = 64
-MAX_STEP_LEN = 256
 CHECKPOINT_REL = Path(".agents") / ".cache" / "session_checkpoint.json"
 ACTIVE_TASK_REL = Path(".agents") / "ACTIVE_TASK.md"
 ACTIVE_TASK_TEMPLATE_REL = Path(".agents") / "ACTIVE_TASK.md.example"
@@ -53,29 +63,14 @@ EXIT_OK = 0
 EXIT_ERROR = 2
 
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+ISO_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$"
+)
+GLOB_DIRECTIVE_RE = re.compile(
+    r"^(?:[-*]\s+)?(allowed_globs|forbidden_globs)\s*:\s*(.+)$"
+)
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 WS_COLLAPSE_RE = re.compile(r"[\r\n\t]+")
-SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b(Bearer|Basic)\s+[^\s\"']+", re.IGNORECASE), r"\1 [REDACTED]"),
-    (re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)"), r"\1[REDACTED]\2"),
-    (
-        re.compile(
-            r"\b(token|access_token|api_key|apikey|secret|password|passwd)=[^\s\"'&]+",
-            re.IGNORECASE,
-        ),
-        r"\1=[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(--(?:token|api-key|apikey|secret|password|passwd))\s+[^\s\"']+",
-            re.IGNORECASE,
-        ),
-        r"\1 [REDACTED]",
-    ),
-    (re.compile(r"\b(?:ghp|gho|ghs|npm)_[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"), "[REDACTED]"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
-)
 NOISE_GIT_PREFIXES = (
     ".agents/.cache/",
     ".agents/ACTIVE_TASK.md",
@@ -104,7 +99,7 @@ _LAST_RUN_REQUIRED_KEYS = frozenset(
     {"cmd", "exit_code", "timestamp", "summary_1line"}
 )
 _VALID_CHECKPOINT_STATUSES = frozenset(
-    {STATUS_IN_PROGRESS, STATUS_BLOCKED, STATUS_FAILED_GATE, STATUS_CERTIFIED_CLEAN}
+    {STATUS_IN_PROGRESS, STATUS_CERTIFIED_CLEAN}
 )
 
 
@@ -245,28 +240,13 @@ def _validate_workspace_paths(raw_workspace: str) -> Path:
 
 
 def _atomic_write_text(target: Path, content: str, mode: int) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = (
-        target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    )
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(tmp_path, flags, mode)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp_path, mode)
-        os.replace(tmp_path, target)
-    except OSError:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    _common_atomic_write_text(target, content, mode=mode, fsync=True)
 
 
 def _run_git(workspace: Path, args: list[str]) -> tuple[int, str]:
     try:
         res = subprocess.run(
-            ["git", "-C", str(workspace), *args],
+            build_git_command(workspace, *args),
             capture_output=True,
             text=True,
             shell=False,
@@ -380,7 +360,7 @@ def _extract_task_id_from_lines(lines: list[str]) -> str:
 def _extract_intent_from_lines(lines: list[str]) -> str:
     for line in lines:
         match = re.search(
-            r"\*\*(?:Objetivo(?:\s+Activo)?[^:]*):\*\*\s*(.+)$", line
+            r"\*\*(?:Objetivo(?:\s+Activo)?[^*]*):\*\*\s*(.+)$", line
         )
         if match:
             cleaned = sanitize_text(match.group(1))
@@ -391,10 +371,14 @@ def _extract_intent_from_lines(lines: list[str]) -> str:
 def _parse_glob_directive(
     stripped: str, allowed: list[str], forbidden: list[str]
 ) -> None:
-    if "allowed_globs:" in stripped:
-        allowed.extend(_parse_glob_list(stripped.split(":", 1)[1]))
-    elif "forbidden_globs:" in stripped:
-        forbidden.extend(_parse_glob_list(stripped.split(":", 1)[1]))
+    match = GLOB_DIRECTIVE_RE.match(stripped)
+    if not match:
+        return
+    kind, raw_list = match.groups()
+    if kind == "allowed_globs":
+        allowed.extend(_parse_glob_list(raw_list))
+    else:
+        forbidden.extend(_parse_glob_list(raw_list))
 
 
 def _parse_active_task_sections(
@@ -428,23 +412,24 @@ def _is_non_template_active_task(workspace: Path) -> bool:
     )
 
 
+def _extract_status_field(content: str) -> str:
+    for line in content.splitlines():
+        match = re.search(r"\*{0,2}(?:Estado|Status)\*{0,2}\s*:\s*(.+)$", line, re.I)
+        if match:
+            return match.group(1).strip().lower()
+    return ""
+
+
 def _resolve_hydrated_status(
     content: str, done: list[str], pending: list[str]
 ) -> tuple[str, str]:
-    low = content.lower()
-    is_closed = "certified_clean" in low or "completed" in low
+    status_field = _extract_status_field(content)
+    is_closed = "certified_clean" in status_field or "completed" in status_field
     completed = is_closed and not pending
-    if completed:
-        status = STATUS_CERTIFIED_CLEAN
-    elif STATUS_FAILED_GATE.lower() in low:
-        status = STATUS_FAILED_GATE
-    elif STATUS_BLOCKED.lower() in low:
-        status = STATUS_BLOCKED
-    else:
-        status = STATUS_IN_PROGRESS
+    status = STATUS_CERTIFIED_CLEAN if completed else STATUS_IN_PROGRESS
     fallback = done[-1] if done else "F1"
     active = pending[0] if pending else fallback
-    return status, active[:MAX_STEP_LEN]
+    return status, active[:MAX_TASK_ID_LEN]
 
 
 def hydrate_from_active_task(
@@ -454,6 +439,12 @@ def hydrate_from_active_task(
     if not _is_non_template_active_task(workspace):
         return None
     content = (workspace / ACTIVE_TASK_REL).read_text(encoding="utf-8-sig")
+    if (
+        "AUTO-GENERATED BY checkpoint_ctl.py" in content
+        and f"**Estado:** {STATUS_CERTIFIED_CLEAN}" in content
+        and "- [ ]" not in content
+    ):
+        return None
     lines = content.splitlines()
     done, pending, allowed, forbidden = _parse_active_task_sections(lines)
     status, active = _resolve_hydrated_status(content, done, pending)
@@ -482,7 +473,21 @@ def _coerce_str_list(raw_val: Any, field_name: str) -> tuple[str, ...]:
         raise TypeError(
             f"'{field_name}' debe ser una lista en session_checkpoint.json."
         )
-    return _dedupe_steps([str(item) for item in raw_val])
+    items: list[str] = []
+    for item in raw_val:
+        if (
+            not isinstance(item, str)
+            or not item.strip()
+            or "\n" in item
+            or "\r" in item
+            or len(item) > 512
+        ):
+            raise ValueError(
+                f"Elemento inválido en '{field_name}' "
+                "dentro de session_checkpoint.json."
+            )
+        items.append(item)
+    return _dedupe_steps(items)
 
 
 def _validate_last_run_scalars(raw: dict[str, Any]) -> LastScriptRun:
@@ -492,10 +497,19 @@ def _validate_last_run_scalars(raw: dict[str, Any]) -> LastScriptRun:
     cmd = raw.get("cmd")
     ts = raw.get("timestamp")
     summary = raw.get("summary_1line")
-    if not isinstance(cmd, str) or not cmd or not isinstance(summary, str):
+    if (
+        not isinstance(cmd, str)
+        or not (1 <= len(cmd) <= 160)
+        or "\n" in cmd
+        or "\r" in cmd
+        or not isinstance(summary, str)
+        or len(summary) > 512
+        or "\n" in summary
+        or "\r" in summary
+    ):
         raise TypeError("'last_script_run' tiene cmd o summary_1line inválidos.")
-    if not isinstance(ts, str) or len(ts) < 20:
-        raise ValueError("'last_script_run.timestamp' debe tener >= 20 caracteres.")
+    if not isinstance(ts, str) or not (20 <= len(ts) <= 40) or not ISO_TS_RE.match(ts):
+        raise ValueError("'last_script_run.timestamp' debe ser ISO-8601 válido.")
     return LastScriptRun(
         cmd=cmd, exit_code=raw_rc, timestamp=ts, summary_1line=summary
     )
@@ -534,16 +548,43 @@ def _validate_checkpoint_keys_and_status(raw: dict[str, Any]) -> None:
         raise ValueError("status inválido en session_checkpoint.json.")
 
 
+def _validate_single_line_str(raw: dict[str, Any], field: str) -> None:
+    val = raw.get(field)
+    if not isinstance(val, str) or not val or "\n" in val or "\r" in val:
+        raise TypeError(f"'{field}' debe ser una cadena single-line no vacía.")
+
+
+def _validate_task_and_timestamp(raw: dict[str, Any]) -> None:
+    updated_at = str(raw["updated_at"])
+    if not (20 <= len(updated_at) <= 40) or not ISO_TS_RE.match(updated_at):
+        raise ValueError("'updated_at' debe ser ISO-8601 válido.")
+    task_id = str(raw["task_id"])
+    if len(task_id) > MAX_TASK_ID_LEN or not TASK_ID_RE.match(task_id):
+        raise ValueError("'task_id' inválido en session_checkpoint.json.")
+    if len(str(raw["active_step"])) > MAX_TASK_ID_LEN:
+        raise ValueError("'active_step' excede 64 caracteres.")
+
+
+def _validate_intent_field(raw: dict[str, Any]) -> None:
+    intent = raw.get("intent_140chars")
+    if (
+        not isinstance(intent, str)
+        or not (1 <= len(intent) <= MAX_INTENT_LEN)
+        or "\n" in intent
+        or "\r" in intent
+    ):
+        raise ValueError("intent_140chars inválido en session_checkpoint.json.")
+
+
 def _validate_checkpoint_scalar_fields(raw: dict[str, Any]) -> None:
     if not isinstance(raw.get("git_available"), bool):
         raise TypeError("'git_available' debe ser booleano.")
     for field in ("updated_at", "branch", "base_sha", "task_id", "active_step"):
-        val = raw.get(field)
-        if not isinstance(val, str) or not val:
-            raise TypeError(f"'{field}' debe ser una cadena no vacía.")
-    intent = raw.get("intent_140chars")
-    if not isinstance(intent, str) or not (1 <= len(intent) <= MAX_INTENT_LEN):
-        raise ValueError("intent_140chars inválido en session_checkpoint.json.")
+        _validate_single_line_str(raw, field)
+    if len(str(raw["branch"])) > 256 or len(str(raw["base_sha"])) > 256:
+        raise ValueError("'branch'/'base_sha' excede 256 caracteres.")
+    _validate_task_and_timestamp(raw)
+    _validate_intent_field(raw)
 
 
 def load_checkpoint(
@@ -606,23 +647,23 @@ def _build_step_lines(ckpt: CheckpointData, budget: int) -> list[str]:
     if budget <= 1:
         return _build_compact_budget_one(ckpt, len(raw_lines))
     kept_tail = raw_lines[-(budget - 1) :]
-    collapsed = len(raw_lines) - len(kept_tail)
-    return [f"- [x] (+{collapsed} pasos compactados)", *kept_tail]
+    collapsed_items = raw_lines[: len(raw_lines) - len(kept_tail)]
+    collapsed = len(collapsed_items)
+    has_collapsed_pending = ckpt.status != STATUS_CERTIFIED_CLEAN and any(
+        item.startswith("- [ ] ") for item in collapsed_items
+    )
+    prefix = "- [ ]" if has_collapsed_pending else "- [x]"
+    return [f"{prefix} (+{collapsed} pasos compactados)", *kept_tail]
 
 
 def render_active_task_markdown(ckpt: CheckpointData) -> str:
     """Proyecta .agents/ACTIVE_TASK.md determinista <= 40 líneas en español."""
     date_part = ckpt.updated_at[:10]
-    if ckpt.last_script_run is not None and ckpt.last_script_run.exit_code != 0:
-        estado = (
-            ckpt.status
-            if ckpt.status in {STATUS_BLOCKED, STATUS_FAILED_GATE}
-            else STATUS_FAILED_GATE
-        )
-    elif ckpt.status in {STATUS_CERTIFIED_CLEAN, STATUS_BLOCKED, STATUS_FAILED_GATE}:
-        estado = ckpt.status
-    else:
-        estado = STATUS_IN_PROGRESS
+    estado = (
+        STATUS_CERTIFIED_CLEAN
+        if ckpt.status == STATUS_CERTIFIED_CLEAN
+        else STATUS_IN_PROGRESS
+    )
     header = [
         "# SPDX-License-Identifier: MIT",
         (
@@ -679,8 +720,8 @@ def _require_len_bound(val: str, limit: int, label: str) -> str:
 def _validate_set_request(req: SetRequest) -> tuple[str, str]:
     if not TASK_ID_RE.match(req.task_id) or len(req.task_id) > MAX_TASK_ID_LEN:
         raise ValueError("task_id inválido (use ^[A-Za-z0-9._-]+$, <= 64 chars).")
-    _require_len_bound(req.step, MAX_STEP_LEN, "step")
-    clean_step = _require_len_bound(sanitize_text(req.step), MAX_STEP_LEN, "step")
+    _require_len_bound(req.step, MAX_TASK_ID_LEN, "step")
+    clean_step = _require_len_bound(sanitize_text(req.step), MAX_TASK_ID_LEN, "step")
     raw_intent = _require_len_bound(req.intent, MAX_INTENT_LEN, "intent")
     clean_intent = sanitize_text(raw_intent)[:MAX_INTENT_LEN]
     if not clean_intent:
@@ -746,23 +787,25 @@ def handle_record_cmd(
     if prev is None:
         return None
     now_iso = _utc_now_iso()
+    clean_summary = sanitize_text(summary)[:160]
     run_entry = LastScriptRun(
         cmd=sanitize_text(cmd)[:80] or "cmd",
         exit_code=exit_code,
         timestamp=now_iso,
-        summary_1line=sanitize_text(summary)[:160],
+        summary_1line=clean_summary,
     )
-    should_certify = cmd.strip() == CERTIFY_CMD_NAME and exit_code == 0
+    has_skipped = clean_summary.lstrip().startswith("[WARN]") or bool(
+        re.search(r"\b[1-9]\d*\s+SKIPPED\b", clean_summary)
+    )
+    should_certify = (
+        cmd.strip() == CERTIFY_CMD_NAME and exit_code == 0 and not has_skipped
+    )
     if should_certify:
         done = _dedupe_steps(
             [*prev.completed_steps, prev.active_step, *prev.planned_steps]
         )
         planned: tuple[str, ...] = ()
         status = STATUS_CERTIFIED_CLEAN
-    elif exit_code != 0:
-        done = prev.completed_steps
-        planned = prev.planned_steps
-        status = STATUS_FAILED_GATE
     else:
         done = prev.completed_steps
         planned = prev.planned_steps
