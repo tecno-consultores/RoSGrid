@@ -262,7 +262,7 @@ async def test_polish_5_certify_installation_decomposed_paths() -> None:
     res_empty.scalars.return_value.all.return_value = []
     res_svc = MagicMock()
     res_svc.scalar_one_or_none.return_value = svc_obj
-    db.execute.side_effect = [res_empty, res_svc]
+    db.execute.side_effect = [res_empty, res_svc, res_svc]
 
     async def _fake_refresh(obj: Any) -> None:
         if getattr(obj, "id", None) is None:

@@ -19,12 +19,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from src.api.deps import get_current_user_claims
 from src.api.router import api_v1_router
 from src.api.v1.websockets import router as websockets_router
 from src.core.config import is_dev_environment, settings
 from src.core.csrf import CSRFProtectionMiddleware
+from src.core.nul_guard import NulByteGuardMiddleware, build_nul_validation_response, is_pg_nul_byte_error
 from src.core.security_headers import SecurityHeadersMiddleware
 from src.db.session import engine
 from src.mikrotik.client import (
@@ -245,6 +247,7 @@ def create_app() -> FastAPI:
     # 2. Middlewares de seguridad e infraestructura (orden inverso de ejecución en Starlette)
     app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(CSRFProtectionMiddleware)
+    app.add_middleware(NulByteGuardMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     _setup_cors(app)
 
@@ -275,6 +278,17 @@ def create_app() -> FastAPI:
             status_code=422,
             content={"detail": _sanitize_validation_errors(exc.errors())},
         )
+
+    @app.exception_handler(DBAPIError)
+    async def dbapi_exception_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+        if is_pg_nul_byte_error(exc):
+            logger.warning(
+                "Error PostgreSQL por byte NUL (0x00) interceptado en %s %s",
+                request.method,
+                request.url.path,
+            )
+            return build_nul_validation_response(["body"])
+        raise exc
 
     @app.exception_handler(MikrotikClientError)
     async def mikrotik_exception_handler(request: Request, exc: MikrotikClientError) -> JSONResponse:

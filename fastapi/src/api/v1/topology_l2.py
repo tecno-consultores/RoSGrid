@@ -131,8 +131,14 @@ async def get_layer2_topology(
         raise HTTPException(status_code=404, detail="Tenant no encontrado")
     _check_topology_feature(tenant)
 
-    if router_id is not None and claims.get("sub"):
-        await _check_router_permission(db, tenant_id, uuid.UUID(str(claims["sub"])), router_id, claims)
+    if router_id is not None:
+        if claims.get("sub"):
+            await _check_router_permission(db, tenant_id, uuid.UUID(str(claims["sub"])), router_id, claims)
+        r_exists = (
+            await db.execute(select(Router.id).where(Router.id == router_id, Router.tenant_id == tenant_id))
+        ).scalar_one_or_none()
+        if not r_exists:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     role = claims.get("rol")
     has_all = bool(claims.get("all_r", False)) or role in {

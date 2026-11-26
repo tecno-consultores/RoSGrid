@@ -14,7 +14,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_action, require_feature, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_client_ip,
+    require_action,
+    require_feature,
+    require_roles,
+)
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
@@ -198,6 +205,11 @@ async def create_channel(
         subscribed_events=payload.subscribed_events,
     )
     db.add(channel)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un canal de notificación con ese nombre en el tenant",
+        fk_detail="Referencia de tenant inválida al crear canal de notificación",
+    )
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
     sub_val = claims.get("sub")
     await write_audit_log(
@@ -212,7 +224,11 @@ async def create_channel(
         after_state={"channel_id": str(ch_id), "name": payload.name, "channel_type": channel_enum.value},
         status_code=201,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un canal de notificación con ese nombre en el tenant",
+        fk_detail="Referencia de tenant inválida al crear canal de notificación",
+    )
     await db.refresh(channel)
 
     return NotificationChannelResponse(
@@ -276,6 +292,11 @@ async def update_channel(
         channel.config_iv = iv
         channel.config_tag = tag
 
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un canal de notificación con ese nombre en el tenant",
+        fk_detail="Referencia de canal inválida",
+    )
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
     sub_val = claims.get("sub")
     await write_audit_log(
@@ -290,7 +311,11 @@ async def update_channel(
         after_state={"channel_id": str(channel.id), "name": channel.name, "is_enabled": channel.is_enabled},
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un canal de notificación con ese nombre en el tenant",
+        fk_detail="Referencia de canal inválida",
+    )
     await db.refresh(channel)
 
     return NotificationChannelResponse(
@@ -325,6 +350,11 @@ async def delete_channel(
 
     ch_name = channel.name
     await db.delete(channel)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el canal de notificación porque tiene dependencias activas",
+        fk_detail="No se puede eliminar el canal de notificación porque tiene dependencias activas",
+    )
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
     sub_val = claims.get("sub")
     await write_audit_log(
@@ -339,7 +369,11 @@ async def delete_channel(
         before_state={"channel_id": str(channel_id), "name": ch_name},
         status_code=204,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el canal de notificación porque tiene dependencias activas",
+        fk_detail="No se puede eliminar el canal de notificación porque tiene dependencias activas",
+    )
 
 
 @router.post(

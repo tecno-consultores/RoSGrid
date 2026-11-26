@@ -126,9 +126,19 @@ def validate_ros_item_id(item_id: str, field_name: str = "item_id") -> str:
         ) from exc
 
 
+def strip_leading_rest_prefixes(raw_path: str) -> str:
+    """Normaliza NFKC, recorta '/', y elimina recursivamente prefijos iniciales 'rest/' (case-insensitive)."""
+    clean = unicodedata.normalize("NFKC", raw_path).strip().strip("/")
+    while clean.lower().startswith("rest/"):
+        clean = clean[5:].strip().strip("/")
+    return clean
+
+
 def _normalize_dispatch_path(raw_path: str) -> str:
-    path = raw_path.strip("/")
-    return path[5:].strip("/") if path.startswith("rest/") else path
+    path = strip_leading_rest_prefixes(raw_path)
+    if not path or path.lower() == "rest":
+        raise ValueError(f"Ruta REST inválida (segmento 'rest' vacío): '{raw_path}'")
+    return path
 
 
 def _canonical_payload_digest(payload: dict[str, Any]) -> str:
@@ -179,16 +189,19 @@ def verify_internal_dispatch_signature(
     sig = payload.get(DISPATCH_SIG_KEY)
     if not isinstance(sig, str) or not sig:
         return False
-    expected = sign_internal_dispatch(
-        tenant_id=getattr(approval, "tenant_id", ""),
-        router_id=getattr(approval, "router_id", None),
-        ros_rest_method=str(getattr(approval, "ros_rest_method", "")),
-        ros_rest_path=str(getattr(approval, "ros_rest_path", "")),
-        action_type=getattr(approval, "action_type", ""),
-        dispatch_kind=dispatch_kind,
-        dispatch_op=dispatch_op,
-        payload=payload,
-    )
+    try:
+        expected = sign_internal_dispatch(
+            tenant_id=getattr(approval, "tenant_id", ""),
+            router_id=getattr(approval, "router_id", None),
+            ros_rest_method=str(getattr(approval, "ros_rest_method", "")),
+            ros_rest_path=str(getattr(approval, "ros_rest_path", "")),
+            action_type=getattr(approval, "action_type", ""),
+            dispatch_kind=dispatch_kind,
+            dispatch_op=dispatch_op,
+            payload=payload,
+        )
+    except ValueError:
+        return False
     return hmac.compare_digest(sig, expected)
 
 

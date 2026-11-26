@@ -12,7 +12,13 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_action, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_current_user_claims,
+    require_action,
+    require_roles,
+)
 from src.api.v1.webfig_common import (
     _audit_webfig_mutation,
     cached_mikrotik_get,
@@ -157,9 +163,14 @@ async def update_identity(
         except Exception:
             res = await client.patch("/system/identity", json_data={"name": new_name})
 
-    router_obj.ros_identity = new_name
+    router_obj.ros_identity = new_name[:128]
     if payload.sync_display_name:
-        router_obj.display_name = new_name
+        router_obj.display_name = new_name[:120]
+
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+    )
 
     tenant_id = uuid.UUID(str(claims["tid"]))
     try:
@@ -188,7 +199,10 @@ async def update_identity(
         after_state={"ros_identity": router_obj.ros_identity, "display_name": router_obj.display_name},
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+    )
     return res or {
         "name": new_name,
         "ros_identity": router_obj.ros_identity,

@@ -354,6 +354,9 @@ async def test_download_backup_file_endpoints() -> None:
     t_id = uuid.uuid4()
     r_id = uuid.uuid4()
     b_id = uuid.uuid4()
+    res_router = MagicMock()
+    res_router.scalar_one_or_none.return_value = r_id
+    db.execute = AsyncMock(return_value=res_router)
     claims = {"tid": str(t_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
 
     # 1. 404 when backup not found or tenant mismatch

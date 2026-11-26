@@ -7,8 +7,10 @@ import asyncio
 import csv
 import io
 import logging
+import unicodedata
 import uuid
 from datetime import UTC, datetime
+from decimal import InvalidOperation
 from typing import Any, NoReturn
 
 import pyotp
@@ -22,6 +24,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from pydantic import ValidationError
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +33,8 @@ from starlette.datastructures import FormData
 
 import src.redis_layer.client as redis_client_mod
 from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
     get_client_ip,
     get_current_user_claims,
     parse_csv_commit_json_payload,
@@ -63,6 +68,7 @@ from src.models.inventory import (
     SSLTrustStatusEnum,
     TenantCustomRole,
 )
+from src.models.ipam import FiberCutIncident, OpticalBox, SubscriberDevice
 from src.redis_layer.client import get_redis_client
 from src.schemas.inventory import (
     CreateRouterRequest,
@@ -228,6 +234,7 @@ async def create_custom_network_role(
         created_at=datetime.now(UTC),
     )
     db.add(new_role)
+    await flush_or_handle_integrity(db, conflict_detail="Ya existe un rol personalizado con este nombre")
 
     await write_audit_log(
         session=db,
@@ -240,7 +247,7 @@ async def create_custom_network_role(
         event_action="CUSTOM_NETWORK_ROLE_CREATED",
         after_state={"role_name": role_normalized, "description": payload.description},
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail="Ya existe un rol personalizado con este nombre")
     await db.refresh(new_role)
 
     return CustomNetworkRoleItem(
@@ -279,6 +286,11 @@ async def delete_custom_network_role(
         raise HTTPException(status_code=404, detail="Rol personalizado no encontrado")
 
     await db.delete(role_obj)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el rol personalizado porque está en uso",
+        fk_detail="No se puede eliminar el rol personalizado porque tiene referencias activas",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -290,7 +302,11 @@ async def delete_custom_network_role(
         event_action="CUSTOM_NETWORK_ROLE_DELETED",
         before_state={"role_name": role_normalized},
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el rol personalizado porque está en uso",
+        fk_detail="No se puede eliminar el rol personalizado porque tiene referencias activas",
+    )
 
 
 async def _check_tenant_router_quota(db: AsyncSession, tenant_id: uuid.UUID) -> None:
@@ -504,7 +520,7 @@ def _normalize_unique_tags(raw_tags: list[str]) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
     for tag_name in raw_tags:
-        clean_tag = tag_name.strip().lower()
+        clean_tag = unicodedata.normalize("NFKC", tag_name).strip().lower()
         if clean_tag and clean_tag not in seen:
             seen.add(clean_tag)
             unique.append(clean_tag)
@@ -803,6 +819,30 @@ async def update_router(
     )
 
 
+async def _count_router_dependents(db: AsyncSession, model: Any, tenant_id: uuid.UUID, router_id: uuid.UUID) -> int:
+    stmt = select(func.count(model.id)).where(model.tenant_id == tenant_id, model.router_id == router_id)
+    val = (await db.execute(stmt)).scalar()
+    return val if isinstance(val, int) and not isinstance(val, bool) else 0
+
+
+async def _ensure_router_has_no_dependents(db: AsyncSession, tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
+    sub_count = await _count_router_dependents(db, SubscriberDevice, tenant_id, router_id)
+    box_count = await _count_router_dependents(db, OpticalBox, tenant_id, router_id)
+    inc_count = await _count_router_dependents(db, FiberCutIncident, tenant_id, router_id)
+    deps: list[str] = []
+    if sub_count > 0:
+        deps.append(f"{sub_count} abonado(s)")
+    if box_count > 0:
+        deps.append(f"{box_count} caja(s) NAP")
+    if inc_count > 0:
+        deps.append(f"{inc_count} incidente(s) de fibra")
+    if deps:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"No se puede eliminar el router porque tiene dependencias asociadas ({', '.join(deps)}).",
+        )
+
+
 @router.delete(
     "/routers/{router_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -829,8 +869,14 @@ async def delete_router(
     if not r or r.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Router no encontrado")
 
+    await _ensure_router_has_no_dependents(db, tenant_id, router_id)
     deleted_snapshot = {"router_id": str(r.id), "display_name": r.display_name, "api_base_url": r.api_base_url}
     await db.delete(r)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el router porque tiene dispositivos, cajas NAP o incidentes asociados.",
+        fk_detail="No se puede eliminar el router porque tiene registros dependientes asociados.",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -844,7 +890,11 @@ async def delete_router(
         before_state=deleted_snapshot,
         status_code=204,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el router porque tiene dispositivos, cajas NAP o incidentes asociados.",
+        fk_detail="No se puede eliminar el router porque tiene registros dependientes asociados.",
+    )
 
 
 @router.post(
@@ -1211,7 +1261,13 @@ async def import_csv_commit(
                 raise HTTPException(status_code=400, detail="El archivo excede el límite de 500 filas")
             is_valid, _ = validate_single_csv_row(row, existing_serials, seen_serials)
             if is_valid:
-                items.append(row_to_commit_item(row))
+                try:
+                    items.append(row_to_commit_item(row))
+                except (ValueError, InvalidOperation, ValidationError) as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=f"Fila {idx} inválida en commit CSV: {exc}",
+                    ) from exc
         if not items:
             raise HTTPException(status_code=400, detail="El archivo CSV no contiene filas válidas para importar")
     else:
@@ -1251,6 +1307,7 @@ async def import_csv_commit(
         except Exception as exc:
             logger.debug("Discovery en import_csv para %s: %s", r.display_name, exc)
 
+    await _flush_or_conflict(db)
     ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(

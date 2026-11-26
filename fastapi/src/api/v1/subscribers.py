@@ -9,7 +9,9 @@ import csv
 import io
 import ipaddress
 import logging
+import math
 import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -22,6 +24,9 @@ from sqlalchemy.orm import selectinload
 from starlette.datastructures import FormData
 
 from src.api.deps import (
+    commit_or_handle_integrity,
+    ensure_tenant_fk_exists,
+    flush_or_handle_integrity,
     get_client_ip,
     get_current_user_claims,
     parse_csv_commit_json_payload,
@@ -72,6 +77,8 @@ from src.schemas.ipam import (
     SubscriberLiveCandidatePppoe,
     SubscriberLiveCandidatesResponse,
     SyncDhcpClientsResponse,
+    _validate_csv_preview_valid_row,
+    _validate_subscriber_identifier_value,
 )
 from src.services.diagnostic_governor import DiagnosticGovernor
 
@@ -242,10 +249,21 @@ async def update_bandwidth_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil no encontrado")
 
     update_dict = payload.model_dump(exclude_unset=True)
+    if "name" in update_dict and update_dict["name"]:
+        stmt_dup = select(BandwidthProfile.id).where(
+            BandwidthProfile.tenant_id == tenant_id,
+            BandwidthProfile.name == update_dict["name"],
+            BandwidthProfile.id != profile.id,
+        )
+        if (await db.execute(stmt_dup)).scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un perfil con el nombre '{update_dict['name']}'",
+            )
     for field, val in update_dict.items():
         setattr(profile, field, val)
 
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail="Ya existe un perfil con ese nombre")
     await db.refresh(profile)
 
     await write_audit_log(
@@ -291,6 +309,11 @@ async def delete_bandwidth_profile(
 
     profile_name = profile.name
     await db.delete(profile)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el perfil de ancho de banda porque está en uso",
+        fk_detail="No se puede eliminar el perfil de ancho de banda porque tiene referencias activas",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -303,7 +326,11 @@ async def delete_bandwidth_profile(
         before_state={"profile_id": str(profile_id), "name": profile_name},
         status_code=204,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el perfil de ancho de banda porque está en uso",
+        fk_detail="No se puede eliminar el perfil de ancho de banda porque tiene referencias activas",
+    )
 
 
 @bandwidth_router.get(
@@ -330,6 +357,8 @@ async def generate_mikrotik_bandwidth_script(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil no encontrado")
 
     safe_suffix, safe_cidr = _validate_target_ip_or_network(target_ip)
+    safe_name = _escape_ros_script_str(str(p.name))
+    safe_queue_type = _escape_ros_script_str(str(p.queue_type or "pcq-download-default"))
     max_limit = f"{p.rate_up_kbps}k/{p.rate_down_kbps}k"
     burst_limit = f"{p.burst_up_kbps}k/{p.burst_down_kbps}k"
     burst_threshold = f"{p.burst_threshold_up_kbps}k/{p.burst_threshold_down_kbps}k"
@@ -337,23 +366,23 @@ async def generate_mikrotik_bandwidth_script(
     priority = f"{p.priority}/{p.priority}"
 
     simple_queue_cmd = (
-        f'/queue/simple/add name="{p.name}_{safe_suffix}" target="{safe_cidr}" '
+        f'/queue/simple/add name="{safe_name}_{safe_suffix}" target="{safe_cidr}" '
         f'max-limit="{max_limit}" burst-limit="{burst_limit}" '
         f'burst-threshold="{burst_threshold}" burst-time="{burst_time}" '
-        f'priority="{priority}" queue="{p.queue_type}/{p.queue_type}"'
+        f'priority="{priority}" queue="{safe_queue_type}/{safe_queue_type}"'
     )
 
     queue_tree_down = (
-        f'/queue/tree/add name="QT_{p.name}_DOWN" parent="global" packet-mark="PKT_{p.name}_DOWN" '
+        f'/queue/tree/add name="QT_{safe_name}_DOWN" parent="global" packet-mark="PKT_{safe_name}_DOWN" '
         f'max-limit="{p.rate_down_kbps}k" burst-limit="{p.burst_down_kbps}k" '
         f'burst-threshold="{p.burst_threshold_down_kbps}k" burst-time="{p.burst_time_seconds}s" '
-        f'priority={p.priority} queue="{p.queue_type}"'
+        f'priority={p.priority} queue="{safe_queue_type}"'
     )
     queue_tree_up = (
-        f'/queue/tree/add name="QT_{p.name}_UP" parent="global" packet-mark="PKT_{p.name}_UP" '
+        f'/queue/tree/add name="QT_{safe_name}_UP" parent="global" packet-mark="PKT_{safe_name}_UP" '
         f'max-limit="{p.rate_up_kbps}k" burst-limit="{p.burst_up_kbps}k" '
         f'burst-threshold="{p.burst_threshold_up_kbps}k" burst-time="{p.burst_time_seconds}s" '
-        f'priority={p.priority} queue="{p.queue_type}"'
+        f'priority={p.priority} queue="{safe_queue_type}"'
     )
 
     return {
@@ -379,7 +408,7 @@ async def list_subscriber_devices(
     pon_port: Optional[str] = None,
     optical_box: Optional[str] = None,
     bandwidth_profile_id: Optional[uuid.UUID] = None,
-    status_filter: Optional[str] = None,
+    status_filter: Optional[CustomerServiceStatusEnum] = Query(None),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -572,6 +601,11 @@ async def sync_dhcp_clients(
             sub.last_seen_at = datetime.now(UTC)
             updated_count += 1
 
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Conflicto al sincronizar dispositivos DHCP",
+        fk_detail="Referencia inválida al sincronizar dispositivos DHCP",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -584,7 +618,11 @@ async def sync_dhcp_clients(
         after_state={"created_count": created_count, "updated_count": updated_count, "is_isp_mode": is_isp_mode},
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Conflicto al sincronizar dispositivos DHCP",
+        fk_detail="Referencia inválida al sincronizar dispositivos DHCP",
+    )
 
     stmt_total = select(func.count(SubscriberDevice.id)).where(SubscriberDevice.tenant_id == tenant_id)
     total_subs = (await db.execute(stmt_total)).scalar() or 0
@@ -899,7 +937,7 @@ async def _resolve_or_create_subscriber_ipv4(
             role=IPPrefixRoleEnum.CUSTOMER_RESIDENTIAL,
             status=IPPrefixStatusEnum.ACTIVE,
             is_pool=True,
-            description=f"Pool auto-registrado para abonados FTTH ({net_24})",
+            description=f"Pool auto-registrado para abonados FTTH ({net_24})"[:255],
         )
         db.add(prefix_obj)
         await db.flush()
@@ -961,6 +999,14 @@ async def create_subscriber_device(
             detail=f"El identificador de endpoint '{ep_id}' ya está registrado en este router",
         )
 
+    await ensure_tenant_fk_exists(
+        db,
+        BandwidthProfile,
+        payload.bandwidth_profile_id,
+        tenant_id,
+        "Perfil de ancho de banda no encontrado en el tenant",
+    )
+
     resolved_box_code = await _resolve_and_validate_nap_port(
         db=db,
         tenant_id=tenant_id,
@@ -970,7 +1016,11 @@ async def create_subscriber_device(
     )
 
     resolved_ipv4_id = payload.ipv4_address_id
-    if not resolved_ipv4_id and payload.assigned_ipv4:
+    if resolved_ipv4_id is not None:
+        await ensure_tenant_fk_exists(
+            db, IPAMAddress, resolved_ipv4_id, tenant_id, "Dirección IPv4 no encontrada en el tenant"
+        )
+    elif payload.assigned_ipv4:
         resolved_ipv4_id = await _resolve_or_create_subscriber_ipv4(
             db=db,
             tenant_id=tenant_id,
@@ -1023,7 +1073,11 @@ async def create_subscriber_device(
     if payload.assigned_ipv4:
         device.assigned_ipv4 = payload.assigned_ipv4.strip().split("/")[0].strip()
     db.add(device)
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail=f"El identificador de endpoint '{ep_id}' ya está registrado en este router",
+        fk_detail="Referencia de router, perfil QoS, IPv4 o caja NAP inválida",
+    )
 
     stmt_reload = (
         select(SubscriberDevice)
@@ -1260,23 +1314,35 @@ def _validate_subscriber_csv_row(
     boxes_by_code: Optional[dict[str, OpticalBox]] = None,
 ) -> SubscriberCsvRowPreview:
     errors: list[str] = []
-    endpoint_id = str(row.get("endpoint_identifier") or row.get("customer_code") or "").strip()
+    endpoint_id = unicodedata.normalize(
+        "NFKC", str(row.get("endpoint_identifier") or row.get("customer_code") or "")
+    ).strip()
     if not endpoint_id:
         errors.append("El campo 'endpoint_identifier' es obligatorio")
-    elif len(endpoint_id) > 64:
-        errors.append("El campo 'endpoint_identifier' excede 64 caracteres")
+    else:
+        try:
+            endpoint_id = _validate_subscriber_identifier_value(endpoint_id, field_name="endpoint_identifier") or ""
+        except ValueError as exc:
+            errors.append(str(exc))
 
-    router_ref = str(row.get("router_name") or row.get("router_ip") or "").strip()
+    router_ref = unicodedata.normalize("NFKC", str(row.get("router_name") or row.get("router_ip") or "")).strip()
     matched_router = routers_by_key.get(router_ref.lower()) if router_ref else None
     if not router_ref:
         errors.append("El campo 'router_name' es obligatorio")
+    elif len(router_ref) > 128 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in router_ref):
+        errors.append("El campo 'router_name' excede 128 caracteres o contiene caracteres inválidos")
     elif not matched_router:
         errors.append(f"Router '{router_ref}' no encontrado en el inventario del tenant")
 
-    serial = str(row.get("onu_serial_number") or row.get("device_serial") or "").strip().upper() or None
+    serial = (
+        unicodedata.normalize("NFKC", str(row.get("onu_serial_number") or row.get("device_serial") or ""))
+        .strip()
+        .upper()
+        or None
+    )
     if serial:
-        if len(serial) > 64:
-            errors.append("El serial ONU excede 64 caracteres")
+        if len(serial) > 64 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in serial):
+            errors.append("El serial ONU excede 64 caracteres o contiene caracteres inválidos")
         elif serial in existing_serials or serial in seen_serials:
             errors.append(f"El serial ONU '{serial}' está duplicado")
         else:
@@ -1289,18 +1355,22 @@ def _validate_subscriber_csv_row(
         else:
             seen_endpoints.add(ep_key)
 
-    mac = str(row.get("onu_mac_address") or "").strip().upper() or None
+    mac = unicodedata.normalize("NFKC", str(row.get("onu_mac_address") or "")).strip().upper() or None
     if mac and not _MAC_CSV_REGEX.match(mac):
         errors.append(f"Formato MAC inválido '{mac}' (use AA:BB:CC:DD:EE:FF)")
 
-    ipv4 = str(row.get("assigned_ipv4") or "").strip() or None
+    ipv4 = unicodedata.normalize("NFKC", str(row.get("assigned_ipv4") or "")).strip() or None
     if ipv4:
         try:
             ipaddress.IPv4Address(ipv4)
         except ValueError:
             errors.append(f"Dirección IPv4 inválida '{ipv4}'")
 
-    box_name = str(row.get("optical_box_name") or row.get("optical_box") or "").strip() or None
+    box_name = (
+        unicodedata.normalize("NFKC", str(row.get("optical_box_name") or row.get("optical_box") or "")).strip() or None
+    )
+    if box_name and (len(box_name) > 64 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in box_name)):
+        errors.append("El nombre de caja NAP excede 64 caracteres o contiene caracteres inválidos")
     raw_port = str(row.get("box_port_number") or "").strip()
     box_port: Optional[int] = None
     if raw_port:
@@ -1321,14 +1391,23 @@ def _validate_subscriber_csv_row(
         try:
             lat_val = float(raw_lat)
             lng_val = float(raw_lng)
-            if not (-90.0 <= lat_val <= 90.0) or not (-180.0 <= lng_val <= 180.0):
+            if (
+                not math.isfinite(lat_val)
+                or not math.isfinite(lng_val)
+                or not (-90.0 <= lat_val <= 90.0)
+                or not (-180.0 <= lng_val <= 180.0)
+            ):
                 errors.append("Coordenadas GPS fuera de rango (-90..90 / -180..180)")
+                lat_val = None
+                lng_val = None
         except ValueError:
             errors.append("Latitud y longitud deben ser números decimales válidos")
+            lat_val = None
+            lng_val = None
 
-    raw_status = str(row.get("service_status") or "ACTIVE").strip().upper()
-    if raw_status not in {"ACTIVE", "PENDING_INSTALL", "SUSPENDED", "CANCELLED"}:
-        errors.append(f"Estado '{raw_status}' inválido (use ACTIVE, PENDING_INSTALL o SUSPENDED)")
+    raw_status = unicodedata.normalize("NFKC", str(row.get("service_status") or "ACTIVE")).strip().upper()
+    if raw_status not in {e.value for e in CustomerServiceStatusEnum}:
+        errors.append(f"Estado '{raw_status}' inválido (use ACTIVE, PENDING_INSTALL, SUSPENDED o TERMINATED)")
 
     return SubscriberCsvRowPreview(
         row_number=row_num,
@@ -1461,6 +1540,17 @@ async def import_subscribers_csv_dry_run(
     )
 
 
+def _validate_commit_row_defense_in_depth(item: SubscriberCsvRowPreview) -> CustomerServiceStatusEnum:
+    try:
+        _validate_csv_preview_valid_row(item)
+        return CustomerServiceStatusEnum(item.service_status)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Fila {item.row_number} inválida en commit CSV: {exc}",
+        ) from exc
+
+
 @subscribers_router.post(
     "/import-csv/commit",
     response_model=SubscriberCsvCommitResponse,
@@ -1523,9 +1613,24 @@ async def import_subscribers_csv_commit(
 
     created_ids: list[uuid.UUID] = []
     for item in valid_rows:
+        status_enum = _validate_commit_row_defense_in_depth(item)
         matched_router = routers_by_key.get(item.router_name.strip().lower())
         if not matched_router:
             continue
+        ep_key = (matched_router.id, item.endpoint_identifier.lower())
+        if ep_key in existing_endpoints:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El cliente '{item.endpoint_identifier}' ya existe en el router '{matched_router.display_name}'",
+            )
+        existing_endpoints.add(ep_key)
+        if item.onu_serial_number:
+            if item.onu_serial_number in existing_serials:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"El serial ONU '{item.onu_serial_number}' está duplicado",
+                )
+            existing_serials.add(item.onu_serial_number)
         matched_box = boxes_by_code.get(item.optical_box_name.strip().lower()) if item.optical_box_name else None
         if item.optical_box_name and not matched_box:
             box_lat = (
@@ -1555,7 +1660,6 @@ async def import_subscribers_csv_commit(
             boxes_by_code[item.optical_box_name.strip().lower()] = matched_box
 
         has_coords = item.latitude is not None and item.longitude is not None
-        status_enum = CustomerServiceStatusEnum(item.service_status)
         resolved_ipv4_id: uuid.UUID | None = None
         if item.assigned_ipv4:
             resolved_ipv4_id = await _resolve_or_create_subscriber_ipv4(
@@ -1749,6 +1853,42 @@ async def get_subscriber_device(
     return device
 
 
+async def _validate_subscriber_device_update_fks(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    device: SubscriberDevice,
+    update_dict: dict[str, Any],
+    bng_router_id: Optional[uuid.UUID],
+) -> None:
+    if bng_router_id is not None:
+        await ensure_tenant_fk_exists(db, Router, bng_router_id, tenant_id, "Router no encontrado en el tenant")
+        device.router_id = bng_router_id
+    if update_dict.get("bandwidth_profile_id") is not None:
+        await ensure_tenant_fk_exists(
+            db,
+            BandwidthProfile,
+            update_dict["bandwidth_profile_id"],
+            tenant_id,
+            "Perfil de ancho de banda no encontrado en el tenant",
+        )
+    if update_dict.get("ipv4_address_id") is not None:
+        await ensure_tenant_fk_exists(
+            db,
+            IPAMAddress,
+            update_dict["ipv4_address_id"],
+            tenant_id,
+            "Dirección IPv4 no encontrada en el tenant",
+        )
+    if update_dict.get("optical_box_id") is not None:
+        await ensure_tenant_fk_exists(
+            db,
+            OpticalBox,
+            update_dict["optical_box_id"],
+            tenant_id,
+            "Caja NAP seleccionada no encontrada",
+        )
+
+
 @subscribers_router.patch(
     "/{device_id}",
     response_model=SubscriberDeviceResponse,
@@ -1781,12 +1921,16 @@ async def update_subscriber_device(
     update_dict = payload.model_dump(exclude_unset=True)
     provision_on_router = bool(update_dict.pop("provision_on_router", True))
     pppoe_password = update_dict.pop("pppoe_password", None)
-    bng_router_id = update_dict.pop("bng_router_id", None) or update_dict.pop("router_id", None)
+    raw_bng_router_id = update_dict.pop("bng_router_id", None)
+    raw_router_id = update_dict.pop("router_id", None)
+    if raw_bng_router_id is not None and raw_router_id is not None and raw_bng_router_id != raw_router_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No se pueden especificar valores distintos para 'router_id' y 'bng_router_id'",
+        )
+    bng_router_id = raw_bng_router_id or raw_router_id
 
-    if bng_router_id:
-        stmt_bng = select(Router).where(Router.id == bng_router_id, Router.tenant_id == tenant_id)
-        if (await db.execute(stmt_bng)).scalar_one_or_none():
-            device.router_id = bng_router_id
+    await _validate_subscriber_device_update_fks(db, tenant_id, device, update_dict, bng_router_id)
 
     if "onu_mac_address" in update_dict and update_dict["onu_mac_address"]:
         update_dict["onu_mac_address"] = _normalize_mac_address(update_dict["onu_mac_address"])
@@ -1815,7 +1959,7 @@ async def update_subscriber_device(
 
     reset_coords = update_dict.pop("reset_to_router_coordinates", False)
     if reset_coords:
-        stmt_r = select(Router).where(Router.id == device.router_id)
+        stmt_r = select(Router).where(Router.id == device.router_id, Router.tenant_id == tenant_id)
         r_obj = (await db.execute(stmt_r)).scalar_one_or_none()
         if r_obj:
             device.latitude = r_obj.latitude
@@ -1850,7 +1994,11 @@ async def update_subscriber_device(
                 pppoe_password=pppoe_password,
             )
 
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Conflicto de unicidad al actualizar el dispositivo de abonado",
+        fk_detail="Referencia de router, perfil QoS, IPv4 o caja NAP inválida",
+    )
     await DiagnosticGovernor.invalidate_cached_ping(tenant_id, device.id)
 
     stmt_reload = (
@@ -2374,6 +2522,11 @@ async def delete_subscriber_device(
 
     before_snap = {"device_id": str(device.id), "endpoint_identifier": device.endpoint_identifier}
     await db.delete(device)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el dispositivo de abonado porque tiene dependencias activas",
+        fk_detail="No se puede eliminar el dispositivo de abonado porque tiene dependencias activas",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -2386,7 +2539,17 @@ async def delete_subscriber_device(
         before_state=before_snap,
         status_code=204,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar el dispositivo de abonado porque tiene dependencias activas",
+        fk_detail="No se puede eliminar el dispositivo de abonado porque tiene dependencias activas",
+    )
+
+
+def _escape_ros_script_str(val: str) -> str:
+    """Escapa caracteres especiales de cadenas RouterOS CLI (\\, \", $, control/newline)."""
+    cleaned = "".join(ch for ch in val if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
 
 
 @subscribers_router.get(
@@ -2411,13 +2574,14 @@ async def generate_subscriber_mikrotik_queue_script(
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dispositivo de abonado no encontrado")
 
+    safe_endpoint = _escape_ros_script_str(str(device.endpoint_identifier or ""))
     if not device.bandwidth_profile_id:
         return {
             "device_id": str(device.id),
             "endpoint_identifier": device.endpoint_identifier,
             "has_profile": False,
             "message": "El abonado no tiene un perfil de ancho de banda asociado",
-            "command": f"# Sin perfil QoS asociado para endpoint {device.endpoint_identifier}",
+            "command": f"# Sin perfil QoS asociado para endpoint {safe_endpoint}",
         }
 
     stmt_p = select(BandwidthProfile).where(
@@ -2428,15 +2592,15 @@ async def generate_subscriber_mikrotik_queue_script(
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil de ancho de banda asociado no existe")
 
-    target = device.endpoint_identifier
+    safe_queue_type = _escape_ros_script_str(str(profile.queue_type or "pcq-download-default"))
     cmd = (
-        f'/queue/simple/add name="SUB_{device.endpoint_identifier}" target="{target}" '
-        f'max-limit="{profile.rate_up_kbps}k/{profile.rate_down_kbps}k" '
-        f'burst-limit="{profile.burst_up_kbps}k/{profile.burst_down_kbps}k" '
-        f'burst-threshold="{profile.burst_threshold_up_kbps}k/{profile.burst_threshold_down_kbps}k" '
-        f'burst-time="{profile.burst_time_seconds}s/{profile.burst_time_seconds}s" '
-        f'priority="{profile.priority}/{profile.priority}" '
-        f'queue="{profile.queue_type}/{profile.queue_type}" comment="RoSGrid Automated QoS"'
+        f'/queue/simple/add name="SUB_{safe_endpoint}" target="{safe_endpoint}" '
+        f'max-limit="{int(profile.rate_up_kbps)}k/{int(profile.rate_down_kbps)}k" '
+        f'burst-limit="{int(profile.burst_up_kbps)}k/{int(profile.burst_down_kbps)}k" '
+        f'burst-threshold="{int(profile.burst_threshold_up_kbps)}k/{int(profile.burst_threshold_down_kbps)}k" '
+        f'burst-time="{int(profile.burst_time_seconds)}s/{int(profile.burst_time_seconds)}s" '
+        f'priority="{int(profile.priority)}/{int(profile.priority)}" '
+        f'queue="{safe_queue_type}/{safe_queue_type}" comment="RoSGrid Automated QoS"'
     )
 
     return {

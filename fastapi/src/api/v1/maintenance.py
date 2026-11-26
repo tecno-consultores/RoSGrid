@@ -12,11 +12,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_action, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_current_user_claims,
+    require_action,
+    require_roles,
+)
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
-from src.models.inventory import MaintenanceWindow
+from src.models.inventory import MaintenanceWindow, Router
 from src.schemas.inventory import (
     CreateMaintenanceWindowRequest,
     MaintenanceWindowResponse,
@@ -160,8 +166,20 @@ async def create_maintenance_window(
     ua = request.headers.get("User-Agent")
 
     if target_router_ids:
+        unique_router_ids = list(dict.fromkeys(target_router_ids))
+        found_router_ids = set(
+            (await db.execute(select(Router.id).where(Router.id.in_(unique_router_ids), Router.tenant_id == tenant_id)))
+            .scalars()
+            .all()
+        )
+        if len(found_router_ids) != len(unique_router_ids):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Uno o más routers no fueron encontrados en el tenant",
+            )
+
         created_windows: list[MaintenanceWindow] = []
-        for r_id in target_router_ids:
+        for r_id in unique_router_ids:
             window = MaintenanceWindow(
                 tenant_id=tenant_id,
                 title=payload.title.strip(),
@@ -175,7 +193,7 @@ async def create_maintenance_window(
             )
             db.add(window)
             created_windows.append(window)
-        await db.flush()
+        await flush_or_handle_integrity(db, fk_detail="Referencia de router inválida en ventana de mantenimiento")
 
         for w in created_windows:
             await write_audit_log(
@@ -195,7 +213,7 @@ async def create_maintenance_window(
                     "ends_at": w.ends_at.isoformat() if w.ends_at else None,
                 },
             )
-        await db.commit()
+        await commit_or_handle_integrity(db, fk_detail="Referencia de router inválida en ventana de mantenimiento")
         await db.refresh(created_windows[0])
         return MaintenanceWindowResponse.model_validate(created_windows[0])
 

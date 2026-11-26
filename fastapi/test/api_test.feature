@@ -2023,20 +2023,48 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
+  Scenario: 194. Guardia ASGI NulByteGuardMiddleware rechaza bytes NUL en JSON, query y ruta con HTTP 422 (Tier 5 G37)
+    * def nulLoginBody = '{"tenant_slug":"demo\\u0000evil","username_or_email":"admin","password":"fake-Password12345!"}'
+    Given path '/api/v1/auth/login'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request nulLoginBody
+    When method post
+    Then status 422
+    And match response.detail[0].type == 'value_error'
+    And match response.detail[0].loc contains 'tenant_slug'
 
+    * def nulRegisterBody = '{"tenant_slug":"demo","username":"usr\\u0000bad","email":"fake@example.invalid","full_name":"Fake User","password":"fake-Password12345!"}'
+    Given path '/api/v1/auth/register'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request nulRegisterBody
+    When method post
+    Then status 422
+    And match response.detail[0].type == 'value_error'
+    And match response.detail[0].loc contains 'username'
 
+    Given url 'http://api:8000/api/v1/auth/bootstrap-status?q=test%00evil'
+    When method get
+    Then status 422
+    And match response.detail[0].type == 'value_error'
+    And match response.detail[0].loc contains 'query'
 
+    Given url 'http://api:8000/api/v1/auth/bootstrap-status%00'
+    When method get
+    Then status 422
+    And match response.detail[0].type == 'value_error'
+    And match response.detail[0].loc contains 'path'
 
+  Scenario: 195. Guardia ASGI NulByteGuardMiddleware rechaza form-urlencoded con %00 y preserva peticiones válidas (Tier 5 G37)
+    Given path '/api/v1/auth/bootstrap-status'
+    When method get
+    Then status 200
+    And match response.is_bootstrapped == '#boolean'
 
-
-
-
-
-
-
-
-
-
-
-
-
+    * configure headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
+    Given path '/api/v1/auth/login'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request 'tenant_slug=demo%00evil&username=admin'
+    When method post
+    Then status 422
+    And match response.detail[0].type == 'value_error'
+    And match response.detail[0].loc contains 'tenant_slug'

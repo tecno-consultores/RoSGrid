@@ -183,7 +183,10 @@ async def _execute_isolate_network_service(
     async def _isolate_ros() -> None:
         # 1. Agregar a lista de firewall AISLADOS_TECNICO si tiene IP
         if target_ip:
-            existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
+            existing = await client.get(
+                "/ip/firewall/address-list",
+                params={"list": "AISLADOS_TECNICO", "address": target_ip},
+            )
             if not existing:
                 await client.put(
                     "/ip/firewall/address-list",
@@ -196,7 +199,7 @@ async def _execute_isolate_network_service(
 
         # 2. Conmutar límites de cola a 64k/64k para preservar telemetría mínima
         q_name = f"SUB_{device.endpoint_identifier}"
-        queues = await client.get(f"/queue/simple?name={q_name}")
+        queues = await client.get("/queue/simple", params={"name": q_name})
         if queues and len(queues) > 0:
             q_id = queues[0].get(".id")
             await client.patch(
@@ -361,7 +364,10 @@ async def _execute_restore_network_service(
     async def _restore_ros() -> None:
         # 1. Retirar de lista AISLADOS_TECNICO
         if target_ip:
-            existing = await client.get(f"/ip/firewall/address-list?list=AISLADOS_TECNICO&address={target_ip}")
+            existing = await client.get(
+                "/ip/firewall/address-list",
+                params={"list": "AISLADOS_TECNICO", "address": target_ip},
+            )
             if existing and len(existing) > 0:
                 entry_id = existing[0].get(".id")
                 await client.delete(f"/ip/firewall/address-list/{entry_id}")
@@ -370,7 +376,7 @@ async def _execute_restore_network_service(
         if device.bandwidth_profile:
             p = device.bandwidth_profile
             q_name = f"SUB_{device.endpoint_identifier}"
-            queues = await client.get(f"/queue/simple?name={q_name}")
+            queues = await client.get("/queue/simple", params={"name": q_name})
             if queues and len(queues) > 0:
                 q_id = queues[0].get(".id")
                 await client.patch(
@@ -531,7 +537,7 @@ async def _execute_change_network_service_rate_limit(
 
     async def _change_rate_ros() -> None:
         q_name = f"SUB_{device.endpoint_identifier}"
-        queues = await client.get(f"/queue/simple?name={q_name}")
+        queues = await client.get("/queue/simple", params={"name": q_name})
         if queues and len(queues) > 0:
             q_id = queues[0].get(".id")
             await client.patch(

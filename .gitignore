@@ -142,8 +142,11 @@ rosgrid_support_bundle_*
 ACTIVE_TASK.md
 .agents/ACTIVE_TASK.md
 .agents/.cache/
+.agents/.qa-evidence.json
+.agents/backups/
 .agents/*.scratchpad.md
 .agents/proposals/
+*.11x-backup
 .task_scratchpad.md
 *.swp
 *.swo

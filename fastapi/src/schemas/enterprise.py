@@ -8,6 +8,7 @@ Switching & Rogue DHCP, SLA Tracker y WiFi CAPsMAN / WiFiWave2.
 """
 
 import re
+import unicodedata
 import uuid
 from datetime import datetime
 
@@ -37,6 +38,14 @@ class GoldenTemplateCreateRequest(StrictBaseModel):
     baseline_rsc_content: str = Field(..., min_length=5, description="Contenido de script canónico RouterOS")
     enforce_strict_firewall: bool = Field(True)
     enforce_ntp_dns: bool = Field(True)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str) -> str:
+        cleaned = unicodedata.normalize("NFKC", v).strip()
+        if len(cleaned) < 2 or len(cleaned) > 120 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+            raise ValueError("El nombre de la plantilla debe tener entre 2 y 120 caracteres válidos")
+        return cleaned
 
 
 class GoldenTemplateResponse(BaseModel):

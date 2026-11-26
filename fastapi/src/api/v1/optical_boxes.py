@@ -8,17 +8,22 @@ Permite inventariar cajas en postes/fachadas, consultar matriz de puertos y clie
 import csv
 import io
 import logging
+import math
+import unicodedata
 import uuid
 from decimal import Decimal
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.datastructures import FormData
 
 from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
     get_client_ip,
     get_current_user_claims,
     parse_csv_commit_json_payload,
@@ -33,6 +38,8 @@ from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
 from src.models.ipam import OpticalBox, SubscriberDevice
 from src.schemas.ipam import (
+    VALID_OPTICAL_BOX_INSTALLATION_TYPES,
+    VALID_OPTICAL_BOX_SPLITTERS,
     OpticalBoxCreate,
     OpticalBoxCsvCommitRequest,
     OpticalBoxCsvCommitResponse,
@@ -43,6 +50,7 @@ from src.schemas.ipam import (
     OpticalBoxResponse,
     OpticalBoxUpdate,
     SubscriberDeviceResponse,
+    validate_optical_box_csv_preview_row,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,7 +76,7 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
 )
 async def list_optical_boxes(
     router_id: Optional[uuid.UUID] = Query(None),
-    status_filter: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, max_length=20),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> Any:
@@ -160,7 +168,7 @@ async def create_optical_box(
         notes=payload.notes,
     )
     db.add(box)
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail="Ya existe una Caja NAP con este código")
     await db.refresh(box)
 
     await write_audit_log(
@@ -204,6 +212,44 @@ async def _load_optical_box_csv_context(
     return routers_by_key, boxes_by_code
 
 
+def _parse_optical_csv_power_and_coords(row: dict[str, Any], errors: list[str]) -> tuple[Optional[float], float, float]:
+    raw_power = str(row.get("input_power_dbm") or "").strip()
+    power_val: Optional[float] = None
+    if raw_power:
+        try:
+            parsed_power = float(raw_power)
+            if not math.isfinite(parsed_power) or not (-60.0 <= parsed_power <= 20.0):
+                errors.append(f"Potencia óptica fuera de rango o no finita '{raw_power}' (-60..20 dBm)")
+            else:
+                power_val = parsed_power
+        except ValueError:
+            errors.append(f"Potencia óptica inválida '{raw_power}'")
+
+    raw_lat = str(row.get("latitude") or "").strip()
+    raw_lng = str(row.get("longitude") or "").strip()
+    lat_val: float = 0.0
+    lng_val: float = 0.0
+    if not raw_lat or not raw_lng:
+        errors.append("Los campos 'latitude' y 'longitude' son obligatorios")
+    else:
+        try:
+            parsed_lat = float(raw_lat)
+            parsed_lng = float(raw_lng)
+            if (
+                not math.isfinite(parsed_lat)
+                or not math.isfinite(parsed_lng)
+                or not (-90.0 <= parsed_lat <= 90.0)
+                or not (-180.0 <= parsed_lng <= 180.0)
+            ):
+                errors.append("Coordenadas GPS fuera de rango (-90..90 / -180..180)")
+            else:
+                lat_val = parsed_lat
+                lng_val = parsed_lng
+        except ValueError:
+            errors.append("Latitud y longitud deben ser números decimales válidos")
+    return power_val, lat_val, lng_val
+
+
 def _validate_optical_box_csv_row(
     row: dict[str, Any],
     row_num: int,
@@ -212,20 +258,22 @@ def _validate_optical_box_csv_row(
     seen_box_codes: set[str],
 ) -> OpticalBoxCsvRowPreview:
     errors: list[str] = []
-    box_code = str(row.get("box_code") or "").strip()
+    box_code = unicodedata.normalize("NFKC", str(row.get("box_code") or "")).strip()
     if not box_code:
         errors.append("El campo 'box_code' es obligatorio")
-    elif len(box_code) > 64:
-        errors.append("El campo 'box_code' excede 64 caracteres")
+    elif len(box_code) > 64 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in box_code):
+        errors.append("El campo 'box_code' excede 64 caracteres o contiene caracteres inválidos")
     elif box_code.lower() in seen_box_codes:
         errors.append(f"El código de caja '{box_code}' está duplicado en el mismo archivo CSV")
     else:
         seen_box_codes.add(box_code.lower())
 
-    router_ref = str(row.get("router_name") or row.get("router_ip") or "").strip()
+    router_ref = unicodedata.normalize("NFKC", str(row.get("router_name") or row.get("router_ip") or "")).strip()
     matched_router = routers_by_key.get(router_ref.lower()) if router_ref else None
     if not router_ref:
         errors.append("El campo 'router_name' es obligatorio")
+    elif len(router_ref) > 128 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in router_ref):
+        errors.append("El campo 'router_name' excede 128 caracteres o contiene caracteres inválidos")
     elif not matched_router:
         errors.append(f"Router '{router_ref}' no encontrado en el inventario del tenant")
 
@@ -239,42 +287,24 @@ def _validate_optical_box_csv_row(
         except ValueError:
             errors.append(f"Capacidad de puertos inválida '{raw_capacity}'")
 
-    splitter = str(row.get("splitter_ratio") or "1:16").strip()
-    if splitter not in {"1:2", "1:4", "1:8", "1:16", "1:32", "1:64"}:
-        errors.append(f"Relación de splitter inválida '{splitter}' (use 1:2, 1:4, 1:8, 1:16, 1:32 o 1:64)")
-
-    installation = str(row.get("installation_type") or "POLE").strip().upper()
-    if installation not in {"POLE", "FACADE", "UNDERGROUND", "PEDESTAL", "MANHOLE", "INDOOR"}:
+    splitter = unicodedata.normalize("NFKC", str(row.get("splitter_ratio") or "1:16")).strip()
+    if splitter not in VALID_OPTICAL_BOX_SPLITTERS:
         errors.append(
-            f"Tipo de instalación inválido '{installation}' (use POLE, FACADE, UNDERGROUND, PEDESTAL, MANHOLE o INDOOR)"
+            f"Relación de splitter inválida '{splitter}' (use 1:2, 1:4, 1:8, 1:16, 1:24, 1:32, 1:64 o 1:2 + 1:8)"
         )
 
-    raw_power = str(row.get("input_power_dbm") or "").strip()
-    power_val: Optional[float] = None
-    if raw_power:
-        try:
-            power_val = float(raw_power)
-        except ValueError:
-            errors.append(f"Potencia óptica inválida '{raw_power}'")
+    installation = unicodedata.normalize("NFKC", str(row.get("installation_type") or "POLE")).strip().upper()
+    if installation not in VALID_OPTICAL_BOX_INSTALLATION_TYPES:
+        errors.append(
+            f"Tipo de instalación inválido '{installation}' (use POLE, FACADE, UNDERGROUND, PEDESTAL, MANHOLE, INDOOR, POSTE, FACHADA o CAMARA_SUBTERRANEA)"
+        )
 
-    raw_lat = str(row.get("latitude") or "").strip()
-    raw_lng = str(row.get("longitude") or "").strip()
-    lat_val: float = 0.0
-    lng_val: float = 0.0
-    if not raw_lat or not raw_lng:
-        errors.append("Los campos 'latitude' y 'longitude' son obligatorios")
-    else:
-        try:
-            lat_val = float(raw_lat)
-            lng_val = float(raw_lng)
-            if not (-90.0 <= lat_val <= 90.0) or not (-180.0 <= lng_val <= 180.0):
-                errors.append("Coordenadas GPS fuera de rango (-90..90 / -180..180)")
-        except ValueError:
-            errors.append("Latitud y longitud deben ser números decimales válidos")
+    power_val, lat_val, lng_val = _parse_optical_csv_power_and_coords(row, errors)
 
-    location = str(row.get("physical_location") or "").strip() or None
-    if location and len(location) > 255:
-        errors.append("El campo 'physical_location' excede 255 caracteres")
+    location = unicodedata.normalize("NFKC", str(row.get("physical_location") or "")).strip() or None
+    if location and (len(location) > 255 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in location)):
+        errors.append("El campo 'physical_location' excede 255 caracteres o contiene caracteres inválidos")
+        location = None
 
     is_update = bool(box_code and box_code.lower() in boxes_by_code)
 
@@ -367,6 +397,16 @@ async def import_optical_boxes_csv_dry_run(
     )
 
 
+def _validate_optical_box_commit_row_defense_in_depth(item: OpticalBoxCsvRowPreview) -> None:
+    try:
+        validate_optical_box_csv_preview_row(item)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Fila {item.row_number} inválida en commit CSV: {exc}",
+        ) from exc
+
+
 @optical_boxes_router.post(
     "/import-csv/commit",
     response_model=OpticalBoxCsvCommitResponse,
@@ -418,60 +458,79 @@ async def import_optical_boxes_csv_commit(
     box_ids: list[uuid.UUID] = []
     imported_count = 0
     updated_count = 0
+    seen_batch_codes: set[str] = set()
 
-    for item in valid_rows:
-        matched_router = routers_by_key.get(item.router_name.strip().lower())
-        if not matched_router:
-            continue
-        code_key = item.box_code.strip().lower()
-        existing_box = boxes_by_code.get(code_key)
-        if existing_box:
-            existing_box.router_id = matched_router.id
-            existing_box.capacity_ports = item.capacity_ports
-            existing_box.splitter_ratio = item.splitter_ratio
-            existing_box.installation_type = item.installation_type
-            if item.input_power_dbm is not None:
-                existing_box.input_power_dbm = Decimal(str(item.input_power_dbm))
-            existing_box.latitude = Decimal(str(item.latitude))
-            existing_box.longitude = Decimal(str(item.longitude))
-            if item.physical_location is not None:
-                existing_box.physical_location = item.physical_location
-            box_ids.append(existing_box.id)
-            updated_count += 1
-        else:
-            new_box = OpticalBox(
-                tenant_id=tenant_id,
-                router_id=matched_router.id,
-                box_code=item.box_code.strip(),
-                capacity_ports=item.capacity_ports,
-                splitter_ratio=item.splitter_ratio,
-                installation_type=item.installation_type,
-                input_power_dbm=Decimal(str(item.input_power_dbm)) if item.input_power_dbm is not None else None,
-                latitude=Decimal(str(item.latitude)),
-                longitude=Decimal(str(item.longitude)),
-                physical_location=item.physical_location,
-                status="ACTIVE",
-            )
-            db.add(new_box)
-            await db.flush()
-            boxes_by_code[code_key] = new_box
-            box_ids.append(new_box.id)
-            imported_count += 1
+    try:
+        for item in valid_rows:
+            _validate_optical_box_commit_row_defense_in_depth(item)
+            matched_router = routers_by_key.get(item.router_name.strip().lower())
+            if not matched_router:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"Fila {item.row_number}: Router '{item.router_name}' no encontrado en el inventario del tenant",
+                )
+            code_key = item.box_code.strip().lower()
+            if code_key in seen_batch_codes:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"El código de caja '{item.box_code}' está duplicado en el mismo lote",
+                )
+            seen_batch_codes.add(code_key)
 
-    await db.flush()
-    await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
-        actor_username=str(claims.get("preferred_username") or claims.get("username") or "admin"),
-        actor_role=str(claims.get("rol") or SystemRoleEnum.TENANT_ADMIN.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
-        event_category="INVENTORY",
-        event_action="OPTICAL_BOXES_CSV_BULK_IMPORTED",
-        after_state={"imported_count": imported_count, "updated_count": updated_count},
-        status_code=201,
-    )
-    await db.commit()
+            existing_box = boxes_by_code.get(code_key)
+            if existing_box:
+                existing_box.router_id = matched_router.id
+                existing_box.capacity_ports = item.capacity_ports
+                existing_box.splitter_ratio = item.splitter_ratio
+                existing_box.installation_type = item.installation_type
+                if item.input_power_dbm is not None:
+                    existing_box.input_power_dbm = Decimal(str(item.input_power_dbm))
+                existing_box.latitude = Decimal(str(item.latitude))
+                existing_box.longitude = Decimal(str(item.longitude))
+                if item.physical_location is not None:
+                    existing_box.physical_location = item.physical_location
+                box_ids.append(existing_box.id)
+                updated_count += 1
+            else:
+                new_box = OpticalBox(
+                    tenant_id=tenant_id,
+                    router_id=matched_router.id,
+                    box_code=item.box_code.strip(),
+                    capacity_ports=item.capacity_ports,
+                    splitter_ratio=item.splitter_ratio,
+                    installation_type=item.installation_type,
+                    input_power_dbm=Decimal(str(item.input_power_dbm)) if item.input_power_dbm is not None else None,
+                    latitude=Decimal(str(item.latitude)),
+                    longitude=Decimal(str(item.longitude)),
+                    physical_location=item.physical_location,
+                    status="ACTIVE",
+                )
+                db.add(new_box)
+                await db.flush()
+                boxes_by_code[code_key] = new_box
+                box_ids.append(new_box.id)
+                imported_count += 1
+
+        await db.flush()
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
+            actor_username=str(claims.get("preferred_username") or claims.get("username") or "admin"),
+            actor_role=str(claims.get("rol") or SystemRoleEnum.TENANT_ADMIN.value),
+            actor_ip=request.client.host if request.client else "127.0.0.1",
+            event_category="INVENTORY",
+            event_action="OPTICAL_BOXES_CSV_BULK_IMPORTED",
+            after_state={"imported_count": imported_count, "updated_count": updated_count},
+            status_code=201,
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conflicto de unicidad al persistir Cajas NAP (código duplicado)",
+        ) from exc
 
     return OpticalBoxCsvCommitResponse(
         imported_count=imported_count,
@@ -583,9 +642,21 @@ async def update_optical_box(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Caja NAP no encontrada")
 
     update_data = payload.model_dump(exclude_unset=True)
+    if "box_code" in update_data and update_data["box_code"]:
+        stmt_dup = select(OpticalBox.id).where(
+            OpticalBox.tenant_id == tenant_id,
+            OpticalBox.box_code == update_data["box_code"],
+            OpticalBox.id != box.id,
+        )
+        if (await db.execute(stmt_dup)).scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Ya existe una Caja NAP con este código",
+            )
     for field, val in update_data.items():
         setattr(box, field, val)
 
+    await flush_or_handle_integrity(db, conflict_detail="Ya existe una Caja NAP con este código")
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -598,7 +669,7 @@ async def update_optical_box(
         after_state={"box_id": str(box.id), **update_data},
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail="Ya existe una Caja NAP con este código")
     await db.refresh(box)
 
     # Calcular ocupación
@@ -640,7 +711,11 @@ async def delete_optical_box(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Caja NAP no encontrada")
 
     await db.delete(box)
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar la caja NAP porque tiene dependencias activas",
+        fk_detail="No se puede eliminar la caja NAP porque tiene dependencias activas",
+    )
 
     await write_audit_log(
         session=db,

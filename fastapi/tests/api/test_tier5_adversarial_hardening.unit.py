@@ -504,6 +504,9 @@ async def test_maker_checker_policy_matrix_overrides_and_tenant_flag(fake_redis:
     bulk_db.flush = AsyncMock()
     bulk_db.commit = AsyncMock()
     bulk_db.refresh = AsyncMock()
+    bulk_db_res = MagicMock()
+    bulk_db_res.scalars.return_value.all.return_value = [rid]
+    bulk_db.execute = AsyncMock(return_value=bulk_db_res)
     with (
         patch("src.api.v1.bulk_and_updates._resolve_target_router_ids", AsyncMock(return_value=[rid])),
         patch("src.api.v1.bulk_and_updates._check_router_permission", AsyncMock()),
@@ -3608,6 +3611,8 @@ async def test_g15_l1_webfig_and_wifi_reject_path_traversal_and_query_injection_
     try:
         with (
             patch("src.api.deps.get_redis_client", return_value=fake_redis),
+            patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis),
+            patch("src.api.deps._load_user_overrides_from_db", AsyncMock(return_value={})),
             patch("src.api.v1.webfig_ip.get_router_and_client", ros_guard),
             patch("src.api.v1.webfig_firewall.get_router_and_client", ros_guard),
             patch("src.api.v1.webfig_system_tools.get_router_and_client", ros_guard),
@@ -3619,8 +3624,10 @@ async def test_g15_l1_webfig_and_wifi_reject_path_traversal_and_query_injection_
             patch("src.api.v1.wifi.get_router_and_client", ros_guard),
         ):
             for method, url, body in probes:
-                resp = await async_client.request(method, url, headers=hdrs, json=body)
+                req_hdrs = {**hdrs, "Idempotency-Key": str(uuid.uuid4())} if method != "GET" else hdrs
+                resp = await async_client.request(method, url, headers=req_hdrs, json=body)
                 assert resp.status_code == 400, f"Expected 400 for {method} {url}, got {resp.status_code}: {resp.text}"
+                assert "Idempotency-Key" not in resp.text
         ros_guard.assert_not_awaited()
     finally:
         app.dependency_overrides.pop(get_current_user_claims, None)
@@ -3941,3 +3948,3346 @@ async def test_g18_and_sweep_reject_dot_segments_and_path_traversal() -> None:
     client_mock.put.assert_not_awaited()
     client_mock.post.assert_not_awaited()
     client_mock.delete.assert_not_awaited()
+
+
+# ============================================================================
+# G19: WebFig L2 _compose_l2_item_path stripped_rest & bare "rest" Bypass Guard
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g19_webfig_l2_compose_item_path_blocks_rest_prefix_and_bare_rest(
+    async_client: AsyncClient,
+) -> None:
+    from src.db.session import get_tenant_db_session
+
+    for clean_p, item_id in (("rest", "user"), ("rest/ip", "service"), ("rest/rest/ip", "service")):
+        with pytest.raises(HTTPException) as exc_direct:
+            api_l2._compose_l2_item_path(clean_p, item_id)
+        assert exc_direct.value.status_code == 403
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    router_obj = Router(id=rid, tenant_id=tid, display_name="CCR-G19")
+    l3_claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.SUPPORT_L3.value,
+        "all_r": True,
+        "preferred_username": "noc_l3_g19",
+    }
+
+    fake_redis = FakeAsyncRedis()
+    await fake_redis.hset(
+        f"rg:{tid}:features",
+        mapping={"enforce_maker_checker": "0", "auto_safemode_enforced": "0"},
+    )
+    fake_db = AsyncMock()
+    r_res = MagicMock()
+    r_res.scalar_one_or_none.return_value = router_obj
+    fake_db.execute = AsyncMock(return_value=r_res)
+
+    ros_guard = AsyncMock(side_effect=AssertionError("RouterOS client should never be called on L2 rest/ bypass"))
+    hdrs = {"Authorization": "Bearer g19-unit"}
+
+    probes: list[tuple[str, str, dict[str, Any] | None]] = [
+        (
+            "PATCH",
+            f"/api/v1/routers/{rid}/webfig/layer2/resource/rest/ip/service",
+            {"attributes": {"disabled": "true"}},
+        ),
+        ("PATCH", f"/api/v1/routers/{rid}/webfig/layer2/resource/rest/user", {"attributes": {"disabled": "true"}}),
+        ("DELETE", f"/api/v1/routers/{rid}/webfig/layer2/resource/rest/ip/service", None),
+        (
+            "PATCH",
+            f"/api/v1/routers/{rid}/webfig/layer2/resource/rest/rest/ip/service",
+            {"attributes": {"disabled": "true"}},
+        ),
+        (
+            "POST",
+            f"/api/v1/routers/{rid}/webfig/layer2/bulk/rest/ip",
+            {"action": "disable", "item_ids": ["service"]},
+        ),
+        ("GET", f"/api/v1/routers/{rid}/webfig/layer2/resource/rest", None),
+    ]
+
+    app.dependency_overrides[get_current_user_claims] = lambda: l3_claims
+    app.dependency_overrides[get_tenant_db_session] = lambda: fake_db
+    try:
+        with (
+            patch("src.api.deps.get_redis_client", return_value=fake_redis),
+            patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis),
+            patch("src.api.deps._load_user_overrides_from_db", AsyncMock(return_value={})),
+            patch("src.api.v1.webfig_layer2.get_router_and_client", ros_guard),
+        ):
+            for method, url, body in probes:
+                req_hdrs = {**hdrs, "Idempotency-Key": str(uuid.uuid4())} if method != "GET" else hdrs
+                resp = await async_client.request(method, url, headers=req_hdrs, json=body)
+                assert resp.status_code == 403, f"Expected 403 for {method} {url}, got {resp.status_code}: {resp.text}"
+                assert "Idempotency-Key" not in resp.text
+        ros_guard.assert_not_awaited()
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G20: Cross-Subscriber Query-String Injection & Schema Validation
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g20_subscriber_schemas_and_queries_prevent_query_string_injection() -> None:
+    from pydantic import ValidationError
+
+    from src.api.v1 import field_ops as api_field_ops
+    from src.models.ipam import CustomerService, CustomerServiceTypeEnum, ONUModeEnum
+    from src.schemas.ipam import SubscriberDeviceCreate, SubscriberDeviceUpdate
+
+    rid = uuid.uuid4()
+    valid_create = SubscriberDeviceCreate(
+        router_id=rid,
+        endpoint_identifier="sub.01@isp.net",
+        pppoe_username="user@isp.net",
+        assigned_ipv4="10.0.0.1/24",
+    )
+    assert valid_create.endpoint_identifier == "sub.01@isp.net"
+    assert valid_create.pppoe_username == "user@isp.net"
+    assert valid_create.assigned_ipv4 == "10.0.0.1/24"
+
+    valid_update = SubscriberDeviceUpdate(
+        endpoint_identifier="host.local",
+        pppoe_username="user@isp.net",
+        assigned_ipv4="10.0.0.5",
+    )
+    assert valid_update.assigned_ipv4 == "10.0.0.5"
+
+    bad_identifiers = [
+        "x&name=SUB_victim",
+        "y&disabled=false",
+        "a=b",
+        "a?b=1",
+        "a#frag",
+        "../user/*1",
+        "a/b",
+        "a\\b",
+        "a%20b",
+        ".hidden",
+        "a b",
+        "a\x00b",
+        "x\uff06name=victim",
+    ]
+    for bad_val in bad_identifiers:
+        with pytest.raises(ValidationError):
+            SubscriberDeviceCreate(router_id=rid, endpoint_identifier=bad_val)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceCreate(router_id=rid, pppoe_username=bad_val)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(endpoint_identifier=bad_val)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(pppoe_username=bad_val)
+
+    for bad_ip in ("10.0.0.1&list=OTHER", "10.0.0.1?foo=bar", "not-an-ip", "2001:db8::1"):
+        with pytest.raises(ValidationError):
+            SubscriberDeviceCreate(router_id=rid, assigned_ipv4=bad_ip)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(assigned_ipv4=bad_ip)
+
+    captured_requests: list[tuple[str, str, list[tuple[str, str]]]] = []
+
+    def _mock_transport_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append((request.method, request.url.path, list(request.url.params.multi_items())))
+        if request.url.path.endswith("/rest/ip/firewall/address-list") and request.method == "GET":
+            return httpx.Response(200, json=[{".id": "*AL1", "address": "10.20.30.40"}])
+        if request.url.path.endswith("/rest/queue/simple") and request.method == "GET":
+            return httpx.Response(200, json=[{".id": "*Q1", "name": "SUB_x&name=SUB_victim"}])
+        if request.url.path.endswith("/rest/ppp/active") and request.method == "GET":
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json={})
+
+    real_client = MikrotikRestClient(
+        host="198.51.100.10",
+        username="api",
+        password="pw",  # nosec B106
+        use_ssl=False,
+    )
+    real_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_transport_handler))
+    real_client._owns_client = True
+
+    tid = uuid.uuid4()
+    sid = uuid.uuid4()
+    prof_id = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g20",
+    }
+    prof = BandwidthProfile(
+        id=prof_id,
+        tenant_id=tid,
+        name="100M",
+        rate_down_kbps=100000,
+        rate_up_kbps=50000,
+        burst_down_kbps=0,
+        burst_up_kbps=0,
+        burst_threshold_down_kbps=0,
+        burst_threshold_up_kbps=0,
+        burst_time_seconds=8,
+        priority=4,
+    )
+    dev = SubscriberDevice(
+        id=sid,
+        tenant_id=tid,
+        router_id=rid,
+        endpoint_identifier="x&name=SUB_victim",
+        assigned_ipv4="10.20.30.40",
+        bandwidth_profile_id=prof_id,
+        status="ACTIVE",
+    )
+    dev.bandwidth_profile = prof
+
+    db_mock = AsyncMock()
+    res_dev = MagicMock()
+    res_dev.scalar_one_or_none.return_value = dev
+    res_prof = MagicMock()
+    res_prof.scalar_one_or_none.return_value = prof
+
+    async def _no_safemode(**kwargs: Any) -> Any:
+        return await kwargs["coro_fn"]()
+
+    with (
+        patch("src.api.v1.network_services.get_router_and_client", AsyncMock(return_value=(MagicMock(), real_client))),
+        patch("src.api.v1.network_services.intercept_maker_checker_if_needed", AsyncMock(return_value=None)),
+        patch("src.api.v1.network_services.execute_safe_mutation", AsyncMock(side_effect=_no_safemode)),
+        patch("src.api.v1.network_services.write_audit_log", make_asserting_audit_mock()) as mock_g20_audit,
+        patch("src.api.v1.network_services.publish_network_service_event", AsyncMock()),
+    ):
+        db_mock.execute = AsyncMock(return_value=res_dev)
+        await api_network_services._execute_isolate_network_service(
+            service_id=sid,
+            idempotency_key=str(uuid.uuid4()),
+            db=db_mock,
+            claims=claims,
+        )
+        await real_client.close()
+        real_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_transport_handler))
+        dev.status = CustomerServiceStatusEnum.SUSPENDED
+        await api_network_services._execute_restore_network_service(
+            service_id=sid,
+            idempotency_key=str(uuid.uuid4()),
+            db=db_mock,
+            claims=claims,
+        )
+        await real_client.close()
+        real_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_transport_handler))
+        db_mock.execute = AsyncMock(side_effect=[res_dev, res_prof])
+        from src.schemas.network_services import ChangeRateLimitRequest
+
+        await api_network_services._execute_change_network_service_rate_limit(
+            service_id=sid,
+            payload=ChangeRateLimitRequest(bandwidth_profile_id=prof_id),
+            idempotency_key=str(uuid.uuid4()),
+            db=db_mock,
+            claims=claims,
+        )
+        await real_client.close()
+        assert mock_g20_audit.await_count == 3
+        assert mock_g20_audit.await_args.kwargs["actor_username"] == "admin_g20"
+
+    real_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_transport_handler))
+    svc_probe = CustomerService(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        router_id=rid,
+        endpoint_identifier="x&name=admin_pppoe",
+        service_type=CustomerServiceTypeEnum.PPPOE,
+        onu_mode=ONUModeEnum.ROUTER,
+    )
+    await api_field_ops._probe_session_details(real_client, svc_probe)
+    await real_client.close()
+
+    queue_queries = [
+        items for method, path, items in captured_requests if method == "GET" and path == "/rest/queue/simple"
+    ]
+    assert len(queue_queries) == 3
+    for q_items in queue_queries:
+        assert q_items == [("name", "SUB_x&name=SUB_victim")]
+
+    addr_queries = [
+        items
+        for method, path, items in captured_requests
+        if method == "GET" and path == "/rest/ip/firewall/address-list"
+    ]
+    assert len(addr_queries) == 2
+    for a_items in addr_queries:
+        assert a_items == [("list", "AISLADOS_TECNICO"), ("address", "10.20.30.40")]
+
+    ppp_queries = [items for method, path, items in captured_requests if method == "GET" and path == "/rest/ppp/active"]
+    assert ppp_queries == [[("name", "x&name=admin_pppoe")]]
+
+
+# ============================================================================
+# G21: NFKC(unquote(...)) Ordering in MikrotikRestClient & RBAC Checker
+# ============================================================================
+
+
+def test_g21_nfkc_after_unquote_blocks_encoded_fullwidth_dot_traversal() -> None:
+    from src.rbac.checker import classify_critical_mikrotik_operation
+
+    assert (
+        classify_critical_mikrotik_operation("POST", "/rest/system/%EF%BC%8E/reboot", {})
+        == CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
+    )
+    assert (
+        classify_critical_mikrotik_operation("PATCH", "/rest/ip/%EF%BC%8E/service/*1", {})
+        == CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE
+    )
+
+    ros_client = MikrotikRestClient(host="198.51.100.10", username="api", password="pw")  # nosec B106
+    for encoded_dot_path in ("system/%EF%BC%8E/reboot", "system/%EF%BC%8E%EF%BC%8E/user/*1"):
+        with pytest.raises(ValueError):
+            ros_client._build_url(encoded_dot_path)
+
+
+# ============================================================================
+# G22: Repeated 'rest/' Prefix & Bare 'rest' Rejection Across MCP, Bulk & Approvals
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g22_repeated_rest_prefixes_and_bare_rest_blocked_across_all_validators() -> None:
+    from src.core.dispatch_security import _normalize_dispatch_path, strip_leading_rest_prefixes
+    from src.db.session import get_tenant_db_session
+    from src.services.mcp_tools.approvals import _validate_propose_ros_path
+
+    assert strip_leading_rest_prefixes("/REST/rest/ip/firewall/filter/") == "ip/firewall/filter"
+    assert _validate_propose_ros_path("rest/rest/ip/firewall/filter") == "/ip/firewall/filter"
+    assert api_bulk._validate_bulk_step_endpoint("rest/rest/ip/firewall/filter") == "ip/firewall/filter"
+    assert api_approvals._normalize_rest_path("rest/rest/ip/firewall/filter") == "ip/firewall/filter"
+    assert _normalize_dispatch_path("rest/rest/ip/firewall/filter") == "ip/firewall/filter"
+
+    forbidden_vectors = (
+        "rest/rest/user/add",
+        "rest/rest/system/reset-configuration",
+        "rest/rest/system/license",
+        "REST/rest/user",
+        "rest/rest/user.export",
+        "rest",
+        "rest/rest",
+        "/rest/",
+    )
+    for bad_path in forbidden_vectors:
+        with pytest.raises(HTTPException) as exc_mcp:
+            _validate_propose_ros_path(bad_path)
+        assert exc_mcp.value.status_code == 403, f"MCP allowed {bad_path}: {exc_mcp.value}"
+
+        with pytest.raises(HTTPException) as exc_bulk:
+            api_bulk._validate_bulk_step_endpoint(bad_path)
+        assert exc_bulk.value.status_code == 403, f"Bulk allowed {bad_path}: {exc_bulk.value}"
+
+    for bare_rest in ("rest", "rest/rest", "/rest/", "rest/rest/"):
+        with pytest.raises(ValueError):
+            api_approvals._normalize_rest_path(bare_rest)
+        with pytest.raises(ValueError):
+            _normalize_dispatch_path(bare_rest)
+
+    # Full MCP HTTP call with ros_path='rest/rest/user/add' must return 403 error and never persist ApprovalRequest
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    router_obj = Router(id=rid, tenant_id=tid, display_name="CCR-G22")
+    mcp_claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.SERVICE_ACCOUNT.value,
+        "scope": "mcp_only",
+        "all_r": True,
+        "preferred_username": "mcp_agent_g22",
+    }
+    fake_db = AsyncMock()
+    r_res = MagicMock()
+    r_res.scalar_one_or_none.return_value = router_obj
+    fake_db.execute = AsyncMock(return_value=r_res)
+
+    async def _raise_if_called(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("No debe crearse ApprovalRequest en ruta prohibida")
+
+    with (
+        patch("src.api.v1.mcp.get_tenant_db_session", return_value=fake_db),
+        patch("src.services.mcp_tools.approvals.create_mcp_approval_request", side_effect=_raise_if_called),
+    ):
+        app.dependency_overrides[get_current_user_claims] = lambda: mcp_claims
+        app.dependency_overrides[get_tenant_db_session] = lambda: fake_db
+        try:
+            from src.services.mcp_tools.approvals import handle_propose_network_change
+
+            for attack_path in (
+                "rest/rest/user/add",
+                "rest/rest/system/reset-configuration",
+                "rest/rest/system/license",
+                "REST/rest/user",
+                "rest",
+            ):
+                with pytest.raises(HTTPException) as exc_handler:
+                    await handle_propose_network_change(
+                        db=fake_db,
+                        tenant_id=tid,
+                        user_id=uid,
+                        claims=mcp_claims,
+                        args={
+                            "router_id": str(rid),
+                            "http_method": "POST",
+                            "ros_path": attack_path,
+                            "payload": {"name": "backdoor_admin", "group": "full"},
+                            "justification": "G22 adversarial test",
+                        },
+                    )
+                assert exc_handler.value.status_code == 403
+        finally:
+            app.dependency_overrides.pop(get_current_user_claims, None)
+            app.dependency_overrides.pop(get_tenant_db_session, None)
+
+    fake_db.add.assert_not_called()
+    fake_db.commit.assert_not_awaited()
+
+
+# ============================================================================
+# G23: Subscriber CSV Preview/Commit Validation & RouterOS Queue Script Escaping
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g23_subscriber_csv_commit_validation_preview_preservation_and_script_escaping(
+    async_client: AsyncClient,
+) -> None:
+    from pydantic import ValidationError
+
+    from src.db.session import get_tenant_db_session
+    from src.schemas.ipam import SubscriberCsvRowPreview
+
+    # 1. Schema validation: is_valid=True enforces strict rules; is_valid=False preserves preview rows
+    bad_valid_cases: list[dict[str, Any]] = [
+        {"endpoint_identifier": "CLI-1", "router_name": "R1", "service_status": "BOGUS_ENUM", "is_valid": True},
+        {"endpoint_identifier": "A" * 65, "router_name": "R1", "service_status": "ACTIVE", "is_valid": True},
+        {
+            "endpoint_identifier": 'evil" /system reboot',
+            "router_name": "R1",
+            "service_status": "ACTIVE",
+            "is_valid": True,
+        },
+        {
+            "endpoint_identifier": "CLI-1",
+            "router_name": "R1",
+            "assigned_ipv4": "10.0.0.1/24",
+            "service_status": "ACTIVE",
+            "is_valid": True,
+        },
+        {
+            "endpoint_identifier": "CLI-1",
+            "router_name": "R1",
+            "onu_mac_address": "NOT-A-MAC",
+            "service_status": "ACTIVE",
+            "is_valid": True,
+        },
+        {
+            "endpoint_identifier": "CLI-1",
+            "router_name": "R1",
+            "box_port_number": 99,
+            "service_status": "ACTIVE",
+            "is_valid": True,
+        },
+        {
+            "endpoint_identifier": "CLI-1",
+            "router_name": "R1",
+            "latitude": float("nan"),
+            "longitude": -66.9,
+            "service_status": "ACTIVE",
+            "is_valid": True,
+        },
+    ]
+    for bad_case in bad_valid_cases:
+        with pytest.raises(ValidationError):
+            SubscriberCsvRowPreview(row_number=2, **bad_case)
+
+    invalid_preview = SubscriberCsvRowPreview(
+        row_number=2,
+        endpoint_identifier='bad"ep',
+        router_name="R1",
+        service_status="BOGUS_ENUM",
+        is_valid=False,
+        errors=["Identificador inválido"],
+    )
+    assert invalid_preview.is_valid is False
+
+    # 2. HTTP dry-run & commit tests
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    router_obj = Router(id=rid, tenant_id=tid, display_name="OLT-G23", ros_identity="OLT-G23", api_base_url="10.0.0.1")
+    existing_sub = SubscriberDevice(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        router_id=rid,
+        endpoint_identifier="CLI-EXISTING",
+        device_serial="SN-EXISTING",
+    )
+    admin_claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "all_r": True,
+        "preferred_username": "admin_g23",
+    }
+
+    fake_redis = FakeAsyncRedis()
+    await fake_redis.hset(f"rg:{tid}:features", mapping={"enforce_maker_checker": "0"})
+
+    def _make_csv_db() -> AsyncMock:
+        res_routers = MagicMock()
+        res_routers.scalars.return_value.all.return_value = [router_obj]
+        res_boxes = MagicMock()
+        res_boxes.scalars.return_value.all.return_value = []
+        res_subs = MagicMock()
+        res_subs.scalars.return_value.all.return_value = [existing_sub]
+        db_mock = AsyncMock()
+        db_mock.execute = AsyncMock(side_effect=[res_routers, res_boxes, res_subs])
+        db_mock.add = MagicMock()
+        db_mock.flush = AsyncMock()
+        db_mock.commit = AsyncMock()
+        return db_mock
+
+    hdrs = {"Authorization": "Bearer g23-unit"}
+    app.dependency_overrides[get_current_user_claims] = lambda: admin_claims
+    try:
+        with (
+            patch("src.api.deps.get_redis_client", return_value=fake_redis),
+            patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis),
+            patch("src.api.deps._load_user_overrides_from_db", AsyncMock(return_value={})),
+            patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_audit,
+        ):
+            # 2a. CSV dry-run with mixed valid + invalid rows (injection, >64, NaN, bad status) returns 200 without crashing
+            csv_body = (
+                "endpoint_identifier,onu_serial_number,onu_mac_address,assigned_ipv4,router_name,"
+                "optical_box_name,box_port_number,latitude,longitude,service_status\n"
+                "CLI-OK-01,HWTC00000001,AA:BB:CC:11:22:33,,OLT-G23,,1,10.48,-66.90,ACTIVE\n"
+                'evil"ep,HWTC00000002,AA:BB:CC:11:22:34,,OLT-G23,,2,10.48,-66.90,ACTIVE\n'
+                f"{'A' * 65},HWTC00000003,AA:BB:CC:11:22:35,,OLT-G23,,3,NaN,-66.90,BOGUS_ENUM\n"
+            ).encode("utf-8")
+            db_dry = _make_csv_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_dry
+            resp_dry = await async_client.post(
+                "/api/v1/subscriber-devices/import-csv/dry-run",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                files={"file": ("subs.csv", csv_body, "text/csv")},
+            )
+            assert resp_dry.status_code == 200, resp_dry.text
+            dry_data = resp_dry.json()
+            assert dry_data["total_rows"] == 3
+            assert dry_data["valid_rows_count"] == 1
+            assert dry_data["invalid_rows_count"] == 2
+            assert dry_data["can_proceed"] is False
+            assert dry_data["rows"][1]["is_valid"] is False
+            assert dry_data["rows"][2]["is_valid"] is False
+
+            # 2b. JSON import-csv/commit rejects BOGUS_ENUM, >64 chars, injection with 422 (never 500 or 200)
+            for bad_row in (
+                {
+                    "row_number": 2,
+                    "endpoint_identifier": "CLI-BAD-ENUM",
+                    "router_name": "OLT-G23",
+                    "service_status": "BOGUS_ENUM",
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "endpoint_identifier": 'evil" /system reboot # ' + ("A" * 60),
+                    "router_name": "OLT-G23",
+                    "service_status": "ACTIVE",
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "endpoint_identifier": 'bad"ep$x',
+                    "router_name": "OLT-G23",
+                    "service_status": "ACTIVE",
+                    "is_valid": True,
+                },
+            ):
+                db_bad = _make_csv_db()
+                app.dependency_overrides[get_tenant_db_session] = lambda db_b=db_bad: db_b
+                resp_bad = await async_client.post(
+                    "/api/v1/subscriber-devices/import-csv/commit",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"rows": [bad_row]},
+                )
+                assert resp_bad.status_code == 422, f"Expected 422, got {resp_bad.status_code}: {resp_bad.text}"
+
+            # 2c. JSON import-csv/commit rejects duplicate endpoint_identifier with 409 Conflict (never 500)
+            db_dup = _make_csv_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_dup
+            resp_dup = await async_client.post(
+                "/api/v1/subscriber-devices/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "rows": [
+                        {
+                            "row_number": 2,
+                            "endpoint_identifier": "CLI-EXISTING",
+                            "router_name": "OLT-G23",
+                            "service_status": "ACTIVE",
+                            "is_valid": True,
+                        }
+                    ]
+                },
+            )
+            assert resp_dup.status_code == 409, resp_dup.text
+
+            # 2d. JSON import-csv/commit succeeds for valid row and emits WORM audit log
+            db_ok = _make_csv_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+            resp_ok = await async_client.post(
+                "/api/v1/subscriber-devices/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "rows": [
+                        {
+                            "row_number": 2,
+                            "endpoint_identifier": "CLI-VALID-99",
+                            "router_name": "OLT-G23",
+                            "service_status": "ACTIVE",
+                            "is_valid": True,
+                        }
+                    ]
+                },
+            )
+            assert resp_ok.status_code == 200, resp_ok.text
+            assert resp_ok.json()["imported_count"] == 1
+            assert mock_audit.await_count == 1
+            assert mock_audit.await_args.kwargs["event_action"] == "SUBSCRIBERS_CSV_BULK_IMPORTED"
+            assert mock_audit.await_args.kwargs["actor_username"] == "admin_g23"
+
+            # 3. mikrotik-queue-script escapes ", $, \, and strips control/newlines
+            dev_id = uuid.uuid4()
+            prof_id = uuid.uuid4()
+            legacy_evil_dev = SubscriberDevice(
+                id=dev_id,
+                tenant_id=tid,
+                router_id=rid,
+                endpoint_identifier='cli1" /system reboot\n$x\\y',
+                bandwidth_profile_id=prof_id,
+            )
+            prof_obj = BandwidthProfile(
+                id=prof_id,
+                tenant_id=tid,
+                name="PLAN-50M",
+                rate_down_kbps=50000,
+                rate_up_kbps=50000,
+                burst_down_kbps=0,
+                burst_up_kbps=0,
+                burst_threshold_down_kbps=0,
+                burst_threshold_up_kbps=0,
+                burst_time_seconds=8,
+                priority=4,
+                queue_type='pcq"bad$type\n',
+            )
+            res_d = MagicMock()
+            res_d.scalar_one_or_none.return_value = legacy_evil_dev
+            res_p = MagicMock()
+            res_p.scalar_one_or_none.return_value = prof_obj
+            db_script = AsyncMock()
+            db_script.execute = AsyncMock(side_effect=[res_d, res_p])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_script
+            resp_script = await async_client.get(
+                f"/api/v1/subscriber-devices/{dev_id}/mikrotik-queue-script",
+                headers=hdrs,
+            )
+            assert resp_script.status_code == 200, resp_script.text
+            cmd = resp_script.json()["command"]
+            assert "\n" not in cmd
+            assert 'name="SUB_cli1\\" /system reboot\\$x\\\\y"' in cmd
+            assert 'target="cli1\\" /system reboot\\$x\\\\y"' in cmd
+            assert 'queue="pcq\\"bad\\$type/pcq\\"bad\\$type"' in cmd
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G24: OpticalBox CSV Preview/Commit Bounds, NaN/Inf Sanitization & Inventory Sibling
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g24_optical_boxes_csv_validation_nan_sanitization_and_inventory_sibling(
+    async_client: AsyncClient,
+) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from pydantic import ValidationError
+
+    from src.db.session import get_tenant_db_session
+    from src.models.ipam import OpticalBox
+    from src.schemas.inventory import CsvCommitRowItem
+    from src.schemas.ipam import OpticalBoxCreate, OpticalBoxCsvRowPreview, OpticalBoxUpdate
+
+    # 1. Schema validation: OpticalBoxCsvRowPreview(is_valid=True) & OpticalBoxCreate reject bad bounds/enums
+    rid = uuid.uuid4()
+    bad_preview_cases: list[dict[str, Any]] = [
+        {"box_code": "A" * 120, "router_name": "OLT-1", "latitude": 10.0, "longitude": -66.0, "is_valid": True},
+        {"box_code": "   ", "router_name": "OLT-1", "latitude": 10.0, "longitude": -66.0, "is_valid": True},
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "capacity_ports": -99,
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "is_valid": True,
+        },
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "splitter_ratio": "BOGUS" * 10,
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "is_valid": True,
+        },
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "installation_type": "BOGUS" * 15,
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "is_valid": True,
+        },
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "input_power_dbm": float("nan"),
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "is_valid": True,
+        },
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "input_power_dbm": -99.0,
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "is_valid": True,
+        },
+        {"box_code": "NAP-1", "router_name": "OLT-1", "latitude": 9999.0, "longitude": -66.0, "is_valid": True},
+        {"box_code": "NAP-1", "router_name": "OLT-1", "latitude": 10.0, "longitude": float("inf"), "is_valid": True},
+        {
+            "box_code": "NAP-1",
+            "router_name": "OLT-1",
+            "latitude": 10.0,
+            "longitude": -66.0,
+            "physical_location": "X" * 256,
+            "is_valid": True,
+        },
+    ]
+    for bad_case in bad_preview_cases:
+        with pytest.raises(ValidationError):
+            OpticalBoxCsvRowPreview(row_number=2, **bad_case)
+
+    with pytest.raises(ValidationError):
+        OpticalBoxCreate(
+            router_id=rid,
+            box_code="A" * 65,
+            capacity_ports=-1,
+            splitter_ratio="BOGUS",
+            installation_type="BOGUS",
+            latitude=Decimal("10.0"),
+            longitude=Decimal("-66.0"),
+        )
+    for bad_create_patch in (
+        {"box_code": "   "},
+        {"status": "BOGUS"},
+        {"brand": "B" * 65},
+        {"input_power_dbm": Decimal("-99.0")},
+        {"latitude": Decimal("91.0")},
+        {"longitude": Decimal("181.0")},
+    ):
+        base_create: dict[str, Any] = {
+            "router_id": rid,
+            "box_code": "NAP-C-1",
+            "brand": "Huawei",
+            "model": "FAT-16",
+            "capacity_ports": 16,
+            "splitter_ratio": "1:16",
+            "installation_type": "POLE",
+            "physical_location": "Poste 1",
+            "input_power_dbm": Decimal("-18.0"),
+            "latitude": Decimal("10.0"),
+            "longitude": Decimal("-66.0"),
+            "status": "ACTIVE",
+        }
+        base_create.update(bad_create_patch)
+        with pytest.raises(ValidationError):
+            OpticalBoxCreate(**base_create)
+
+    ok_update = OpticalBoxUpdate(
+        box_code="NAP-U-1",
+        brand="ZTE",
+        model="ODB-8",
+        capacity_ports=8,
+        splitter_ratio="1:8",
+        installation_type="FACADE",
+        physical_location="Fachada 2",
+        input_power_dbm=Decimal("-16.5"),
+        latitude=Decimal("10.5"),
+        longitude=Decimal("-66.5"),
+        status="MAINTENANCE",
+    )
+    assert ok_update.status == "MAINTENANCE"
+    none_update = OpticalBoxUpdate()
+    assert none_update.box_code is None
+    for bad_upd_patch in (
+        {"box_code": "   "},
+        {"capacity_ports": 99},
+        {"splitter_ratio": "BOGUS"},
+        {"installation_type": "BOGUS"},
+        {"physical_location": "L" * 256},
+        {"input_power_dbm": Decimal("25.0")},
+        {"latitude": Decimal("-95.0")},
+        {"longitude": Decimal("185.0")},
+        {"status": "BOGUS"},
+    ):
+        with pytest.raises(ValidationError):
+            OpticalBoxUpdate(**bad_upd_patch)
+
+    # Preview preservation when is_valid=False
+    invalid_preview = OpticalBoxCsvRowPreview(
+        row_number=2,
+        box_code="NAP-BAD",
+        router_name="OLT-1",
+        capacity_ports=-5,
+        splitter_ratio="INVALID",
+        installation_type="INVALID",
+        latitude=0.0,
+        longitude=0.0,
+        is_valid=False,
+        errors=["Fila inválida"],
+    )
+    assert invalid_preview.is_valid is False
+
+    # Sibling CsvCommitRowItem rejects overlength tag (>48) & whitespace-only display_name
+    for bad_inv_patch in ({"tags": ["A" * 60]}, {"display_name": "   "}, {"network_role": "  "}):
+        inv_payload: dict[str, Any] = {
+            "display_name": "R-OK",
+            "api_base_url": "https://203.0.113.10",
+            "api_password": "test-g24-password",  # qa-secret-fixture-ok
+            "physical_location": "Sede",
+            "online_since_date": date(2026, 1, 1),
+            "serial_number": "SN-OK",
+        }
+        inv_payload.update(bad_inv_patch)
+        with pytest.raises(ValidationError):
+            CsvCommitRowItem(**inv_payload)
+
+    # 2. HTTP tests for optical-boxes dry-run & commit + inventory multipart commit
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    router_obj = Router(id=rid, tenant_id=tid, display_name="OLT-G24", ros_identity="OLT-G24", api_base_url="10.0.0.2")
+    admin_claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "all_r": True,
+        "preferred_username": "admin_g24",
+    }
+    fake_redis = FakeAsyncRedis()
+    await fake_redis.hset(f"rg:{tid}:features", mapping={"isp_module_enabled": "1", "enforce_maker_checker": "0"})
+
+    def _make_box_db(existing: list[OpticalBox] | None = None) -> AsyncMock:
+        res_routers = MagicMock()
+        res_routers.scalars.return_value.all.return_value = [router_obj]
+        res_boxes = MagicMock()
+        res_boxes.scalars.return_value.all.return_value = existing or []
+        db_mock = AsyncMock()
+        db_mock.execute = AsyncMock(side_effect=[res_routers, res_boxes])
+
+        def _add_side_effect(obj: Any) -> None:
+            if getattr(obj, "id", None) is None:
+                obj.id = uuid.uuid4()
+
+        db_mock.add = MagicMock(side_effect=_add_side_effect)
+        db_mock.flush = AsyncMock()
+        db_mock.commit = AsyncMock()
+        db_mock.rollback = AsyncMock()
+        return db_mock
+
+    hdrs = {"Authorization": "Bearer g24-unit"}
+    app.dependency_overrides[get_current_user_claims] = lambda: admin_claims
+    try:
+        with (
+            patch("src.api.deps.get_redis_client", return_value=fake_redis),
+            patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis),
+            patch("src.api.deps._load_user_overrides_from_db", AsyncMock(return_value={})),
+            patch("src.api.v1.optical_boxes.write_audit_log", make_asserting_audit_mock()) as mock_box_audit,
+        ):
+            # 2a. dry-run with input_power_dbm="NaN", latitude="inf", duplicate box_code, invalid power/coords/location
+            csv_body = (
+                "box_code,router_name,capacity_ports,splitter_ratio,installation_type,"
+                "input_power_dbm,latitude,longitude,physical_location\n"
+                "NAP-G24-OK,OLT-G24,16,1:16,POLE,-18.5,10.48,-66.90,Poste 1\n"
+                "NAP-G24-NAN,OLT-G24,16,1:16,POLE,NaN,10.48,-66.90,Poste 2\n"
+                "NAP-G24-INF,OLT-G24,16,1:16,POLE,-18.5,inf,-66.90,Poste 3\n"
+                f"NAP-G24-OK,,abc,1:16,POLE,not-a-num,,,{'X' * 256}\n"
+                f"{'B' * 65},{'R' * 129},16,1:16,POLE,-18.5,bad,bad,Poste 5\n"
+            ).encode("utf-8")
+            db_dry = _make_box_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_dry
+            resp_dry = await async_client.post(
+                "/api/v1/optical-boxes/import-csv/dry-run",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                files={"file": ("boxes.csv", csv_body, "text/csv")},
+            )
+            assert resp_dry.status_code == 200, resp_dry.text
+            dry_data = resp_dry.json()
+            assert dry_data["total_rows"] == 5
+            assert dry_data["valid_rows_count"] == 1
+            assert dry_data["invalid_rows_count"] == 4
+            assert dry_data["can_proceed"] is False
+            assert dry_data["rows"][1]["is_valid"] is False
+            assert dry_data["rows"][1]["input_power_dbm"] is None
+            assert any("Potencia óptica" in err for err in dry_data["rows"][1]["errors"])
+            assert dry_data["rows"][2]["is_valid"] is False
+            assert any("Coordenadas GPS" in err for err in dry_data["rows"][2]["errors"])
+            assert dry_data["rows"][3]["is_valid"] is False
+            assert dry_data["rows"][4]["is_valid"] is False
+
+            # 2b. JSON commit rejects out-of-bounds/overlength/invalid enum payloads with 422
+            bad_json_rows = [
+                {
+                    "row_number": 2,
+                    "box_code": "A" * 120,
+                    "router_name": "OLT-G24",
+                    "capacity_ports": 16,
+                    "splitter_ratio": "1:16",
+                    "installation_type": "POLE",
+                    "latitude": 10.48,
+                    "longitude": -66.90,
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "box_code": "NAP-NEG-CAP",
+                    "router_name": "OLT-G24",
+                    "capacity_ports": -99,
+                    "splitter_ratio": "1:16",
+                    "installation_type": "POLE",
+                    "latitude": 10.48,
+                    "longitude": -66.90,
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "box_code": "NAP-BAD-SPLIT",
+                    "router_name": "OLT-G24",
+                    "capacity_ports": 16,
+                    "splitter_ratio": "BOGUS" * 10,
+                    "installation_type": "POLE",
+                    "latitude": 10.48,
+                    "longitude": -66.90,
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "box_code": "NAP-BAD-INST",
+                    "router_name": "OLT-G24",
+                    "capacity_ports": 16,
+                    "splitter_ratio": "1:16",
+                    "installation_type": "BOGUS" * 15,
+                    "latitude": 10.48,
+                    "longitude": -66.90,
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "box_code": "NAP-BAD-COORD",
+                    "router_name": "OLT-G24",
+                    "capacity_ports": 16,
+                    "splitter_ratio": "1:16",
+                    "installation_type": "POLE",
+                    "latitude": 9999.0,
+                    "longitude": 9999.0,
+                    "is_valid": True,
+                },
+                {
+                    "row_number": 2,
+                    "box_code": "NAP-BAD-PWR",
+                    "router_name": "OLT-G24",
+                    "capacity_ports": 16,
+                    "splitter_ratio": "1:16",
+                    "installation_type": "POLE",
+                    "input_power_dbm": -99.0,
+                    "latitude": 10.48,
+                    "longitude": -66.90,
+                    "is_valid": True,
+                },
+            ]
+            for bad_row in bad_json_rows:
+                db_bad = _make_box_db()
+                app.dependency_overrides[get_tenant_db_session] = lambda db_b=db_bad: db_b
+                resp_bad = await async_client.post(
+                    "/api/v1/optical-boxes/import-csv/commit",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"rows": [bad_row]},
+                )
+                assert resp_bad.status_code == 422, f"Expected 422, got {resp_bad.status_code}: {resp_bad.text}"
+
+            # 2c. JSON commit rejects duplicate box_code within same batch with 409 Conflict
+            dup_row = {
+                "row_number": 2,
+                "box_code": "NAP-DUP-BATCH",
+                "router_name": "OLT-G24",
+                "capacity_ports": 16,
+                "splitter_ratio": "1:16",
+                "installation_type": "POLE",
+                "latitude": 10.48,
+                "longitude": -66.90,
+                "is_valid": True,
+            }
+            db_dup = _make_box_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_dup
+            resp_dup = await async_client.post(
+                "/api/v1/optical-boxes/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"rows": [dup_row, {**dup_row, "row_number": 3}]},
+            )
+            assert resp_dup.status_code == 409, resp_dup.text
+
+            # 2d. JSON commit succeeds cleanly for valid row and records WORM audit
+            db_ok = _make_box_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+            resp_ok = await async_client.post(
+                "/api/v1/optical-boxes/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "rows": [
+                        {
+                            "row_number": 2,
+                            "box_code": "NAP-G24-VALID",
+                            "router_name": "OLT-G24",
+                            "capacity_ports": 16,
+                            "splitter_ratio": "1:16",
+                            "installation_type": "POLE",
+                            "input_power_dbm": -18.5,
+                            "latitude": 10.48,
+                            "longitude": -66.90,
+                            "physical_location": "Poste G24",
+                            "is_valid": True,
+                        }
+                    ]
+                },
+            )
+            assert resp_ok.status_code == 200, resp_ok.text
+            assert resp_ok.json()["imported_count"] == 1
+            assert mock_box_audit.await_count == 1
+            assert mock_box_audit.await_args.kwargs["event_action"] == "OPTICAL_BOXES_CSV_BULK_IMPORTED"
+            assert mock_box_audit.await_args.kwargs["actor_username"] == "admin_g24"
+
+            # 2d-extra. JSON commit rejects unknown router with 422 and maps IntegrityError to 409
+            db_unk = _make_box_db()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_unk
+            resp_unk = await async_client.post(
+                "/api/v1/optical-boxes/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "rows": [
+                        {
+                            "row_number": 2,
+                            "box_code": "NAP-G24-UNK",
+                            "router_name": "UNKNOWN-OLT",
+                            "capacity_ports": 16,
+                            "splitter_ratio": "1:16",
+                            "installation_type": "POLE",
+                            "latitude": 10.48,
+                            "longitude": -66.90,
+                            "is_valid": True,
+                        }
+                    ]
+                },
+            )
+            assert resp_unk.status_code == 422, resp_unk.text
+
+            from sqlalchemy.exc import IntegrityError
+
+            db_race = _make_box_db()
+            db_race.flush = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception("uq_optical_boxes_tenant_code")))
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_race
+            resp_race = await async_client.post(
+                "/api/v1/optical-boxes/import-csv/commit",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "rows": [
+                        {
+                            "row_number": 2,
+                            "box_code": "NAP-G24-RACE",
+                            "router_name": "OLT-G24",
+                            "capacity_ports": 16,
+                            "splitter_ratio": "1:16",
+                            "installation_type": "POLE",
+                            "latitude": 10.48,
+                            "longitude": -66.90,
+                            "is_valid": True,
+                        }
+                    ]
+                },
+            )
+            assert resp_race.status_code == 409, resp_race.text
+            db_race.rollback.assert_awaited_once()
+
+            # 2e. Inventory sibling: multipart CSV commit with out-of-range latitude returns 422 (not 500)
+            inv_csv = (
+                "display_name,api_base_url,api_username,api_password,physical_location,serial_number,latitude,longitude\n"
+                "R-G24,https://203.0.113.20,rosgrid_api_admin,test-g24-pw,Sede,SN-G24,999.0,-66.9\n"
+            ).encode("utf-8")
+            res_serials = MagicMock()
+            res_serials.scalars.return_value.all.return_value = []
+            db_inv = AsyncMock()
+            db_inv.execute = AsyncMock(return_value=res_serials)
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_inv
+            with patch("src.api.v1.inventory._check_tenant_router_quota", AsyncMock(return_value=None)):
+                resp_inv = await async_client.post(
+                    "/api/v1/inventory/import-csv/commit",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    files={"file": ("routers.csv", inv_csv, "text/csv")},
+                )
+            assert resp_inv.status_code == 422, resp_inv.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G25: Cross-Tenant FK Ownership Checks & Clean IntegrityError Handling
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g25_cross_tenant_and_missing_fk_rejected_and_integrity_error_mapped() -> None:
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.inventory import Router
+    from src.models.ipam import CustomerServiceStatusEnum, CustomerServiceTypeEnum, ONUModeEnum, SubscriberDevice
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    dev_id = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g25",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g25-dummy"}
+
+    def _empty_result() -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = None
+        r.scalars.return_value.all.return_value = []
+        return r
+
+    def _row_result(row: Any) -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = row
+        r.scalars.return_value.all.return_value = [row]
+        return r
+
+    fake_router = Router(
+        id=rid,
+        tenant_id=tid,
+        display_name="R-G25",
+        api_base_url="https://203.0.113.25:443",
+        api_port=443,
+        network_role="EDGE_BGP",
+        physical_location="NOC",
+        serial_number="SN-G25",
+    )
+    fake_device = SubscriberDevice(
+        id=dev_id,
+        tenant_id=tid,
+        router_id=rid,
+        endpoint_identifier="sub-g25",
+        service_type=CustomerServiceTypeEnum.PPPOE,
+        onu_mode=ONUModeEnum.ROUTER,
+        status=CustomerServiceStatusEnum.ACTIVE,
+        last_reachability_status="ONLINE",
+    )
+    fake_svc = SimpleNamespace(id=uuid.uuid4(), tenant_id=tid, router_id=rid, endpoint_identifier="svc-g25")
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            # 1. ipam/prefixes missing vrf_id -> 404
+            db_missing = AsyncMock()
+            db_missing.add = MagicMock()
+            db_missing.execute = AsyncMock(return_value=_empty_result())
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_missing
+            r_pfx = await async_client.post(
+                "/api/v1/ipam/prefixes",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"vrf_id": str(uuid.uuid4()), "prefix": "100.64.50.0/24", "ip_family": "IPv4"},
+            )
+            assert r_pfx.status_code == 404, r_pfx.text
+
+            # 1b. ipam/prefixes IntegrityError FK -> 422 with rollback
+            db_fk_err = AsyncMock()
+            db_fk_err.add = MagicMock()
+            db_fk_err.execute = AsyncMock(side_effect=[_row_result(SimpleNamespace(id=uuid.uuid4())), _empty_result()])
+            db_fk_err.commit = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception("violates foreign key")))
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_fk_err
+            r_pfx_fk = await async_client.post(
+                "/api/v1/ipam/prefixes",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"vrf_id": str(uuid.uuid4()), "prefix": "100.64.51.0/24", "ip_family": "IPv4"},
+            )
+            assert r_pfx_fk.status_code == 422, r_pfx_fk.text
+            db_fk_err.rollback.assert_awaited_once()
+
+            # 1c. field-ops/orders flush IntegrityError unique conflict -> 409 with rollback
+            db_flush_err = AsyncMock()
+            db_flush_err.add = MagicMock()
+            db_flush_err.execute = AsyncMock(
+                side_effect=[_row_result(fake_svc), _row_result(SimpleNamespace(id=uuid.uuid4()))]
+            )
+            db_flush_err.flush = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception("duplicate key value")))
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_flush_err
+            r_fo_dup = await async_client.post(
+                "/api/v1/field-ops/orders",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"customer_service_id": str(fake_svc.id), "assigned_tech_id": str(uuid.uuid4())},
+            )
+            assert r_fo_dup.status_code == 409, r_fo_dup.text
+            db_flush_err.rollback.assert_awaited_once()
+
+            # 2. ipam/addresses missing prefix_id -> 404
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_missing
+            r_addr = await async_client.post(
+                "/api/v1/ipam/addresses",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"prefix_id": str(uuid.uuid4()), "address": "100.64.50.10/32", "ip_family": "IPv4"},
+            )
+            assert r_addr.status_code == 404, r_addr.text
+
+            # 3. ipam/customer-services missing bandwidth_profile_id -> 404
+            db_cs = AsyncMock()
+            db_cs.add = MagicMock()
+            db_cs.execute = AsyncMock(side_effect=[_row_result(fake_router), _empty_result(), _empty_result()])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_cs
+            r_cs = await async_client.post(
+                "/api/v1/ipam/customer-services",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "router_id": str(rid),
+                    "endpoint_identifier": "cs-g25",
+                    "bandwidth_profile_id": str(uuid.uuid4()),
+                },
+            )
+            assert r_cs.status_code == 404, r_cs.text
+
+            # 4. subscriber-devices POST missing bandwidth_profile_id -> 404
+            db_sub_post = AsyncMock()
+            db_sub_post.add = MagicMock()
+            db_sub_post.execute = AsyncMock(side_effect=[_row_result(fake_router), _empty_result(), _empty_result()])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_sub_post
+            r_sub_post = await async_client.post(
+                "/api/v1/subscriber-devices",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "router_id": str(rid),
+                    "endpoint_identifier": "sub-g25-bp",
+                    "bandwidth_profile_id": str(uuid.uuid4()),
+                },
+            )
+            assert r_sub_post.status_code == 404, r_sub_post.text
+
+            # 5. subscriber-devices PATCH missing router_id / bandwidth_profile_id / optical_box_id -> 404
+            for patch_body in (
+                {"router_id": str(uuid.uuid4())},
+                {"bandwidth_profile_id": str(uuid.uuid4())},
+                {"ipv4_address_id": str(uuid.uuid4())},
+                {"optical_box_id": str(uuid.uuid4())},
+            ):
+                db_sub_patch = AsyncMock()
+                db_sub_patch.execute = AsyncMock(side_effect=[_row_result(fake_device), _empty_result()])
+                app.dependency_overrides[get_tenant_db_session] = lambda _db=db_sub_patch: _db
+                r_patch = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json=patch_body,
+                )
+                assert r_patch.status_code == 404, f"{patch_body}: {r_patch.text}"
+
+            # 6. field-ops/orders missing assigned_tech_id -> 404
+            db_fo = AsyncMock()
+            db_fo.execute = AsyncMock(side_effect=[_row_result(fake_svc), _empty_result()])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_fo
+            r_fo = await async_client.post(
+                "/api/v1/field-ops/orders",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"customer_service_id": str(fake_svc.id), "assigned_tech_id": str(uuid.uuid4())},
+            )
+            assert r_fo.status_code == 404, r_fo.text
+
+            # 7. field-ops/certify missing customer_service_id -> 404
+            db_cert = AsyncMock()
+            db_cert.execute = AsyncMock(side_effect=[_empty_result(), _empty_result()])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_cert
+            r_cert = await async_client.post(
+                "/api/v1/field-ops/certify",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"customer_service_id": str(uuid.uuid4()), "onu_scanned_serial": "SN-CERT-G25"},
+            )
+            assert r_cert.status_code == 404, r_cert.text
+
+            # 8. maintenance/windows missing router_id -> 404
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_missing
+            now = datetime.now(UTC)
+            r_mw = await async_client.post(
+                "/api/v1/maintenance/windows",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "title": "Ventana G25",
+                    "reason": "Prueba FK cross-tenant",
+                    "router_id": str(uuid.uuid4()),
+                    "starts_at": now.isoformat(),
+                    "ends_at": (now + timedelta(hours=1)).isoformat(),
+                },
+            )
+            assert r_mw.status_code == 404, r_mw.text
+
+            # 9. operations/bulk-jobs invalid UUID -> 422 & missing router_id -> 404
+            r_bulk_bad = await async_client.post(
+                "/api/v1/operations/bulk-jobs",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"job_type": "TEMPLATE_ROLLOUT", "title": "Bulk Bad", "target_router_ids": ["not-a-uuid"]},
+            )
+            assert r_bulk_bad.status_code == 422, r_bulk_bad.text
+
+            r_bulk_miss = await async_client.post(
+                "/api/v1/operations/bulk-jobs",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "job_type": "TEMPLATE_ROLLOUT",
+                    "title": "Bulk Missing",
+                    "target_router_ids": [str(uuid.uuid4())],
+                },
+            )
+            assert r_bulk_miss.status_code == 404, r_bulk_miss.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G26: BandwidthProfile RouterOS CLI Script Injection & Schema Validation
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g26_bandwidth_profile_rejects_cli_injection_and_escapes_script() -> None:
+    from pydantic import ValidationError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.ipam import BandwidthProfile
+    from src.schemas.ipam import BandwidthProfileCreate, BandwidthProfileUpdate
+
+    for ok_name in ("Plan 10M", "pcq-download-default", "100M_FTTH", "Plan Básico 50/50 (Residencial)"):
+        obj = BandwidthProfileCreate(
+            name=ok_name, rate_down_kbps=10000, rate_up_kbps=5000, queue_type="pcq-download-default"
+        )
+        assert obj.name == ok_name
+
+    for bad_str in (
+        'bp-e62a" /system reboot #',
+        'pcq" /user/add name=pwn #',
+        "Plan; /system reboot",
+        "Plan$inject",
+        "Plan\\escape",
+        "Plan\n/user/add",
+        "Plan[find]",
+        "Plan`id`",
+    ):
+        with pytest.raises(ValidationError):
+            BandwidthProfileCreate(name=bad_str, rate_down_kbps=10000, rate_up_kbps=5000)
+        with pytest.raises(ValidationError):
+            BandwidthProfileCreate(name="Plan 10M", rate_down_kbps=10000, rate_up_kbps=5000, queue_type=bad_str)
+        with pytest.raises(ValidationError):
+            BandwidthProfileUpdate(name=bad_str)
+        with pytest.raises(ValidationError):
+            BandwidthProfileUpdate(queue_type=bad_str)
+
+    assert BandwidthProfileUpdate(name=None, queue_type=None).name is None
+    for empty_bad in (" ", "x", "x" * 65):
+        with pytest.raises(ValidationError):
+            BandwidthProfileCreate(name=empty_bad, rate_down_kbps=10000, rate_up_kbps=5000)
+    with pytest.raises(ValidationError):
+        BandwidthProfileCreate(name="Plan 10M", rate_down_kbps=10000, rate_up_kbps=5000, queue_type="   ")
+
+    tid = uuid.uuid4()
+    bp_id = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g26",
+    }
+    hdrs = {"Authorization": "Bearer g26-dummy"}
+    legacy_bp = BandwidthProfile(
+        id=bp_id,
+        tenant_id=tid,
+        name='bp-e62a" /system reboot $\n#',
+        rate_down_kbps=10000,
+        rate_up_kbps=5000,
+        burst_down_kbps=0,
+        burst_up_kbps=0,
+        burst_threshold_down_kbps=0,
+        burst_threshold_up_kbps=0,
+        burst_time_seconds=8,
+        priority=8,
+        queue_type='pcq" /user/add\\$x',
+    )
+    res_bp = MagicMock()
+    res_bp.scalar_one_or_none.return_value = legacy_bp
+    db_mock = AsyncMock()
+    db_mock.execute = AsyncMock(return_value=res_bp)
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    app.dependency_overrides[get_tenant_db_session] = lambda: db_mock
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            r_bad_post = await async_client.post(
+                "/api/v1/bandwidth-profiles",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "name": 'bp-e62a" /system reboot #',
+                    "rate_down_kbps": 10000,
+                    "rate_up_kbps": 5000,
+                    "queue_type": 'pcq" /user/add name=pwn #',
+                },
+            )
+            assert r_bad_post.status_code == 422, r_bad_post.text
+
+            r_dup_patch = await async_client.patch(
+                f"/api/v1/bandwidth-profiles/{bp_id}",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"name": "Plan Duplicado"},
+            )
+            assert r_dup_patch.status_code == 409, r_dup_patch.text
+
+            r_script = await async_client.get(
+                f"/api/v1/bandwidth-profiles/{bp_id}/mikrotik-script",
+                headers=hdrs,
+            )
+            assert r_script.status_code == 200, r_script.text
+            body = r_script.json()
+            for key in ("simple_queue_command", "queue_tree_download_command", "queue_tree_upload_command"):
+                cmd = body[key]
+                assert "\n" not in cmd
+                assert '\\"' in cmd
+                assert "\\$" in cmd
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G27: Enum, Length & Integer Bounds Validation (Zero Unhandled 500s)
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g27_subscriber_enum_length_and_integer_bounds_validation() -> None:
+    from decimal import Decimal
+
+    from pydantic import ValidationError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.schemas.ipam import SubscriberDeviceCreate, SubscriberDeviceUpdate
+
+    rid = uuid.uuid4()
+    valid = SubscriberDeviceCreate(
+        router_id=rid,
+        onu_mac_address="aa-bb-cc-dd-ee-ff",
+        cpe_wifi_mac_address="1122.3344.5566",
+        ipv6_delegated_prefix="2803:cafe:1::/48",
+        optical_box_port=16,
+        device_serial="  sn-123  ",
+        rx_optical_power_dbm=Decimal("-18.5"),
+        latitude=Decimal("10.48"),
+        longitude=Decimal("-66.90"),
+    )
+    assert valid.onu_mac_address == "AA:BB:CC:DD:EE:FF"
+    assert valid.cpe_wifi_mac_address == "11:22:33:44:55:66"
+    assert valid.ipv6_delegated_prefix == "2803:cafe:1::/48"
+    assert valid.device_serial == "sn-123"
+
+    blank_opt = SubscriberDeviceUpdate(
+        onu_mac_address="   ",
+        cpe_wifi_mac_address="",
+        ipv6_delegated_prefix="  ",
+        device_serial="   ",
+    )
+    assert blank_opt.onu_mac_address is None
+    assert blank_opt.cpe_wifi_mac_address is None
+    assert blank_opt.ipv6_delegated_prefix is None
+    assert blank_opt.device_serial is None
+
+    for ctrl_bad in ("abc\x00def", "abc\ndef", "abc\x7fdef"):
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(device_serial=ctrl_bad)
+    for bad_dec in (Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")):
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(rx_optical_power_dbm=bad_dec)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(latitude=bad_dec)
+
+    from src.schemas.field_ops import FieldOrderUpdate
+    from src.schemas.ipam import IPAMAddressUpdate, IPAMPrefixUpdate
+
+    with pytest.raises(ValidationError):
+        IPAMPrefixUpdate(default_child_prefix_len=999)
+    with pytest.raises(ValidationError):
+        IPAMAddressUpdate(mac_address="X" * 30)
+    with pytest.raises(ValidationError):
+        FieldOrderUpdate(onu_scanned_mac="X" * 30)
+
+    for bad_kwargs in (
+        {"optical_box_port": 0},
+        {"optical_box_port": 999999},
+        {"drop_cable_meters": -1},
+        {"rx_optical_power_dbm": 99},
+        {"latitude": 999},
+        {"longitude": -181},
+        {"onu_mac_address": "A" * 40},
+        {"cpe_wifi_mac_address": "not-a-mac"},
+        {"device_serial": "S" * 100},
+        {"pon_port": "P" * 100},
+        {"optical_box": "B" * 100},
+        {"ipv6_delegated_prefix": "not-a-v6-prefix"},
+    ):
+        with pytest.raises(ValidationError):
+            SubscriberDeviceCreate(router_id=rid, **bad_kwargs)
+        with pytest.raises(ValidationError):
+            SubscriberDeviceUpdate(**bad_kwargs)
+
+    with pytest.raises(ValidationError):
+        SubscriberDeviceUpdate(status="BOGUS")  # type: ignore[arg-type]
+
+    tid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g27",
+    }
+    hdrs = {"Authorization": "Bearer g27-dummy"}
+    db_mock = AsyncMock()
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    app.dependency_overrides[get_tenant_db_session] = lambda: db_mock
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            r_list = await async_client.get("/api/v1/subscriber-devices?status_filter=BOGUS", headers=hdrs)
+            assert r_list.status_code == 422, r_list.text
+
+            r_post = await async_client.post(
+                "/api/v1/subscriber-devices",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"router_id": str(rid), "endpoint_identifier": "sub-g27", "optical_box_port": 999999},
+            )
+            assert r_post.status_code == 422, r_post.text
+
+            r_patch = await async_client.patch(
+                f"/api/v1/subscriber-devices/{uuid.uuid4()}",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"status": "BOGUS", "onu_mac_address": "X" * 40, "device_serial": "S" * 100},
+            )
+            assert r_patch.status_code == 422, r_patch.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G28: OpticalBox PATCH Duplicate box_code -> 409 Conflict
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g28_optical_box_patch_duplicate_box_code_returns_409() -> None:
+    from datetime import datetime
+    from decimal import Decimal
+
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.ipam import OpticalBox
+
+    tid = uuid.uuid4()
+    box_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g28",
+    }
+    hdrs = {"Authorization": "Bearer g28-dummy"}
+    box = OpticalBox(
+        id=box_id,
+        tenant_id=tid,
+        router_id=uuid.uuid4(),
+        box_code="NAP-G28-A",
+        capacity_ports=16,
+        splitter_ratio="1:16",
+        installation_type="POLE",
+        latitude=Decimal("10.480000"),
+        longitude=Decimal("-66.900000"),
+        status="ACTIVE",
+        created_at=now,
+        updated_at=now,
+    )
+
+    res_box = MagicMock()
+    res_box.scalar_one_or_none.return_value = box
+    res_dup = MagicMock()
+    res_dup.scalar_one_or_none.return_value = uuid.uuid4()
+    res_none = MagicMock()
+    res_none.scalar_one_or_none.return_value = None
+    res_cnt = MagicMock()
+    res_cnt.scalar.return_value = 0
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        with patch("src.api.v1.optical_boxes.write_audit_log", make_asserting_audit_mock()) as mock_box_audit:
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+                # 1. Duplicate box_code pre-check returns 409 Conflict
+                db_dup = AsyncMock()
+                db_dup.execute = AsyncMock(side_effect=[res_box, res_dup])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_dup
+                r_dup = await async_client.patch(
+                    f"/api/v1/optical-boxes/{box_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"box_code": "NAP-G28-B"},
+                )
+                assert r_dup.status_code == 409, r_dup.text
+
+                # 2. Race condition IntegrityError on commit rolls back and returns 409 Conflict
+                db_race = AsyncMock()
+                db_race.execute = AsyncMock(side_effect=[res_box, res_none])
+                db_race.commit = AsyncMock(
+                    side_effect=IntegrityError("stmt", {}, Exception("uq_optical_boxes_tenant_code"))
+                )
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_race
+                r_race = await async_client.patch(
+                    f"/api/v1/optical-boxes/{box_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"box_code": "NAP-G28-RACE"},
+                )
+                assert r_race.status_code == 409, r_race.text
+                db_race.rollback.assert_awaited_once()
+
+                # 3. Valid rename succeeds with 200 and records WORM audit
+                db_ok = AsyncMock()
+                db_ok.execute = AsyncMock(side_effect=[res_box, res_none, res_cnt])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+                r_ok = await async_client.patch(
+                    f"/api/v1/optical-boxes/{box_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"box_code": "NAP-G28-RENAMED"},
+                )
+                assert r_ok.status_code == 200, r_ok.text
+                assert r_ok.json()["box_code"] == "NAP-G28-RENAMED"
+                assert mock_box_audit.await_count == 2
+                assert mock_box_audit.await_args is not None
+                assert mock_box_audit.await_args.kwargs["event_action"] == "OPTICAL_BOX_UPDATED"
+                assert mock_box_audit.await_args.kwargs["actor_username"] == "admin_g28"
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G29: Dual-Alias Short-Circuit Bypass on SubscriberDevice PATCH
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g29_subscriber_update_rejects_dual_alias_router_bypass() -> None:
+    from datetime import datetime
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.ipam import (
+        AuthBackendEnum,
+        CustomerServiceStatusEnum,
+        CustomerServiceTypeEnum,
+        ONUModeEnum,
+        SubscriberDevice,
+    )
+
+    now = datetime.now(UTC)
+    tid = uuid.uuid4()
+    dev_id = uuid.uuid4()
+    orig_router_id = uuid.uuid4()
+    valid_tenant_b_router = uuid.uuid4()
+    cross_tenant_a_router = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g29",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g29-dummy"}
+
+    def _make_device() -> SubscriberDevice:
+        return SubscriberDevice(
+            id=dev_id,
+            tenant_id=tid,
+            router_id=orig_router_id,
+            endpoint_identifier="sub-g29",
+            service_type=CustomerServiceTypeEnum.PPPOE,
+            auth_backend=AuthBackendEnum.LOCAL_SECRET,
+            onu_mode=ONUModeEnum.ROUTER,
+            status=CustomerServiceStatusEnum.ACTIVE,
+            last_reachability_status="ONLINE",
+            created_at=now,
+            updated_at=now,
+        )
+
+    def _result(row: Any) -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = row
+        r.scalar_one.return_value = row
+        return r
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        with (
+            patch("src.api.v1.subscribers.DiagnosticGovernor.invalidate_cached_ping", AsyncMock()),
+            patch("src.api.v1.subscribers.write_audit_log", make_asserting_audit_mock()) as mock_sub_audit,
+        ):
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+                # 1. Conflicting bng_router_id (valid) + router_id (cross-tenant) -> 422, router_id untouched
+                dev_conflict = _make_device()
+                db_conflict = AsyncMock()
+                db_conflict.execute = AsyncMock(side_effect=[_result(dev_conflict)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_conflict
+                r_conflict = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"bng_router_id": str(valid_tenant_b_router), "router_id": str(cross_tenant_a_router)},
+                )
+                assert r_conflict.status_code == 422, r_conflict.text
+                assert dev_conflict.router_id == orig_router_id
+
+                # 2. Matching cross-tenant/missing bng_router_id & router_id -> 404, router_id untouched
+                dev_xtenant = _make_device()
+                db_xtenant = AsyncMock()
+                db_xtenant.execute = AsyncMock(side_effect=[_result(dev_xtenant), _result(None)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_xtenant
+                r_xtenant = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"bng_router_id": str(cross_tenant_a_router), "router_id": str(cross_tenant_a_router)},
+                )
+                assert r_xtenant.status_code == 404, r_xtenant.text
+                assert dev_xtenant.router_id == orig_router_id
+
+                # 3. Matching valid same-tenant bng_router_id & router_id -> 200 & audit verified
+                dev_ok = _make_device()
+                db_ok = AsyncMock()
+                db_ok.execute = AsyncMock(
+                    side_effect=[_result(dev_ok), _result(valid_tenant_b_router), _result(dev_ok)]
+                )
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+                r_ok = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"bng_router_id": str(valid_tenant_b_router), "router_id": str(valid_tenant_b_router)},
+                )
+                assert r_ok.status_code == 200, r_ok.text
+                assert r_ok.json()["router_id"] == str(valid_tenant_b_router)
+                assert dev_ok.router_id == valid_tenant_b_router
+                assert mock_sub_audit.await_count == 1
+                assert mock_sub_audit.await_args is not None
+                assert mock_sub_audit.await_args.kwargs["event_action"] == "UPDATE_SUBSCRIBER_DEVICE"
+                assert mock_sub_audit.await_args.kwargs["actor_username"] == "admin_g29"
+                assert mock_sub_audit.await_args.kwargs["router_id"] == valid_tenant_b_router
+
+                # 4. Explicit None paired with valid bng_router_id does not leak router_id=None into setattr
+                dev_null_pair = _make_device()
+                db_null_pair = AsyncMock()
+                db_null_pair.execute = AsyncMock(
+                    side_effect=[_result(dev_null_pair), _result(valid_tenant_b_router), _result(dev_null_pair)]
+                )
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_null_pair
+                r_null_pair = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"bng_router_id": str(valid_tenant_b_router), "router_id": None},
+                )
+                assert r_null_pair.status_code == 200, r_null_pair.text
+                assert dev_null_pair.router_id == valid_tenant_b_router
+
+                # 5. Explicit router_id=None leaves device.router_id untouched
+                dev_null_only = _make_device()
+                db_null_only = AsyncMock()
+                db_null_only.execute = AsyncMock(side_effect=[_result(dev_null_only), _result(dev_null_only)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_null_only
+                r_null_only = await async_client.patch(
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"router_id": None},
+                )
+                assert r_null_only.status_code == 200, r_null_only.text
+                assert dev_null_only.router_id == orig_router_id
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G30: DELETE /inventory/routers/{id} RESTRICT FK 409 & Race Guard
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g30_delete_router_rejects_dependents_and_handles_restrict_race() -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.inventory import Router
+
+    tid = uuid.uuid4()
+    rid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g30",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g30-dummy"}
+
+    def _router_obj() -> Router:
+        return Router(
+            id=rid,
+            tenant_id=tid,
+            display_name="r-g30",
+            api_base_url="https://10.0.0.1",
+            api_port=443,
+            network_role="ACCESS",
+            physical_location="POP-1",
+            serial_number="SN-G30",
+        )
+
+    def _scalar_res(val: int) -> MagicMock:
+        r = MagicMock()
+        r.scalar.return_value = val
+        return r
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        with patch("src.api.v1.inventory.write_audit_log", make_asserting_audit_mock()) as mock_inv_audit:
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+                # 1. SubscriberDevice attached -> 409 Conflict
+                db_sub = AsyncMock()
+                db_sub.get = AsyncMock(return_value=_router_obj())
+                db_sub.execute = AsyncMock(side_effect=[_scalar_res(2), _scalar_res(0), _scalar_res(0)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_sub
+                r_sub = await async_client.delete(
+                    f"/api/v1/inventory/routers/{rid}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+                assert r_sub.status_code == 409, r_sub.text
+                assert "abonado" in r_sub.json()["detail"].lower()
+                db_sub.delete.assert_not_awaited()
+
+                # 2. OpticalBox attached -> 409 Conflict
+                db_box = AsyncMock()
+                db_box.get = AsyncMock(return_value=_router_obj())
+                db_box.execute = AsyncMock(side_effect=[_scalar_res(0), _scalar_res(1), _scalar_res(0)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_box
+                r_box = await async_client.delete(
+                    f"/api/v1/inventory/routers/{rid}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+                assert r_box.status_code == 409, r_box.text
+                assert "nap" in r_box.json()["detail"].lower()
+                db_box.delete.assert_not_awaited()
+
+                # 3. FiberCutIncident attached -> 409 Conflict
+                db_inc = AsyncMock()
+                db_inc.get = AsyncMock(return_value=_router_obj())
+                db_inc.execute = AsyncMock(side_effect=[_scalar_res(0), _scalar_res(0), _scalar_res(1)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_inc
+                r_inc = await async_client.delete(
+                    f"/api/v1/inventory/routers/{rid}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+                assert r_inc.status_code == 409, r_inc.text
+                assert "incidente" in r_inc.json()["detail"].lower()
+                db_inc.delete.assert_not_awaited()
+
+                # 4. Concurrent RESTRICT FK race on commit -> 409 Conflict + rollback
+                db_race = AsyncMock()
+                db_race.get = AsyncMock(return_value=_router_obj())
+                db_race.execute = AsyncMock(side_effect=[_scalar_res(0), _scalar_res(0), _scalar_res(0)])
+                db_race.commit = AsyncMock(
+                    side_effect=IntegrityError(
+                        "DELETE",
+                        {},
+                        Exception('Key (id)=(...) is still referenced from table "optical_boxes".'),
+                    )
+                )
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_race
+                r_race = await async_client.delete(
+                    f"/api/v1/inventory/routers/{rid}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+                assert r_race.status_code == 409, r_race.text
+                db_race.rollback.assert_awaited_once()
+
+                # 5. Clean delete with 0 dependents -> 204 & WORM audit
+                db_ok = AsyncMock()
+                db_ok.get = AsyncMock(return_value=_router_obj())
+                db_ok.execute = AsyncMock(side_effect=[_scalar_res(0), _scalar_res(0), _scalar_res(0)])
+                app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+                r_ok = await async_client.delete(
+                    f"/api/v1/inventory/routers/{rid}",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+                assert r_ok.status_code == 204, r_ok.text
+                db_ok.delete.assert_awaited_once()
+                assert mock_inv_audit.await_count >= 1
+                assert mock_inv_audit.await_args is not None
+                assert mock_inv_audit.await_args.kwargs["event_action"] == "ROUTER_DELETED"
+                assert mock_inv_audit.await_args.kwargs["actor_username"] == "admin_g30"
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G31: IPAM next-available Skips DEPRECATED Rows & Handles Unique Race
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g31_ipam_next_available_skips_deprecated_and_handles_race() -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.models.ipam import IPAddressStatusEnum, IPAMPrefix, IPFamilyEnum
+
+    tid = uuid.uuid4()
+    pid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g31",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g31-dummy"}
+    pfx_29 = IPAMPrefix(
+        id=pid,
+        tenant_id=tid,
+        vrf_id=uuid.uuid4(),
+        prefix="10.99.0.0/29",
+        ip_family=IPFamilyEnum.IPv4,
+    )
+    pfx_30 = IPAMPrefix(
+        id=pid,
+        tenant_id=tid,
+        vrf_id=uuid.uuid4(),
+        prefix="10.99.0.0/30",
+        ip_family=IPFamilyEnum.IPv4,
+    )
+
+    def _pfx_res(pfx: IPAMPrefix) -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = pfx
+        return r
+
+    def _addrs_res(addrs: list[str]) -> MagicMock:
+        r = MagicMock()
+        sc = MagicMock()
+        sc.all.return_value = addrs
+        r.scalars.return_value = sc
+        return r
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            # 1. Existing DEPRECATED (.1/32) & CIDR-masked (.2/29) rows are skipped -> reserves .3
+            db_ok = AsyncMock()
+            db_ok.add = MagicMock()
+            db_ok.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), _addrs_res(["10.99.0.1/32", "10.99.0.2/29"])])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+            r_ok = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            assert r_ok.status_code == 200, r_ok.text
+            assert r_ok.json()["next_available"] == "10.99.0.3"
+            added_obj = db_ok.add.call_args[0][0]
+            assert added_obj.address == "10.99.0.3/32"
+            assert added_obj.status == IPAddressStatusEnum.SOFT_LOCKED
+            # Verify SQL did NOT exclude DEPRECATED rows
+            executed_sql = str(db_ok.execute.call_args_list[1][0][0])
+            assert "DEPRECATED" not in executed_sql and "status !=" not in executed_sql
+
+            # 2. Full /30 (only .1 and .2 hosts, both existing) -> 404
+            db_full = AsyncMock()
+            db_full.execute = AsyncMock(side_effect=[_pfx_res(pfx_30), _addrs_res(["10.99.0.1/32", "10.99.0.2/32"])])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_full
+            r_full = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            assert r_full.status_code == 404, r_full.text
+
+            # 3. Concurrent UniqueViolationError on commit -> 409 Conflict + rollback
+            db_race = AsyncMock()
+            db_race.add = MagicMock()
+            db_race.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), _addrs_res([])])
+            db_race.commit = AsyncMock(
+                side_effect=IntegrityError("INSERT", {}, Exception("uq_ipam_addresses_prefix_addr"))
+            )
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_race
+            r_race = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            assert r_race.status_code == 409, r_race.text
+            db_race.rollback.assert_awaited_once()
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G32: Int32/Int64 Bounds & UpdateTenantRequest.tax_id max_length
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g32_bounded_int32_query_and_schema_fields_reject_overflows() -> None:
+    from pydantic import ValidationError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_db_session, get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.schemas.ipam import BandwidthProfileCreate, BandwidthProfileUpdate
+    from src.schemas.tenants import CreateTenantRequest, UpdateTenantRequest
+
+    tid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        "preferred_username": "admin_g32",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g32-dummy"}
+
+    # Schema unit validations (max int32 accepted, int32+1 rejected, tax_id >64 rejected)
+    bp_ok = BandwidthProfileCreate(name="PlanMax", rate_down_kbps=2_147_483_647, rate_up_kbps=2_147_483_647)
+    assert bp_ok.rate_down_kbps == 2_147_483_647
+    with pytest.raises(ValidationError):
+        BandwidthProfileCreate(name="PlanOver", rate_down_kbps=2_147_483_648, rate_up_kbps=1000)
+    with pytest.raises(ValidationError):
+        BandwidthProfileUpdate(burst_up_kbps=9_999_999_999)
+    with pytest.raises(ValidationError):
+        CreateTenantRequest(
+            slug="isp-g32",
+            name="ISP G32",
+            max_routers_quota=9_999_999_999,
+            admin_username="admin32",
+            admin_email="admin32@example.com",
+            admin_password="MockFixturePassword!2026",
+        )
+    with pytest.raises(ValidationError):
+        UpdateTenantRequest(tax_id="X" * 65)
+    with pytest.raises(ValidationError):
+        UpdateTenantRequest(max_users_quota=9_999_999_999)
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    app.dependency_overrides[get_tenant_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            r1 = await async_client.post(
+                "/api/v1/field-ops/detect-fiber-cuts?threshold_onus=999999999999",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+            )
+            assert r1.status_code == 422, r1.text
+
+            r2 = await async_client.get("/api/v1/audit/logs?status_code=999999999999", headers=hdrs)
+            assert r2.status_code == 422, r2.text
+
+            r3 = await async_client.get("/api/v1/audit/logs?limit=50&offset=99999999999999999999", headers=hdrs)
+            assert r3.status_code == 422, r3.text
+
+            r4 = await async_client.get("/api/v1/audit/logs/export?format=json&status_code=999999999999", headers=hdrs)
+            assert r4.status_code == 422, r4.text
+
+            r5 = await async_client.get("/api/v1/operations/approvals?offset=99999999999999999999", headers=hdrs)
+            assert r5.status_code == 422, r5.text
+
+            r6 = await async_client.post(
+                "/api/v1/bandwidth-profiles",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"name": "PlanHuge", "rate_down_kbps": 9999999999, "rate_up_kbps": 10000},
+            )
+            assert r6.status_code == 422, r6.text
+
+            r7 = await async_client.patch(
+                f"/api/v1/tenants/{tid}",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"tax_id": "X" * 100},
+            )
+            assert r7.status_code == 422, r7.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+# ============================================================================
+# G33: Backups & L2 Topology Enforce Router.tenant_id Existence (404)
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g33_backups_and_topology_enforce_router_tenant_existence() -> None:
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum, Tenant
+
+    tid = uuid.uuid4()
+    foreign_router_id = uuid.uuid4()
+    backup_id = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g33",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g33-dummy"}
+
+    res_none = MagicMock()
+    res_none.scalar_one_or_none.return_value = None
+
+    tenant_obj = Tenant(id=tid, slug="t-g33", name="Tenant G33", l2_topology_enabled=True)
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            for url in (
+                f"/api/v1/routers/{foreign_router_id}/backups",
+                f"/api/v1/routers/{foreign_router_id}/backups/diff?base_backup_id={backup_id}&target_backup_id=LIVE",
+                f"/api/v1/routers/{foreign_router_id}/backups/{backup_id}/download",
+            ):
+                db_mock = AsyncMock()
+                db_mock.execute = AsyncMock(return_value=res_none)
+                app.dependency_overrides[get_tenant_db_session] = lambda d=db_mock: d
+                resp = await async_client.get(url, headers=hdrs)
+                assert resp.status_code == 404, f"{url} -> {resp.status_code}: {resp.text}"
+
+            db_topo = AsyncMock()
+            db_topo.get = AsyncMock(return_value=tenant_obj)
+            db_topo.execute = AsyncMock(return_value=res_none)
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_topo
+            r_topo = await async_client.get(
+                f"/api/v1/topology/l2?router_id={foreign_router_id}",
+                headers=hdrs,
+            )
+            assert r_topo.status_code == 404, r_topo.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G34: Inventory Router Tags (>48 chars / Control Chars) & Schema Bounds
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g34_router_tags_and_sibling_schema_bounds() -> None:
+    from datetime import date
+
+    from pydantic import ValidationError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum
+    from src.schemas.bulk_and_updates import BulkJobCreateRequest
+    from src.schemas.enterprise import GoldenTemplateCreateRequest
+    from src.schemas.field_ops import FieldVerifySubscriberRequest
+    from src.schemas.inventory import CreateRouterRequest, UpdateRouterRequest
+
+    base_router_payload: dict[str, Any] = {
+        "display_name": "Edge-G34",
+        "api_base_url": "https://203.0.113.50",
+        "api_password": "StrongRouterPass!2026",  # qa-secret-fixture-ok
+        "network_role": "CORE",
+        "physical_location": "DC-Caracas",
+        "online_since_date": date(2026, 1, 1),
+        "serial_number": "SN-G34-01",
+    }
+
+    # 1. Valid NFKC & whitespace-skip normalization on CreateRouterRequest & UpdateRouterRequest
+    ok_create = CreateRouterRequest(**base_router_payload, tags=["  Core  ", "", "Edge-1", "ａｂｃ"])
+    assert ok_create.tags == ["Core", "Edge-1", "abc"]
+    ok_upd_none = UpdateRouterRequest(tags=None)
+    assert ok_upd_none.tags is None
+    ok_upd_tags = UpdateRouterRequest(tags=["T" * 48])
+    assert ok_upd_tags.tags == ["T" * 48]
+
+    # 2. Overlength (>48), Unicode case-folding expansion (>48), & control-char tags rejected
+    for bad_tags in (["T" * 49], ["T" * 60], ["İ" * 30], ["bad\ntag"], ["bad\x00tag"], ["\x7f"]):
+        with pytest.raises(ValidationError):
+            CreateRouterRequest(**base_router_payload, tags=bad_tags)
+        with pytest.raises(ValidationError):
+            UpdateRouterRequest(tags=bad_tags)
+
+    # 3. Sibling String(N) schema bounds from sweep
+    with pytest.raises(ValidationError):
+        BulkJobCreateRequest(job_type="TEMPLATE_ROLLOUT", title="Bulk Tag", target_tag="T" * 49)
+    with pytest.raises(ValidationError):
+        BulkJobCreateRequest(job_type="TEMPLATE_ROLLOUT", title="Bulk Role", target_role="R" * 65)
+    with pytest.raises(ValidationError):
+        FieldVerifySubscriberRequest(customer_service_id=uuid.uuid4(), onu_scanned_serial="S" * 65)
+    with pytest.raises(ValidationError):
+        GoldenTemplateCreateRequest(name="   ", baseline_rsc_content="/ip address print")
+
+    # 4. HTTP 422 on POST & PUT /api/v1/inventory/routers with tags > 48 chars
+    tid = uuid.uuid4()
+    rid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g34",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g34-dummy"}
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    app.dependency_overrides[get_tenant_db_session] = lambda: AsyncMock()
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            post_body = {
+                **base_router_payload,
+                "online_since_date": "2026-01-01",
+                "tags": ["T" * 60],
+            }
+            r_post = await async_client.post(
+                "/api/v1/inventory/routers",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json=post_body,
+            )
+            assert r_post.status_code == 422, r_post.text
+
+            r_put = await async_client.put(
+                f"/api/v1/inventory/routers/{rid}",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={"tags": ["T" * 60]},
+            )
+            assert r_put.status_code == 422, r_put.text
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+# ============================================================================
+# G35: AUTOFLUSH_BEFORE_AUDIT in compliance.py & All Sibling Endpoints
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_g35_autoflush_before_audit_golden_template_and_siblings() -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.db.session import get_db_session, get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum, Tenant
+    from src.models.inventory import Router, TenantCustomRole
+    from src.models.ipam import BandwidthProfile, OpticalBox, SubscriberDevice
+    from src.models.operations import AlertChannelTypeEnum, AuditLog, NotificationChannel
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        "preferred_username": "admin_g35",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g35-dummy"}
+
+    class _AutoflushAuditSimDb:
+        """Simulates SQLAlchemy autoflush=True so execute() fails if flush wasn't handled first."""
+
+        def __init__(
+            self,
+            *,
+            execute_results: list[Any] | None = None,
+            get_obj: Any = None,
+            flush_exc: Exception | None = None,
+        ) -> None:
+            self._results = list(execute_results or [])
+            self._get_obj = get_obj
+            self._flush_exc = flush_exc
+            self.added: list[Any] = []
+            self.deleted: list[Any] = []
+            self.flushed_before_audit = False
+            self.dirty_unflushed = False
+            self.rollback = AsyncMock()
+            self.commit = AsyncMock()
+            self.refresh = AsyncMock()
+            self.call_order: list[str] = []
+
+        def add(self, obj: Any) -> None:
+            self.added.append(obj)
+            self.dirty_unflushed = True
+            self.call_order.append("add")
+
+        async def delete(self, obj: Any) -> None:
+            self.deleted.append(obj)
+            self.dirty_unflushed = True
+            self.call_order.append("delete")
+
+        async def get(self, _model: Any, _pk: Any) -> Any:
+            return self._get_obj
+
+        async def flush(self) -> None:
+            self.call_order.append("flush")
+            if self._flush_exc is not None:
+                raise self._flush_exc
+            self.dirty_unflushed = False
+            self.flushed_before_audit = True
+
+        async def execute(self, stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
+            sql_text = str(stmt)
+            if "set_config" in sql_text.lower() or "set local" in sql_text.lower():
+                r = MagicMock()
+                r.scalar_one_or_none.return_value = None
+                return r
+            if "audit_logs" in sql_text.lower() or "pg_advisory_xact_lock" in sql_text.lower():
+                self.call_order.append("audit_execute")
+                if self.dirty_unflushed:
+                    await self.flush()
+                r = MagicMock()
+                r.scalar_one_or_none.return_value = None
+                return r
+            self.call_order.append("query_execute")
+            if self._results:
+                return self._results.pop(0)
+            r = MagicMock()
+            r.scalar_one_or_none.return_value = None
+            r.scalar.return_value = 0
+            return r
+
+    def _scalar_res(val: Any) -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = val
+        r.scalar.return_value = val if isinstance(val, int) else 0
+        return r
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            # 1a. Golden Template duplicate name pre-check -> 409 Conflict (no add/audit)
+            db_dup = _AutoflushAuditSimDb(execute_results=[_scalar_res(uuid.uuid4())])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_dup
+            r_dup = await async_client.post(
+                "/api/v1/compliance/golden-templates",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "name": "Golden-Core-Prod",
+                    "network_role": "CORE",
+                    "baseline_rsc_content": "/ip service set telnet disabled=yes",
+                },
+            )
+            assert r_dup.status_code == 409, r_dup.text
+            assert not db_dup.added
+
+            # 1b. Golden Template race IntegrityError caught in flush_or_handle_integrity BEFORE write_audit_log -> 409
+            db_race = _AutoflushAuditSimDb(
+                execute_results=[_scalar_res(None)],
+                flush_exc=IntegrityError("INSERT", {}, Exception("uq_golden_template_tenant_name")),
+            )
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_race
+            r_race = await async_client.post(
+                "/api/v1/compliance/golden-templates",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "name": "Golden-Core-Prod",
+                    "network_role": "CORE",
+                    "baseline_rsc_content": "/ip service set telnet disabled=yes",
+                },
+            )
+            assert r_race.status_code == 409, r_race.text
+            db_race.rollback.assert_awaited_once()
+            assert "audit_execute" not in db_race.call_order
+
+            # 1c. Golden Template happy path: explicit flush() occurs BEFORE write_audit_log & real AuditLog recorded
+            db_ok = _AutoflushAuditSimDb(execute_results=[_scalar_res(None)])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
+            r_ok = await async_client.post(
+                "/api/v1/compliance/golden-templates",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                json={
+                    "name": "Golden-Core-New",
+                    "network_role": "CORE",
+                    "baseline_rsc_content": "/ip service set telnet disabled=yes",
+                },
+            )
+            assert r_ok.status_code == 201, r_ok.text
+            assert db_ok.call_order.index("flush") < db_ok.call_order.index("audit_execute")
+            audit_rows = [o for o in db_ok.added if isinstance(o, AuditLog)]
+            assert len(audit_rows) == 1
+            assert audit_rows[0].event_action == "GOLDEN_TEMPLATE_CREATED"
+            assert audit_rows[0].actor_username == "admin_g35"
+
+            # 2. Sibling AUTOFLUSH_BEFORE_AUDIT endpoints intercept IntegrityError in flush_or_handle_integrity
+            rid = uuid.uuid4()
+            ch_id = uuid.uuid4()
+            bp_id = uuid.uuid4()
+            dev_id = uuid.uuid4()
+            box_id = uuid.uuid4()
+            fk_exc = IntegrityError("DELETE", {}, Exception('Key (id)=(...) is still referenced from table "x".'))
+            uq_exc = IntegrityError("INSERT", {}, Exception("duplicate key value violates unique constraint"))
+
+            sibling_cases: list[tuple[str, str, dict[str, Any] | None, _AutoflushAuditSimDb, bool]] = [
+                (
+                    "DELETE",
+                    f"/api/v1/inventory/routers/{rid}",
+                    None,
+                    _AutoflushAuditSimDb(
+                        execute_results=[_scalar_res(0), _scalar_res(0), _scalar_res(0)],
+                        get_obj=Router(id=rid, tenant_id=tid, display_name="R-G35", api_base_url="https://10.0.0.5"),
+                        flush_exc=fk_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "POST",
+                    "/api/v1/inventory/network-roles",
+                    {"role_name": "EDGE_G35", "description": "G35"},
+                    _AutoflushAuditSimDb(execute_results=[_scalar_res(None)], flush_exc=uq_exc),
+                    False,
+                ),
+                (
+                    "DELETE",
+                    "/api/v1/inventory/network-roles/EDGE_G35",
+                    None,
+                    _AutoflushAuditSimDb(
+                        execute_results=[
+                            _scalar_res(TenantCustomRole(id=uuid.uuid4(), tenant_id=tid, role_name="EDGE_G35"))
+                        ],
+                        flush_exc=fk_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "POST",
+                    "/api/v1/operations/notification-channels",
+                    {
+                        "name": "Slack-G35",
+                        "channel_type": "GENERIC_WEBHOOK",
+                        "is_enabled": True,
+                        "config": {"webhook_url": "https://hooks.example.com/g35"},
+                    },
+                    _AutoflushAuditSimDb(flush_exc=uq_exc),
+                    False,
+                ),
+                (
+                    "PATCH",
+                    f"/api/v1/operations/notification-channels/{ch_id}",
+                    {"name": "Slack-G35-Renamed"},
+                    _AutoflushAuditSimDb(
+                        get_obj=NotificationChannel(
+                            id=ch_id,
+                            tenant_id=tid,
+                            name="Slack-G35",
+                            channel_type=AlertChannelTypeEnum.GENERIC_WEBHOOK,
+                            is_enabled=True,
+                            config_ciphertext=b"x",
+                            config_iv=b"y" * 12,
+                            config_tag=b"z" * 16,
+                            subscribed_events=[],
+                            created_at=datetime.now(UTC),
+                            updated_at=datetime.now(UTC),
+                        ),
+                        flush_exc=uq_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "DELETE",
+                    f"/api/v1/operations/notification-channels/{ch_id}",
+                    None,
+                    _AutoflushAuditSimDb(
+                        get_obj=NotificationChannel(
+                            id=ch_id,
+                            tenant_id=tid,
+                            name="Slack-G35",
+                            channel_type=AlertChannelTypeEnum.GENERIC_WEBHOOK,
+                            is_enabled=True,
+                            config_ciphertext=b"x",
+                            config_iv=b"y" * 12,
+                            config_tag=b"z" * 16,
+                            subscribed_events=[],
+                            created_at=datetime.now(UTC),
+                            updated_at=datetime.now(UTC),
+                        ),
+                        flush_exc=fk_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "DELETE",
+                    f"/api/v1/bandwidth-profiles/{bp_id}",
+                    None,
+                    _AutoflushAuditSimDb(
+                        execute_results=[
+                            _scalar_res(
+                                BandwidthProfile(
+                                    id=bp_id, tenant_id=tid, name="BP-G35", rate_down_kbps=1000, rate_up_kbps=1000
+                                )
+                            ),
+                            _scalar_res(0),
+                        ],
+                        flush_exc=fk_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "DELETE",
+                    f"/api/v1/subscriber-devices/{dev_id}",
+                    None,
+                    _AutoflushAuditSimDb(
+                        execute_results=[
+                            _scalar_res(SubscriberDevice(id=dev_id, tenant_id=tid, endpoint_identifier="SUB-G35"))
+                        ],
+                        flush_exc=fk_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "PATCH",
+                    f"/api/v1/optical-boxes/{box_id}",
+                    {"box_code": "NAP-G35-DUP"},
+                    _AutoflushAuditSimDb(
+                        execute_results=[
+                            _scalar_res(
+                                OpticalBox(
+                                    id=box_id,
+                                    tenant_id=tid,
+                                    router_id=rid,
+                                    box_code="NAP-G35",
+                                    capacity_ports=16,
+                                    splitter_ratio="1:16",
+                                    installation_type="POLE",
+                                    latitude=10.0,
+                                    longitude=-66.0,
+                                    status="ACTIVE",
+                                )
+                            ),
+                            _scalar_res(None),
+                        ],
+                        flush_exc=uq_exc,
+                    ),
+                    False,
+                ),
+                (
+                    "PATCH",
+                    f"/api/v1/tenants/{tid}",
+                    {"slug": "dup-slug-g35"},
+                    _AutoflushAuditSimDb(
+                        execute_results=[
+                            _scalar_res(Tenant(id=tid, slug="orig-g35", name="Tenant G35")),
+                            _scalar_res(None),
+                        ],
+                        flush_exc=uq_exc,
+                    ),
+                    True,
+                ),
+                (
+                    "PATCH",
+                    f"/api/v1/tenants/{tid}/features",
+                    {"isp_module_enabled": True},
+                    _AutoflushAuditSimDb(
+                        execute_results=[_scalar_res(Tenant(id=tid, slug="orig-g35", name="Tenant G35"))],
+                        flush_exc=uq_exc,
+                    ),
+                    True,
+                ),
+            ]
+
+            for method, path, body_json, sim_db, uses_raw_db in sibling_cases:
+                provider = (lambda d: lambda: d)(sim_db)
+                if uses_raw_db:
+                    app.dependency_overrides[get_db_session] = provider
+                else:
+                    app.dependency_overrides[get_tenant_db_session] = provider
+                req_kwargs: dict[str, Any] = {"headers": {**hdrs, "Idempotency-Key": str(uuid.uuid4())}}
+                if body_json is not None:
+                    req_kwargs["json"] = body_json
+                resp = await async_client.request(method, path, **req_kwargs)
+                assert resp.status_code == 409, f"{method} {path} -> {resp.status_code}: {resp.text}"
+                assert sim_db.rollback.await_count == 1, (
+                    f"{method} {path}: rollback={sim_db.rollback.await_count}, order={sim_db.call_order}, body={resp.text}"
+                )
+                assert "audit_execute" not in sim_db.call_order, f"{method} {path} leaked into audit before flush!"
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_g35_identity_sync_and_extra_autoflush_siblings() -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.api.v1 import backups as api_backups
+    from src.db.session import get_db_session, get_tenant_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum, Tenant, User
+    from src.models.inventory import Router
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    target_tid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        "preferred_username": "admin_g35_extra",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g35-dummy"}
+    uq_exc = IntegrityError("UPDATE", {}, Exception("duplicate key value violates unique constraint"))
+
+    class _SimDb:
+        def __init__(self, *, results: list[Any] | None = None, flush_exc: Exception | None = None) -> None:
+            self._results = list(results or [])
+            self._flush_exc = flush_exc
+            self.order: list[str] = []
+            self.rollback = AsyncMock()
+            self.commit = AsyncMock()
+            self.refresh = AsyncMock()
+
+        def add(self, _obj: Any) -> None:
+            self.order.append("add")
+
+        async def flush(self) -> None:
+            self.order.append("flush")
+            if self._flush_exc is not None:
+                raise self._flush_exc
+
+        async def execute(self, stmt: Any, *_a: Any, **_k: Any) -> MagicMock:
+            sql_low = str(stmt).lower()
+            if "audit_logs" in sql_low or "pg_advisory_xact_lock" in sql_low:
+                self.order.append("audit_execute")
+                r = MagicMock()
+                r.scalar_one_or_none.return_value = None
+                return r
+            if self._results:
+                return self._results.pop(0)
+            r = MagicMock()
+            r.scalar_one_or_none.return_value = None
+            return r
+
+    def _res(val: Any) -> MagicMock:
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = val
+        return r
+
+    router_obj = Router(id=rid, tenant_id=tid, display_name="Old-Name", api_base_url="https://10.0.0.9")
+    long_ident = "R" * 125
+
+    fake_ros = AsyncMock()
+    fake_ros.__aenter__ = AsyncMock(return_value=fake_ros)
+    fake_ros.__aexit__ = AsyncMock(return_value=False)
+    fake_ros.post = AsyncMock(return_value={})
+    fake_ros.get = AsyncMock(return_value={"name": "Old-Name"})
+    fake_ros.patch = AsyncMock(return_value={"name": long_ident})
+    fake_ros.close = AsyncMock()
+
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            # 1. webfig_system_tools.update_identity: caps display_name<=120 and flushes before audit
+            db_sys_ok = _SimDb()
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_sys_ok
+            with (
+                patch(
+                    "src.api.v1.webfig_system_tools.get_router_and_client",
+                    AsyncMock(return_value=(router_obj, fake_ros)),
+                ),
+                patch("src.api.v1.webfig_system_tools.get_redis_client", return_value=FakeAsyncRedis()),
+                patch("src.api.v1.webfig_system_tools.invalidate_webfig_cache", AsyncMock()),
+            ):
+                r_sys_ok = await async_client.patch(
+                    f"/api/v1/routers/{rid}/webfig/system/identity",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"name": long_ident, "sync_display_name": True},
+                )
+            assert r_sys_ok.status_code == 200, r_sys_ok.text
+            assert len(router_obj.ros_identity or "") == 125
+            assert len(router_obj.display_name) == 120
+            assert db_sys_ok.order.index("flush") < db_sys_ok.order.index("audit_execute")
+
+            # 2. webfig_system_tools.update_identity conflict -> 409 before audit
+            db_sys_dup = _SimDb(flush_exc=uq_exc)
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_sys_dup
+            with (
+                patch(
+                    "src.api.v1.webfig_system_tools.get_router_and_client",
+                    AsyncMock(return_value=(router_obj, fake_ros)),
+                ),
+                patch("src.api.v1.webfig_system_tools.get_redis_client", return_value=FakeAsyncRedis()),
+                patch("src.api.v1.webfig_system_tools.invalidate_webfig_cache", AsyncMock()),
+            ):
+                r_sys_dup = await async_client.patch(
+                    f"/api/v1/routers/{rid}/webfig/system/identity",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"name": "DupRouterName", "sync_display_name": True},
+                )
+            assert r_sys_dup.status_code == 409, r_sys_dup.text
+            db_sys_dup.rollback.assert_awaited_once()
+            assert "audit_execute" not in db_sys_dup.order
+
+            # 3. webfig_layer2 singleton system/identity conflict -> 409 before audit
+            db_l2_dup = _SimDb(flush_exc=uq_exc)
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_l2_dup
+            with (
+                patch("src.api.v1.webfig_layer2.get_router_and_client", AsyncMock(return_value=(router_obj, fake_ros))),
+                patch("src.api.v1.webfig_layer2.is_auto_safemode_enforced", AsyncMock(return_value=False)),
+                patch("src.api.v1.webfig_layer2.invalidate_webfig_cache", AsyncMock()),
+            ):
+                r_l2_dup = await async_client.patch(
+                    f"/api/v1/routers/{rid}/webfig/layer2/singleton/system/identity",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"attributes": {"name": long_ident}},
+                )
+            assert r_l2_dup.status_code == 409, r_l2_dup.text
+            assert len(router_obj.display_name) == 120
+            db_l2_dup.rollback.assert_awaited_once()
+            assert "audit_execute" not in db_l2_dup.order
+
+            # 4. users.reassign_user_tenant race IntegrityError -> 409 before audit
+            u_obj = User(
+                id=uid,
+                tenant_id=tid,
+                username="mover",
+                email="mover@example.com",
+                full_name="Mover",
+                password_hash="x",
+                role=SystemRoleEnum.SUPPORT_L3,
+            )
+            t_dest = Tenant(id=target_tid, slug="dest-g35", name="Dest G35")
+            db_user_dup = _SimDb(results=[_res(u_obj), _res(t_dest), _res(None), _res(None)], flush_exc=uq_exc)
+            app.dependency_overrides[get_db_session] = lambda: db_user_dup
+            with (
+                patch("src.api.v1.users.set_tenant_context", AsyncMock()),
+                patch("src.api.v1.users.kill_all_user_sessions", AsyncMock()),
+            ):
+                r_usr_dup = await async_client.patch(
+                    f"/api/v1/users/{uid}/tenant",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                    json={"tenant_id": str(target_tid)},
+                )
+            assert r_usr_dup.status_code == 409, r_usr_dup.text
+            db_user_dup.rollback.assert_awaited_once()
+            assert "audit_execute" not in db_user_dup.order
+
+        # 5. backups._execute_router_backup_core flushes before write_audit_log
+        db_bk_ok = _SimDb(results=[_res(None)])
+        with (
+            patch("src.api.v1.backups.get_router_and_client", AsyncMock(return_value=(router_obj, fake_ros))),
+            patch("src.api.v1.backups.export_router_rsc", AsyncMock(return_value="/system identity set name=ok")),
+        ):
+            _, bk_resp = await api_backups._execute_router_backup_core(
+                router_id=rid,
+                tenant_id=tid,
+                user_id=uid,
+                actor_username="admin_g35_extra",
+                actor_role="SUPERADMIN_GLOBAL",
+                actor_ip="127.0.0.1",
+                claims=claims,
+                db=db_bk_ok,  # type: ignore[arg-type]
+            )
+        assert bk_resp.status == "CREATED"
+        assert db_bk_ok.order.index("flush") < db_bk_ok.order.index("audit_execute")
+        assert isinstance(datetime.now(UTC), datetime)
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_tenant_db_session, None)
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_g36_reject_user_soft_revoke_and_sibling_bounded_columns() -> None:
+    """Verifica G36 (soft-revoke <= 64/255 + flush->audit->commit) y truncamiento seguro en IPAM/MCP."""
+    from sqlalchemy.exc import IntegrityError
+
+    from src.api.deps import get_current_user_claims
+    from src.api.v1 import ipam as api_ipam
+    from src.db.session import get_db_session
+    from src.main import app
+    from src.models.core import SystemRoleEnum, User
+    from src.models.inventory import Router
+    from src.models.ipam import IPAMAddress, IPAMPrefix, IPAMVrf
+    from src.services.mcp_tools import approvals as mcp_approvals
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    target_uid = uuid.uuid4()
+    claims = {
+        "tid": str(tid),
+        "sub": str(uid),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "preferred_username": "admin_g36",
+        "all_r": True,
+    }
+    hdrs = {"Authorization": "Bearer g36-dummy"}
+
+    long_username = "u" * 64
+    long_email = f"{'a' * 242}@example.com"
+    assert len(long_username) == 64
+    assert len(long_email) == 254
+
+    u_obj = User(
+        id=target_uid,
+        tenant_id=tid,
+        username=long_username,
+        email=long_email,
+        full_name="G36 Target User",
+        password_hash="x",
+        role=SystemRoleEnum.NOC_MONITOR,
+        is_active=False,
+        is_locked=False,
+    )
+
+    class _G36Db:
+        def __init__(self, users_seq: list[User]) -> None:
+            self._users_seq = list(users_seq)
+            self.order: list[str] = []
+            self.added: list[Any] = []
+            self.rollback = AsyncMock(side_effect=self._on_rollback)
+            self.commit = AsyncMock(side_effect=self._on_commit)
+
+        async def _on_rollback(self) -> None:
+            self.order.append("rollback")
+
+        async def _on_commit(self) -> None:
+            self.order.append("commit")
+
+        def add(self, obj: Any) -> None:
+            self.added.append(obj)
+            self.order.append("add")
+
+        async def delete(self, _obj: Any) -> None:
+            self.order.append("delete")
+            raise IntegrityError("DELETE", {}, Exception("still referenced by maintenance_windows"))
+
+        async def flush(self) -> None:
+            self.order.append("flush")
+
+        async def execute(self, stmt: Any, *_a: Any, **_k: Any) -> MagicMock:
+            sql_low = str(stmt).lower()
+            if "audit_logs" in sql_low or "pg_advisory_xact_lock" in sql_low:
+                self.order.append("audit_execute")
+                r = MagicMock()
+                r.scalar_one_or_none.return_value = None
+                return r
+            r = MagicMock()
+            r.scalar_one_or_none.return_value = self._users_seq.pop(0) if self._users_seq else None
+            return r
+
+    db_reject = _G36Db([u_obj, u_obj])
+    app.dependency_overrides[get_current_user_claims] = lambda: claims
+    app.dependency_overrides[get_db_session] = lambda: db_reject
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            with (
+                patch("src.api.v1.users.set_tenant_context", AsyncMock()),
+                patch("src.api.v1.users.kill_all_user_sessions", AsyncMock()),
+            ):
+                resp = await async_client.delete(
+                    f"/api/v1/users/{target_uid}/reject",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+        assert resp.status_code == 204, resp.text
+        assert u_obj.is_active is False
+        assert u_obj.is_locked is True
+        assert u_obj.username.startswith("rejected_")
+        assert len(u_obj.username) <= 64
+        assert u_obj.email.startswith("rejected_")
+        assert len(u_obj.email) <= 255
+        rb_idx = db_reject.order.index("rollback")
+        assert db_reject.order.index("flush", rb_idx) < db_reject.order.index("audit_execute", rb_idx)
+        assert db_reject.order.index("audit_execute", rb_idx) < db_reject.order.index("commit", rb_idx)
+
+        # Re-ejecutar soft-revoke sobre el mismo usuario ya truncado mantiene <= 64 y <= 255
+        db_re_reject = _G36Db([u_obj, u_obj])
+        app.dependency_overrides[get_db_session] = lambda: db_re_reject
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+            with (
+                patch("src.api.v1.users.set_tenant_context", AsyncMock()),
+                patch("src.api.v1.users.kill_all_user_sessions", AsyncMock()),
+            ):
+                resp2 = await async_client.delete(
+                    f"/api/v1/users/{target_uid}/reject",
+                    headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+                )
+        assert resp2.status_code == 204, resp2.text
+        assert len(u_obj.username) <= 64
+        assert len(u_obj.email) <= 255
+    finally:
+        app.dependency_overrides.pop(get_current_user_claims, None)
+        app.dependency_overrides.pop(get_db_session, None)
+
+    # Sibling 1: IPAM sync_ipam_from_routers trunca description (255) e interface_name (64)
+    r_obj = Router(id=uuid.uuid4(), tenant_id=tid, display_name="R" * 120, api_base_url="https://10.0.0.10")
+    vrf_obj = IPAMVrf(id=uuid.uuid4(), tenant_id=tid, name="default")
+    long_iface = "ether-" + ("x" * 90)
+    long_comment = "C" * 300
+    long_host = "host-" + ("h" * 280)
+    long_srv = "dhcp-" + ("s" * 90)
+
+    fake_client = AsyncMock()
+    fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+    fake_client.__aexit__ = AsyncMock(return_value=False)
+    fake_client.get = AsyncMock(
+        side_effect=[
+            [{"address": "10.99.50.1/24", "interface": long_iface, "comment": long_comment}],
+            [{"name": "pool-" + ("p" * 150), "ranges": "10.99.50.10-10.99.50.200"}],
+            [{"name": long_srv, "address-pool": "pool-" + ("p" * 150), "interface": long_iface}],
+            [{"address": "10.99.50.0/24"}],
+            [
+                {
+                    "address": "10.99.50.25",
+                    "host-name": long_host,
+                    "server": long_srv,
+                    "mac-address": "AA:BB:CC:DD:EE:FF",
+                }
+            ],
+        ]
+    )
+
+    class _IpamDb:
+        def __init__(self) -> None:
+            self.added: list[Any] = []
+            self.commit = AsyncMock()
+            self.flush = AsyncMock()
+
+        def add(self, obj: Any) -> None:
+            self.added.append(obj)
+
+        async def execute(self, *_a: Any, **_k: Any) -> MagicMock:
+            r = MagicMock()
+            r.scalars.return_value.all.return_value = []
+            r.scalar_one_or_none.return_value = None
+            return r
+
+    db_ipam = _IpamDb()
+    with patch("src.api.v1.ipam._get_router_client", return_value=fake_client):
+        pfx_cnt, ip_cnt = await api_ipam._sync_single_router_ipam(r_obj, tid, db_ipam, vrf_obj)  # type: ignore[arg-type]
+    assert pfx_cnt == 1 and ip_cnt == 2
+    prefixes = [x for x in db_ipam.added if isinstance(x, IPAMPrefix)]
+    addrs = [x for x in db_ipam.added if isinstance(x, IPAMAddress)]
+    assert len(prefixes) == 1 and len(prefixes[0].description or "") <= 255
+    assert len(addrs) == 2
+    assert all(len(a.interface_name or "") <= 64 for a in addrs)
+    assert all(len(a.description or "") <= 255 for a in addrs)
+
+    # Sibling 2: MCP propose_network_change acota summary<=255 y rechaza ros_path>255 con HTTP 400
+    class _McpDb:
+        def __init__(self) -> None:
+            self.added: list[Any] = []
+            self.flush = AsyncMock()
+
+        def add(self, obj: Any) -> None:
+            self.added.append(obj)
+
+    db_mcp = _McpDb()
+    path_245 = "/ip/firewall/filter/" + "/".join(["a" * 50, "b" * 50, "c" * 50, "d" * 72])
+    assert len(path_245) == 245
+    with (
+        patch("src.services.mcp_tools.approvals.verify_tenant_resource_ownership", AsyncMock(return_value=r_obj)),
+        patch("src.services.mcp_tools.approvals.verify_mcp_router_permission", AsyncMock()),
+    ):
+        mcp_res = await mcp_approvals.handle_propose_network_change(
+            db=db_mcp,  # type: ignore[arg-type]
+            tenant_id=tid,
+            user_id=uid,
+            claims=claims,
+            args={
+                "router_id": str(r_obj.id),
+                "http_method": "POST",
+                "ros_path": path_245,
+                "payload": {"comment": "test"},
+            },
+        )
+    assert mcp_res["status"] == "AWAITING_APPROVAL"
+    assert len(db_mcp.added) == 1
+    assert len(db_mcp.added[0].summary) <= 255
+    assert len(db_mcp.added[0].ros_rest_path) == 245
+
+    path_262 = "/ip/firewall/filter/" + "/".join(["a" * 80, "b" * 80, "c" * 80])
+    with (
+        patch("src.services.mcp_tools.approvals.verify_tenant_resource_ownership", AsyncMock(return_value=r_obj)),
+        patch("src.services.mcp_tools.approvals.verify_mcp_router_permission", AsyncMock()),
+        pytest.raises(HTTPException) as exc_path_long,
+    ):
+        await mcp_approvals.handle_propose_network_change(
+            db=db_mcp,  # type: ignore[arg-type]
+            tenant_id=tid,
+            user_id=uid,
+            claims=claims,
+            args={
+                "router_id": str(r_obj.id),
+                "http_method": "POST",
+                "ros_path": path_262,
+                "payload": {"comment": "too-long"},
+            },
+        )
+    assert exc_path_long.value.status_code == 400
+    assert "longitud máxima" in str(exc_path_long.value.detail)
+
+
+async def test_g37_nul_byte_guard_rejects_path_query_json_form_and_preserves_valid_streams() -> None:
+    """G37: El guardia ASGI puro rechaza \\x00/%00/\\u0000 con HTTP 422 sin romper JSON, multipart ni streaming."""
+    from fastapi.responses import StreamingResponse
+
+    from src.core.nul_guard import NulByteGuardMiddleware
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
+        # 1. Unauthenticated auth/login y auth/register con \u0000 -> 422 antes de tocar PG17
+        r_login = await async_client.post(
+            "/api/v1/auth/login",
+            content=b'{"tenant_slug":"isp-demo","username_or_email":"bad\\u0000user","password":"MockE2eAdminPass2026!"}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_login.status_code == 422, r_login.text
+
+        r_reg = await async_client.post(
+            "/api/v1/auth/register",
+            content=(
+                b'{"tenant_slug":"isp-demo","username":"reg_nul_probe1",'
+                b'"email":"regnul1@example.com","full_name":"Reg\\u0000User",'
+                b'"password":"MockE2eAdminPass2026!"}'
+            ),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_reg.status_code == 422, r_reg.text
+
+        # 2. Query string %00 y path param %00 -> 422
+        r_query = await async_client.get("/api/v1/inventory/routers?search=bad%00query")
+        assert r_query.status_code == 422, r_query.text
+
+        r_path = await async_client.get("/api/v1/inventory/routers/bad%00id")
+        assert r_path.status_code == 422, r_path.text
+
+        # 3. Nested JSON dict keys, arrays, +json media type, form-urlencoded y MCP -> 422
+        r_key = await async_client.post(
+            "/api/v1/auth/login",
+            content=b'{"bad\\u0000key": "value"}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_key.status_code == 422, r_key.text
+
+        r_arr = await async_client.post(
+            "/api/v1/inventory/routers",
+            content=b'{"display_name":"ok","tags":["clean",{"nested":"bad\\u0000val"}]}',
+            headers={"Content-Type": "application/vnd.api+json"},
+        )
+        assert r_arr.status_code == 422, r_arr.text
+
+        r_mcp = await async_client.post(
+            "/api/v1/mcp",
+            content=(
+                b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rosgrid_propose_network_change",'
+                b'"arguments":{"justification":"MCP\\u0000NUL","payload":{"comment":"bad\\u0000nul"}}}}'
+            ),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_mcp.status_code == 422, r_mcp.text
+
+        r_form = await async_client.post(
+            "/api/v1/auth/login",
+            content=b"username=bad%00user&password=secret",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert r_form.status_code == 422, r_form.text
+
+        # 4. Malformed JSON pasa limpiamente sin 500 -> 422
+        r_malformed = await async_client.post(
+            "/api/v1/auth/login",
+            content=b'{"tenant_slug": invalid_json',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_malformed.status_code == 422, r_malformed.text
+
+        # 5. Valid JSON y multipart/form-data binario NO se rompen ni pierden bytes
+        r_health = await async_client.get("/health")
+        assert r_health.status_code in (200, 503)
+
+    # 6. Verificar replay exacto de body + StreamingResponse + paso intacto de WebSocket scope
+    mini = FastAPI()
+    mini.add_middleware(NulByteGuardMiddleware)
+    seen_bodies: list[bytes] = []
+
+    @mini.post("/echo")
+    async def _echo(request: Request) -> JSONResponse:
+        raw = await request.body()
+        seen_bodies.append(raw)
+        return JSONResponse({"len": len(raw)})
+
+    @mini.post("/upload")
+    async def _upload(request: Request) -> JSONResponse:
+        raw = await request.body()
+        return JSONResponse({"has_nul_bytes": b"\x00" in raw, "len": len(raw)})
+
+    @mini.get("/stream")
+    async def _stream() -> StreamingResponse:
+        async def _gen() -> Any:
+            yield b"chunk-1-"
+            yield b"chunk-2"
+
+        return StreamingResponse(_gen(), media_type="text/plain")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mini), base_url="http://testserver") as mini_client:
+        valid_json = b'{"ok":"hola","nested":[1,2,3]}'
+        r_echo = await mini_client.post("/echo", content=valid_json, headers={"Content-Type": "application/json"})
+        assert r_echo.status_code == 200 and r_echo.json()["len"] == len(valid_json)
+        assert seen_bodies == [valid_json]
+
+        # Multipart binario con bytes 0x00 no es bloqueado por el guardia JSON
+        r_mp = await mini_client.post(
+            "/upload",
+            files={"file": ("backup.bin", b"PK\x00\x01\x02\x00", "application/octet-stream")},
+        )
+        assert r_mp.status_code == 200
+        assert r_mp.json()["has_nul_bytes"] is True
+
+        r_strm = await mini_client.get("/stream")
+        assert r_strm.status_code == 200 and r_strm.text == "chunk-1-chunk-2"
+
+        # Non-HTTP scope (WebSocket) pasa sin alteración
+        ws_called = False
+
+        async def _dummy_asgi(scope: Any, receive: Any, send: Any) -> None:
+            nonlocal ws_called
+            ws_called = scope["type"] == "websocket"
+
+        guard = NulByteGuardMiddleware(_dummy_asgi)
+        await guard({"type": "websocket", "path": "/ws/v1/tenant/events"}, AsyncMock(), AsyncMock())
+        assert ws_called is True
+
+    # 7. IdempotencyMiddleware + CSRFProtectionMiddleware + NulByteGuardMiddleware replay intacto + modo prod
+    from src.core.csrf import CSRFProtectionMiddleware, generate_csrf_token
+    from src.redis_layer.idempotency import IdempotencyMiddleware
+
+    stack_app = FastAPI()
+    stack_app.add_middleware(IdempotencyMiddleware)
+    stack_app.add_middleware(CSRFProtectionMiddleware)
+    stack_app.add_middleware(NulByteGuardMiddleware)
+
+    @stack_app.post("/api/v1/test-mutate")
+    async def _test_mutate(request: Request) -> JSONResponse:
+        raw = await request.body()
+        return JSONResponse({"ok": True, "body_len": len(raw)}, status_code=200)
+
+    tid_s = str(uuid.uuid4())
+    uid_s = str(uuid.uuid4())
+    sid_s = str(uuid.uuid4())
+    tok_s = api_auth.create_jwt_access_token(
+        user_id=uid_s,
+        tenant_id=tid_s,
+        tenant_slug="isp-demo",
+        session_id=sid_s,
+        role=SystemRoleEnum.TENANT_ADMIN.value,
+        all_routers=True,
+    )
+    csrf_s = generate_csrf_token(sid_s, tid_s)
+
+    fake_redis_idemp = AsyncMock()
+    fake_redis_idemp.hgetall = AsyncMock(return_value={})
+    fake_redis_idemp.set = AsyncMock(return_value=True)
+    fake_redis_idemp.hset = AsyncMock()
+    fake_redis_idemp.expire = AsyncMock()
+    fake_redis_idemp.delete = AsyncMock()
+
+    with patch("src.redis_layer.idempotency.get_redis_client", return_value=fake_redis_idemp):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=stack_app),
+            base_url="http://testserver",
+            cookies={"rg_at": tok_s},
+        ) as stack_client:
+            payload_ok = b'{"router":"r1","comment":"clean"}'
+            r_stack_ok = await stack_client.post(
+                "/api/v1/test-mutate",
+                content=payload_ok,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf_s,
+                    "Idempotency-Key": str(uuid.uuid4()),
+                },
+            )
+            assert r_stack_ok.status_code == 200, r_stack_ok.text
+            assert r_stack_ok.json()["body_len"] == len(payload_ok)
+
+            with patch("src.core.nul_guard.is_dev_environment", return_value=False):
+                r_stack_nul = await stack_client.post(
+                    "/api/v1/test-mutate",
+                    content=b'{"router":"r1","comment":"bad\\u0000nul"}',
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": csrf_s,
+                        "Idempotency-Key": str(uuid.uuid4()),
+                    },
+                )
+            assert r_stack_nul.status_code == 422
+            assert isinstance(r_stack_nul.json()["detail"], str)
+
+
+async def test_g37_dbapi_nul_byte_defense_in_depth_handlers() -> None:
+    """G37: El manejador DBAPIError en main.py y deps.py convierte errores PG 0x00 en HTTP 422 sin falsos positivos."""
+    from sqlalchemy.exc import DBAPIError, IntegrityError
+
+    from src.api.deps import commit_or_handle_integrity, flush_or_handle_integrity
+    from src.core.nul_guard import is_pg_nul_byte_error
+
+    class _CharacterNotInRepertoireError(Exception):
+        pgcode = "22021"
+
+    _CharacterNotInRepertoireError.__name__ = "CharacterNotInRepertoireError"
+
+    class _UntranslatableError(Exception):
+        sqlstate = "22P05"
+
+    _UntranslatableError.__name__ = "UntranslatableCharacterError"
+
+    class _NotNullOrig(Exception):
+        pgcode = "23502"
+
+    nul_exc = DBAPIError("SELECT 1", {}, Exception('invalid byte sequence for encoding "UTF8": 0x00'))
+    repertoire_exc = DBAPIError("SELECT 1", {}, _CharacterNotInRepertoireError("bad utf8"))
+    untranslatable_exc = DBAPIError("SELECT 1", {}, _UntranslatableError("untranslatable"))
+    not_null_exc = IntegrityError(
+        "INSERT", {}, _NotNullOrig('null value in column "name" violates not-null constraint')
+    )
+    other_dbapi_exc = DBAPIError("SELECT 1", {}, Exception("connection reset by peer"))
+
+    assert is_pg_nul_byte_error(nul_exc) is True
+    assert is_pg_nul_byte_error(repertoire_exc) is True
+    assert is_pg_nul_byte_error(untranslatable_exc) is True
+    assert is_pg_nul_byte_error(not_null_exc) is False
+    assert is_pg_nul_byte_error(other_dbapi_exc) is False
+
+    # deps.py flush_or_handle_integrity & commit_or_handle_integrity
+    fake_db = MagicMock(spec=AsyncSession)
+    fake_db.flush = AsyncMock(side_effect=nul_exc)
+    fake_db.commit = AsyncMock(side_effect=nul_exc)
+    fake_db.rollback = AsyncMock()
+
+    with pytest.raises(HTTPException) as exc_flush:
+        await flush_or_handle_integrity(fake_db)
+    assert exc_flush.value.status_code == 422
+    fake_db.rollback.assert_awaited()
+
+    fake_db.rollback.reset_mock()
+    with pytest.raises(HTTPException) as exc_commit:
+        await commit_or_handle_integrity(fake_db)
+    assert exc_commit.value.status_code == 422
+    fake_db.rollback.assert_awaited()
+
+    # Non-NUL DBAPIError re-raises normally after rollback
+    fake_db.commit = AsyncMock(side_effect=other_dbapi_exc)
+    fake_db.rollback.reset_mock()
+    with pytest.raises(DBAPIError):
+        await commit_or_handle_integrity(fake_db)
+    fake_db.rollback.assert_awaited_once()
+
+    # App-level @app.exception_handler(DBAPIError) when DB raises 0x00 directly on a query
+    db_query_fail = MagicMock(spec=AsyncSession)
+    db_query_fail.execute = AsyncMock(side_effect=nul_exc)
+    db_query_fail.scalar = AsyncMock(side_effect=nul_exc)
+    db_query_fail.commit = AsyncMock()
+    db_query_fail.rollback = AsyncMock()
+    app.dependency_overrides[get_db_session] = lambda: db_query_fail
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as async_client:
+            resp = await async_client.post(
+                "/api/v1/auth/login",
+                json={
+                    "tenant_slug": "isp-demo",
+                    "username_or_email": "clean_user",
+                    "password": "MockE2eAdminPass2026!",
+                },
+            )
+        assert resp.status_code == 422, resp.text
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)

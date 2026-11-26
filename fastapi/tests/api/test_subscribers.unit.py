@@ -514,12 +514,12 @@ async def test_subscriber_device_ftth_registration_and_port_conflict(
         assert res_conflict.status_code == 409
         assert "ya se encuentra ocupado" in res_conflict.json()["detail"]
 
-        # 3. Intento de registrar cliente en puerto fuera de rango (ej. 99 > 16) -> HTTP 422
+        # 3. Intento de registrar cliente en puerto fuera de rango (ej. 32 > 16) -> HTTP 422
         payload_invalid_port = {
             "router_id": str(router_id),
             "endpoint_identifier": "CLI-FTTH-003",
             "optical_box_id": str(nap_box.id),
-            "optical_box_port": 99,
+            "optical_box_port": 32,
         }
         res_invalid = await async_client.post(
             "/api/v1/subscriber-devices",

@@ -15,7 +15,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_action
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_current_user_claims,
+    require_action,
+)
 from src.api.v1.webfig_common import (
     cached_mikrotik_get,
     execute_safe_mutation,
@@ -354,6 +359,13 @@ def _matches_forbidden_l2_prefix(candidate: str) -> bool:
     )
 
 
+def _strip_l2_rest_prefix(lowered: str) -> str:
+    stripped = lowered
+    while stripped.startswith("rest/"):
+        stripped = stripped[5:].strip("/")
+    return stripped
+
+
 def _validate_l2_path(ros_path: str) -> str:
     normalized = unicodedata.normalize("NFKC", ros_path)
     cleaned = normalized.strip().strip("/")
@@ -365,8 +377,13 @@ def _validate_l2_path(ros_path: str) -> str:
     for seg in cleaned.split("/"):
         validate_ros_item_id(seg, field_name="ros_path")
     lowered = cleaned.lower()
-    stripped_rest = lowered[5:].strip("/") if lowered.startswith("rest/") else lowered
-    if _matches_forbidden_l2_prefix(lowered) or _matches_forbidden_l2_prefix(stripped_rest):
+    stripped_rest = _strip_l2_rest_prefix(lowered)
+    if (
+        lowered == "rest"
+        or stripped_rest == "rest"
+        or _matches_forbidden_l2_prefix(lowered)
+        or _matches_forbidden_l2_prefix(stripped_rest)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Acceso prohibido: La ruta '{cleaned}' está reservada para módulos especializados del sistema.",
@@ -388,12 +405,12 @@ def _compose_l2_item_path(clean_path: str, item_id: str) -> tuple[str, str]:
     clean_item_id = _validate_l2_item_id(item_id)
     full_path = f"{clean_path}/{clean_item_id}"
     lowered = full_path.lower()
-    for forbidden in _FORBIDDEN_L2_PREFIXES:
-        if lowered == forbidden or lowered.startswith(f"{forbidden}/") or lowered.startswith(f"{forbidden}."):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Acceso prohibido: La ruta '{full_path}' está reservada para módulos especializados del sistema.",
-            )
+    stripped_rest = _strip_l2_rest_prefix(lowered)
+    if stripped_rest == "rest" or _matches_forbidden_l2_prefix(lowered) or _matches_forbidden_l2_prefix(stripped_rest):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Acceso prohibido: La ruta '{full_path}' está reservada para módulos especializados del sistema.",
+        )
     return clean_item_id, full_path
 
 
@@ -1073,8 +1090,12 @@ async def update_resource(
         if full_path == "system/identity" and isinstance(attributes, dict) and attributes.get("name"):
             new_ident = str(attributes["name"]).strip()
             if new_ident:
-                router_obj.ros_identity = new_ident
-                router_obj.display_name = new_ident
+                router_obj.ros_identity = new_ident[:128]
+                router_obj.display_name = new_ident[:120]
+                await flush_or_handle_integrity(
+                    db,
+                    conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+                )
 
         await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, full_path)
         await write_audit_log(
@@ -1095,7 +1116,10 @@ async def update_resource(
             after_state=attributes,
             status_code=200,
         )
-        await db.commit()
+        await commit_or_handle_integrity(
+            db,
+            conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+        )
         return res
 
     try:
@@ -1224,8 +1248,12 @@ async def update_singleton_resource(
     if clean_path == "system/identity" and isinstance(attributes, dict) and attributes.get("name"):
         new_ident = str(attributes["name"]).strip()
         if new_ident:
-            router_obj.ros_identity = new_ident
-            router_obj.display_name = new_ident
+            router_obj.ros_identity = new_ident[:128]
+            router_obj.display_name = new_ident[:120]
+            await flush_or_handle_integrity(
+                db,
+                conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+            )
 
     await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, clean_path)
 
@@ -1247,7 +1275,10 @@ async def update_singleton_resource(
         after_state=attributes,
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe otro router con ese nombre visible en la empresa",
+    )
     return res
 
 

@@ -148,9 +148,9 @@ class FieldOrderUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     assigned_tech_id: Optional[uuid.UUID] = None
     status: Optional[FieldOrderStatusEnum] = None
-    onu_scanned_serial: Optional[str] = None
-    onu_scanned_mac: Optional[str] = None
-    detected_mode: Optional[str] = None
+    onu_scanned_serial: Optional[str] = Field(None, max_length=64)
+    onu_scanned_mac: Optional[str] = Field(None, max_length=17)
+    detected_mode: Optional[str] = Field(None, max_length=20)
     notes: Optional[str] = None
 
 
@@ -181,8 +181,8 @@ class FieldOrderResponse(BaseModel):
 class FieldVerifySubscriberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     customer_service_id: uuid.UUID
-    onu_scanned_serial: Optional[str] = None
-    onu_scanned_mac: Optional[str] = None
+    onu_scanned_serial: Optional[str] = Field(default=None, max_length=64)
+    onu_scanned_mac: Optional[str] = Field(default=None, max_length=17)
 
 
 class FieldVerifySubscriberResponse(BaseModel):
@@ -208,8 +208,8 @@ class FieldCertifyOrderRequest(BaseModel):
     customer_service_id: Optional[uuid.UUID] = None
     onu_scanned_serial: str = Field(default="ONU-CERTIFIED", min_length=2)
     onu_scanned_mac: Optional[str] = None
-    tech_latitude: Optional[Decimal] = None
-    tech_longitude: Optional[Decimal] = None
+    tech_latitude: Optional[Decimal] = Field(default=None, ge=Decimal("-90"), le=Decimal("90"))
+    tech_longitude: Optional[Decimal] = Field(default=None, ge=Decimal("-180"), le=Decimal("180"))
     customer_signature_svg: Optional[str] = Field(default=None, max_length=_MAX_SIGNATURE_SVG_BYTES)
     notes: Optional[str] = None
 

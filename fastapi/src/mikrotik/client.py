@@ -162,7 +162,7 @@ class MikrotikRestClient:
 
     def _build_url(self, endpoint: str) -> str:
         clean_endpoint = endpoint.strip("/")
-        raw_path = unquote(unicodedata.normalize("NFKC", clean_endpoint.split("?", 1)[0].split("#", 1)[0]))
+        raw_path = unicodedata.normalize("NFKC", unquote(clean_endpoint.split("?", 1)[0].split("#", 1)[0]))
         if "\\" in raw_path or "//" in raw_path or any(seg in {".", ".."} for seg in raw_path.split("/") if seg):
             raise ValueError(f"Endpoint RouterOS REST inválido o sospechoso: '{endpoint}'")
         return f"{self._get_base_url()}/{clean_endpoint}"

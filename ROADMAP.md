@@ -2,7 +2,7 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (`100%`, incluyendo subhitos `30.1` al `30.45` / `Spec 117` y auditoría integral pre-producción `M1/M2/M3/E2E` certificados para `v1.3.0`).
+- **Hito Actual en Curso:** Hitos 0 al 30 COMPLETADOS (`100%`, incluyendo subhitos `30.1` al `30.45` / `Spec 117`, auditoría integral pre-producción `M1`–`M5`/E2E y endurecimiento adversarial Tier 5 `G1`–`G37` certificados para `v1.3.0`).
 - **Fase Siguiente en Planificación:** Cierre final y publicación inmutable de imágenes en Docker Hub (`./scripts/build.sh`).
 - **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
 
@@ -256,6 +256,7 @@
   - [x] **30.45.3 Ola 3 — Infraestructura Docker/Nginx, WCAG 2.1 AA, SBOM Dual y Blindaje QA (`aae43a4`):** `GET /metrics` protegido con `ROSGRID_PROMETHEUS_SCRAPE_TOKEN`, `$forwarded_proto` en Nginx, SBOM CycloneDX `1.7` dual (`140 pypi + 58 npm`), poda de scripts obsoletos en `.agents/scripts/`, `lint_test_antipatterns.py` (`0` antipatrones), Backend `868/95.03%`, Frontend `90/680` (`95.05%`), Karate API `193/193`, Karate UI `134/134`, Playwright `19/19`, LHCI OK y `probar-prod-local.sh` `29/29`.
   - [x] **30.45.4 Ola 4.1 — Documentación Maestra, `docs/examples/**`, Gobernanza `.agents/` y Cierre AST Graphify:** Creación de `Spec 117`, corrección de `docs/06_REFERENCIA...`, `prometheus.yml`, manuales `1.3.0`, `SECURITY.md`, `CONTRIBUTING.md`, resincronización `docs/examples/**` y `docs/specs/qa-11x/*`, alineación `mcp_tools.md`/`AGENTS.md`, grafos AST Graphify (`--all`) y compuerta `certify_task_completion.sh --strict` (`10/10`).
   - [x] **30.45.5 Auditoría Integral Pre-Producción `v1.3.0` (`M1` Backend + `M2` Frontend + `M3` Documentación/Infra + `E2E` Tier 1–4):** Cierre completo de remediaciones backend (`Alembic 0020`, `908` tests `95.03%`, `2/2` PG17 RLS, `195/195` Karate API + `149` E2E opacos Tier 1–4), frontend (`93` suites / `744` tests `95.68%` Lines/Stmts / `81.66%` Branches / `65.92%` Funcs, `52/52` Playwright+Axe WCAG 2.1 AA, `134/134` Karate UI `@smoke 16/16`, paridad `11×30` RBAC FE/BE, `/topology/l2` dual), Compose (`ROSGRID_FORWARDED_ALLOW_IPS`, `ROSGRID_TRUSTED_PROXIES`, `ROSGRID_MIKROTIK_FETCH_VERIFY_TLS` y 6 STIG vars en worker), reconciliación documental/espejos y grafos AST Graphify actualizados (`--all`).
+  - [x] **30.45.6 Endurecimiento Adversarial Tier 5 (`M5`: `L1`–`L8-3`, `G1`–`G37` y Guardia ASGI `NulByteGuardMiddleware`) y Validación Pre-Release `v1.3.0`:** Barrido integral de rutas REST RouterOS (`NFKC(unquote(...))`, prefijos `rest/`), validación defensa-en-profundidad CSV/CLI/enums/`int32`, verificación FK multi-tenant y `IntegrityError` (`deps.py`), `AUTOFLUSH_BEFORE_AUDIT`, soft-revoke acotado y middleware ASGI puro `fastapi/src/core/nul_guard.py` (`HTTP 422` ante `\x00`/`%00`/`\u0000`). Certificado en Docker efímero con `970/970` pruebas unitarias backend (`95.11%`, `0` warnings), `2/2` PG17 Alembic/RLS, `ruff`/`mypy --strict`/`radon` Grado A/`bandit`/`pip-audit` `0` errores, `197/197` Karate API BDD (Escenarios `194`–`195` espejados en `docs/examples/`), `29/29` `./scripts/probar-prod-local.sh` (`76/76` Front-Back) y `10/10` en compuerta `certify_task_completion.sh --strict`.
 
 ---
 

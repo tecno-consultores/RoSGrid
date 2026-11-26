@@ -14,7 +14,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_action, require_roles, resolve_claim_actor
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_client_ip,
+    require_action,
+    require_roles,
+    resolve_claim_actor,
+)
 from src.api.v1.rbac import ACTIONS_METADATA, _get_tenant_role_overrides
 from src.core.audit import write_audit_log
 from src.core.config import settings
@@ -415,6 +422,11 @@ async def assign_router_permissions(
         )
         db.add(perm)
 
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Permiso duplicado para un mismo router en la solicitud",
+        fk_detail="Referencia de router inválida al asignar permisos",
+    )
     await write_audit_log(
         session=db,
         tenant_id=target_tenant_id,
@@ -431,7 +443,11 @@ async def assign_router_permissions(
         },
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Permiso duplicado para un mismo router en la solicitud",
+        fk_detail="Referencia de router inválida al asignar permisos",
+    )
     return {"status": "success", "assigned_count": len(body.router_assignments)}
 
 
@@ -888,8 +904,12 @@ async def reject_user(
             u_reload.is_active = False
             u_reload.is_locked = True
             rnd_suffix = secrets.token_hex(4)
-            u_reload.username = f"rejected_{u_reload.username}_{rnd_suffix}"
-            u_reload.email = f"rejected_{rnd_suffix}_{u_reload.email}"
+            u_reload.username = f"rejected_{u_reload.username[:46]}_{rnd_suffix}"
+            u_reload.email = f"rejected_{rnd_suffix}_{u_reload.email[:237]}"
+            await flush_or_handle_integrity(
+                db,
+                conflict_detail="Conflicto de unicidad al revocar usuario",
+            )
             await write_audit_log(
                 session=db,
                 tenant_id=u_reload.tenant_id,
@@ -902,7 +922,10 @@ async def reject_user(
                 after_state={"target_user_id": str(user_id), "username": rejected_username, "mode": "soft_revoked"},
                 status_code=204,
             )
-            await db.commit()
+            await commit_or_handle_integrity(
+                db,
+                conflict_detail="Conflicto de unicidad al revocar usuario",
+            )
 
 
 @router.post(
@@ -1311,6 +1334,10 @@ async def reassign_user_tenant(
     if body.role is not None:
         target_user.role = body.role
 
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un usuario con ese username o email en la empresa destino",
+    )
     await write_audit_log(
         session=db,
         tenant_id=target_tenant.id,
@@ -1330,7 +1357,10 @@ async def reassign_user_tenant(
         },
         status_code=200,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="Ya existe un usuario con ese username o email en la empresa destino",
+    )
     await db.refresh(target_user)
 
     resp = UserResponse.model_validate(target_user)

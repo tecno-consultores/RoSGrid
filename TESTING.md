@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1/M2/M3/E2E`, Alembic `0001..0020`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`908` BE `95.03%`, `744` FE `95.68%`, `52/52` Playwright+Axe, `195`+`149` API BDD, `134/134` UI BDD `@smoke 16/16`).
+**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1`–`M5`/E2E + Endurecimiento Adversarial Tier 5 `G1`–`G37`, Alembic `0001..0020`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`970` BE `95.11%`, `744` FE `95.68%`, `52/52` Playwright+Axe, `197`+`150` API BDD, `134/134` UI BDD `@smoke 16/16`, `29/29` prod-local).
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -324,3 +324,13 @@ make audit
 36. **Auditoría Integral Pre-Producción `v1.3.0` (`M1` Backend + `M2` Frontend + `M3` Documentación/Infra + `E2E` Tier 1–4):**
     - **Backend (`M1` — Alembic `0001..0020`):** **`908 passed`** (`95.03%` cobertura en `src/`), integración PostgreSQL 17 RLS/Alembic **`2/2 passed`**, `ruff`/`mypy --strict` (`143` archivos)/`radon cc` Grado A (`4.79`)/`bandit`/`pip-audit` `0` fallos, y Karate API canónico **`195/195 passed`** (`~@ignore`) + **`149`** escenarios E2E opacos Tier 1–4 (`r1_r2_opaque_audit.feature` + `v130_tier1_4_gaps.feature`).
     - **Frontend (`M2`):** **`93 archivos / 744 passed`**, **`95.68%` Stmts / `95.68%` Lines / `81.66%` Branches / `65.92%` Funcs**, `0` componentes `.vue` huérfanos, paridad `11×30` RBAC FE/BE (`0` alias heredados), Playwright + Axe **`52/52 passed`** (`0` violaciones WCAG 2.1 AA), Lighthouse CI **OK** (`Perf >= 0.90`, `A11y >= 0.95`), y Karate UI BDD **`134/134 passed`** (`@smoke 16/16`).
+
+37. **Endurecimiento Adversarial Tier 5 (`M5`: `L1`–`L8-3`, `G1`–`G37`, `NulByteGuardMiddleware`) y Certificación Final Pre-Release `v1.3.0`:**
+    - **Cobertura de Endurecimiento (`fastapi/src/core/nul_guard.py`, `deps.py`, `main.py`, `dispatch_security.py`, `mikrotik/client.py`, `rbac/checker.py`, `schemas/`, `api/v1/`, `services/mcp_tools/approvals.py`):**
+      - Neutralización de prefijos repetidos `rest/` y ruta desnuda `rest` en WebFig L2, MCP, Bulk y Approvals (`G19`, `G22`), ordenamiento canónico `NFKC(unquote(...))` (`G21`), validación defensa-en-profundidad de CSV Preview/Commit y escape de scripts RouterOS CLI/Queues (`G20`, `G23`, `G24`, `G26`), verificación de pertenencia FK multi-tenant y mapeo limpio de `IntegrityError` (`G25`, `G28`, `G30`), límites estrictos `int32`/`int64`/enum/longitud/etiquetas y guardia anti-bypass de alias duales (`G27`, `G29`, `G32`, `G34`), IPAM `next-available` saltando `DEPRECATED` + carrera de unicidad (`G31`), verificación de `Router.tenant_id` en Backups/Topología L2 (`G33`), `AUTOFLUSH_BEFORE_AUDIT` + soft-revoke acotado (`G35`, `G36`), y guardia ASGI puro `NulByteGuardMiddleware` + manejador `DBAPIError` devolviendo `HTTP 422` ante `\x00`/`%00`/`\u0000` (`G37`).
+    - **Métricas Vigentes Certificadas en Docker Efímero (`Rule Zero`):**
+      - **Lint y SAST Backend (`fastapi` `qa-lint`):** `ruff check`, `ruff format --check`, `mypy --strict`, `radon cc` Grado A (`<= 5.0`), `bandit -lll` y `pip-audit` **`0` errores / `0` vulnerabilidades**.
+      - **Pruebas Unitarias Backend (`fastapi` `qa-unit`):** **`970 passed, 2 deselected`** (`0` warnings), cobertura **`95.11%`** en `src/`.
+      - **Integración Real PG17 + Alembic (`0001..0020`) + RLS (`fastapi` `qa-integration`):** **`2/2 passed`**.
+      - **Karate API BDD (`fastapi/test/api_test.feature` + `docs/examples/fastapi/test/api_test.feature`):** **`197/197 passed`** (`0` fallos, incorporando Escenarios `194` y `195` sobre `NulByteGuardMiddleware`).
+      - **Validación Local de Producción (`./scripts/probar-prod-local.sh`):** **`29/29 passed`** (`76/76` verificaciones Front-Back, imágenes `local-test` certificadas, logs API/Worker limpios y aislamiento de red verificado).

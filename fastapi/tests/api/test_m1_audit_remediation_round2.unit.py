@@ -443,11 +443,13 @@ async def test_topology_l2_rbac_and_poe_normalization_and_ipam_sla_bgp_fleet() -
     db_topo.get = AsyncMock(
         return_value=SimpleNamespace(id=tenant_id, name="T1", slug="t1", topology_l2_enabled=True, is_active=True)
     )
+    router_exists_res = MagicMock()
+    router_exists_res.scalar_one_or_none.return_value = r_id
     perm_res = MagicMock()
     perm_res.scalars.return_value.all.return_value = [r_id]
     routers_res = MagicMock()
     routers_res.scalars.return_value.all.return_value = []
-    db_topo.execute = AsyncMock(side_effect=[perm_res, routers_res])
+    db_topo.execute = AsyncMock(side_effect=[router_exists_res, perm_res, routers_res])
 
     claims_ro = {"tid": str(tenant_id), "sub": str(user_id), "rol": SystemRoleEnum.NOC_MONITOR.value, "all_r": False}
     with (

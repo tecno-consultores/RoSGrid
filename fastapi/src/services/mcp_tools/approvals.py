@@ -17,6 +17,7 @@ from src.core.dispatch_security import (
     MCP_TOOL_KEY,
     assert_no_reserved_internal_keys,
     sign_internal_dispatch,
+    strip_leading_rest_prefixes,
     validate_ros_item_id,
 )
 from src.models.inventory import Router
@@ -76,10 +77,10 @@ async def create_mcp_approval_request(
         router_id=router_id,
         action_type=action_type,
         status=ApprovalStatusEnum.PENDING,
-        summary=summary,
+        summary=summary[:255],
         requester_justification=justification,
         ros_rest_method=ros_rest_method.upper(),
-        ros_rest_path=ros_rest_path,
+        ros_rest_path=ros_rest_path[:255],
         request_payload=stored_payload,
         requested_by=user_id,
         expires_at=now + timedelta(hours=24),
@@ -114,20 +115,29 @@ def _validate_propose_ros_path(ros_path: str) -> str:
         )
     for seg in clean_ros_path.split("/"):
         validate_ros_item_id(seg, field_name="ros_path")
-    if clean_ros_path.lower().startswith("rest/"):
-        clean_ros_path = clean_ros_path[5:].strip("/")
-        if not clean_ros_path:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Ruta REST inválida o sospechosa en propuesta MCP: '{ros_path}'",
-            )
+    clean_ros_path = strip_leading_rest_prefixes(clean_ros_path)
+    if not clean_ros_path:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Ruta REST inválida o sospechosa en propuesta MCP: '{ros_path}'",
+        )
     lowered = clean_ros_path.lower()
+    if lowered == "rest" or lowered.startswith("rest."):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Ruta prohibida en propuesta MCP: '/{clean_ros_path}'",
+        )
     for forbidden in ("user", "system/reset-configuration", "system/license"):
-        if lowered == forbidden or lowered.startswith(f"{forbidden}/"):
+        if lowered == forbidden or lowered.startswith(f"{forbidden}/") or lowered.startswith(f"{forbidden}."):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Ruta prohibida en propuesta MCP: '/{clean_ros_path}'",
             )
+    if len(clean_ros_path) > 254:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta REST excede la longitud máxima permitida (255 caracteres).",
+        )
     return f"/{clean_ros_path}"
 
 
@@ -144,7 +154,13 @@ def _append_dot_id_if_needed(normalized_path: str, http_method: str, raw_payload
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Identificador .id no coincide con el identificador de la ruta REST",
         )
-    return f"{normalized_path}/{dot_id}"
+    combined = f"{normalized_path}/{dot_id}"
+    if len(combined) > 255:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta REST excede la longitud máxima permitida (255 caracteres).",
+        )
+    return combined
 
 
 async def handle_propose_network_change(

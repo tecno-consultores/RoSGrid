@@ -4,7 +4,6 @@
 """Bandeja de Aprobación Maker-Checker: Segregación estricta de funciones y ejecución diferida con Safe Mode."""
 
 import logging
-import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +27,7 @@ from src.core.dispatch_security import (
     DEFERRED_OP_KEY,
     DISPATCH_SIG_KEY,
     MCP_TOOL_KEY,
+    strip_leading_rest_prefixes,
     strip_reserved_internal_keys,
     validate_ros_item_id_value,
     verify_internal_dispatch_signature,
@@ -95,8 +95,17 @@ def _verify_pending_and_not_expired(approval: ApprovalRequest) -> None:
 
 
 def _normalize_rest_path(raw_path: str) -> str:
-    path = unicodedata.normalize("NFKC", raw_path).strip().strip("/")
-    return path[5:].strip("/") if path.lower().startswith("rest/") else path
+    path = strip_leading_rest_prefixes(raw_path)
+    if not path or path.lower() == "rest":
+        raise ValueError(f"Ruta REST inválida (segmento 'rest' vacío): '{raw_path}'")
+    return path
+
+
+def _safe_normalize_rest_path(raw_path: str) -> str | None:
+    try:
+        return _normalize_rest_path(raw_path)
+    except ValueError:
+        return None
 
 
 def _decrypt_approval_payload(approval: ApprovalRequest) -> dict[str, Any]:
@@ -188,7 +197,7 @@ async def _execute_deferred_operation(
 async def list_approvals(
     status_filter: ApprovalStatusEnum | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
     claims: dict[str, Any] = Depends(get_current_user_claims),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> ApprovalListResponse:
@@ -438,7 +447,7 @@ def _is_valid_mcp_deferred_approval(approval: ApprovalRequest) -> bool:
     exp_method, exp_path, exp_action, requires_router = _MCP_DEFERRED_ORIGIN_CONTRACTS[mcp_tool]
     if approval.ros_rest_method.upper() != exp_method:
         return False
-    if _normalize_rest_path(approval.ros_rest_path) != exp_path:
+    if _safe_normalize_rest_path(approval.ros_rest_path) != exp_path:
         return False
     if approval.action_type != exp_action:
         return False
@@ -825,8 +834,8 @@ def _is_valid_wifi_deferred_approval(approval: ApprovalRequest) -> bool:
     if not approval.router_id:
         return False
     method = approval.ros_rest_method.upper()
-    path = _normalize_rest_path(approval.ros_rest_path)
-    if not path.startswith("interface/wifi/"):
+    path = _safe_normalize_rest_path(approval.ros_rest_path)
+    if not path or not path.startswith("interface/wifi/"):
         return False
     raw_payload = approval.request_payload if isinstance(approval.request_payload, dict) else {}
     deferred_op = raw_payload.get(DEFERRED_OP_KEY)
@@ -1042,7 +1051,7 @@ async def approve_request(
         approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION
         and not is_mcp_upgrade
         and approval.ros_rest_method.upper() in ("BULK", "POST")
-        and _normalize_rest_path(approval.ros_rest_path) == "operations/bulk-jobs"
+        and _safe_normalize_rest_path(approval.ros_rest_path) == "operations/bulk-jobs"
     )
     if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION and not (
         is_mcp_upgrade or is_valid_bulk_job
@@ -1112,12 +1121,11 @@ async def approve_request(
     if approval.router_id and approval.ros_rest_path:
         try:
             redis = get_redis_client()
-            clean_p = approval.ros_rest_path.strip("/")
-            if clean_p.startswith("rest/"):
-                clean_p = clean_p[5:].strip("/")
-            await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p}")
-            if "/" in clean_p:
-                await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p.rsplit('/', 1)[0]}")
+            clean_p = strip_leading_rest_prefixes(approval.ros_rest_path)
+            if clean_p and clean_p.lower() != "rest":
+                await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p}")
+                if "/" in clean_p:
+                    await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p.rsplit('/', 1)[0]}")
         except Exception:
             pass
 

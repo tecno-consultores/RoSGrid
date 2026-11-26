@@ -16,6 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.api.deps import (
+    commit_or_handle_integrity,
+    ensure_tenant_fk_exists,
+    flush_or_handle_integrity,
     get_client_ip,
     get_current_user_claims,
     require_action,
@@ -27,7 +30,7 @@ from src.api.v1.webfig_common import _check_router_permission, _create_client_fr
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
 from src.mikrotik.normalizers import extract_ping_rtts_and_loss, parse_routeros_duration
-from src.models.core import SystemRoleEnum, Tenant
+from src.models.core import SystemRoleEnum, Tenant, User
 from src.models.inventory import Router
 from src.models.ipam import (
     CustomerService,
@@ -135,6 +138,10 @@ async def create_field_order(
     if not svc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servicio de cliente no encontrado")
 
+    await ensure_tenant_fk_exists(
+        db, User, payload.assigned_tech_id, tenant_id, "Técnico asignado no encontrado en el tenant"
+    )
+
     order = FieldInstallationOrder(
         tenant_id=tenant_id,
         customer_service_id=payload.customer_service_id,
@@ -143,8 +150,7 @@ async def create_field_order(
         notes=payload.notes,
     )
     db.add(order)
-    if hasattr(db, "flush"):
-        await db.flush()
+    await flush_or_handle_integrity(db, fk_detail="Referencia de servicio o técnico inválida")
 
     actor_name = str(claims.get("preferred_username") or claims.get("username") or "system")
     await write_audit_log(
@@ -160,7 +166,7 @@ async def create_field_order(
         status_code=201,
         after_state={"order_id": str(order.id), "customer_service_id": str(svc.id)},
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, fk_detail="Referencia de servicio o técnico inválida")
     await db.refresh(order)
     return order
 
@@ -279,7 +285,7 @@ async def _probe_session_details(
     client: Any, svc: CustomerService
 ) -> tuple[bool, int, Optional[str], Optional[str], str, Optional[str]]:
     if svc.service_type == "PPPOE" and svc.pppoe_username:
-        active_sessions = await client.get(f"/ppp/active?name={svc.pppoe_username}")
+        active_sessions = await client.get("/ppp/active", params={"name": svc.pppoe_username})
         if isinstance(active_sessions, list) and active_sessions:
             sess = active_sessions[0]
             mac = sess.get("caller-id")
@@ -472,6 +478,9 @@ async def _resolve_or_create_certify_order(
             )
         return order, False
     if payload.customer_service_id:
+        await ensure_tenant_fk_exists(
+            db, CustomerService, payload.customer_service_id, tenant_id, "Servicio de cliente no encontrado"
+        )
         order = FieldInstallationOrder(
             tenant_id=tenant_id,
             customer_service_id=payload.customer_service_id,
@@ -586,8 +595,7 @@ async def certify_installation(
     _apply_certify_order_fields(order, payload, clean_serial, clean_mac, is_new_order=is_new_order)
     svc = await _sync_certified_customer_service(db, tenant_id, order, payload, clean_serial, clean_mac)
 
-    if hasattr(db, "flush"):
-        await db.flush()
+    await flush_or_handle_integrity(db, fk_detail="Referencia de orden o servicio inválida")
 
     actor_name = str(claims.get("preferred_username") or claims.get("username") or "system")
     await write_audit_log(
@@ -609,7 +617,7 @@ async def certify_installation(
             "signature_captured": bool(payload.customer_signature_svg),
         },
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, fk_detail="Referencia de orden o servicio inválida")
     await db.refresh(order)
     await _publish_device_activated_gps_event(tenant_id, order, clean_serial, payload)
     return order
@@ -625,7 +633,7 @@ async def certify_installation(
 )
 async def detect_fiber_cuts_engine(
     threshold_onus: int = Query(
-        3, description="Mínimo de ONUs caídas en el mismo puerto PON o caja para considerar corte"
+        3, ge=1, le=10000, description="Mínimo de ONUs caídas en el mismo puerto PON o caja para considerar corte"
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(
@@ -681,7 +689,7 @@ async def detect_fiber_cuts_engine(
             created_incidents.append(existing)
         else:
             box_info = f" / Caja {o_box}" if o_box else ""
-            summary = f"POSIBLE CORTE DE FIBRA ÓPTICA: {count} ONUs caídas en Puerto {p_port}{box_info}"
+            summary = f"POSIBLE CORTE DE FIBRA ÓPTICA: {count} ONUs caídas en Puerto {p_port}{box_info}"[:255]
             incident = FiberCutIncident(
                 tenant_id=tenant_id,
                 router_id=r_id,

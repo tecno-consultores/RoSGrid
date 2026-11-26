@@ -192,9 +192,9 @@ async def list_audit_logs(
     action: str | None = Query(default=None),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
-    status_code: int | None = Query(default=None),
+    status_code: int | None = Query(default=None, ge=100, le=599),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
     claims: dict[str, Any] = Depends(require_roles(*_AUDITOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> AuditLogListResponse:
@@ -266,7 +266,7 @@ async def export_audit_logs(
     action: str | None = Query(default=None),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
-    status_code: int | None = Query(default=None),
+    status_code: int | None = Query(default=None, ge=100, le=599),
     claims: dict[str, Any] = Depends(require_roles(*_AUDITOR_ROLES)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Response:

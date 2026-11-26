@@ -318,6 +318,9 @@ async def test_get_l2_topology_cached_and_filtered(sample_tenant: Tenant, sample
     db = AsyncMock()
     db.get.return_value = sample_tenant
     r1_id = uuid.uuid4()
+    res_router = MagicMock()
+    res_router.scalar_one_or_none.return_value = r1_id
+    db.execute = AsyncMock(return_value=res_router)
     r2_id = uuid.uuid4()
     r3_id = uuid.uuid4()
 

@@ -11,11 +11,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import require_action, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    require_action,
+    require_roles,
+)
 from src.api.v1.webfig_common import _check_router_permission, get_router_and_client
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
@@ -41,6 +46,7 @@ from src.mikrotik.rsc_export import (
     export_router_rsc as _rsc_export_router_rsc,
 )
 from src.models.core import SystemRoleEnum
+from src.models.inventory import Router
 from src.models.operations import RouterBackup
 from src.schemas.backups import (
     BackupDiffHunk,
@@ -153,6 +159,16 @@ def _decrypt_backup_rsc(backup: RouterBackup, tenant_id: uuid.UUID) -> str:
     return decrypted_bytes.decode("utf-8")
 
 
+async def _ensure_router_exists_in_tenant(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+) -> None:
+    stmt_router = select(Router.id).where(Router.id == router_id, Router.tenant_id == tenant_id)
+    if (await db.execute(stmt_router)).scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+
+
 # ============================================================================
 # ENDPOINTS
 # ============================================================================
@@ -172,6 +188,7 @@ async def list_backups(
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
+    await _ensure_router_exists_in_tenant(db, tenant_id, router_id)
     stmt = (
         select(RouterBackup)
         .where(RouterBackup.tenant_id == tenant_id, RouterBackup.router_id == router_id)
@@ -273,6 +290,10 @@ async def _execute_router_backup_core(
         expires_at=now_utc + timedelta(days=30),
     )
     db.add(new_backup)
+    await flush_or_handle_integrity(
+        db,
+        fk_detail="Referencia de router inválida al registrar respaldo",
+    )
 
     await write_audit_log(
         session=db,
@@ -288,7 +309,10 @@ async def _execute_router_backup_core(
         after_state={"rsc_sha256_hash": rsc_hash, "lines_added": lines_added, "lines_removed": lines_removed},
         status_code=201,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        fk_detail="Referencia de router inválida al registrar respaldo",
+    )
     await db.refresh(new_backup)
 
     return router_obj, BackupTriggerResponse(
@@ -427,6 +451,7 @@ async def get_backup_diff(
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
+    await _ensure_router_exists_in_tenant(db, tenant_id, router_id)
     base_backup = await db.get(RouterBackup, base_backup_id)
     if not base_backup or base_backup.tenant_id != tenant_id or base_backup.router_id != router_id:
         raise HTTPException(status_code=404, detail="Respaldo base no encontrado")
@@ -484,6 +509,7 @@ async def download_backup_file(
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
+    await _ensure_router_exists_in_tenant(db, tenant_id, router_id)
     backup = await db.get(RouterBackup, backup_id)
     if not backup or backup.tenant_id != tenant_id or backup.router_id != router_id:
         raise HTTPException(status_code=404, detail="Respaldo no encontrado")

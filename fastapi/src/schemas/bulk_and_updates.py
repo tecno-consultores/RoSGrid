@@ -107,8 +107,8 @@ class BulkJobCreateRequest(StrictBaseModel):
     template_id: uuid.UUID | None = None
     execution_parameters: dict[str, Any] = Field(default_factory=dict)
     target_router_ids: list[str] | None = None
-    target_role: str | None = None
-    target_tag: str | None = None
+    target_role: str | None = Field(default=None, max_length=64)
+    target_tag: str | None = Field(default=None, max_length=48)
 
     @field_validator("execution_parameters", mode="after")
     @classmethod

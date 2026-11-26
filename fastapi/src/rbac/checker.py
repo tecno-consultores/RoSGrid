@@ -109,7 +109,7 @@ def _check_interface_or_ip(method: str, path: str, payload: dict[str, Any]) -> b
 
 
 def _normalize_critical_ros_path(ros_path: str) -> str:
-    raw = unquote(unicodedata.normalize("NFKC", ros_path))
+    raw = unicodedata.normalize("NFKC", unquote(ros_path))
     base = raw.split("?", 1)[0].split("#", 1)[0].strip().lower().replace("\\", "/")
     while "//" in base:
         base = base.replace("//", "/")

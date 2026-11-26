@@ -11,8 +11,12 @@ import orjson
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
+from src.core.nul_guard import is_pg_nul_byte_error
 from src.models.core import SystemRoleEnum
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import cancel_session_closing, validate_and_touch_session_activity
@@ -405,3 +409,80 @@ async def parse_csv_commit_json_payload(
         return model_cls.model_validate(body)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
+
+
+async def ensure_tenant_fk_exists(
+    db: AsyncSession,
+    model: Any,
+    record_id: uuid.UUID | None,
+    tenant_id: uuid.UUID,
+    detail: str,
+) -> Any:
+    """Verifica explícitamente que una clave foránea exista dentro del tenant_id del solicitante."""
+    if record_id is None:
+        return None
+    stmt = select(model).where(model.id == record_id, model.tenant_id == tenant_id)
+    obj = (await db.execute(stmt)).scalar_one_or_none()
+    if obj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+    return obj
+
+
+def _raise_http_for_integrity_error(
+    exc: IntegrityError,
+    *,
+    conflict_detail: str,
+    fk_detail: str,
+) -> None:
+    msg = str(getattr(exc, "orig", exc)).lower()
+    if "still referenced" in msg:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail) from exc
+    if "foreign key" in msg or "foreignkeyviolation" in msg or "is not present in table" in msg:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=fk_detail) from exc
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail) from exc
+
+
+async def flush_or_handle_integrity(
+    db: AsyncSession,
+    *,
+    conflict_detail: str = "Conflicto de unicidad en base de datos",
+    fk_detail: str = "Referencia de entidad relacionada inválida o inexistente",
+) -> None:
+    """Ejecuta flush() traduciendo IntegrityError a HTTP 409/422 y DBAPIError NUL a HTTP 422 tras rollback()."""
+    if not hasattr(db, "flush"):
+        return
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        _raise_http_for_integrity_error(exc, conflict_detail=conflict_detail, fk_detail=fk_detail)
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_pg_nul_byte_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Los datos proporcionados contienen caracteres NUL (\\x00) no permitidos.",
+            ) from exc
+        raise
+
+
+async def commit_or_handle_integrity(
+    db: AsyncSession,
+    *,
+    conflict_detail: str = "Conflicto de unicidad en base de datos",
+    fk_detail: str = "Referencia de entidad relacionada inválida o inexistente",
+) -> None:
+    """Ejecuta commit() traduciendo IntegrityError a HTTP 409/422 y DBAPIError NUL a HTTP 422 tras rollback()."""
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        _raise_http_for_integrity_error(exc, conflict_detail=conflict_detail, fk_detail=fk_detail)
+    except DBAPIError as exc:
+        await db.rollback()
+        if is_pg_nul_byte_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Los datos proporcionados contienen caracteres NUL (\\x00) no permitidos.",
+            ) from exc
+        raise

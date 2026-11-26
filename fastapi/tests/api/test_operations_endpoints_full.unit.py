@@ -560,14 +560,21 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
         created_at=datetime.now(UTC),
     )
     db.get.side_effect = lambda model, _id: tmpl if model is ConfigTemplate else mock_job
+    mock_tpl_check = MagicMock()
+    mock_tpl_check.scalar_one_or_none.return_value = tmpl
+    mock_r_ids = MagicMock()
+    mock_r_ids.scalars.return_value.all.return_value = [ctx["router_id"]]
     mock_items = MagicMock()
     mock_items.scalars.return_value.all.return_value = []
-    db.execute.return_value = mock_items
+    mock_r_miss = MagicMock()
+    mock_r_miss.scalar_one_or_none.return_value = None
+    db.execute.side_effect = [mock_tpl_check, mock_r_ids, mock_items, mock_r_miss, mock_items]
 
     with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_bulk_audit:
         job_detail = await api_bulk.create_bulk_job(job_create, claims=claims, db=db)
         assert job_detail.status == BulkJobStatusEnum.QUEUED.value
         mock_bulk_audit.assert_awaited_once()
+    db.execute.side_effect = None
 
     # Test _resolve_target_router_ids by target_role
     req_role = BulkJobCreateRequest(
@@ -643,7 +650,7 @@ async def test_bulk_templates_and_jobs(fake_op_context: dict[str, Any]) -> None:
     mock_perm_res.scalar_one_or_none.return_value = perm_l2
     mock_items_l2 = MagicMock()
     mock_items_l2.scalars.return_value.all.return_value = []
-    db.execute.side_effect = [mock_tpl_res, mock_perm_res, mock_items_l2]
+    db.execute.side_effect = [mock_tpl_res, mock_perm_res, mock_r_ids, mock_items_l2]
     with patch("src.api.v1.bulk_and_updates.write_audit_log", make_asserting_audit_mock()) as mock_l2_audit:
         job_l2 = await api_bulk.create_bulk_job(job_create, claims=l2_claims, db=db)
         mock_l2_audit.assert_awaited_once()

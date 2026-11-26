@@ -103,6 +103,11 @@ class CreateRouterRequest(StrictBaseModel):
     def check_api_username(cls, v: str) -> str:
         return validate_ros_item_id_value(v, field_name="api_username")
 
+    @field_validator("tags")
+    @classmethod
+    def check_tags(cls, v: list[str]) -> list[str]:
+        return _validate_inventory_tags(v)
+
 
 class UpdateRouterRequest(StrictBaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -132,6 +137,11 @@ class UpdateRouterRequest(StrictBaseModel):
     @classmethod
     def check_api_base_url(cls, v: str | None) -> str | None:
         return validate_router_target_url(v)
+
+    @field_validator("tags")
+    @classmethod
+    def check_tags(cls, v: list[str] | None) -> list[str] | None:
+        return _validate_inventory_tags(v) if v is not None else None
 
 
 class RouterResponse(BaseModel):
@@ -208,6 +218,28 @@ class CsvDryRunResponse(BaseModel):
     rows_preview: list[CsvDryRunRowPreview] = Field(default_factory=list)
 
 
+def _validate_inventory_bounded_text(val: str, *, field_name: str, min_len: int, max_len: int) -> str:
+    cleaned = unicodedata.normalize("NFKC", val).strip()
+    if len(cleaned) < min_len or len(cleaned) > max_len or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError(f"El campo '{field_name}' debe tener entre {min_len} y {max_len} caracteres válidos")
+    return cleaned
+
+
+def _validate_inventory_tags(tags: list[str]) -> list[str]:
+    cleaned_tags: list[str] = []
+    for raw in tags:
+        normalized = unicodedata.normalize("NFKC", raw)
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in normalized):
+            raise ValueError("Cada etiqueta debe tener como máximo 48 caracteres válidos")
+        cleaned = normalized.strip()
+        if not cleaned:
+            continue
+        if len(cleaned) > 48 or len(cleaned.lower()) > 48:
+            raise ValueError("Cada etiqueta debe tener como máximo 48 caracteres válidos")
+        cleaned_tags.append(cleaned)
+    return cleaned_tags
+
+
 class CsvCommitRowItem(StrictBaseModel):
     display_name: str = Field(..., min_length=2, max_length=120)
     api_base_url: str = Field(..., min_length=5, max_length=255)
@@ -224,6 +256,31 @@ class CsvCommitRowItem(StrictBaseModel):
     tags: list[str] = Field(default_factory=list)
     auto_rotate_credentials: bool = True
     rotation_interval_days: int = Field(default=30, ge=1, le=365)
+
+    @field_validator("display_name")
+    @classmethod
+    def check_display_name(cls, v: str) -> str:
+        return _validate_inventory_bounded_text(v, field_name="display_name", min_len=2, max_len=120)
+
+    @field_validator("network_role")
+    @classmethod
+    def check_network_role(cls, v: str) -> str:
+        return _validate_inventory_bounded_text(v, field_name="network_role", min_len=2, max_len=64)
+
+    @field_validator("physical_location")
+    @classmethod
+    def check_physical_location(cls, v: str) -> str:
+        return _validate_inventory_bounded_text(v, field_name="physical_location", min_len=2, max_len=255)
+
+    @field_validator("serial_number")
+    @classmethod
+    def check_serial_number(cls, v: str) -> str:
+        return _validate_inventory_bounded_text(v, field_name="serial_number", min_len=1, max_len=64)
+
+    @field_validator("tags")
+    @classmethod
+    def check_tags(cls, v: list[str]) -> list[str]:
+        return _validate_inventory_tags(v)
 
     @field_validator("api_base_url")
     @classmethod

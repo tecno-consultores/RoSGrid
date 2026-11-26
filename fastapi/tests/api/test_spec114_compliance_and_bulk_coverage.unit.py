@@ -949,7 +949,7 @@ async def test_execute_single_step_and_fleet_upgrade_branches() -> None:
         can_write_layer1=True,
         can_write_layer2=True,
     )
-    db.execute.side_effect = [_MockResult(single=l2_perm), _MockResult(items=[])]
+    db.execute.side_effect = [_MockResult(single=l2_perm), _MockResult(items=[r_ok.id]), _MockResult(items=[])]
     db.get.return_value = job
     with (
         patch("src.api.v1.webfig_common.publish_maker_checker_event", AsyncMock()) as mock_pub,

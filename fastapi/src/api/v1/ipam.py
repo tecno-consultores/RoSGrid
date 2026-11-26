@@ -15,7 +15,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, get_current_user_claims, require_action, require_feature, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    ensure_tenant_fk_exists,
+    flush_or_handle_integrity,
+    get_client_ip,
+    get_current_user_claims,
+    require_action,
+    require_feature,
+    require_roles,
+)
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
 from src.core.ssrf import extract_host_from_target
@@ -24,6 +33,7 @@ from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum
 from src.models.inventory import Router
 from src.models.ipam import (
+    BandwidthProfile,
     CustomerService,
     CustomerServiceStatusEnum,
     IPAddressStatusEnum,
@@ -33,6 +43,7 @@ from src.models.ipam import (
     IPFamilyEnum,
     IPPrefixRoleEnum,
     IPPrefixStatusEnum,
+    OpticalBox,
 )
 from src.schemas.ipam import (
     CustomerServiceCreate,
@@ -110,7 +121,7 @@ async def create_vrf(
         description=payload.description,
     )
     db.add(vrf)
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail=f"La VRF '{payload.name}' ya existe")
     await db.refresh(vrf)
 
     await write_audit_log(
@@ -207,6 +218,11 @@ async def create_prefix(
             detail=f"El prefijo '{payload.prefix}' no concuerda con la familia {payload.ip_family}",
         )
 
+    await ensure_tenant_fk_exists(db, IPAMVrf, payload.vrf_id, tenant_id, "VRF no encontrada en el tenant")
+    await ensure_tenant_fk_exists(
+        db, IPAMPrefix, payload.parent_id, tenant_id, "Prefijo padre no encontrado en el tenant"
+    )
+
     # Verificar solapamientos o duplicados en la misma VRF
     stmt_dup = select(IPAMPrefix).where(
         IPAMPrefix.tenant_id == tenant_id,
@@ -232,7 +248,11 @@ async def create_prefix(
         utilization_pct=Decimal("0.00"),
     )
     db.add(prefix)
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail=f"El prefijo {network_obj} ya está registrado en esta VRF",
+        fk_detail="Referencia de VRF o prefijo padre inválida",
+    )
     await db.refresh(prefix)
 
     await write_audit_log(
@@ -291,12 +311,13 @@ async def get_next_available_resource(
             status_code=status.HTTP_404_NOT_FOUND, detail="No hay subredes IPv6 disponibles en este bloque"
         )
 
-    # Caso B: IPv4 o IPv6 para asignación de IPs de host
-    stmt_allocated = select(IPAMAddress.address).where(
-        IPAMAddress.prefix_id == prefix.id,
-        IPAMAddress.status != IPAddressStatusEnum.DEPRECATED,
-    )
-    allocated_ips = set((await db.execute(stmt_allocated)).scalars().all())
+    # Caso B: IPv4 o IPv6 para asignación de IPs de host (incluir DEPRECATED/RESERVED para evitar colisión única)
+    stmt_allocated = select(IPAMAddress.address).where(IPAMAddress.prefix_id == prefix.id)
+    allocated_ips: set[str] = set()
+    for raw_addr in (await db.execute(stmt_allocated)).scalars().all():
+        addr_str = str(raw_addr)
+        allocated_ips.add(addr_str)
+        allocated_ips.add(addr_str.split("/")[0])
 
     # Iterar hosts disponibles
     now = datetime.now(UTC)
@@ -317,7 +338,11 @@ async def get_next_available_resource(
                 description="Reserva temporal táctica en curso",
             )
             db.add(soft_locked_addr)
-            await db.commit()
+            await commit_or_handle_integrity(
+                db,
+                conflict_detail="La dirección IP seleccionada fue reservada concurrentemente",
+                fk_detail="Prefijo IPAM inválido",
+            )
 
             return IPAMPrefixNextAvailableResponse(
                 prefix_id=prefix.id,
@@ -382,9 +407,16 @@ async def create_address(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Dirección IP inválida: {e}"
         ) from e
 
+    await ensure_tenant_fk_exists(
+        db, IPAMPrefix, payload.prefix_id, tenant_id, "Prefijo IPAM no encontrado en el tenant"
+    )
+    await ensure_tenant_fk_exists(db, Router, payload.router_id, tenant_id, "Router no encontrado en el tenant")
+
     # Verificar si ya existe
     stmt_check = select(IPAMAddress).where(
-        IPAMAddress.prefix_id == payload.prefix_id, IPAMAddress.address == str(ip_iface)
+        IPAMAddress.prefix_id == payload.prefix_id,
+        IPAMAddress.tenant_id == tenant_id,
+        IPAMAddress.address == str(ip_iface),
     )
     existing = (await db.execute(stmt_check)).scalar_one_or_none()
     if existing:
@@ -397,6 +429,11 @@ async def create_address(
             existing.dns_ptr = payload.dns_ptr
             existing.description = payload.description
             existing.soft_lock_until = None
+            await flush_or_handle_integrity(
+                db,
+                conflict_detail=f"La IP {ip_iface} ya está asignada",
+                fk_detail="Referencia de prefijo o router inválida",
+            )
             await write_audit_log(
                 session=db,
                 tenant_id=tenant_id,
@@ -413,7 +450,11 @@ async def create_address(
                 },
                 status_code=201,
             )
-            await db.commit()
+            await commit_or_handle_integrity(
+                db,
+                conflict_detail=f"La IP {ip_iface} ya está asignada",
+                fk_detail="Referencia de prefijo o router inválida",
+            )
             await db.refresh(existing)
             return existing
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"La IP {ip_iface} ya está asignada")
@@ -431,6 +472,11 @@ async def create_address(
         description=payload.description,
     )
     db.add(addr)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail=f"La IP {ip_iface} ya está asignada",
+        fk_detail="Referencia de prefijo o router inválida",
+    )
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -443,7 +489,11 @@ async def create_address(
         after_state={"address": str(ip_iface), "prefix_id": str(payload.prefix_id), "status": str(payload.status)},
         status_code=201,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail=f"La IP {ip_iface} ya está asignada",
+        fk_detail="Referencia de prefijo o router inválida",
+    )
     await db.refresh(addr)
     return addr
 
@@ -516,7 +566,11 @@ async def create_customer_service(
             )
 
     resolved_ipv4_id = payload.ipv4_address_id
-    if not resolved_ipv4_id and payload.assigned_ipv4:
+    if resolved_ipv4_id is not None:
+        await ensure_tenant_fk_exists(
+            db, IPAMAddress, resolved_ipv4_id, tenant_id, "Dirección IPv4 no encontrada en el tenant"
+        )
+    elif payload.assigned_ipv4:
         from src.api.v1.subscribers import _resolve_or_create_subscriber_ipv4
 
         resolved_ipv4_id = await _resolve_or_create_subscriber_ipv4(
@@ -527,6 +581,17 @@ async def create_customer_service(
             mac_address=payload.onu_mac_address,
             description=f"Abonado FTTH {endpoint_val}",
         )
+
+    await ensure_tenant_fk_exists(
+        db,
+        BandwidthProfile,
+        payload.bandwidth_profile_id,
+        tenant_id,
+        "Perfil de ancho de banda no encontrado en el tenant",
+    )
+    await ensure_tenant_fk_exists(
+        db, OpticalBox, payload.optical_box_id, tenant_id, "Caja NAP no encontrada en el tenant"
+    )
 
     svc = CustomerService(
         tenant_id=tenant_id,
@@ -551,7 +616,11 @@ async def create_customer_service(
     if payload.assigned_ipv4:
         svc.assigned_ipv4 = payload.assigned_ipv4.strip().split("/")[0].strip()
     db.add(svc)
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail=f"El identificador de abonado '{endpoint_val}' ya existe en el router seleccionado",
+        fk_detail="Referencia de router, perfil QoS o dirección IPv4 inválida",
+    )
 
     stmt_reload = (
         select(CustomerService)
@@ -735,6 +804,7 @@ async def _sync_single_router_ipam(
                 if srv_ifaces:
                     desc += f" en {srv_ifaces}"
                 desc += f" • Router: {r.display_name}"
+                desc = desc[:255]
 
                 if matched_net_str in known_prefixes:
                     prefix = known_prefixes[matched_net_str]
@@ -776,6 +846,8 @@ async def _sync_single_router_ipam(
                         role = (
                             IPPrefixRoleEnum.MGMT if item.get("interface") == "ether1" else IPPrefixRoleEnum.INFRA_P2P
                         )
+                        iface_name_raw = item.get("interface")
+                        iface_name = str(iface_name_raw)[:64] if iface_name_raw is not None else None
                         prefix = IPAMPrefix(
                             id=uuid.uuid4(),
                             tenant_id=tenant_id,
@@ -786,7 +858,7 @@ async def _sync_single_router_ipam(
                             status=IPPrefixStatusEnum.ACTIVE,
                             is_pool=False,
                             utilization_pct=Decimal("0.00"),
-                            description=f"Interfaz {item.get('interface', '')} ({r.display_name})",
+                            description=f"Interfaz {item.get('interface', '')} ({r.display_name})"[:255],
                         )
                         db.add(prefix)
                         if hasattr(db, "flush") and callable(db.flush):
@@ -795,6 +867,8 @@ async def _sync_single_router_ipam(
                         synced_prefixes += 1
                     else:
                         prefix = known_prefixes[net_str]
+                        iface_name_raw = item.get("interface")
+                        iface_name = str(iface_name_raw)[:64] if iface_name_raw is not None else None
 
                     stmt_addr = select(IPAMAddress).where(
                         IPAMAddress.prefix_id == prefix.id,
@@ -809,16 +883,18 @@ async def _sync_single_router_ipam(
                             address=str(iface_net.ip),
                             ip_family=IPFamilyEnum.IPv4 if iface_net.version == 4 else IPFamilyEnum.IPv6,
                             router_id=r.id,
-                            interface_name=item.get("interface"),
+                            interface_name=iface_name,
                             status=IPAddressStatusEnum.ALLOCATED,
-                            description=f"Gateway/Interfaz {item.get('interface', '')} ({item.get('comment') or r.display_name})",
+                            description=(
+                                f"Gateway/Interfaz {item.get('interface', '')} ({item.get('comment') or r.display_name})"
+                            )[:255],
                         )
                         db.add(addr_row)
                         synced_ips += 1
                     else:
                         addr_row.status = IPAddressStatusEnum.ALLOCATED
                         addr_row.router_id = r.id
-                        addr_row.interface_name = item.get("interface")
+                        addr_row.interface_name = iface_name
                 except Exception as ex:
                     logger.warning(f"Error procesando /ip/address {ip_str}: {ex}")
 
@@ -856,6 +932,7 @@ async def _sync_single_router_ipam(
                     )
                     lease_row = (await db.execute(stmt_l)).scalar_one_or_none()
                     if not lease_row:
+                        lease_srv = lease.get("server")
                         lease_row = IPAMAddress(
                             id=uuid.uuid4(),
                             tenant_id=tenant_id,
@@ -863,11 +940,13 @@ async def _sync_single_router_ipam(
                             address=clean_ip_str,
                             ip_family=IPFamilyEnum.IPv4 if ip_obj.version == 4 else IPFamilyEnum.IPv6,
                             router_id=r.id,
-                            interface_name=lease.get("server"),
+                            interface_name=str(lease_srv)[:64] if lease_srv is not None else None,
                             mac_address=str(mac)[:17] if mac else None,
                             dns_ptr=str(hostname)[:255] if hostname else None,
                             status=lease_status,
-                            description=f"DHCP: {hostname or 'Cliente'} | Mac: {mac or 'N/A'} | Srv: {lease.get('server', '')}",
+                            description=(
+                                f"DHCP: {hostname or 'Cliente'} | Mac: {mac or 'N/A'} | Srv: {lease.get('server', '')}"
+                            )[:255],
                         )
 
                         db.add(lease_row)

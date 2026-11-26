@@ -602,6 +602,7 @@ async def test_maintenance_window_endpoints(fake_request: MagicMock) -> None:
 
     # 7. Create with multiple router_ids
     r2_id = uuid.uuid4()
+    db.execute.return_value = MockDbResult([r_id, r2_id])
     multi_mw_req = CreateMaintenanceWindowRequest(
         title="Multi Router Patch",
         reason="Core cluster upgrade",

@@ -11,7 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_roles
+from src.api.deps import (
+    build_audit_actor,
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_current_user_claims,
+    require_action,
+    require_roles,
+)
 from src.api.v1.audit import serialize_audit_log_record
 from src.core.audit import write_audit_log
 from src.core.crypto import hash_password_async, validate_stig_password_complexity
@@ -219,6 +226,11 @@ async def update_tenant_features(
         if hasattr(tenant, field):
             setattr(tenant, field, value)
 
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant.id
     await write_audit_log(
@@ -229,7 +241,11 @@ async def update_tenant_features(
         before_state={key: before_state[key] for key in update_data if key in before_state},
         after_state=update_data,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     await db.refresh(tenant)
     await invalidate_tenant_features_cache(tenant_id)
 
@@ -297,6 +313,11 @@ async def complete_tenant_onboarding(
     tenant = await _load_tenant_or_404(db, tenant_id)
     prev_onboarding = bool(getattr(tenant, "onboarding_completed", False))
     tenant.onboarding_completed = True
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant.id
     await write_audit_log(
@@ -307,7 +328,11 @@ async def complete_tenant_onboarding(
         before_state={"onboarding_completed": prev_onboarding},
         after_state={"onboarding_completed": True},
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     await db.refresh(tenant)
     try:
         redis = get_redis_client()
@@ -380,6 +405,11 @@ async def create_tenant(
         has_all_routers_access=True,
     )
     db.add(admin_user)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     actor = build_audit_actor(claims, request)
     actor["tenant_id"] = new_tenant.id
     await write_audit_log(
@@ -390,7 +420,11 @@ async def create_tenant(
         status_code=201,
         after_state={"tenant_id": str(new_tenant.id), "slug": new_tenant.slug, "admin_username": admin_user.username},
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     await db.refresh(new_tenant)
 
     return TenantResponse.model_validate(new_tenant)
@@ -445,6 +479,11 @@ async def update_tenant(
     update_data = body.model_dump(exclude_unset=True)
     _enforce_feature_flags_dag(tenant, update_data)
     before_state = await _apply_tenant_updates(db, tenant, update_data)
+    await flush_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
 
     actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant.id
@@ -456,7 +495,11 @@ async def update_tenant(
         before_state=before_state,
         after_state=update_data,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="El slug o nombre de la organización ya está en uso",
+        fk_detail="Referencia inválida al actualizar la organización",
+    )
     await db.refresh(tenant)
     await invalidate_tenant_features_cache(tenant_id)
     await _populate_tenant_counts(db, [tenant])

@@ -17,7 +17,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.deps import get_client_ip, require_action, require_roles
+from src.api.deps import (
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_client_ip,
+    require_action,
+    require_roles,
+)
 from src.api.v1.vault import _verify_admin_totp
 from src.api.v1.webfig_common import (
     _check_router_permission,
@@ -28,7 +34,7 @@ from src.api.v1.webfig_common import (
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
-from src.core.dispatch_security import validate_ros_item_id
+from src.core.dispatch_security import strip_leading_rest_prefixes, validate_ros_item_id
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import (
     MikrotikApiError,
@@ -132,13 +138,26 @@ def _render_template_steps(steps: list[dict[str, Any]], vars_dict: dict[str, Any
     return [_render_value_recursive(step, replacements) for step in steps]
 
 
+def _parse_target_router_uuids(raw_ids: list[str]) -> list[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    for raw_id in raw_ids:
+        try:
+            parsed.append(uuid.UUID(str(raw_id)))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"UUID de router inválido: '{raw_id}'",
+            ) from exc
+    return list(dict.fromkeys(parsed))
+
+
 async def _resolve_target_router_ids(
     db: AsyncSession,
     tenant_id: uuid.UUID,
     req: BulkJobCreateRequest,
 ) -> list[uuid.UUID]:
     if req.target_router_ids:
-        return [uuid.UUID(r) for r in req.target_router_ids]
+        return _parse_target_router_uuids(req.target_router_ids)
     if req.target_role:
         stmt = select(Router.id).where(
             Router.tenant_id == tenant_id,
@@ -1396,6 +1415,7 @@ async def seed_default_templates(
             added = True
 
     if added:
+        await flush_or_handle_integrity(db, conflict_detail="La plantilla de configuración ya existe")
         await write_audit_log(
             session=db,
             tenant_id=tenant_id,
@@ -1408,7 +1428,7 @@ async def seed_default_templates(
             after_state={"seeded_count": len(seeded_names), "seeded_names": seeded_names},
             status_code=200,
         )
-        await db.commit()
+        await commit_or_handle_integrity(db, conflict_detail="La plantilla de configuración ya existe")
         templates = list((await db.execute(stmt)).scalars().all())
 
     return [
@@ -1496,7 +1516,7 @@ async def create_template(
         created_by=user_id,
     )
     db.add(template)
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
     await db.refresh(template)
 
     ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
@@ -1573,7 +1593,7 @@ async def update_template(
         template.requires_safemode = payload.requires_safemode
 
     template.updated_at = datetime.now(UTC)
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
     await db.refresh(template)
 
     ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
@@ -1627,7 +1647,11 @@ async def delete_template(
 
     tpl_name = template.name
     await db.delete(template)
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar la plantilla porque tiene referencias activas",
+        fk_detail="No se puede eliminar la plantilla porque tiene referencias activas",
+    )
 
     ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
     ua = request.headers.get("User-Agent") if request else "Internal/UnitTests"
@@ -1681,7 +1705,8 @@ _FORBIDDEN_BULK_STEP_PREFIXES = (
 
 def _matches_forbidden_bulk_prefix(candidate: str) -> bool:
     return any(
-        candidate == forbidden or candidate.startswith(f"{forbidden}/") for forbidden in _FORBIDDEN_BULK_STEP_PREFIXES
+        candidate == forbidden or candidate.startswith(f"{forbidden}/") or candidate.startswith(f"{forbidden}.")
+        for forbidden in _FORBIDDEN_BULK_STEP_PREFIXES
     )
 
 
@@ -1697,13 +1722,19 @@ def _validate_bulk_step_endpoint(raw_endpoint: str) -> str:
     for seg in cleaned.split("/"):
         validate_ros_item_id(seg, field_name="endpoint")
     lowered = cleaned.lower()
-    stripped_rest = lowered[5:].strip("/") if lowered.startswith("rest/") else lowered
-    if _matches_forbidden_bulk_prefix(lowered) or _matches_forbidden_bulk_prefix(stripped_rest):
+    stripped_rest = strip_leading_rest_prefixes(lowered)
+    if (
+        not stripped_rest
+        or lowered == "rest"
+        or stripped_rest == "rest"
+        or _matches_forbidden_bulk_prefix(lowered)
+        or _matches_forbidden_bulk_prefix(stripped_rest)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Endpoint prohibido en ejecución masiva de plantillas: '/{cleaned}'",
         )
-    return cleaned
+    return strip_leading_rest_prefixes(cleaned)
 
 
 async def _execute_single_step_raw(
@@ -2088,6 +2119,15 @@ async def create_bulk_job(
     for rid in target_ids:
         await _check_router_permission(db, tenant_id, user_id, rid, claims, require_write=True)
 
+    if payload.target_router_ids:
+        stmt_routers = select(Router.id).where(Router.id.in_(target_ids), Router.tenant_id == tenant_id)
+        found_router_ids = set((await db.execute(stmt_routers)).scalars().all())
+        if len(found_router_ids) != len(target_ids):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Uno o más routers objetivo no fueron encontrados en el tenant",
+            )
+
     from src.api.deps import _load_role_and_user_overrides
     from src.api.v1.webfig_common import _is_maker_checker_enforced
     from src.rbac.checker import evaluate_role_permission
@@ -2116,7 +2156,7 @@ async def create_bulk_job(
             tenant_id=tenant_id,
             action_type=CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION,
             status=ApprovalStatusEnum.PENDING,
-            summary=f"Acción masiva: {payload.title} sobre {len(target_ids)} routers",
+            summary=f"Acción masiva: {payload.title} sobre {len(target_ids)} routers"[:255],
             requester_justification=f"Solicitud de ejecución masiva generada por {role}",
             ros_rest_method="BULK",
             ros_rest_path="/operations/bulk-jobs",
@@ -2143,7 +2183,7 @@ async def create_bulk_job(
         created_by=user_id,
     )
     db.add(bulk_job)
-    await db.flush()
+    await flush_or_handle_integrity(db, fk_detail="Referencia de plantilla o router inválida en acción masiva")
 
     for rid in target_ids:
         item = BulkJobItem(
@@ -2154,6 +2194,7 @@ async def create_bulk_job(
         )
         db.add(item)
 
+    await flush_or_handle_integrity(db, fk_detail="Referencia de plantilla o router inválida en acción masiva")
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -2182,7 +2223,7 @@ async def create_bulk_job(
             tenant_id=tenant_id,
             event_name="MAKER_CHECKER_REQUESTED",
             approval_id=approval_req_id,
-            summary=f"Acción masiva: {payload.title} sobre {len(target_ids)} routers",
+            summary=f"Acción masiva: {payload.title} sobre {len(target_ids)} routers"[:255],
         )
 
     # Si no requiere aprobación Maker-Checker, despachar inmediatamente en la flota

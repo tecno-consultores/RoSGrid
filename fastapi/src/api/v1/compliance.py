@@ -13,7 +13,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import build_audit_actor, get_current_user_claims, require_action, require_feature, require_roles
+from src.api.deps import (
+    build_audit_actor,
+    commit_or_handle_integrity,
+    flush_or_handle_integrity,
+    get_current_user_claims,
+    require_action,
+    require_feature,
+    require_roles,
+)
 from src.api.v1.backups import export_router_rsc
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
@@ -196,11 +204,21 @@ async def create_golden_template(
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> GoldenTemplateResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
+    clean_name = payload.name.strip()
+    dup_stmt = select(GoldenConfigTemplate.id).where(
+        GoldenConfigTemplate.tenant_id == tenant_id,
+        GoldenConfigTemplate.name == clean_name,
+    )
+    if (await db.execute(dup_stmt)).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Ya existe una plantilla homologada con el nombre '{clean_name}'",
+        )
     now = datetime.now(UTC)
     template = GoldenConfigTemplate(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
-        name=payload.name.strip(),
+        name=clean_name,
         network_role=payload.network_role.strip().upper(),
         baseline_rsc_content=payload.baseline_rsc_content.strip(),
         enforce_strict_firewall=payload.enforce_strict_firewall,
@@ -209,6 +227,9 @@ async def create_golden_template(
         updated_at=now,
     )
     db.add(template)
+    await flush_or_handle_integrity(
+        db, conflict_detail=f"Ya existe una plantilla homologada con el nombre '{clean_name}'"
+    )
     actor = build_audit_actor(claims, request)
     actor["tenant_id"] = tenant_id
     await write_audit_log(
@@ -219,7 +240,9 @@ async def create_golden_template(
         after_state={"id": str(template.id), "name": template.name, "network_role": template.network_role},
         status_code=201,
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db, conflict_detail=f"Ya existe una plantilla homologada con el nombre '{clean_name}'"
+    )
     await db.refresh(template)
     return _to_golden_template_response(template)
 
