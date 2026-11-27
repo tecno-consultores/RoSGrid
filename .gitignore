@@ -167,4 +167,6 @@ Thumbs.db
 .agents/artifacts/
 .agents/tmp/
 .agents/mcp_config.json
+.agents/.qa-11x-version
+.agents/**/*.bak
 *.11x-incoming

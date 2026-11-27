@@ -621,7 +621,7 @@ def _collect_agent_markdown_targets(root: Path) -> list[str]:
         return targets
     for md_file in sorted(agents_dir.rglob("*.md")):
         rel_parts = md_file.relative_to(agents_dir).parts
-        if ".cache" in rel_parts or "artifacts" in rel_parts:
+        if ".cache" in rel_parts or "artifacts" in rel_parts or "backups" in rel_parts:
             continue
         targets.append(md_file.relative_to(root).as_posix())
     return targets

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 3,
+  "tier": "enterprise",
+  "tierConfirmedByUser": true,
+  "lang": "es",
+  "stacks": [
+    "fastapi",
+    "vue3"
+  ],
+  "governanceDocs": {
+    ".agents/boundaries.json": "enabled",
+    "architecture/calm.json": "enabled",
+    "docs/adr/0001-record-architecture-decisions.md": "enabled",
+    ".github/CODEOWNERS": "enabled"
+  },
+  "ruleZeroEphemeralDocker": true
+}

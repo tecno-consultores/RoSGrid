@@ -609,7 +609,7 @@ async def verify_router_specific_endpoints(
                 )
                 l2_headers = {
                     "Authorization": f"Bearer {l2_token}",
-                    "X-CSRF-Token": "test_csrf_token_for_front_back_validation",
+                    "X-CSRF-Token": "test_csrf_token_for_front_back_validation",  # secret-scan-ignore
                     "Idempotency-Key": str(uuid.uuid4()),
                 }
                 r_l2_fw = await client.post(
@@ -708,7 +708,7 @@ async def run_suite():
         access_token, tenant_slug = await obtain_admin_token(client)
         auth_headers = {
             "Authorization": f"Bearer {access_token}",
-            "X-CSRF-Token": "test_csrf_token_for_front_back_validation",
+            "X-CSRF-Token": "test_csrf_token_for_front_back_validation",  # secret-scan-ignore
         }
         existing_router_id, created_test_router_id = await verify_core_resources(client, auth_headers)
         await verify_user_lifecycle_and_maker_checker(client, auth_headers, tenant_slug=tenant_slug)

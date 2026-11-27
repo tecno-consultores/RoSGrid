@@ -28,7 +28,7 @@ jobs:
 
       - name: 🔍 Ejecutar format:check, lint, test:coverage, audit:deps y build en contenedor efímero
         run: |
-          docker run --rm \
+          docker run --rm --restart=no --security-opt=no-new-privileges:true \
             -u "$(id -u):$(id -g)" \
             -e HOME=/tmp \
             -e PNPM_HOME=/tmp/pnpm \

@@ -63,12 +63,12 @@ services:
     cap_drop:
       - ALL
     pids_limit: 512
-    mem_limit: 3g
-    cpus: 2.0
+    mem_limit: 4g
+    cpus: 4.0
     environment:
       CI: 'true'
       HOME: /tmp
-      NODE_OPTIONS: "--max-old-space-size=2048"
+      NODE_OPTIONS: "--max-old-space-size=3072"
       TZ: 'America/Caracas'
       PNPM_HOME: /pnpm
       pnpm_config_store_dir: /pnpm

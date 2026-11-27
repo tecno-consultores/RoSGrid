@@ -1,0 +1,272 @@
+{
+  "unique-id": "rosgrid-enterprise-architecture",
+  "name": "RoSGrid Multi-Tenant NOC Architecture (FINOS CALM)",
+  "description": "Declarative FINOS CALM architecture model and QA-11X Enterprise security controls for RoSGrid v1.3.0 (FastAPI, Vue 3, PostgreSQL 17 RLS, KeyDB, MikroTik RouterOS v7).",
+  "nodes": [
+    {
+      "unique-id": "rosgrid-ui-vue3",
+      "node-type": "webclient",
+      "name": "RoSGrid Tactical UI (Vue 3 + Nginx Non-Root)",
+      "description": "High-density WinBox-style Vue 3 + TypeScript SPA served by hardened non-root Nginx (:8085) with OSHP headers, WCAG 2.1 AA compliance and <KeepAlive :max=5> workspace cache."
+    },
+    {
+      "unique-id": "rosgrid-api-fastapi",
+      "node-type": "service",
+      "name": "RoSGrid Core API & MCP Server (FastAPI)",
+      "description": "Async Python FastAPI backend (:8000) running as UID 10001 with RBAC 11x30, Maker-Checker HTTP 202 interception, 60s Safe Mode, Step-Up 2FA Vault, NUL-byte ASGI guard and /api/v1/mcp JSON-RPC server."
+    },
+    {
+      "unique-id": "rosgrid-workers",
+      "node-type": "service",
+      "name": "RoSGrid Background Workers",
+      "description": "Supervised async workers for fleet health monitoring, UDP 5514 Syslog ingestion, staggered subscriber polling, nightly encrypted .rsc backups and SMTP/Telegram/Webhook alert dispatch."
+    },
+    {
+      "unique-id": "rosgrid-postgres17-rls",
+      "node-type": "database",
+      "name": "PostgreSQL 17 Multi-Tenant RLS & WORM Store",
+      "description": "PostgreSQL 17.2 database enforcing FORCE ROW LEVEL SECURITY under NOBYPASSRLS role rosgrid_app, hash-chained WORM audit_logs with pg_advisory_xact_lock and AES-256-GCM router credentials vault."
+    },
+    {
+      "unique-id": "rosgrid-keydb-cache",
+      "node-type": "database",
+      "name": "KeyDB Multi-Threaded State & Pub/Sub Bus",
+      "description": "Hardened non-root KeyDB store managing sliding-window STIG sessions, kill-switch revocation, atomic Lua idempotency/2FA challenges and tenant-isolated Pub/Sub channel rg:pubsub:events:{tenant_id}."
+    },
+    {
+      "unique-id": "mikrotik-routeros-v7-fleet",
+      "node-type": "system",
+      "name": "MikroTik RouterOS v7.13+ Fleet (/rest/*)",
+      "description": "Managed customer/ISP MikroTik RouterOS v7.13+ devices accessed exclusively via HTTPS REST API with SSL TOFU DER fingerprint pinning and fail-closed anti-SSRF validation."
+    }
+  ],
+  "relationships": [
+    {
+      "unique-id": "rel-ui-to-api",
+      "description": "Authenticated HTTPS/WebSocket proxy from Nginx/Vue 3 SPA to FastAPI with HttpOnly cookies (__Host-rg_at / __Secure-rg_rt), CSRF verification and CSWSH HMAC validation.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-ui-vue3"
+          },
+          "destination": {
+            "node": "rosgrid-api-fastapi"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-api-to-postgres",
+      "description": "Async SQLAlchemy/asyncpg connection executing SET LOCAL ROLE rosgrid_app and app.current_tenant_id on every transaction.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-api-fastapi"
+          },
+          "destination": {
+            "node": "rosgrid-postgres17-rls"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-api-to-keydb",
+      "description": "Session revocation, atomic Lua 2FA pre-auth challenges, HTTP idempotency and tenant-scoped Pub/Sub event dispatch.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-api-fastapi"
+          },
+          "destination": {
+            "node": "rosgrid-keydb-cache"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-workers-to-postgres",
+      "description": "Tenant-scoped async database persistence for telemetry summaries, backups, alerts and WORM audit entries.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-workers"
+          },
+          "destination": {
+            "node": "rosgrid-postgres17-rls"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-workers-to-keydb",
+      "description": "Worker heartbeat publishing, alert queue consumption and tenant-isolated WebSocket event fan-out.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-workers"
+          },
+          "destination": {
+            "node": "rosgrid-keydb-cache"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-api-to-mikrotik",
+      "description": "Fail-closed HTTPS RouterOS v7 REST API operations guarded by anti-SSRF, SSL TOFU pinning, 60s Safe Mode and Maker-Checker approvals.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-api-fastapi"
+          },
+          "destination": {
+            "node": "mikrotik-routeros-v7-fleet"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-workers-to-mikrotik",
+      "description": "Scheduled read-only fleet health probes, subscriber session polling and encrypted .rsc configuration backups via HTTPS REST API.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "rosgrid-workers"
+          },
+          "destination": {
+            "node": "mikrotik-routeros-v7-fleet"
+          }
+        }
+      }
+    }
+  ],
+  "controls": {
+    "rosgrid-rule-zero-ephemeral-docker": {
+      "enabled": true,
+      "description": "Enforce Rule Zero non-root container builds and ephemeral Docker QA execution (no-new-privileges, cap_drop ALL, --restart=no).",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "QA-11X-RULE-ZERO",
+            "name": "Non-Root Ephemeral Container Isolation (OWASP ASVS / CIS Docker)",
+            "description": "All runtime images (UID 10001 / 101 / 999) and QA suites execute inside bounded non-root containers."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-ui-vue3",
+        "rosgrid-api-fastapi",
+        "rosgrid-workers"
+      ]
+    },
+    "rosgrid-postgres-rls-isolation": {
+      "enabled": true,
+      "description": "Multi-tenant database isolation enforced via PostgreSQL 17 FORCE ROW LEVEL SECURITY and NOBYPASSRLS application role.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "QA-PG17-RLS",
+            "name": "Mandatory Multi-Tenant PostgreSQL RLS (OWASP ASVS V4)",
+            "description": "Every request and worker transaction binds app.current_tenant_id under rosgrid_app without BYPASSRLS."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-postgres17-rls"
+      ],
+      "relationships": [
+        "rel-api-to-postgres",
+        "rel-workers-to-postgres"
+      ]
+    },
+    "rosgrid-worm-hmac-audit-chain": {
+      "enabled": true,
+      "description": "Tamper-evident append-only WORM audit trail serialized with pg_advisory_xact_lock and deterministic hash chaining.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "DISA-STIG-WORM-AUDIT",
+            "name": "Immutable WORM Audit Log Chain (DISA STIG)",
+            "description": "All privileged mutations record human-readable actor and resource identities without UPDATE/DELETE privileges."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-api-fastapi",
+        "rosgrid-postgres17-rls"
+      ],
+      "relationships": [
+        "rel-api-to-postgres"
+      ]
+    },
+    "rosgrid-vault-aes-256-gcm": {
+      "enabled": true,
+      "description": "Authenticated AES-256-GCM encryption at rest with AAD binding for RouterOS credentials, TOTP secrets and .rsc backups, protected by 30s Step-Up 2FA.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "DISA-STIG-CRYPTO-VAULT",
+            "name": "AES-256-GCM Secret Vault and Step-Up 2FA (DISA STIG)",
+            "description": "Zero plaintext router passwords in DB or logs; credential reveal/rotation requires TOTP Step-Up."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-api-fastapi",
+        "rosgrid-postgres17-rls"
+      ],
+      "relationships": [
+        "rel-api-to-postgres"
+      ]
+    },
+    "rosgrid-mikrotik-safemode-maker-checker": {
+      "enabled": true,
+      "description": "High-risk RouterOS mutations require 60s two-phase Safe Mode rollback protection, HTTP 202 Maker-Checker dual approval, anti-SSRF and TLS TOFU pinning.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "ROSGRID-SAFEMODE-MC",
+            "name": "Safe Mode 60s and Maker-Checker Governance (OWASP API Security)",
+            "description": "Prevent remote lockout and unauthorized fleet mutations across WebFig, Bulk-Ops and MCP tools."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-api-fastapi",
+        "mikrotik-routeros-v7-fleet"
+      ],
+      "relationships": [
+        "rel-api-to-mikrotik",
+        "rel-workers-to-mikrotik"
+      ]
+    },
+    "rosgrid-tenant-pubsub-and-zero-secrets": {
+      "enabled": true,
+      "description": "Enforce tenant-prefixed KeyDB Pub/Sub isolation (SEC-WS-PUBSUB-01), STIG sliding session kill-switch and zero committed production secrets (SEC-10).",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",
+          "config": {
+            "control-id": "QA-11X-SEC-10-PUBSUB",
+            "name": "Tenant-Scoped Real-Time Bus and Secret Hygiene (OWASP API Security)",
+            "description": "No cross-tenant event leakage on KeyDB Pub/Sub and zero hardcoded production credentials."
+          }
+        }
+      ],
+      "nodes": [
+        "rosgrid-ui-vue3",
+        "rosgrid-keydb-cache"
+      ],
+      "relationships": [
+        "rel-ui-to-api",
+        "rel-api-to-keydb",
+        "rel-workers-to-keydb"
+      ]
+    }
+  }
+}

@@ -22,7 +22,7 @@ run_py_in_docker() {
     python3 "$@"
     return $?
   fi
-  docker run --rm --network none --entrypoint python3 \
+  docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint python3 \
     -u "$(id -u):$(id -g)" \
     -e HOME=/tmp \
     -e PYTHONDONTWRITEBYTECODE=1 \
@@ -57,10 +57,11 @@ run_py_in_docker .agents/scripts/verify_anti_silo_test_quality.py
 run_py_in_docker .agents/scripts/lint_test_antipatterns.py
 echo "✔ Todos los componentes Vue, suites Anti-Silo (0 mocks ciegos / 3 fases) y anti-patrones verificados."
 
-# 5. Salud Topológica y Límites de Capas (Graphify AST)
-echo -e "\n🧠 [5/10] Auditando salud topológica y límites de capas arquitectónicas (Graphify AST)..."
+# 5. Salud Topológica, Límites de Capas (Graphify AST) y Arquitectura FINOS CALM
+echo -e "\n🧠 [5/10] Auditando salud topológica, límites de capas (Graphify AST) y modelo FINOS CALM..."
 run_py_in_docker .agents/scripts/verify_topological_health.py
-echo "✔ Salud topológica y límites de capas certificados (0 acoplamientos indebidos)."
+"${REPO_ROOT}/.agents/scripts/validate_calm_architecture.sh"
+echo "✔ Salud topológica, límites de capas y arquitectura FINOS CALM certificados (0 acoplamientos indebidos)."
 
 # 6. Invariante de Cero Endpoints de API Huérfanos
 echo -e "\n🔗 [6/10] Verificando paridad de endpoints API e invariante cero huérfanos..."
@@ -87,17 +88,19 @@ else
     echo "ℹ️ Contenedor rosgrid_api_local inactivo (stack apagado); omitiendo validación en vivo de contratos front-back."
 fi
 
-# 9. Consistencia entre ROADMAP.md y .agents/ACTIVE_TASK.md
-echo -e "\n🗺️  [9/10] Verificando consistencia entre ROADMAP.md y .agents/ACTIVE_TASK.md..."
+# 9. Consistencia entre ROADMAP.md, .agents/ACTIVE_TASK.md, Workflows CI y Documentación 11X
+echo -e "\n🗺️  [9/10] Verificando consistencia de ROADMAP, ACTIVE_TASK, workflows CI y compuerta documental..."
 run_py_in_docker .agents/scripts/verify_roadmap_consistency.py
+run_py_in_docker .agents/scripts/lint_workflows.py
+run_py_in_docker .agents/scripts/lint_docs_gate.py
 
 # 10. Verificación de Sincronización Documental y Pruebas Obligatorias
 echo -e "\n📚 [10/10] Verificando sincronización de documentación y pruebas obligatorias..."
 DIFF_BASE="HEAD"
-CODE_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only HEAD 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(fastapi/src|vue3/src)' | sort -u || true)
+CODE_CHANGES=$({ git -C "${REPO_ROOT}" diff --name-only HEAD 2>/dev/null || true; git -C "${REPO_ROOT}" ls-files --others --exclude-standard 2>/dev/null || true; } | grep -E '^(fastapi/src|vue3/src)' | grep -Ev '\.(unit|spec|test)\.(ts|tsx|js|jsx|vue)$' | sort -u || true)
 if [ -z "${CODE_CHANGES}" ]; then
   DIFF_BASE="HEAD~1"
-  CODE_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only HEAD~1..HEAD 2>/dev/null | grep -E '^(fastapi/src|vue3/src)' || true)
+  CODE_CHANGES=$(git -C "${REPO_ROOT}" diff --name-only HEAD~1..HEAD 2>/dev/null | grep -E '^(fastapi/src|vue3/src)' | grep -Ev '\.(unit|spec|test)\.(ts|tsx|js|jsx|vue)$' || true)
 fi
 
 if [ -n "${CODE_CHANGES}" ]; then

@@ -40,7 +40,7 @@ if [ -t 0 ] && [ -t 1 ]; then
   TTY_FLAGS=(-it)
 fi
 
-exec docker run --rm "${TTY_FLAGS[@]}" \
+exec docker run --rm --restart=no --security-opt=no-new-privileges:true "${TTY_FLAGS[@]}" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "${REPO_ROOT}:${REPO_ROOT}" \
   -w "${TARGET_WORKDIR}" \

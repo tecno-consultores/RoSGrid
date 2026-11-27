@@ -33,6 +33,7 @@ export default defineConfig({
         'playwright-report/**',
         'lhci-reports/**',
         '.stryker-tmp/**',
+        'scripts/**',
         'e2e/**',
         'test/**',
         '**/*.d.ts',

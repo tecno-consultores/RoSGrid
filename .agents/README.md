@@ -2,7 +2,7 @@
 
 Bienvenido a la carpeta de configuración y gobernanza para **Agentes de Inteligencia Artificial** y **Desarrolladores Humanos** de RoSGrid.
 
-Este directorio implementa el estándar abierto de gobernanza para agentes autónomos (Google Antigravity, Claude Code / Claude Desktop, Hermes Agent, Cursor, Windsurf), consumiendo las 11 skills y compuertas globales de `@sinfallas/mcp-qa-11x` (`v3.9.0`) y aislando exclusivamente las reglas de dominio de RoSGrid en `.agents/rules/domain_rosgrid_rules.md`.
+Este directorio implementa el estándar abierto de gobernanza para agentes autónomos (Google Antigravity, Claude Code / Claude Desktop, Hermes Agent, Cursor, Windsurf), consumiendo las 12 skills y compuertas globales de `@sinfallas/mcp-qa-11x` (`v3.11.0`, tier `enterprise` declarado en `.qa-11x.json`) y aislando exclusivamente las reglas de dominio de RoSGrid en `.agents/rules/domain_rosgrid_rules.md`.
 
 ---
 
@@ -13,6 +13,7 @@ Este directorio implementa el estándar abierto de gobernanza para agentes autó
 ├── README.md                                         # Este documento explicativo
 ├── ACTIVE_TASK.md                                    # Diario de resiliencia y progreso en tiempo real (<= 40 líneas)
 ├── ACTIVE_TASK.md.example                            # Plantilla canónica QA 11X de diario de sesión
+├── boundaries.json                                   # Fronteras arquitectónicas declarativas (FastAPI / Vue 3 AST)
 ├── configs/                                          # Plantillas MCP stdio para Graphify AST (sin demonio :8080)
 │   ├── claude_desktop_graphify.json                  # Conector stdio Docker efímero para Claude Desktop
 │   └── hermes_agent_graphify.yaml                    # Conector stdio Docker efímero para Hermes Agent

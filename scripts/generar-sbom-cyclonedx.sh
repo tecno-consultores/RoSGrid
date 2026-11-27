@@ -6,6 +6,20 @@
 LC_ALL=C
 set -euo pipefail
 
+for arg in "$@"; do
+  case "${arg}" in
+    -h | --help)
+      echo "Uso: ./scripts/generar-sbom-cyclonedx.sh"
+      echo "  Genera y valida docs/sbom/rosgrid-sbom.cdx.json (CycloneDX 1.7 vía Trivy en Docker efímero)."
+      exit 0
+      ;;
+    *)
+      echo "❌ ERROR: Opción no reconocida en generar-sbom-cyclonedx.sh: ${arg}" >&2
+      exit 1
+      ;;
+  esac
+done
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/docs/sbom"
 TRIVY_IMAGE="${TRIVY_IMAGE:-aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb}"
@@ -19,7 +33,7 @@ if ! docker image inspect "${TRIVY_IMAGE}" >/dev/null 2>&1; then
 fi
 
 echo "[SBOM] Generando CycloneDX SBOM v${VERSION} para Backend (fastapi/) y Frontend (vue3/) en contenedor efímero Trivy..."
-docker run --rm \
+docker run --rm --restart=no \
   --security-opt=no-new-privileges:true \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
@@ -33,7 +47,7 @@ docker run --rm \
   --output /out/rosgrid-sbom.cdx.json \
   /workspace
 
-PYPI_COUNT=$(docker run --rm --network none --security-opt=no-new-privileges:true --entrypoint python3 \
+PYPI_COUNT=$(docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint python3 \
   -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "${OUT_DIR}:/out:ro" \
   sinfallas/base-python-uv:3.15 -c '

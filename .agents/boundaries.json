@@ -1,0 +1,47 @@
+{
+  "rules_sets": [
+    {
+      "kind": "layers",
+      "root": "fastapi/src",
+      "layers": [
+        "api",
+        "services",
+        "models"
+      ]
+    },
+    {
+      "kind": "layers",
+      "root": "vue3/src",
+      "layers": [
+        "views",
+        "components/common"
+      ]
+    },
+    {
+      "kind": "forbidden",
+      "rules": [
+        {
+          "source": "fastapi/src/mikrotik",
+          "forbidden": [
+            "fastapi/src/api",
+            "fastapi/src/workers"
+          ]
+        },
+        {
+          "source": "fastapi/src/models",
+          "forbidden": [
+            "fastapi/src/api",
+            "fastapi/src/services",
+            "fastapi/src/workers"
+          ]
+        },
+        {
+          "source": "vue3/src/utils",
+          "forbidden": [
+            "vue3/src/views"
+          ]
+        }
+      ]
+    }
+  ]
+}

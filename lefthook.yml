@@ -11,26 +11,26 @@ pre-commit:
     python-lint:
       root: "fastapi/"
       glob: "*.py"
-      run: docker run --rm --network none --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-python-uv:3.15 check --no-cache {staged_files}
+      run: docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-python-uv:3.15 check --no-cache {staged_files}
 
     vue3-lint:
       root: "vue3/"
       glob: "*.{js,ts,vue}"
-      run: docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-node-ionic:26 sh -c "[ -d node_modules ] && npx eslint --max-warnings=0 src --ext .ts,.vue || echo 'Omitido eslint (sin node_modules)'"
+      run: docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-node-ionic:26 sh -c "if [ -d node_modules ]; then npx eslint --max-warnings=0 src --ext .ts,.vue; else echo 'Omitido eslint (sin node_modules)'; fi"
 
     bash-lint:
-      glob: "{scripts,fastapi/scripts,.agents/scripts}/**/*.sh"
-      run: docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/workspace:ro" -w /workspace sinfallas/base-bash-qa:latest shellcheck -x {staged_files}
+      glob: "{scripts,fastapi/scripts,vue3/scripts,.agents/scripts}/**/*.sh"
+      run: docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/workspace:ro" -w /workspace sinfallas/base-bash-qa:latest shellcheck -x {staged_files}
 
     leaks-check:
       glob: "**/*"
-      run: ./scripts/verificar-secretos.sh {staged_files}
+      run: ./scripts/verificar-secretos.sh -- {staged_files}
 
 commit-msg:
   commands:
     conventional-commits:
       run: >-
-        docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp
+        docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp
         -v "$(pwd):/workspace:ro" -v "$(pwd)/{1}:/tmp/COMMIT_EDITMSG:ro" -w /workspace
         sinfallas/base-node-ionic:26 node -e '
         const fs = require("fs");

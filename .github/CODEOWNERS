@@ -1,0 +1,4 @@
+# Default code owners for RoSGrid
+* @tecno-consultores
+/.agents/ @tecno-consultores
+/.github/ @tecno-consultores

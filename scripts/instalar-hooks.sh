@@ -37,7 +37,7 @@ if [ "${#STAGED_FILES[@]}" -eq 0 ]; then
   exit 0
 fi
 
-./scripts/verificar-secretos.sh "${STAGED_FILES[@]}"
+./scripts/verificar-secretos.sh -- "${STAGED_FILES[@]}"
 
 PY_FILES=()
 VUE_FILES=()
@@ -46,7 +46,7 @@ for f in "${STAGED_FILES[@]}"; do
   case "$f" in
     fastapi/*.py | fastapi/**/*.py) PY_FILES+=("${f#fastapi/}") ;;
     vue3/*.ts | vue3/**/*.ts | vue3/*.vue | vue3/**/*.vue | vue3/*.js | vue3/**/*.js) VUE_FILES+=("$f") ;;
-    scripts/*.sh | scripts/**/*.sh | .agents/scripts/*.sh | fastapi/scripts/*.sh) SH_FILES+=("$f") ;;
+    scripts/*.sh | scripts/**/*.sh | .agents/scripts/*.sh | fastapi/scripts/*.sh | vue3/scripts/*.sh) SH_FILES+=("$f") ;;
   esac
 done
 
@@ -55,27 +55,27 @@ if [ "${#PY_FILES[@]}" -gt 0 ]; then
   if docker image inspect sinfallas/rosgrid-backend:local-test >/dev/null 2>&1; then
     PY_IMG="sinfallas/rosgrid-backend:local-test"
   fi
-  docker run --rm --network none --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint ruff -u "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "${REPO_ROOT}/fastapi:/app:ro" -w /app "${PY_IMG}" check --no-cache "${PY_FILES[@]}"
 fi
 
 if [ "${#VUE_FILES[@]}" -gt 0 ] && [ -d "${REPO_ROOT}/vue3/node_modules" ]; then
-  docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "${REPO_ROOT}/vue3:/app:ro" -w /app sinfallas/base-node-ionic:26 \
     npx eslint --max-warnings=0 src --ext .ts,.vue
 fi
 
 if [ "${#SH_FILES[@]}" -gt 0 ]; then
   if docker image inspect sinfallas/base-bash-qa:latest >/dev/null 2>&1; then
-    docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp \
       -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-bash-qa:latest \
       shellcheck -x "${SH_FILES[@]}"
   elif docker image inspect sinfallas/base-python-uv:3.15 >/dev/null 2>&1; then
-    docker run --rm --network none --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
       -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 \
       -c 'for shf in "$@"; do bash -n "$shf"; done' -- "${SH_FILES[@]}"
   elif docker image inspect sinfallas/base-node-ionic:26 >/dev/null 2>&1; then
-    docker run --rm --network none --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    docker run --rm --restart=no --network none --security-opt=no-new-privileges:true --entrypoint bash -u "$(id -u):$(id -g)" -e HOME=/tmp \
       -v "${REPO_ROOT}:/workspace:ro" -w /workspace sinfallas/base-node-ionic:26 \
       -c 'for shf in "$@"; do bash -n "$shf"; done' -- "${SH_FILES[@]}"
   else
@@ -93,7 +93,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 MSG_FILE="${1:?Ruta del archivo de mensaje de commit requerida}"
 MSG_ABS="$(cd "$(dirname "${MSG_FILE}")" && pwd)/$(basename "${MSG_FILE}")"
 
-docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "${REPO_ROOT}:/workspace:ro" \
   -v "${MSG_ABS}:/tmp/COMMIT_EDITMSG:ro" \
   -w /workspace \
