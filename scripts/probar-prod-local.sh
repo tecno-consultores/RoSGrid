@@ -263,6 +263,19 @@ else
     exit 1
 fi
 
+# Prueba 8: Contrato de Enlace de Red del Receptor Syslog UDP 5514 (no aislado a 127.0.0.1 por defecto)
+SYSLOG_HOST_PORT="${ROSGRID_SYSLOG_PORT:-5514}"
+SYSLOG_BIND_LINE=$(docker port rosgrid_worker_local 5514/udp 2>/dev/null | head -n 1 || true)
+if [ -z "$SYSLOG_BIND_LINE" ]; then
+    echo -e "\e[31m[ERROR] El contenedor rosgrid_worker_local no publica el puerto 5514/udp.\e[0m" >&2
+    exit 1
+fi
+if [ "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}" != "127.0.0.1" ] && [[ "$SYSLOG_BIND_LINE" == 127.0.0.1:* ]]; then
+    echo -e "\e[31m[ERROR] Regresión Syslog: 5514/udp quedó enlazado exclusivamente a loopback (${SYSLOG_BIND_LINE}), bloqueando routers MikroTik externos.\e[0m" >&2
+    exit 1
+fi
+echo "✔ Receptor Syslog UDP publicado correctamente en el host (${SYSLOG_BIND_LINE} -> 5514/udp)."
+
 # Fase 5: Aprovisionamiento E2E, Token Bearer MCP y Validación de Contratos
 if [ "$CLEAN_WIZARD" = true ]; then
     echo -e "\n[5/6] Modo Asistente de Registro Limpio (--wizard)..."
@@ -322,6 +335,69 @@ else
     echo "Ejecutando suite automatizada de contratos Front-Back (76 verificaciones en validar_comunicacion_front_back.py)..."
     docker exec -e ROSGRID_ADMIN_PASSWORD="${LOCAL_ADMIN_PASS}" rosgrid_api_local python3 /app/scripts/validar_comunicacion_front_back.py
     echo "✔ Suite de integración Front-Back superada al 100% (76 verificaciones validadas)."
+
+    # Prueba E2E Real de Ingesta Syslog UDP desde IP no-loopback -> Worker -> KeyDB RingBuffer
+    echo "Probando ingesta real de Syslog UDP (IP no-loopback:${SYSLOG_HOST_PORT} -> rosgrid_worker_local -> KeyDB)..."
+    SYSLOG_PROBE_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}}' || true)
+    if [ -z "$SYSLOG_PROBE_IP" ] || [ "$SYSLOG_PROBE_IP" = "127.0.0.1" ]; then
+        SYSLOG_PROBE_IP=$(docker inspect rosgrid_worker_local --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' 2>/dev/null | head -n 1 || true)
+    fi
+    if [ -z "$SYSLOG_PROBE_IP" ] || [ "$SYSLOG_PROBE_IP" = "127.0.0.1" ]; then
+        echo -e "\e[31m[ERROR] No se pudo determinar una IP no-loopback del host para la sonda Syslog UDP.\e[0m" >&2
+        exit 1
+    fi
+    SYSLOG_PROBE_TOKEN="rosgrid_e2e_syslog_probe_$(date +%s)"
+    SYSLOG_PROBE_IDS=$(docker exec rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -At -c "
+        WITH t AS (SELECT id FROM tenants WHERE slug = 'isp-local' LIMIT 1),
+        ins AS (
+            INSERT INTO routers (
+                id, tenant_id, display_name, ros_identity, api_base_url, api_port,
+                network_role, admin_state, physical_location, online_since_date,
+                serial_number, ssl_trust_status, is_reachable, created_at, updated_at
+            )
+            SELECT
+                gen_random_uuid(), t.id, 'SyslogProbeE2E', 'SyslogProbeE2E', 'https://${SYSLOG_PROBE_IP}', 443,
+                'CORE', 'PRODUCTION', 'Lab-Syslog-Probe', CURRENT_DATE,
+                'SN-SYSLOG-PROBE-E2E', 'PENDING_TOFU', true, NOW(), NOW()
+            FROM t
+            RETURNING tenant_id, id
+        )
+        SELECT tenant_id || ':' || id FROM ins;
+    ")
+    SYSLOG_PROBE_TID="${SYSLOG_PROBE_IDS%%:*}"
+    SYSLOG_PROBE_RID="${SYSLOG_PROBE_IDS##*:}"
+    if [ -z "$SYSLOG_PROBE_TID" ] || [ -z "$SYSLOG_PROBE_RID" ] || [ "$SYSLOG_PROBE_TID" = "$SYSLOG_PROBE_RID" ]; then
+        echo -e "\e[31m[ERROR] Falló el registro del router efímero para la sonda Syslog UDP.\e[0m" >&2
+        exit 1
+    fi
+    # Reiniciar únicamente rosgrid-worker para refrescar de inmediato el mapa Syslog (evita esperar 60s)
+    docker compose -f "$COMPOSE_FILE" restart rosgrid-worker >/dev/null
+    SYSLOG_WAIT=0
+    until docker logs --since 15s rosgrid_worker_local 2>&1 | grep -q "Colector Syslog escuchando en UDP"; do
+        SYSLOG_WAIT=$((SYSLOG_WAIT + 1))
+        if [ "$SYSLOG_WAIT" -ge 20 ]; then
+            echo -e "\e[31m[ERROR] Tiempo de espera agotado tras reiniciar rosgrid-worker para la sonda Syslog UDP.\e[0m" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    printf '<14>Nov 28 16:00:00 SyslogProbeE2E system,info %s\n' "$SYSLOG_PROBE_TOKEN" > "/dev/udp/${SYSLOG_PROBE_IP}/${SYSLOG_HOST_PORT}"
+    SYSLOG_RING_KEY="rg:${SYSLOG_PROBE_TID}:router:${SYSLOG_PROBE_RID}:syslog:ring"
+    SYSLOG_FOUND=false
+    for _ in 1 2 3 4 5 6; do
+        if docker exec -e "REDISCLI_AUTH=${REDIS_PASSWORD:-cambiar_en_entorno_local}" rosgrid_redis_local keydb-cli LRANGE "$SYSLOG_RING_KEY" 0 5 2>/dev/null | grep -q "$SYSLOG_PROBE_TOKEN"; then
+            SYSLOG_FOUND=true
+            break
+        fi
+        sleep 0.5
+    done
+    # Limpiar router efímero de sonda para dejar el inventario intacto
+    docker exec rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -q -c "DELETE FROM routers WHERE id = '${SYSLOG_PROBE_RID}';"
+    if [ "$SYSLOG_FOUND" != true ]; then
+        echo -e "\e[31m[ERROR] La sonda Syslog UDP enviada a ${SYSLOG_PROBE_IP}:${SYSLOG_HOST_PORT} no llegó al RingBuffer de KeyDB (${SYSLOG_RING_KEY}).\e[0m" >&2
+        exit 1
+    fi
+    echo "✔ Ingesta Syslog UDP extremo a extremo verificada (${SYSLOG_PROBE_IP}:${SYSLOG_HOST_PORT} -> rosgrid_worker_local -> KeyDB syslog:ring)."
 
     # Inspección de logs de API y Worker en busca de excepciones no controladas
     echo "Comprobando ausencia de errores críticos y tracebacks en logs de API y Worker..."

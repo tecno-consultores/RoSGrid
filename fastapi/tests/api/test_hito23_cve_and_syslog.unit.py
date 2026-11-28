@@ -1053,3 +1053,51 @@ async def test_enrich_router_telemetry_configured_without_traffic():
     assert res["operational_status"] == "ONLINE"
     assert res["syslog_active"] is True
     assert res["syslog_event_count"] == 0
+
+
+def _extract_compose_service_block(content: str, service_name: str) -> str:
+    """Extrae el bloque YAML de un servicio bajo `services:` sin dependencias externas."""
+    lines = content.splitlines()
+    start_idx = next((i for i, ln in enumerate(lines) if ln.startswith(f"  {service_name}:")), -1)
+    assert start_idx >= 0, f"Servicio '{service_name}' no encontrado en Compose"
+    block: list[str] = []
+    for ln in lines[start_idx + 1 :]:
+        if ln and not ln.startswith("   ") and not ln.startswith("#"):
+            break
+        block.append(ln)
+    return "\n".join(block)
+
+
+def test_compose_syslog_udp_bind_contract_and_db_isolation() -> None:
+    """Invariante anti-regresión IaC: rosgrid-worker debe exponer UDP 5514 en 0.0.0.0 por defecto (no 127.0.0.1),
+    mientras rosgrid-db y rosgrid-redis permanecen estrictamente aislados sin puertos en el host."""
+    import re
+    from pathlib import Path
+
+    workspace_root = (
+        Path("/workspace") if Path("/workspace/docker-compose.yml").is_file() else Path(__file__).resolve().parents[3]
+    )
+    compose_files = (
+        workspace_root / "docker-compose.yml",
+        workspace_root / "docker-compose.prod.yml",
+        workspace_root / "docker-compose.prod.local.yml",
+    )
+    expected_re = re.compile(r'-\s*"\$\{ROSGRID_SYSLOG_BIND_IP:-0\.0\.0\.0\}:\$\{ROSGRID_SYSLOG_PORT:-5514\}:5514/udp"')
+
+    for compose_path in compose_files:
+        assert compose_path.is_file(), f"Archivo Compose ausente: {compose_path}"
+        text = compose_path.read_text(encoding="utf-8")
+        worker_block = _extract_compose_service_block(text, "rosgrid-worker")
+        assert expected_re.search(worker_block), (
+            f"{compose_path.name}: rosgrid-worker debe enlazar UDP 5514 con default 0.0.0.0 "
+            "(nunca loopback 127.0.0.1) para aceptar paquetes Syslog desde routers MikroTik externos."
+        )
+        for internal_svc in ("rosgrid-db", "rosgrid-redis"):
+            svc_block = _extract_compose_service_block(text, internal_svc)
+            assert not re.search(r"^\s+ports:\s*$", svc_block, re.MULTILINE), (
+                f"{compose_path.name}: {internal_svc} no debe exponer puertos hacia el host."
+            )
+
+    env_example = (workspace_root / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^ROSGRID_SYSLOG_BIND_IP=0\.0\.0\.0\s*$", env_example, re.MULTILINE)
+    assert re.search(r"^ROSGRID_SYSLOG_PORT=5514\s*$", env_example, re.MULTILINE)
