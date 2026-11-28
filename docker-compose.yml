@@ -267,7 +267,7 @@ services:
       - rosgrid_backups_storage:/var/lib/rosgrid/backups
     working_dir: /app
     ports:
-      - "${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp"
+      - "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp"
     command: ["bash", "-c", "uv sync --frozen --no-dev -q && uv run --frozen --no-dev python3 -m src.workers.runner"]
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/worker_heartbeat -mmin -2 | grep -q worker_heartbeat || exit 1"]

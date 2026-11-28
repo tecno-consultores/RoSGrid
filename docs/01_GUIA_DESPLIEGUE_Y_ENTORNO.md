@@ -20,7 +20,7 @@ Este manual detalla los requerimientos de infraestructura, la configuración de 
 - **Acceso a Routers MikroTik:** La red interna de RoSGrid o el host de despliegue debe tener visibilidad IP bidireccional hacia el puerto HTTPS/REST (predeterminado `443` o el puerto personalizado configurado en `api_port` para `/ip/service/www-ssl`) de cada router.
 - **Puertos Expuestos:**
   - `8085/TCP` (`ROSGRID_WEB_PORT=8085`): Interfaz Web y punto de entrada unificado Nginx (`rosgrid-ui`, escuchando internamente en `:8080` sin privilegios `non-root`).
-  - `5514/UDP` (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
+  - `5514/UDP` (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
   - Las bases de datos PostgreSQL (`5432`) y KeyDB (`6379`) permanecen estrictamente aisladas en la red interna `rosgrid_internal_net` sin mapeo de puertos hacia el host.
 
 ```mermaid
@@ -57,7 +57,7 @@ chmod 600 .env
 | :--- | :--- | :--- | :--- |
 | `ROSGRID_ENV` | String | `production` | Entorno de ejecución (`production`, `qa_test`, `development`). En `production`, Swagger y OpenAPI se ocultan permanentemente. |
 | `ROSGRID_WEB_PORT` | Entero | `8085` | Puerto TCP expuesto en el host donde escucha el proxy inverso Nginx de RoSGrid (mapeado hacia `:8080` interno). |
-| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (puerto único no privilegiado `${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
+| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (puerto único no privilegiado `${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
 | `ROSGRID_INSTALL_DIR` | String | `/opt/rosgrid` | Directorio de destino en el host para instalación remota o standalone desatendida vía curl (`scripts/instalar-rosgrid.sh`). |
 | `POSTGRES_HOST` | String | `rosgrid_db` | Hostname o dirección IP del servidor PostgreSQL 17 (permite conectar clústeres externos o DB administrada). |
 | `POSTGRES_PORT` | Entero | `5432` | Puerto de conexión al servicio PostgreSQL. |
@@ -83,7 +83,7 @@ chmod 600 .env
 | `ROSGRID_BACKUP_RETENTION_DAYS` | Entero | `30` | Días de retención para respaldos automáticos y manuales de configuraciones `.rsc`. |
 | `ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS` | Entero | `180` | Intervalo en segundos del ciclo de sondeo pasivo de salud y abonados ejecutado por `rosgrid-worker`. |
 | `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED` | Booleano | `true` | Habilita la sonda ICMP ligera (`/rest/ping` `count=1`) en el poller híbrido de abonados DHCP/PPPoE. |
-| `ROSGRID_SYSLOG_BIND_IP` | String | `127.0.0.1` | Dirección IP de enlace en el host para el puerto UDP Syslog (por defecto `127.0.0.1`; ajustar a IP LAN de gestión si los routers reportan desde la red externa). |
+| `ROSGRID_SYSLOG_BIND_IP` | String | `0.0.0.0` | Dirección IP de enlace en el host para el puerto UDP Syslog (por defecto `0.0.0.0` para recibir datagramas de la flota MikroTik; ajustable a una IP LAN específica de gestión o `127.0.0.1`). |
 | `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | String | `""` | Token Bearer obligatorio en `ROSGRID_ENV=production` para autenticar el scraping de `GET /metrics` y `GET /api/v1/metrics/fleet`. |
 | `ROSGRID_MCP_ENABLED` | Booleano | `false` | Activa el servidor Model Context Protocol (`POST /api/v1/mcp`) para agentes IA como Hermes o Claude. |
 | `ROSGRID_MCP_RATE_LIMIT_PER_MIN` | Entero | `30` | Límite de peticiones MCP por minuto por cuenta `SERVICE_ACCOUNT`. |

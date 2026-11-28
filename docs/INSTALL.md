@@ -22,7 +22,7 @@ Este documento detalla los requisitos técnicos y el procedimiento paso a paso p
 - **Conectividad de Red:** El contenedor `rosgrid-api` y `rosgrid-worker` deben alcanzar la IP de gestión de cada MikroTik por el puerto **TCP `443`** (o el puerto personalizado asignado a `/ip/service/www-ssl`).
 - **Puertos Expuestos en el Servidor RoSGrid:**
   - **`8085/TCP`** (`ROSGRID_WEB_PORT=8085` mapeado hacia `:8080` interno de Nginx non-root): Acceso a la Consola Web y `/api/v1/mcp`.
-  - **`5514/UDP`** (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
+  - **`5514/UDP`** (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
 - **Reloj Sincronizado (NTP):** Tanto el servidor host de RoSGrid como los operadores deben tener la hora sincronizada vía NTP para la validación de códigos **2FA TOTP (RFC 6238)**.
 
 ---
@@ -53,7 +53,7 @@ sed -i "s|ROSGRID_CSRF_HMAC_SECRET=.*|ROSGRID_CSRF_HMAC_SECRET=$(openssl rand -b
 
 # 5. Opcional: Puerto Web, Syslog Bind, TLS Fetch, Telemetría Prometheus, Workers, Version Check y Parámetros STIG
 # ROSGRID_WEB_PORT=8085
-# ROSGRID_SYSLOG_BIND_IP=127.0.0.1
+# ROSGRID_SYSLOG_BIND_IP=0.0.0.0
 # ROSGRID_SYSLOG_PORT=5514
 # ROSGRID_MIKROTIK_FETCH_VERIFY_TLS=true
 # ROSGRID_CORS_ORIGINS=http://localhost:8085

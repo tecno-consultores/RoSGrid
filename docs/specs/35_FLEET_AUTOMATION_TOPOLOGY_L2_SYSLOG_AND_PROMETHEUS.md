@@ -88,7 +88,7 @@ Para preservar la confidencialidad absoluta de la infraestructura:
 
 * **Problema:** En flotas con cientos de routers, almacenar texto de Syslog indiscriminadamente en PostgreSQL satura el almacenamiento y genera cuellos de botella de I/O.
 * **Solución Arquitectónica:**
-  1. **Receptor Asíncrono no Privilegiado:** El worker backend expone un puerto único no privilegiado UDP `5514` (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`).
+  1. **Receptor Asíncrono no Privilegiado:** El worker backend expone un puerto único no privilegiado UDP `5514` (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`).
   2. **Búfer Circular en KeyDB (Cero Disco):** Cada router almacena únicamente sus últimos `500` eventos en un RingBuffer en memoria RAM de KeyDB (clave `rg:{tenant_id}:router:{router_id}:syslog:ring` con estructura de lista circular o Redis Stream con `MAXLEN 500`).
   3. **Auto-Expiración y Memoria Fija:** Máximo ~20 MB de RAM en KeyDB para toda la flota. Cero bytes escritos en PostgreSQL.
 

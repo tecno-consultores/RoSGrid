@@ -108,7 +108,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Zero degradation of pre-existing functionality when introducing changes.
    - Before modifying shared modules, inspect incoming dependency edges via `.agents/scripts/inspect_blast_radius.py` and verify layer boundaries via `.agents/scripts/verify_topological_health.py`.
    - Shell-capable agents (Antigravity, Claude Code CLI) MUST execute AST queries directly via CLI scripts (`inspect_blast_radius.py`) or `qa-11x` stdio MCP and never spawn background Docker MCP daemons occupying host port `8080`.
-   - Preserve canonical Docker Compose ports (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp` for Syslog, HTTP `8000`, WebFig `8085`), tolerate Docker NAT/bridge proxy addresses (`172.18.0.1`) via payload/identity fallback, and never clear frontend stores (`setRouters([])`) inside generic network catch blocks.
+   - Preserve canonical Docker Compose ports (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp` for Syslog, HTTP `8000`, WebFig `8085`), tolerate Docker NAT/bridge proxy addresses (`172.18.0.1`) via payload/identity fallback, and never clear frontend stores (`setRouters([])`) inside generic network catch blocks.
 3. **Visual Geometry & In-Flow Ergonomics (Anti-Sticky Footer):**
    - JSDOM does NOT calculate CSS Flexbox/Grid layouts or bounding boxes. Validate DOM hierarchy in unit tests and inspect real browser viewports.
    - Prohibit fixed floating bottom footers that steal vertical pixels; place footers in-flow inside `<main>` (`margin-top: auto`).

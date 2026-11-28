@@ -146,7 +146,7 @@ cd RoSGrid
 | :--- | :--- | :--- |
 | `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras. |
 | `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root. |
-| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-127.0.0.1}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
+| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
 | `ROSGRID_MASTER_VAULT_KEY` | Llave maestra AES-256-GCM (Base64 de 32 bytes) | **Crítica:** Respaldar fuera del servidor. Si se pierde, no podrá desencriptar claves guardadas. |
 | `ROSGRID_JWT_SECRET_KEY` | Secreto de firma para tokens de sesión | Cadena de alta entropía para firma de tokens JWT HS256. |
 | `ROSGRID_CSRF_HMAC_SECRET` | Secreto HMAC-SHA256 para tokens anti-CSRF | Cadena de alta entropía para validación de tokens anti-CSRF. |
