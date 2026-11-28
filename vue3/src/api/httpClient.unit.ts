@@ -52,7 +52,8 @@ Object.defineProperty(window, 'localStorage', {
 describe('httpClient — Zero Trust & Interceptores', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    document.cookie = '';
+    document.cookie = 'rg_csrf=; Max-Age=0; Path=/';
+    document.cookie = 'foo=; Max-Age=0; Path=/';
     window.localStorage.clear();
   });
 
@@ -455,6 +456,267 @@ describe('httpClient — Zero Trust & Interceptores', () => {
       );
       expect(() => resolveUrl('http://[::invalid')).toThrow('URL absoluta inválida en httpClient');
       window.removeEventListener('rosgrid:maker-checker-intercepted', mcSpy);
+    });
+  });
+
+  describe('Cobertura exhaustiva de encabezados, UUIDv7, Refresh concurrente y Health Events', () => {
+    afterEach(() => {
+      vi.resetModules();
+    });
+
+    it('inicializa constantes CSRF/Idempotency desde módulo fresco y preserva headers personalizados', async () => {
+      vi.resetModules();
+      const freshMod = await import('./httpClient');
+      document.cookie = 'foo=1; Path=/';
+      document.cookie = 'rg_csrf=cookie%20token; Path=/';
+      const cookieSpy = vi
+        .spyOn(document, 'cookie', 'get')
+        .mockReturnValueOnce('foo=1;rg_csrf=abc%201');
+      expect(freshMod.readCsrfCookie()).toBe('abc 1');
+      cookieSpy.mockRestore();
+
+      const mockFetch = vi.fn().mockResolvedValue(createMockResponse({ ok: true }, 200));
+      global.fetch = mockFetch;
+
+      await freshMod.http.post(
+        '/api/v1/inventory/routers',
+        { a: 1 },
+        {
+          headers: {
+            'Content-Type': 'text/plain',
+            Accept: 'text/plain',
+            'Idempotency-Key': 'custom-idem-1',
+          },
+        },
+      );
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      const headers = init.headers as Headers;
+      expect(init.credentials).toBe('include');
+      expect(headers.get('X-CSRF-Token')).toBe('cookie token');
+      expect(headers.get('Idempotency-Key')).toBe('custom-idem-1');
+      expect(headers.get('Content-Type')).toBe('text/plain');
+      expect(headers.get('Accept')).toBe('text/plain');
+
+      // En GET no debe añadir X-CSRF-Token ni Idempotency-Key, sí Content-Type y Accept JSON
+      await freshMod.http.get('/api/v1/inventory/routers');
+      const getHeaders = mockFetch.mock.calls[1][1].headers as Headers;
+      expect(getHeaders.get('X-CSRF-Token')).toBeNull();
+      expect(getHeaders.get('Idempotency-Key')).toBeNull();
+      expect(getHeaders.get('Content-Type')).toBe('application/json');
+      expect(getHeaders.get('Accept')).toBe('application/json');
+    });
+
+    it('cubre extractDetailFromPayload, ApiError y extractApiErrorMessage en todos los bordes', () => {
+      expect(extractApiErrorMessage(12345, 'FB')).toBe('FB');
+      expect(extractApiErrorMessage({ detail: '   ', message: 'MsgTrim' }, 'FB')).toBe('MsgTrim');
+      expect(extractApiErrorMessage({ detail: [] }, 'FB')).toBe('FB');
+      expect(extractApiErrorMessage({ detail: [null, { msg: 'A' }, { code: 'B' }] }, 'FB')).toBe(
+        'null, A, {"code":"B"}',
+      );
+      expect(extractApiErrorMessage({ error: '   ' }, 'FB')).toBe('FB');
+      expect(extractApiErrorMessage({ response: 'not-object' }, 'FB')).toBe('FB');
+      expect(extractApiErrorMessage({ response: { data: {} } }, 'FB')).toBe('FB');
+      expect(
+        extractApiErrorMessage(new ApiError(500, 'ISE', { detail: 'fromData' }, '  '), 'FB'),
+      ).toBe('fromData');
+      expect(extractApiErrorMessage(new ApiError(500, 'ISE', {}, '   '), 'FB')).toBe('FB');
+      expect(new ApiError(502, 'Bad Gateway', {}).message).toBe('HTTP 502: Bad Gateway');
+      expect(new ApiError(502, 'Bad Gateway', {}, 'OverrideMsg').message).toBe('OverrideMsg');
+    });
+
+    it('verifica timestamp UUIDv7, FormData sin Content-Type, PATCH/DELETE mutables y fallback en memoria cuando localStorage falla', async () => {
+      const uuid = generateUuidV7();
+      const tsHex = uuid.replace(/-/g, '').slice(0, 12);
+      const tsMs = Number.parseInt(tsHex, 16);
+      expect(Math.abs(Date.now() - tsMs)).toBeLessThan(5000);
+
+      // Bloquear localStorage para cubrir catch y fallbackMemoryCsrfToken
+      const originalStorage = window.localStorage;
+      Object.defineProperty(window, 'localStorage', {
+        value: {
+          getItem: () => {
+            throw new Error('blocked');
+          },
+          setItem: () => {
+            throw new Error('blocked');
+          },
+          removeItem: () => {
+            throw new Error('blocked');
+          },
+        },
+        configurable: true,
+      });
+
+      try {
+        let step = 0;
+        const observedCsrf: Array<string | null> = [];
+        const observedRefreshCsrf: Array<string | undefined> = [];
+        const csrfEvents: Array<CustomEvent> = [];
+        const onCsrf = (ev: Event) => csrfEvents.push(ev as CustomEvent);
+        window.addEventListener('rosgrid:csrf-refreshed', onCsrf);
+
+        const mockFetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          if (url === '/api/v1/auth/refresh') {
+            const rh = init?.headers as Record<string, string>;
+            observedRefreshCsrf.push(rh['X-CSRF-Token']);
+            return Promise.resolve(
+              createMockResponse({ csrf_token: 'mem-rotated-csrf-123' }, 200), // qa-secret-fixture-ok
+            );
+          }
+          const h = init?.headers as Headers;
+          observedCsrf.push(h.get('X-CSRF-Token'));
+          step++;
+          if (step === 1) {
+            return Promise.resolve(createMockResponse({ detail: 'exp' }, 401, 'Unauthorized'));
+          }
+          return Promise.resolve(createMockResponse({ ok: true }, 200));
+        });
+        global.fetch = mockFetch;
+
+        const form = new FormData();
+        form.append('k', 'v');
+        await fetchWithInterceptors('/api/v1/form', {
+          method: 'post',
+          body: form,
+          headers: { 'X-CSRF-Token': 'stale-inline-csrf' },
+        });
+
+        expect(mockFetch.mock.calls[0][1].method).toBe('POST');
+        expect((mockFetch.mock.calls[0][1].headers as Headers).has('Content-Type')).toBe(false);
+        expect(observedRefreshCsrf).toEqual([undefined]);
+        expect(csrfEvents[0].detail).toEqual({ csrfToken: 'mem-rotated-csrf-123' }); // qa-secret-fixture-ok
+
+        // Segunda mutación sin cookie lee fallbackMemoryCsrfToken tras fallo de localStorage
+        await http.patch('/api/v1/operations/notification-channels/1', { x: 1 });
+        expect(observedCsrf[observedCsrf.length - 1]).toBe('mem-rotated-csrf-123');
+        await http.delete('/api/v1/inventory/routers/1');
+        const delHeaders = mockFetch.mock.calls[mockFetch.mock.calls.length - 1][1]
+          .headers as Headers;
+        expect(delHeaders.get('Idempotency-Key')).toBeTruthy();
+
+        window.removeEventListener('rosgrid:csrf-refreshed', onCsrf);
+      } finally {
+        Object.defineProperty(window, 'localStorage', {
+          value: originalStorage,
+          configurable: true,
+        });
+      }
+    });
+
+    it('deduplica refresh concurrente, corta bucle en segundo 401, emite health/mutation-failed y limpia URLs con slashes', async () => {
+      const envRef = import.meta.env as Record<string, string | undefined>;
+      const prevBase = envRef.VITE_API_BASE_URL;
+      envRef.VITE_API_BASE_URL = 'https://api.example.org///';
+      try {
+        expect(resolveUrl('/ping')).toBe('https://api.example.org/ping');
+        expect(resolveUrl('https://api.example.org/ping')).toBe('https://api.example.org/ping');
+      } finally {
+        if (prevBase === undefined) delete envRef.VITE_API_BASE_URL;
+        else envRef.VITE_API_BASE_URL = prevBase;
+      }
+
+      // Dos peticiones 401 concurrentes comparten 1 único POST /api/v1/auth/refresh
+      let refreshCount = 0;
+      const reqCounts: Record<string, number> = {};
+      const mockFetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === '/api/v1/auth/refresh') {
+          refreshCount++;
+          expect(init?.method).toBe('POST');
+          expect(init?.credentials).toBe('include');
+          expect((init?.headers as Record<string, string>).Accept).toBe('application/json');
+          return Promise.resolve(createMockResponse({}, 200));
+        }
+        reqCounts[url] = (reqCounts[url] || 0) + 1;
+        if (reqCounts[url] === 1) {
+          return Promise.resolve(createMockResponse({ detail: 'exp' }, 401, 'Unauthorized'));
+        }
+        return Promise.resolve(createMockResponse({ ok: true }, 200));
+      });
+      global.fetch = mockFetch;
+
+      const csrfSpy = vi.fn();
+      window.addEventListener('rosgrid:csrf-refreshed', csrfSpy);
+      await Promise.all([http.get('/api/v1/inventory/routers'), http.get('/api/v1/tenants')]);
+      expect(refreshCount).toBe(1);
+      expect(csrfSpy).not.toHaveBeenCalled();
+      window.removeEventListener('rosgrid:csrf-refreshed', csrfSpy);
+
+      // Si el reintento vuelve a responder 401 no entra en recursión (skipAuthRefresh: true)
+      let calls401 = 0;
+      global.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url === '/api/v1/auth/refresh') {
+          return Promise.resolve(createMockResponse({ csrf_token: 'new-c' }, 200)); // qa-secret-fixture-ok
+        }
+        calls401++;
+        return Promise.resolve(createMockResponse({ detail: 'still 401' }, 401, 'Unauthorized'));
+      });
+      await expect(http.get('/api/v1/inventory/routers')).rejects.toMatchObject({ status: 401 });
+      expect(calls401).toBe(2);
+
+      // Eventos api-health-event, content-length: '0', 200 INTERCEPTED_FOR_APPROVAL y mutation-failed
+      const healthEvents: Array<CustomEvent> = [];
+      const mutFailEvents: Array<CustomEvent> = [];
+      const onHealth = (ev: Event) => healthEvents.push(ev as CustomEvent);
+      const onMutFail = (ev: Event) => mutFailEvents.push(ev as CustomEvent);
+      window.addEventListener('rosgrid:api-health-event', onHealth);
+      window.addEventListener('rosgrid:mutation-failed', onMutFail);
+
+      const jsonSpy = vi.fn();
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers({ 'content-length': '0', 'content-type': 'application/json' }),
+          json: jsonSpy,
+          text: () => Promise.resolve(''),
+        })
+        .mockResolvedValueOnce(
+          createMockResponse({ status: 'INTERCEPTED_FOR_APPROVAL', id: 'm1' }, 200),
+        )
+        .mockResolvedValueOnce(createMockResponse({ detail: 'fail post' }, 500, 'ISE'))
+        .mockResolvedValueOnce(createMockResponse({ detail: 'fail get' }, 500, 'ISE'))
+        .mockRejectedValueOnce(new Error('net down'));
+
+      const emptyRes = await http.get('/api/v1/inventory/routers');
+      expect(emptyRes.data).toBeUndefined();
+      expect(jsonSpy).not.toHaveBeenCalled();
+      expect(emptyRes.isMakerCheckerIntercepted).toBe(false);
+      expect(healthEvents[0].detail.ok).toBe(true);
+      expect(healthEvents[0].detail.status).toBe(200);
+      expect(healthEvents[0].detail.url).toBe('/api/v1/inventory/routers');
+      expect(healthEvents[0].detail.latencyMs).toBeGreaterThanOrEqual(0);
+      expect(healthEvents[0].detail.latencyMs).toBeLessThan(5000);
+
+      const mcRes = await http.get('/api/v1/inventory/routers');
+      expect(mcRes.isMakerCheckerIntercepted).toBe(true);
+
+      await expect(http.post('/api/v1/inventory/routers', { x: 1 })).rejects.toMatchObject({
+        status: 500,
+      });
+      expect(mutFailEvents).toHaveLength(1);
+      expect(mutFailEvents[0].detail).toEqual({ detail: 'fail post' });
+
+      await expect(http.get('/api/v1/inventory/routers')).rejects.toMatchObject({ status: 500 });
+      expect(mutFailEvents).toHaveLength(1);
+
+      await expect(http.get('/api/v1/inventory/routers')).rejects.toMatchObject({
+        status: 0,
+        statusText: 'NetworkError',
+        message: 'net down',
+      });
+      const netEv = healthEvents[healthEvents.length - 1].detail;
+      expect(netEv).toEqual({
+        ok: false,
+        status: 0,
+        latencyMs: null,
+        url: '/api/v1/inventory/routers',
+      });
+
+      window.removeEventListener('rosgrid:api-health-event', onHealth);
+      window.removeEventListener('rosgrid:mutation-failed', onMutFail);
     });
   });
 });

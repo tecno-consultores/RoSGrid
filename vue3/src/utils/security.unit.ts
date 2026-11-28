@@ -1,7 +1,8 @@
+/* eslint-disable sonarjs/no-duplicate-string, security/detect-object-injection */
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   isSafeUrl,
   sanitizeUrl,
@@ -191,6 +192,183 @@ describe('Security Utilities (XSS and Prototype Pollution Defense)', () => {
       expect(cleanedSneaky).not.toContain('Steal');
       expect(cleanedSneaky).not.toContain('<meta');
       expect(cleanedSneaky).not.toContain('<base');
+    });
+
+    it('cubre isSafeUrl, sanitizeUrl, sanitizeObject, escapeHtml y sanitizeHtml en todos sus bordes', () => {
+      // isSafeUrl y sanitizeUrl: entradas no-string, trim, URLs relativas sin //, URLs inválidas y protocolos no permitidos
+      expect(isSafeUrl(123 as unknown as string)).toBe(false);
+      expect(isSafeUrl('  https://ok.com/path  ')).toBe(true);
+      expect(sanitizeUrl('  https://ok.com/path  ')).toBe('https://ok.com/path');
+      expect(isSafeUrl('  /ok/path  ')).toBe(true);
+      expect(isSafeUrl('https://ok.com/javascript:foo')).toBe(true);
+      expect(isSafeUrl('ftp://files.example.org/a')).toBe(false);
+      expect(isSafeUrl('not-a-valid-url')).toBe(false);
+      expect(isSafeUrl('relative/without/slash')).toBe(false);
+      expect(isSafeUrl('foo#bar')).toBe(false);
+
+      // sanitizeObject: arreglo y prototipo nulo
+      const arrRes = sanitizeObject([{ a: 1, __proto__: { polluted: true } }]);
+      expect(Array.isArray(arrRes)).toBe(true);
+      expect(Object.getPrototypeOf(sanitizeObject({ a: 1 }))).toBeNull();
+
+      // escapeHtml: bigint, boolean, objeto plano, toString propio, Object.create(null), Symbol y función
+      expect(escapeHtml(42n)).toBe('42');
+      expect(escapeHtml(false)).toBe('false');
+      expect(escapeHtml({ a: '<x>' })).toBe('{&quot;a&quot;:&quot;&lt;x&gt;&quot;}');
+      expect(escapeHtml({ toString: () => '<b>hi</b>' })).toBe('&lt;b&gt;hi&lt;/b&gt;');
+      expect(escapeHtml({ toString: 'nope' })).toBe('{&quot;toString&quot;:&quot;nope&quot;}');
+      expect(escapeHtml(Object.create(null))).toBe('{}');
+      expect(escapeHtml({ toJSON: () => undefined })).toBe('');
+      expect(escapeHtml(Symbol('s'))).toBe('');
+      expect(escapeHtml(() => 'fn')).toBe('');
+
+      // sanitizeHtml: entradas vacías, no-string, comentarios, unwrap, atributos, rel y fallbacks sin DOM
+      expect(sanitizeHtml('')).toBe('');
+      expect(sanitizeHtml(null as unknown as string)).toBe('');
+      expect(sanitizeHtml(123 as unknown as string)).toBe('');
+      expect(sanitizeHtml('<div>a<!-- secret -->b</div>')).toBe('<div>ab</div>');
+      expect(sanitizeHtml('<section><p>keep</p></section>')).toBe('<p>keep</p>');
+
+      const aTrim = sanitizeHtml('<a href="  https://ok.com  " title="T" id="drop">Link</a>');
+      expect(aTrim).toContain('href="https://ok.com"');
+      expect(aTrim).toContain('rel="noopener noreferrer"');
+      expect(aTrim).toContain('title="T"');
+      expect(aTrim).not.toContain('id="drop"');
+
+      expect(sanitizeHtml('<a href="http://ok.com">H</a>')).toContain('href="http://ok.com"');
+      expect(sanitizeHtml('<a href="/rel/ok">R</a>')).toContain('href="/rel/ok"');
+      expect(sanitizeHtml('<a href="//evil.com">E</a>')).not.toContain('href=');
+      expect(sanitizeHtml('<a href="   ">Blank</a>')).not.toContain('href=');
+      expect(sanitizeHtml('<a href="not a url">Bad</a>')).not.toContain('href=');
+      expect(sanitizeHtml('<a href="mailto:a@b.com">Mail</a>')).not.toContain('href=');
+      expect(sanitizeHtml('<div href="https://ok.com">D</div>')).not.toContain('href=');
+
+      for (const bType of ['button', 'submit', 'reset']) {
+        expect(sanitizeHtml(`<button type="${bType}">B</button>`)).toContain(`type="${bType}"`);
+      }
+      expect(sanitizeHtml('<button type="menu">B</button>')).not.toContain('type=');
+      expect(sanitizeHtml('<div type="button">D</div>')).not.toContain('type=');
+
+      const spanStyle = sanitizeHtml('<span style="  background-color: #10B981  ">S</span>');
+      expect(spanStyle).toContain('style="background-color: #10B981"');
+      expect(sanitizeHtml('<div style="background-color: #10B981">D</div>')).not.toContain(
+        'style=',
+      );
+
+      // Fallbacks sin DOMParser y sin document
+      vi.stubGlobal('DOMParser', undefined);
+      try {
+        expect(sanitizeHtml('<b>hi</b>')).toBe('&lt;b&gt;hi&lt;/b&gt;');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      vi.stubGlobal('document', undefined);
+      try {
+        expect(sanitizeHtml('<i>hi</i>')).toBe('&lt;i&gt;hi&lt;/i&gt;');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    describe('Aislamiento de constantes top-level en módulo fresco (perTest Stryker)', () => {
+      afterEach(() => {
+        vi.resetModules();
+      });
+
+      it('ejercita ALLOWED_PROTOCOLS, DANGEROUS_PROTOCOLS_REGEX, FORBIDDEN_KEYS, tags, atributos y SAFE_BG_COLOR_STYLE_RE', async () => {
+        vi.resetModules();
+        const mod = await import('./security');
+
+        for (const okUrl of [
+          'http://a.test',
+          'https://a.test',
+          'mailto:ops@a.test',
+          'tel:+5800000',
+        ]) {
+          expect(mod.isSafeUrl(okUrl)).toBe(true);
+        }
+        expect(mod.isSafeUrl('ftp://a.test')).toBe(false);
+        expect(mod.isSafeUrl('https://a.test/javascript:safe')).toBe(true);
+        expect(mod.isSafeUrl('javascript:evil()')).toBe(false);
+
+        const cleanObj = mod.sanitizeObject(
+          JSON.parse('{"ok":1,"__proto__":{"x":1},"constructor":"x","prototype":"x"}'),
+        ) as Record<string, unknown>;
+        expect(cleanObj.ok).toBe(1);
+        expect('constructor' in cleanObj).toBe(false);
+        expect('prototype' in cleanObj).toBe(false);
+        expect(Object.getPrototypeOf(cleanObj)).toBeNull();
+
+        for (const tag of [
+          'a',
+          'b',
+          'br',
+          'button',
+          'code',
+          'div',
+          'em',
+          'i',
+          'li',
+          'ol',
+          'p',
+          'pre',
+          'span',
+          'strong',
+          'ul',
+        ]) {
+          const out = mod.sanitizeHtml(tag === 'br' ? '<br>' : `<${tag}>ok</${tag}>`);
+          expect(out).toContain(`<${tag}`);
+        }
+
+        for (const blocked of ['script', 'style', 'iframe', 'object', 'svg', 'math', 'form']) {
+          expect(mod.sanitizeHtml(`<${blocked}>LEAK</${blocked}>`)).toBe('');
+        }
+        for (const blockedVoid of ['embed', 'meta', 'base']) {
+          expect(mod.sanitizeHtml(`<${blockedVoid} data-x="1">`)).toBe('');
+        }
+
+        expect(
+          mod.sanitizeHtml('<div class="c" title="t" data-router-id="1" id="no">x</div>'),
+        ).toBe('<div class="c" title="t" data-router-id="1">x</div>');
+        expect(mod.sanitizeHtml('<button type="button">b</button>')).toContain('type="button"');
+        expect(mod.sanitizeHtml('<button type="submit">b</button>')).toContain('type="submit"');
+        expect(mod.sanitizeHtml('<button type="reset">b</button>')).toContain('type="reset"');
+        expect(mod.sanitizeHtml('<button type="other">b</button>')).not.toContain('type=');
+
+        const validStyles = [
+          'background-color: #abc',
+          'background-color: #10B981',
+          'background-color: #10B981ff;',
+          'background-color:#fff',
+          'background-color:  #fff',
+          'background-color: rgb(10, 20, 30)',
+          'background-color: rgb( 1 , 2 , 3 );',
+          'background-color: red',
+          'background-color: transparent',
+        ];
+        for (const st of validStyles) {
+          expect(mod.sanitizeHtml(`<span style="${st}">x</span>`)).toContain('style="');
+        }
+
+        const invalidStyles = [
+          'color: red; background-color: #fff',
+          'background-color: #fff; color: red',
+          'background-color: #fff;;',
+          'background-color:X#fff',
+          'background-color: #ab',
+          'background-color: #123456789',
+          'background-color: #ggg',
+          'background-color: rgb(1,2,3,4)',
+          'background-color: rgb(1234,0,0)',
+          'background-color: rgb(a,0,0)',
+          'background-color: ab',
+          `background-color: ${'a'.repeat(21)}`,
+          'background-color: red1',
+        ];
+        for (const bad of invalidStyles) {
+          expect(mod.sanitizeHtml(`<span style="${bad}">x</span>`)).not.toContain('style=');
+        }
+      });
     });
   });
 });

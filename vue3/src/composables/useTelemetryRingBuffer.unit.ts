@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
-import { TelemetryRingBuffer, useTelemetryRingBuffer } from './useTelemetryRingBuffer';
+import { TelemetryRingBuffer, useTelemetryRingBuffer, MAX_POINTS } from './useTelemetryRingBuffer';
 import type { TelemetryPoint } from '@/types';
 
 function createSamplePoint(i: number): TelemetryPoint {
@@ -77,16 +77,19 @@ describe('TelemetryRingBuffer — Clase Pura en Memoria RAM', () => {
   });
 });
 
+function mountRingBuffer(capacity: number) {
+  const TestComponent = defineComponent({
+    setup() {
+      return useTelemetryRingBuffer(capacity);
+    },
+    template: '<div>{{ rawPoints.length }}</div>',
+  });
+  return mount(TestComponent);
+}
+
 describe('useTelemetryRingBuffer Composable', () => {
   it('acumula telemetría, calcula latestPoint y recorta según la ventana seleccionada', () => {
-    const TestComponent = defineComponent({
-      setup() {
-        return useTelemetryRingBuffer(100);
-      },
-      template: '<div>{{ rawPoints.length }}</div>',
-    });
-
-    const wrapper = mount(TestComponent);
+    const wrapper = mountRingBuffer(100);
     const vm = wrapper.vm;
 
     expect(vm.rawPoints.length).toBe(0);
@@ -123,5 +126,63 @@ describe('useTelemetryRingBuffer Composable', () => {
     expect(vm.latestPoint).toBeNull();
 
     wrapper.unmount();
+  });
+
+  it('cubre bordes de capacidad <= 0, getRecent negativo, clear+push, frontera exacta === 60 y onBeforeUnmount con datos', () => {
+    expect(new TelemetryRingBuffer<number>(0).maxCapacity()).toBe(MAX_POINTS);
+    expect(new TelemetryRingBuffer<number>(-5).maxCapacity()).toBe(MAX_POINTS);
+
+    const buf = new TelemetryRingBuffer<number>(3);
+    buf.push(1);
+    buf.push(2);
+    expect(buf.getRecent(-1)).toEqual([]);
+    buf.clear();
+    buf.push(99);
+    expect(buf.length()).toBe(1);
+    expect(buf.toArray()).toEqual([99]);
+    expect(buf.getRecent(2)).toEqual([99]);
+
+    const wrapper = mountRingBuffer(200);
+    const vm = wrapper.vm;
+    expect(vm.selectedWindow).toBe('15m');
+
+    for (let i = 0; i < 60; i++) {
+      vm.addPoint(createSamplePoint(i));
+    }
+    vm.setWindow('2m');
+    expect(vm.windowPoints).toBe(vm.rawPoints);
+
+    for (let i = 60; i < 70; i++) {
+      vm.addPoint(createSamplePoint(i));
+    }
+    expect(vm.windowPoints).toHaveLength(60);
+    expect(vm.windowPoints[0]).toEqual(createSamplePoint(10));
+    expect(vm.windowPoints[59]).toEqual(createSamplePoint(69));
+
+    // Clave inválida en WINDOW_POINTS_MAP cae al fallback 450
+    vm.setWindow('invalid' as never);
+    expect(vm.windowPoints).toHaveLength(70);
+
+    // onBeforeUnmount limpia sin clearBuffer() previo
+    wrapper.unmount();
+    expect(vm.ringBuffer.length()).toBe(0);
+    expect(vm.rawPoints).toEqual([]);
+  });
+
+  describe('Aislamiento de constantes top-level (WINDOW_POINTS_MAP)', () => {
+    afterEach(() => {
+      vi.resetModules();
+    });
+
+    it('verifica mapa completo de ventanas desde módulo fresco', async () => {
+      vi.resetModules();
+      const mod = await import('./useTelemetryRingBuffer');
+      expect(mod.WINDOW_POINTS_MAP).toEqual({
+        '2m': 60,
+        '15m': 450,
+        '1h': 1800,
+        '3h': 5400,
+      });
+    });
   });
 });

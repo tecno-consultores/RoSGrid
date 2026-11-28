@@ -7,7 +7,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import VaultRevealModal from './VaultRevealModal.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { http } from '@/api/httpClient';
+import { http, type ApiResponse } from '@/api/httpClient';
 import { useI18n } from '@/composables/useI18n';
 import type { RouterItem } from '@/types';
 
@@ -334,6 +334,218 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     expect(wrapper.emitted('close')).toHaveLength(1);
 
     setLocale('es');
+    wrapper.unmount();
+  });
+
+  it('autoriza SUPERADMIN_GLOBAL, verifica estado inicial limpio, purga RAM/inputs al cerrar y maneja submodal Escape', async () => {
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'sa-1',
+      username: 'superadmin',
+      email: 'sa@rosgrid.local',
+      tenant_id: 't-corp',
+      tenant_slug: 'corp',
+      role: 'SUPERADMIN_GLOBAL',
+      totp_enabled: true,
+    });
+
+    const wrapper = mount(VaultRevealModal, {
+      props: {
+        isOpen: true,
+        router: sampleRouter,
+      },
+    });
+
+    expect(wrapper.find('.banner--error').exists()).toBe(false);
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(false);
+    expect((wrapper.find('#consult-reason').element as HTMLInputElement).value).toBe('');
+    expect((wrapper.find('#vault-totp').element as HTMLInputElement).value).toBe('');
+    expect(wrapper.find('.btn-reveal').attributes('disabled')).toBeDefined();
+
+    // Motivo solo espacios + TOTP de 6 dígitos dispara validación obligatoria sin llamar http.post
+    const postSpy = vi.spyOn(http, 'post');
+    await wrapper.find('#consult-reason').setValue('   ');
+    await wrapper.find('#vault-totp').setValue('123456');
+    await wrapper.find('.stepup-form').trigger('submit');
+    expect(wrapper.find('.banner--error').text()).toContain('El motivo y el código TOTP');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // Envío válido: verifica estado en vuelo, URL, payload con trim() y limpieza de error previo
+    const vaultPayload = {
+      router_id: 'r-vault-1',
+      api_username: 'rosgrid_admin',
+      current_password: 'SecretValueOne#2026', // qa-secret-fixture-ok
+      previous_password: 'PrevValueOne#2026', // qa-secret-fixture-ok
+      auto_purge_seconds: 3,
+    };
+    let resolveReveal!: (v: ApiResponse<unknown>) => void;
+    postSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReveal = resolve;
+        }),
+    );
+
+    await wrapper.find('#consult-reason').setValue('  Auditoría BGP  ');
+    await wrapper.find('#vault-totp').setValue('654321');
+    expect(wrapper.find('.btn-reveal').attributes('disabled')).toBeUndefined();
+    await wrapper.find('.stepup-form').trigger('submit');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.banner--error').exists()).toBe(false);
+    expect(wrapper.find('.btn-reveal').text()).toContain('Verificando...');
+    expect(wrapper.find('.btn-reveal').attributes('disabled')).toBeDefined();
+
+    resolveReveal({ status: 200, headers: new Headers(), data: vaultPayload });
+    await flushPromises();
+
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/vault/reveal', {
+      reason: 'Auditoría BGP',
+      totp_code: '654321',
+    });
+    expect(wrapper.find('.timer-seconds').text()).toBe('3s');
+    expect(wrapper.find('.btn-copy').text()).toBe('Copiar');
+
+    // Verificar argumento exacto de clipboard
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText: writeTextMock } });
+    await wrapper.find('.btn-copy').trigger('click');
+    await flushPromises();
+    expect(writeTextMock).toHaveBeenCalledWith('SecretValueOne#2026');
+
+    // Al avanzar 2s aún queda 1s (> 1 boundary) sin purgar
+    vi.advanceTimersByTime(2000);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.timer-seconds').text()).toBe('1s');
+    expect(wrapper.find('.revealed-box').exists()).toBe(true);
+
+    // Al avanzar 1s más se purga en memoria RAM tanto vaultData como inputs
+    vi.advanceTimersByTime(1000);
+    await flushPromises();
+    expect(vaultPayload.current_password).toBe('');
+    expect(vaultPayload.previous_password).toBe('');
+    expect(wrapper.find('.revealed-box').exists()).toBe(false);
+    expect((wrapper.find('#consult-reason').element as HTMLInputElement).value).toBe('');
+    expect((wrapper.find('#vault-totp').element as HTMLInputElement).value).toBe('');
+
+    // Abrir rotación Step-Up y presionar Escape: cierra el submodal (Enter no afecta)
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await wrapper.find('.btn-op--rotate').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.rg-stepup-modal').exists()).toBe(false);
+    expect(wrapper.emitted('close')).toHaveLength(1);
+
+    // Al cerrar con isOpen=false y avanzar timers no aparece mensaje tardío de purga
+    postSpy.mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: { api_username: 'rosgrid_admin', current_password: 'TempPassValue#2026' }, // qa-secret-fixture-ok
+    });
+    await wrapper.find('#consult-reason').setValue('Nueva consulta');
+    await wrapper.find('#vault-totp').setValue('111222');
+    await wrapper.find('.stepup-form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.timer-seconds').text()).toBe('30s');
+
+    await wrapper.setProps({ isOpen: false });
+    vi.advanceTimersByTime(35000);
+    await flushPromises();
+    await wrapper.setProps({ isOpen: true });
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
+    expect(wrapper.find('.banner--error').exists()).toBe(false);
+
+    // Escape cuando isOpen es false no emite close adicional
+    await wrapper.setProps({ isOpen: false });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toHaveLength(1);
+
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    wrapper.unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+    removeSpy.mockRestore();
+  });
+
+  it('cubre fallbacks de error en reveal/repin, deshabilitado durante operación, confirm textos y router null', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const wrapper = mount(VaultRevealModal, {
+      props: {
+        isOpen: true,
+        router: null,
+      },
+    });
+
+    const postSpy = vi.spyOn(http, 'post');
+    await wrapper.find('.stepup-form').trigger('submit');
+    await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-op--repin').trigger('click');
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ router: sampleRouter });
+
+    // Fallbacks en reveal: detail, response.data.detail y fallback genérico
+    await wrapper.find('#consult-reason').setValue('Test fallos');
+    await wrapper.find('#vault-totp').setValue('112233');
+    postSpy.mockRejectedValueOnce({ detail: 'Detail directo reveal' });
+    await wrapper.find('.stepup-form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toBe('Detail directo reveal');
+
+    postSpy.mockRejectedValueOnce({ response: { data: { detail: 'Nested detail reveal' } } });
+    await wrapper.find('.stepup-form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toBe('Nested detail reveal');
+
+    postSpy.mockRejectedValueOnce({});
+    await wrapper.find('.stepup-form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toContain(
+      'Código 2FA incorrecto o error al consultar la bóveda.',
+    );
+
+    // Re-pin con response.data.detail, estado isOperating en vuelo y éxito
+    let resolveRepin!: (v: ApiResponse<unknown>) => void;
+    postSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRepin = resolve;
+        }),
+    );
+    await wrapper.find('.btn-op--repin').trigger('click');
+    expect(confirmSpy).toHaveBeenCalledWith(
+      '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?',
+    );
+    expect(wrapper.find('.btn-op--rotate').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.btn-op--repin').attributes('disabled')).toBeDefined();
+    resolveRepin({ status: 200, headers: new Headers(), data: { ok: true } });
+    await flushPromises();
+    expect(wrapper.find('.banner--success').text()).toBe(
+      'Certificado SSL re-anclado (Pinned) correctamente.',
+    );
+
+    postSpy.mockRejectedValueOnce({ response: { data: { detail: 'Error anidado repin' } } });
+    await wrapper.find('.btn-op--repin').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toBe('Error anidado repin');
+
+    // Rotación verifica texto de confirm y mensaje de éxito
+    postSpy.mockResolvedValueOnce({ status: 200, headers: new Headers(), data: { ok: true } });
+    await wrapper.find('.btn-op--rotate').trigger('click');
+    expect(confirmSpy).toHaveBeenCalledWith(
+      '¿Deseas rotar inmediatamente la clave API de este router en MikroTik y actualizar la Bóveda?',
+    );
+    await flushPromises();
+    await wrapper.find('.rg-stepup-modal #totp-input').setValue('998877');
+    await wrapper.find('.rg-stepup-modal form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('.banner--success').text()).toBe(
+      'Rotación de clave API ejecutada exitosamente.',
+    );
     wrapper.unmount();
   });
 });

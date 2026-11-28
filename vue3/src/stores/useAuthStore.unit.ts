@@ -1,4 +1,4 @@
-/* eslint-disable security/detect-object-injection */
+/* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
@@ -8,7 +8,7 @@ import { useAuthStore } from './useAuthStore';
 import { useInventoryStore } from './useInventoryStore';
 import { resetTenantStores } from './resetTenantStores';
 import { useDiagnosticsCollector } from '@/composables/useDiagnosticsCollector';
-import { http } from '@/api/httpClient';
+import { http, type ApiResponse } from '@/api/httpClient';
 import type { UserInfo } from '@/types';
 
 const storageMock = (() => {
@@ -440,6 +440,200 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(await auth.switchTenant('tenant-err')).toBe(false);
 
     window.removeEventListener('rosgrid:tenant-switched', switchEventSpy);
+    postSpy.mockRestore();
+  });
+
+  it('hidrata estado desde localStorage, tolera JSON corrupto y reacciona a StorageEvent de csrf/session/other', () => {
+    window.localStorage.setItem(
+      USER_STORAGE_KEY,
+      JSON.stringify({
+        ...sampleUser,
+        features: { isp_module_enabled: false, hq_latitude: 11.1, hq_longitude: -65.2 },
+      }),
+    );
+    window.localStorage.setItem('rosgrid_csrf', 'hydrated-csrf');
+    window.localStorage.setItem('rosgrid_session_id', 'hydrated-sid');
+    setActivePinia(createPinia());
+
+    const auth = useAuthStore();
+    expect(auth.isAuthenticated).toBe(true);
+    expect(auth.csrfToken).toBe('hydrated-csrf');
+    expect(auth.sessionId).toBe('hydrated-sid');
+    expect(auth.isFeatureEnabled('isp_module_enabled')).toBe(false);
+    expect(auth.tenantHqCoordinates).toEqual([11.1, -65.2]);
+
+    // StorageEvent para rosgrid_csrf, rosgrid_session_id y clave ignorada
+    window.dispatchEvent(new StorageEvent('storage', { key: 'rosgrid_csrf', newValue: 'ev-csrf' }));
+    expect(auth.csrfToken).toBe('ev-csrf');
+
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'rosgrid_session_id', newValue: 'ev-sid' }),
+    );
+    expect(auth.sessionId).toBe('ev-sid');
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated_key', newValue: 'noop' }));
+    expect(auth.csrfToken).toBe('ev-csrf');
+
+    // StorageEvent de rosgrid_user en el mismo tenant actualiza role/slug/features sin borrar csrfToken
+    const updatedSameTenant = {
+      ...sampleUser,
+      role: 'SUPERVISOR' as const,
+      tenant_slug: 'corp-2',
+      features: { isp_module_enabled: true },
+    };
+    window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updatedSameTenant));
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: USER_STORAGE_KEY,
+        newValue: JSON.stringify(updatedSameTenant),
+      }),
+    );
+    expect(auth.currentRole).toBe('SUPERVISOR');
+    expect(auth.tenantSlug).toBe('corp-2');
+    expect(auth.csrfToken).toBe('ev-csrf');
+    expect(auth.isFeatureEnabled('isp_module_enabled')).toBe(true);
+
+    // JSON corrupto en localStorage devuelve user null sin arrojar error
+    window.localStorage.setItem(USER_STORAGE_KEY, '{bad-json');
+    setActivePinia(createPinia());
+    const authCorrupt = useAuthStore();
+    expect(authCorrupt.user).toBeNull();
+    expect(authCorrupt.csrfToken).toBe('hydrated-csrf');
+  });
+
+  it('cubre tenantHqCoordinates bordes, fetchTenantFeatures singleton/error y isFeatureEnabled en 3 capas', async () => {
+    const auth = useAuthStore();
+    // [0, -66.9] es válido (solo [0, 0] cae en fallback)
+    auth.updateTenantFeatures({ hq_latitude: 0, hq_longitude: -66.9 });
+    expect(auth.tenantHqCoordinates).toEqual([0, -66.9]);
+
+    auth.updateTenantFeatures({ hq_latitude: 10.5, hq_longitude: Number.NaN });
+    expect(auth.tenantHqCoordinates).toEqual([10.4806, -66.9036]);
+
+    // fetchTenantFeatures sin usuario autenticado no llama HTTP
+    const getSpy = vi.spyOn(http, 'get');
+    await auth.fetchTenantFeatures();
+    expect(getSpy).not.toHaveBeenCalled();
+
+    auth.setAuth(sampleUser, 'c1', 's1');
+    expect(window.localStorage.getItem('rosgrid_csrf')).toBe('c1');
+    expect(window.localStorage.getItem('rosgrid_session_id')).toBe('s1');
+
+    // Dos llamadas concurrentes comparten promesa singleton
+    let resolveFeat!: (v: ApiResponse<unknown>) => void;
+    getSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFeat = resolve;
+        }),
+    );
+    const p1 = auth.fetchTenantFeatures();
+    const p2 = auth.fetchTenantFeatures();
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith(`/api/v1/tenants/${GLOBAL_TENANT_ID}/features`);
+    resolveFeat({
+      status: 200,
+      headers: new Headers(),
+      data: { bgp_looking_glass_enabled: true },
+    });
+    await Promise.all([p1, p2]);
+    expect(auth.isFeatureEnabled('bgp_looking_glass_enabled')).toBe(true);
+
+    // Tras resolver, una nueva invocación vuelve a llamar http.get y tolera errores
+    getSpy.mockRejectedValueOnce(new Error('offline'));
+    await auth.fetchTenantFeatures();
+    expect(getSpy).toHaveBeenCalledTimes(2);
+    getSpy.mockRestore();
+
+    // isFeatureEnabled lee user.tenant_feature_flags y user.features si tenantFeatures no tiene la clave
+    auth.setAuth({
+      ...sampleUser,
+      tenant_feature_flags: { sdwan_orchestrator_enabled: true },
+      features: { capsman_wifi_enabled: false },
+    });
+    auth.tenantFeatures = {};
+    expect(auth.isFeatureEnabled('sdwan_orchestrator_enabled')).toBe(true);
+    expect(auth.isFeatureEnabled('capsman_wifi_enabled')).toBe(false);
+
+    // updateTenantFeatures con usuario autenticado persiste en localStorage
+    auth.updateTenantFeatures({ sla_tracker_enabled: true });
+    const persisted = JSON.parse(window.localStorage.getItem(USER_STORAGE_KEY) || '{}');
+    expect(persisted.tenant_feature_flags?.sla_tracker_enabled).toBe(true);
+    expect(persisted.features?.sla_tracker_enabled).toBe(true);
+  });
+
+  it('cubre todas las ramas de canUseUserFeature, hasCapability, forceKillSwitchLogout y switchTenant', async () => {
+    const auth = useAuthStore();
+    expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS')).toBe(false);
+    expect(auth.hasCapability('READ_LOGS')).toBe(false);
+
+    // Rol desconocido -> fail-closed
+    auth.setAuth({ ...sampleUser, role: 'UNKNOWN_ROLE' as never });
+    expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS')).toBe(false);
+
+    // Acción desconocida en matriz -> DENY
+    auth.setAuth({ ...sampleUser, role: 'SUPPORT_L2' });
+    expect(auth.canUseUserFeature('NON_EXISTENT_ACTION')).toBe(false);
+
+    // Overrides ALLOW, MAKER_CHECKER, DENY y READ_ONLY en ambas funciones
+    auth.setAuth({
+      ...sampleUser,
+      role: 'SUPPORT_L2',
+      feature_flags_override: {
+        AUDIT_LOGS_QUERY: 'ALLOW',
+        USER_MANAGEMENT: 'MAKER_CHECKER',
+        LIVE_DIAGNOSTICS: 'DENY',
+        TENANT_MANAGEMENT: 'READ_ONLY',
+      },
+    });
+    expect(auth.canUseUserFeature('AUDIT_LOGS_QUERY')).toBe(true);
+    expect(auth.canUseUserFeature('USER_MANAGEMENT', true)).toBe(true);
+    expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS')).toBe(false);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT')).toBe(true);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT', true)).toBe(false);
+    expect(auth.hasCapability('USER_MANAGEMENT')).toBe(true);
+    expect(auth.hasCapability('TENANT_MANAGEMENT')).toBe(true);
+
+    // Roles específicos en hasCapability
+    auth.setAuth({ ...sampleUser, role: 'TENANT_ADMIN' });
+    expect(auth.hasCapability('ADMIN_USERS')).toBe(true);
+
+    auth.setAuth({ ...sampleUser, role: 'NOC_MONITOR' });
+    expect(auth.hasCapability('READ_ALERTS')).toBe(true);
+
+    auth.setAuth({ ...sampleUser, role: 'INVENTORY_MANAGER' });
+    expect(auth.hasCapability('READ_ROUTERS')).toBe(true);
+    expect(auth.hasCapability('X_READ_ROUTERS')).toBe(false);
+
+    // forceKillSwitchLogout con razón por defecto y razón personalizada
+    const ksEvents: Array<CustomEvent> = [];
+    const onKs = (ev: Event) => ksEvents.push(ev as CustomEvent);
+    window.addEventListener('rosgrid:kill-switch', onKs);
+    auth.forceKillSwitchLogout();
+    auth.forceKillSwitchLogout('CUSTOM_KILL');
+    expect(ksEvents[0].detail).toEqual({ reason: 'SESSION_KILLED' });
+    expect(ksEvents[1].detail).toEqual({ reason: 'CUSTOM_KILL' });
+    window.removeEventListener('rosgrid:kill-switch', onKs);
+
+    // switchTenant verifica payload exacto y detail exacto del evento
+    const swEvents: Array<CustomEvent> = [];
+    const onSw = (ev: Event) => swEvents.push(ev as CustomEvent);
+    window.addEventListener('rosgrid:tenant-switched', onSw);
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: {
+        session_id: 'sid-sw',
+        csrf_token: 'csrf-sw',
+        user: { ...sampleUser, tenant_id: 't-sw', tenant_slug: 'slug-sw' },
+      },
+    });
+    expect(await auth.switchTenant('t-sw')).toBe(true);
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/auth/switch-tenant', {
+      target_tenant_id: 't-sw',
+    });
+    expect(swEvents[0].detail).toEqual({ tenantId: 't-sw', tenantSlug: 'slug-sw' });
+    window.removeEventListener('rosgrid:tenant-switched', onSw);
     postSpy.mockRestore();
   });
 });
