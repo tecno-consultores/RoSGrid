@@ -58,29 +58,61 @@ async def test_security_headers_on_non_api_path() -> None:
 @pytest.mark.asyncio
 async def test_security_headers_hsts_over_https_or_production(monkeypatch: pytest.MonkeyPatch) -> None:
     middleware = SecurityHeadersMiddleware(app=None)  # type: ignore[arg-type]
-    call_next = AsyncMock(return_value=Response(content="OK", status_code=200))
+    call_next = AsyncMock(side_effect=lambda _req: Response(content="OK", status_code=200))
 
-    # 1. X-Forwarded-Proto: https
+    # 1. X-Forwarded-Proto: https desde proxy confiable -> emite HSTS
     req_proxy = Request(
         {
             "type": "http",
             "method": "GET",
             "path": "/api/v1/health",
+            "client": ("127.0.0.1", 12345),
             "headers": [(b"x-forwarded-proto", b"https")],
         }
     )
     res_proxy = await middleware.dispatch(req_proxy, call_next)
     assert res_proxy.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
 
+    # 1b. X-Forwarded-Proto: https desde origen NO confiable -> NO emite HSTS
+    req_untrusted = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/health",
+            "client": ("8.8.8.8", 12345),
+            "headers": [(b"x-forwarded-proto", b"https")],
+        }
+    )
+    res_untrusted = await middleware.dispatch(req_untrusted, call_next)
+    assert "Strict-Transport-Security" not in res_untrusted.headers
+
     # 2. Esquema https directo
-    req_https = Request({"type": "http", "scheme": "https", "method": "GET", "path": "/api/v1/health", "headers": []})
+    req_https = Request(
+        {
+            "type": "http",
+            "scheme": "https",
+            "server": ("testserver", 443),
+            "method": "GET",
+            "path": "/api/v1/health",
+            "headers": [(b"host", b"testserver")],
+        }
+    )
     res_https = await middleware.dispatch(req_https, call_next)
     assert res_https.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
 
-    # 3. Entorno production
-    from src.core import security_headers as sh_mod
+    # 3. Entorno production sobre HTTP plano (sin TLS ni proxy HTTPS confiable) -> NO emite HSTS
+    from src.core.config import settings
 
-    monkeypatch.setattr(sh_mod.settings, "ROSGRID_ENV", "production")
-    req_prod = Request({"type": "http", "method": "GET", "path": "/api/v1/health", "headers": []})
+    monkeypatch.setattr(settings, "ROSGRID_ENV", "production")
+    req_prod = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "method": "GET",
+            "path": "/api/v1/health",
+            "headers": [(b"host", b"testserver")],
+        }
+    )
     res_prod = await middleware.dispatch(req_prod, call_next)
-    assert res_prod.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+    assert "Strict-Transport-Security" not in res_prod.headers

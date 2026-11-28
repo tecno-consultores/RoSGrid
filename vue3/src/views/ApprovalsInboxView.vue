@@ -7,6 +7,7 @@
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
+  import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import { useI18n } from '@/composables/useI18n';
   import type { ApprovalRequestItem } from '@/types';
 
@@ -43,13 +44,19 @@
     });
   });
 
-  async function loadApprovals() {
+  async function loadApprovals(isPassive = false) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>(
-        '/api/v1/operations/approvals',
-      );
+      const res =
+        isPassive === true
+          ? await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>(
+              '/api/v1/operations/approvals',
+              { passivePoll: true },
+            )
+          : await http.get<{ items?: WebFigDynamic[] } | WebFigDynamic[]>(
+              '/api/v1/operations/approvals',
+            );
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       requests.value = raw.map((item: WebFigDynamic) => {
         const rawStatus = String(item.status || 'AWAITING_APPROVAL');
@@ -115,6 +122,7 @@
       const res = await http.post<WebFigDynamic>(
         `/api/v1/operations/approvals/${request.id}/approve`,
         approveBody,
+        { skipAuthRefresh: true },
       );
       request.status = 'APPROVED';
       if (res.data?.execution_result && typeof res.data.execution_result === 'object') {
@@ -169,7 +177,9 @@
   onMounted(() => {
     void loadApprovals();
     approvalsPollTimer = setInterval(() => {
-      void loadApprovals();
+      if (!isPassivePollingPaused.value) {
+        void loadApprovals(true);
+      }
     }, 15000);
     if (typeof window !== 'undefined') {
       window.addEventListener('rosgrid:maker-checker-updated', handleMakerCheckerWsUpdate);
@@ -238,7 +248,7 @@
           class="btn-refresh-approvals"
           :disabled="isLoading"
           :aria-label="t('approvals.refresh_aria', 'Refrescar bandeja de aprobaciones')"
-          @click="loadApprovals"
+          @click="() => loadApprovals(false)"
         >
           {{
             isLoading

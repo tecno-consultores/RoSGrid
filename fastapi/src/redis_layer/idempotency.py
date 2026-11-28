@@ -3,6 +3,8 @@
 
 import hashlib
 import json
+import logging
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -15,7 +17,11 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from src.core.config import settings
 from src.redis_layer.client import get_redis_client
 
+logger = logging.getLogger(__name__)
+
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_NO_BODY_STATUS_CODES = frozenset({204, 205, 304})
+_RELEASE_LOCK_LUA = 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end'
 _EXCLUDED_PATHS = {
     "/api/v1/auth/login",
     "/api/v1/auth/logout",
@@ -33,6 +39,12 @@ _EXCLUDED_PATHS = {
     "/redoc",
     "/openapi.json",
 }
+_EXCLUDED_PATH_PATTERNS = (
+    re.compile(r"^/api/v1/inventory/routers/[^/]+/vault/reveal$"),
+    re.compile(r"^/api/v1/users/[^/]+/mcp-token$"),
+    re.compile(r"^/api/v1/auth/2fa/.*$"),
+    re.compile(r"^/api/v1/users/[^/]+/reset-2fa$"),
+)
 
 
 def is_valid_uuid(val: str) -> bool:
@@ -67,9 +79,31 @@ async def _acquire_atomic_lock(redis_client: Any, key: str, req_hash: str) -> Re
                 status_code=409,
                 content={"detail": "La operación con esta Idempotency-Key ya se encuentra en ejecución en el router"},
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.critical("Fallo crítico al adquirir lock de idempotencia en KeyDB para %s: %s", key, exc)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Servicio de idempotencia temporalmente no disponible"},
+        )
     return None
+
+
+async def _release_atomic_lock(redis_client: Any, lock_key: str, req_hash: str) -> None:
+    if req_hash and hasattr(redis_client, "eval"):
+        try:
+            await redis_client.eval(_RELEASE_LOCK_LUA, 1, lock_key, req_hash)
+            return
+        except Exception as exc:
+            logger.warning("Fallo ejecutando Lua release para %s: %s", lock_key, exc)
+    if req_hash and hasattr(redis_client, "get") and hasattr(redis_client, "delete"):
+        current_owner = await redis_client.get(lock_key)
+        if isinstance(current_owner, bytes):
+            current_owner = current_owner.decode("utf-8", errors="ignore")
+        if current_owner == req_hash:
+            await redis_client.delete(lock_key)
+        return
+    if not req_hash and hasattr(redis_client, "delete"):
+        await redis_client.delete(lock_key)
 
 
 async def check_idempotency_state(redis_client: Any, key: str, req_hash: str) -> tuple[Response | None, bool]:
@@ -103,6 +137,9 @@ async def check_idempotency_state(redis_client: Any, key: str, req_hash: str) ->
 
     # Estado COMPLETED -> Replay
     status_code = int(data.get("status_code", 200))
+    if status_code in _NO_BODY_STATUS_CODES:
+        return Response(status_code=status_code, headers={"X-Idempotent-Replay": "true"}), False
+
     raw_content = data.get("response_body", "{}")
     try:
         content = json.loads(raw_content)
@@ -115,10 +152,19 @@ async def check_idempotency_state(redis_client: Any, key: str, req_hash: str) ->
 
 
 def _should_bypass_idempotency(method: str, path: str) -> bool:
-    return method not in _MUTATING_METHODS or path in _EXCLUDED_PATHS
+    if method not in _MUTATING_METHODS or path in _EXCLUDED_PATHS:
+        return True
+    return any(pattern.match(path) for pattern in _EXCLUDED_PATH_PATTERNS)
+
+
+def _response_has_no_store(response: Response) -> bool:
+    cache_control = str(response.headers.get("Cache-Control", "")).lower()
+    return "no-store" in cache_control
 
 
 async def _capture_response_body(response: Response) -> str:
+    if response.status_code in _NO_BODY_STATUS_CODES:
+        return ""
     body_iter = getattr(response, "body_iterator", None)
     if body_iter is not None:
         response_body = [section async for section in body_iter]
@@ -132,13 +178,18 @@ async def _cache_completed_idempotency(
     redis_key: str,
     response: Response,
     max_body_bytes: int = _MAX_IDEMPOTENCY_RESPONSE_BYTES,
+    req_hash: str = "",
 ) -> None:
     lock_key = f"{redis_key}:lock"
     if 200 <= response.status_code < 300:
+        if _response_has_no_store(response):
+            await redis.delete(redis_key)
+            await _release_atomic_lock(redis, lock_key, req_hash)
+            return
         body_str = await _capture_response_body(response)
         if len(body_str.encode("utf-8")) > max_body_bytes:
             await redis.delete(redis_key)
-            await redis.delete(lock_key)
+            await _release_atomic_lock(redis, lock_key, req_hash)
             return
         await redis.hset(
             redis_key,
@@ -149,13 +200,13 @@ async def _cache_completed_idempotency(
             },
         )
         await redis.expire(redis_key, 86400)
-        await redis.delete(lock_key)
+        await _release_atomic_lock(redis, lock_key, req_hash)
     elif response.status_code >= 500:
         await redis.delete(redis_key)
-        await redis.delete(lock_key)
+        await _release_atomic_lock(redis, lock_key, req_hash)
     else:
         # Liberar lock y registro temporal en respuestas 4xx o 3xx
-        await redis.delete(lock_key)
+        await _release_atomic_lock(redis, lock_key, req_hash)
         await redis.delete(redis_key)
 
 
@@ -267,12 +318,16 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
             await _cache_completed_idempotency(
-                redis, redis_key, response, max_body_bytes=_MAX_IDEMPOTENCY_RESPONSE_BYTES
+                redis,
+                redis_key,
+                response,
+                max_body_bytes=_MAX_IDEMPOTENCY_RESPONSE_BYTES,
+                req_hash=req_hash,
             )
             return response
         except Exception:
             await redis.delete(redis_key)
-            await redis.delete(f"{redis_key}:lock")
+            await _release_atomic_lock(redis, f"{redis_key}:lock", req_hash)
             raise
 
 

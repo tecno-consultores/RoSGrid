@@ -309,8 +309,10 @@ async def test_restore_network_service_flow() -> None:
 
     mock_client = AsyncMock()
     mock_client.get.side_effect = [
+        {"date": "2026-11-28", "time": "21:00:00"},  # inject_deadmans_switch (/system/clock)
         [{".id": "*ADDR1", "address": "10.200.3.30"}],  # address-list check -> found
         [{"name": "SUB_EP-ISOLATED-3", ".id": "*Q2"}],  # queue check -> found
+        {"name": "R1"},  # verify_connectivity (/system/identity)
     ]
 
     with (

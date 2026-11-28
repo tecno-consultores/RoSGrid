@@ -51,6 +51,51 @@ leer_entrada() {
     printf -v "$var_name" '%s' "$respuesta"
 }
 
+# Lectura segura de variables desde archivos .env sin evaluar shell (evita romper JSON o URLs con &)
+read_env_var() {
+    local key="$1"
+    local default_val="${2:-}"
+    local env_file="${3:-.env}"
+    local val=""
+
+    if [[ -f "$env_file" ]]; then
+        val="$(awk -v k="$key" -v sq="'" '
+            {
+                gsub(/\r$/, "")
+                line = $0
+                sub(/^[[:space:]]+/, "", line)
+                if (line ~ /^#/ || line == "") next
+                sub(/^export[[:space:]]+/, "", line)
+                eq = index(line, "=")
+                if (eq == 0) next
+                cur_k = substr(line, 1, eq - 1)
+                sub(/[[:space:]]+$/, "", cur_k)
+                if (cur_k == k) {
+                    v = substr(line, eq + 1)
+                    sub(/^[[:space:]]+/, "", v)
+                    sub(/[[:space:]]+$/, "", v)
+                    if (length(v) >= 2 &&
+                        ((substr(v, 1, 1) == sq && substr(v, length(v), 1) == sq) ||
+                         (substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\""))) {
+                        v = substr(v, 2, length(v) - 2)
+                    }
+                    found = v
+                    has_found = 1
+                }
+            }
+            END {
+                if (has_found) print found
+            }
+        ' "$env_file")"
+    fi
+
+    if [[ -n "$val" ]]; then
+        printf '%s' "$val"
+    else
+        printf '%s' "$default_val"
+    fi
+}
+
 clear 2>/dev/null || true
 echo "=============================================================================="
 echo "          🚀 Asistente de Instalación No-Root de RoSGrid v1.3.0              "
@@ -88,12 +133,13 @@ fi
 # - Modo Remoto (curl | bash): Como no estará el .env inicialmente, se usan los valores por defecto del sistema.
 if [[ "$IS_REMOTE" == "false" ]]; then
     if [[ -f .env ]]; then
-        echo -e "\n[INFO] Modo local: Archivo '.env' encontrado. Cargando variables de configuración..."
-        set -a
-        # shellcheck source=/dev/null
-        source .env
-        set +a
-        echo "✔ Configuración local cargada desde .env."
+        echo -e "\n[INFO] Modo local: Archivo '.env' encontrado. Docker Compose leerá las variables directamente desde '.env'."
+        LEGACY_HTTP_PORT="$(read_env_var "ROSGRID_HTTP_PORT" "" ".env")"
+        CONFIGURED_WEB_PORT="$(read_env_var "ROSGRID_WEB_PORT" "" ".env")"
+        if [[ -n "$LEGACY_HTTP_PORT" && -z "$CONFIGURED_WEB_PORT" ]]; then
+            echo -e "\e[33m[AVISO] Se detectó el alias legado 'ROSGRID_HTTP_PORT=${LEGACY_HTTP_PORT}' sin 'ROSGRID_WEB_PORT' en .env.\e[0m"
+        fi
+        echo "✔ Archivo '.env' detectado sin evaluación shell."
     else
         echo -e "\n[INFO] Modo local: No se encontró archivo '.env' previo. Se emplearán los valores por defecto."
     fi
@@ -186,11 +232,21 @@ fi
 chmod 600 .env
 echo "✔ Permisos 600 verificados sobre .env."
 
-# Cargar/recargar las variables finales de .env para que el script use los valores consolidados
-set -a
-# shellcheck source=/dev/null
-source .env
-set +a
+# Validar alias legado ROSGRID_HTTP_PORT sin ROSGRID_WEB_PORT y migrarlo en .env sin evaluar shell
+LEGACY_HTTP_PORT="$(read_env_var "ROSGRID_HTTP_PORT" "" ".env")"
+CONFIGURED_WEB_PORT="$(read_env_var "ROSGRID_WEB_PORT" "" ".env")"
+if [[ -n "$LEGACY_HTTP_PORT" && -z "$CONFIGURED_WEB_PORT" ]]; then
+    echo -e "\e[33m[AVISO] Se definió el alias legado 'ROSGRID_HTTP_PORT=${LEGACY_HTTP_PORT}' sin 'ROSGRID_WEB_PORT'; escribiendo 'ROSGRID_WEB_PORT=${LEGACY_HTTP_PORT}' en .env.\e[0m"
+    if grep -Eq '^[[:space:]]*ROSGRID_WEB_PORT=' .env; then
+        (umask 077 && awk -v val="$LEGACY_HTTP_PORT" '
+            /^[[:space:]]*ROSGRID_WEB_PORT=/ { print "ROSGRID_WEB_PORT=" val; next }
+            { print }
+        ' .env > .env.tmp && mv .env.tmp .env)
+    else
+        printf '\nROSGRID_WEB_PORT=%s\n' "$LEGACY_HTTP_PORT" >> .env
+    fi
+    chmod 600 .env
+fi
 
 # Purgar volúmenes antiguos si se solicitó por incompatibilidad de credenciales
 if [[ "$RECREAR_VOLUMENES" == "true" ]]; then
@@ -298,7 +354,9 @@ fi
 echo -e "\n=============================================================================="
 echo -e "\e[32m       🎉 ¡Instalación de RoSGrid completada exitosamente sin root!       \e[0m"
 echo "=============================================================================="
-PORT_DISPLAY="${ROSGRID_WEB_PORT:-${ROSGRID_HTTP_PORT:-8085}}"
+WEB_PORT_ENV="${ROSGRID_WEB_PORT:-$(read_env_var "ROSGRID_WEB_PORT" "" ".env")}"
+HTTP_PORT_ENV="${ROSGRID_HTTP_PORT:-$(read_env_var "ROSGRID_HTTP_PORT" "" ".env")}"
+PORT_DISPLAY="${WEB_PORT_ENV:-${HTTP_PORT_ENV:-8085}}"
 echo "Accede a la consola web en: http://localhost:${PORT_DISPLAY} (o la IP/puerto configurado)"
 echo "Para verificar el estado de los logs ejecuta:"
 echo "  docker logs -f $API_CONTAINER"
@@ -316,10 +374,14 @@ elif [[ -d .agents/skills/rosgrid-noc-operator ]]; then
     SKILL_DIR="$(pwd)/.agents/skills/rosgrid-noc-operator"
 fi
 
+MCP_ENABLED_ENV="${ROSGRID_MCP_ENABLED:-$(read_env_var "ROSGRID_MCP_ENABLED" "false" ".env")}"
+MCP_ENABLED_LOWER="$(printf '%s' "$MCP_ENABLED_ENV" | tr '[:upper:]' '[:lower:]')"
 if [[ -n "$SKILL_DIR" ]]; then
     echo -e "\n🤖 Skill Oficial para Agentes IA (rosgrid-noc-operator):"
     echo "  Directorio local: ${SKILL_DIR}"
-    echo "  Consulta pública vía API: http://localhost:${PORT_DISPLAY}/api/v1/mcp/skill"
+    if [[ "$MCP_ENABLED_LOWER" == "true" ]]; then
+        echo "  Consulta pública vía API: http://localhost:${PORT_DISPLAY}/api/v1/mcp/skill"
+    fi
 fi
 echo "=============================================================================="
 exit 0

@@ -14,6 +14,7 @@
   import { useRoute } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import type { RouterSyslogResponse, SyslogEvent, SyslogTemplateResponse } from '@/types';
 
   const { t } = useI18n();
@@ -38,14 +39,16 @@
   const terminalContainerRef = ref<HTMLElement | null>(null);
   let refreshInterval: number | null = null;
 
-  async function loadSyslogEvents(): Promise<void> {
+  async function loadSyslogEvents(isPassive = false): Promise<void> {
     if (!routerId.value) return;
     loading.value = true;
     errorMessage.value = null;
     try {
-      const res = await http.get<RouterSyslogResponse>(
-        `/api/v1/routers/${routerId.value}/syslog?limit=500`,
-      );
+      const url = `/api/v1/routers/${routerId.value}/syslog?limit=500`;
+      const res =
+        isPassive === true
+          ? await http.get<RouterSyslogResponse>(url, { passivePoll: true })
+          : await http.get<RouterSyslogResponse>(url);
       syslogData.value = res.data;
       if (autoScroll.value) {
         await nextTick();
@@ -136,8 +139,8 @@
   function startPolling(): void {
     if (refreshInterval === null) {
       refreshInterval = window.setInterval(() => {
-        if (autoRefresh.value) {
-          loadSyslogEvents();
+        if (autoRefresh.value && !isPassivePollingPaused.value) {
+          void loadSyslogEvents(true);
         }
       }, 3000);
     }
@@ -201,7 +204,7 @@
           class="btn-action btn-refresh"
           :disabled="loading"
           :aria-label="t('webfig.syslog.aria_refresh')"
-          @click="loadSyslogEvents"
+          @click="() => loadSyslogEvents(false)"
         >
           <span aria-hidden="true">↻</span>
           <span>{{ t('common.refresh') }}</span>

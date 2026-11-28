@@ -483,8 +483,9 @@ async def test_workers_pool_release_two_phase_vault_poller_backup_runner_beacon_
     ):
         await vault_rotation_worker._rotate_single_vault(v_sess, vault_obj, router_v)
         assert vault_obj.last_rotation_status == "FAILED"
-        # En Phase 1, previous_password_ciphertext ya guardaba el nuevo password candidato
-        assert vault_obj.previous_password_ciphertext is not None
+        # Anti-lockout: previous_password_* no se sobrescribe antes de confirmar PATCH en RouterOS
+        assert vault_obj.previous_password_ciphertext is None
+        assert await redis.get(f"rg:{tid}:vault_rot_pending:{rid}") is None
         assert vault_obj.next_rotation_due_at > datetime.now(UTC)
 
     # 4. subscriber_status_poller: Semaphore(5) ICMP protege clientes ya presentes en PPPoE/DHCP

@@ -278,12 +278,19 @@ async def test_apply_single_bulk_op_and_rpc_resolver() -> None:
     assert r_rm["status"] == "DELETED"
     client.delete.assert_awaited_with("mpls/interface/*4")
 
-    cmd_req = DynamicLayer2CommandRequest(action="sign", item_id="*9", arguments={"ca": "rosgrid-ca"})
-    target_ep, rpc_args, desc = _resolve_rpc_target_and_args("certificate", cmd_req)
-    assert target_ep == "certificate/sign"
+    cmd_req = DynamicLayer2CommandRequest(action="make-static", item_id="*9", arguments={"comment": "static"})
+    target_ep, rpc_args, desc = _resolve_rpc_target_and_args("ip/arp", cmd_req)
+    assert target_ep == "ip/arp/make-static"
     assert rpc_args["numbers"] == "*9"
-    assert rpc_args["ca"] == "rosgrid-ca"
-    assert desc is not None and desc.requires_maker_checker is True
+    assert rpc_args["comment"] == "static"
+    assert desc is not None and desc.requires_safemode is True
+
+    with pytest.raises(HTTPException) as exc_cert_403:
+        _resolve_rpc_target_and_args(
+            "certificate",
+            DynamicLayer2CommandRequest(action="sign", item_id="*9", arguments={"ca": "rosgrid-ca"}),
+        )
+    assert exc_cert_403.value.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -339,31 +346,35 @@ async def test_layer2_nextgen_endpoints_integration() -> None:
         )
         assert mock_l2_audit.await_count >= 1
 
-        # 1. Catálogo RPC
-        rpc_cat = await get_rpc_catalog(router_id, "certificate", claims=claims, db=db)
-        assert len(rpc_cat) == 3
+        # 1. Catálogo RPC (usando submenú L2 permitido 'container'; 'certificate' está bloqueado por _FORBIDDEN_L2_PREFIXES)
+        rpc_cat = await get_rpc_catalog(router_id, "container", claims=claims, db=db)
+        assert len(rpc_cat) == 2
+
+        with pytest.raises(HTTPException) as exc_cert_forb:
+            await get_rpc_catalog(router_id, "certificate", claims=claims, db=db)
+        assert exc_cert_forb.value.status_code == 403
 
         # 2. Endpoint /inspect
-        client.post.return_value = [{"symbol": "name", "text": "Cert name"}]
-        insp = await inspect_layer2_schema(router_id, "certificate", claims=claims, db=db)
-        assert insp.ros_path == "certificate"
-        assert "name" in insp.completions
+        client.post.return_value = [{"symbol": "interface", "text": "MPLS interface"}]
+        insp = await inspect_layer2_schema(router_id, "mpls/interface", claims=claims, db=db)
+        assert insp.ros_path == "mpls/interface"
+        assert "interface" in insp.completions
 
         # 3. GET /resource con tabla vacía -> usa fallback /console/inspect
         res_empty = await get_resource(
-            router_id, "certificate", refresh=False, proplist="name,common-name", claims=claims, db=db
+            router_id, "container", refresh=False, proplist="name,image", claims=claims, db=db
         )
         assert res_empty.is_server_filtered is True
         assert len(res_empty.columns_schema) >= 2
-        assert len(res_empty.available_rpc_actions) == 3
+        assert len(res_empty.available_rpc_actions) == 2
 
         # 4. POST /query (.query + .proplist)
-        client.post.return_value = [{".id": "*1", "name": "webfig-tls", "trusted": "true"}]
+        client.post.return_value = [{".id": "*1", "interface": "ether1", "disabled": "false"}]
         q_req = DynamicLayer2QueryRequest(
-            proplist=[".id", "name", "trusted"],
-            filters=[Layer2QueryFilterItem(field="trusted", operator="=", value="true")],
+            proplist=[".id", "interface", "disabled"],
+            filters=[Layer2QueryFilterItem(field="disabled", operator="=", value="false")],
         )
-        q_res = await query_resource_server_side(router_id, "certificate", q_req, claims=claims, db=db)
+        q_res = await query_resource_server_side(router_id, "mpls/interface", q_req, claims=claims, db=db)
         assert q_res.is_server_filtered is True
         assert q_res.payload_reduction_pct > 0
         assert len(q_res.items) == 1
@@ -377,22 +388,23 @@ async def test_layer2_nextgen_endpoints_integration() -> None:
         assert bulk_res.safemode_applied is True
 
         # 6. POST /export (.rsc + diff)
-        client.post.return_value = "/certificate\nadd name=webfig-tls common-name=r1.local\n"
+        client.post.return_value = "/mpls interface\nadd interface=ether1 mpls-mtu=1508\n"
         db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
         exp_req = DynamicLayer2ExportRequest(mode="compact", compare_with_latest_backup=True)
-        exp_res = await export_layer2_submenu(router_id, "certificate", exp_req, req, claims=claims, db=db)
-        assert exp_res.cli_header == "/certificate"
+        exp_res = await export_layer2_submenu(router_id, "mpls/interface", exp_req, req, claims=claims, db=db)
+        assert exp_res.cli_header == "/mpls interface"
         assert exp_res.has_drift is True
-        assert "+add name=webfig-tls" in exp_res.unified_diff
+        assert "+add interface=ether1" in exp_res.unified_diff
 
-        # 7. POST /command con acción RPC
+        # 7. POST /command con acción RPC permitida (container/start)
         client.post.return_value = {"ret": "done"}
         cmd_payload = DynamicLayer2CommandRequest(
-            action="add-acme",
-            arguments={"dns-name": "r1.isp.local"},
+            action="start",
+            item_id="*1",
+            arguments={},
             enable_safemode=False,
         )
-        cmd_res = await execute_command(router_id, "certificate", cmd_payload, req, claims=claims, db=db)
+        cmd_res = await execute_command(router_id, "container", cmd_payload, req, claims=claims, db=db)
         assert cmd_res == {"ret": "done"}
 
 

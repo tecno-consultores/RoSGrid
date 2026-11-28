@@ -215,7 +215,7 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
   });
 
   it('copia el contexto llms.txt con # Agent Instructions (ask y goal) y soporta los 6 clientes MCP (Hito 27.15)', async () => {
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       data: mockMcpResponse,
       status: 200,
       headers: new Headers(),
@@ -251,6 +251,14 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     await wrapper.find('#mcp-totp-code').setValue('998877');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(
+      `/api/v1/users/${mockUser.id}/mcp-token`,
+      { expiry_days: 365, totp_code: '998877' },
+      {
+        headers: { 'Idempotency-Key': expect.any(String) },
+        skipAuthRefresh: true,
+      },
+    );
 
     const clientTabs = wrapper.findAll('.mcp-client-tab');
     expect(clientTabs.length).toBe(6);

@@ -247,6 +247,7 @@ async def generate_mcp_token(
         "sid": session_id,
         "rol": user.role.value,
         "scope": "mcp_only",
+        "typ": "mcp",
         "preferred_username": user.username,
         "all_r": user.has_all_routers_access,
         "iat": now,

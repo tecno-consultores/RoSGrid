@@ -584,4 +584,76 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
     expect(wrapper.text()).toContain('Orden ya certificada en WORM');
     expect(fetchOrdersSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('ejecuta endpoint-360 con router_id y target_ip reales (sin duration_seconds ni fallbacks sintéticos) y exige IP/router', async () => {
+    const { http } = await import('@/api/httpClient');
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ isp_module_enabled: true });
+
+    const fieldStore = useFieldOpsStore();
+    vi.spyOn(fieldStore, 'fetchOrders').mockResolvedValue();
+    fieldStore.recentInstallations = [
+      {
+        id: 'sub-no-ip',
+        tenant_id: 't-1',
+        router_id: 'r-real-1',
+        endpoint_identifier: 'CLI-NO-IP',
+        onu_serial_number: 'HWTC-NO-IP',
+        assigned_ipv4: '',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+      {
+        id: 'sub-real-1',
+        tenant_id: 't-1',
+        router_id: 'r-real-1',
+        endpoint_identifier: 'CLI-REAL-1',
+        onu_serial_number: 'HWTC-REAL-1',
+        assigned_ipv4: '10.90.10.22',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+    ];
+
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: {
+        overall_status: 'OPTIMAL',
+        multi_mtu: {
+          ping_64: { avg_rtt_ms: 4.5, packet_loss_pct: 0 },
+          ping_1472: { avg_rtt_ms: 6.1, packet_loss_pct: 0 },
+        },
+        disconnect_analysis: {
+          matched_logs: [{ time: '12:00:00', message: 'pppoe ok' }],
+        },
+      },
+    });
+
+    const wrapper = mount(FieldTechMobileView);
+    await flushPromises();
+
+    await wrapper.find('#tab-btn-diagnostics').trigger('click');
+
+    // Sin target_ip real bloquea la petición sin enviar 100.64.0.2
+    await wrapper.find('#diag-target-select').setValue('sub-no-ip');
+    await wrapper.find('#btn-run-diagnostics-360').trigger('click');
+    await flushPromises();
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('requiere router e IP asignada');
+
+    // Con target_ip y router_id reales envía payload exacto y mapea respuesta real
+    await wrapper.find('#diag-target-select').setValue('sub-real-1');
+    await wrapper.find('#btn-run-diagnostics-360').trigger('click');
+    await flushPromises();
+
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/diagnostics/endpoint-360', {
+      router_id: 'r-real-1',
+      target_ip: '10.90.10.22',
+      device_serial: 'HWTC-REAL-1',
+    });
+    expect(wrapper.text()).toContain('4.5 ms');
+    expect(wrapper.text()).toContain('PASS');
+    expect(wrapper.text()).toContain('Desconexiones detectadas: 1');
+  });
 });

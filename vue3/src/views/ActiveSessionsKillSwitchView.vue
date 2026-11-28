@@ -6,6 +6,7 @@
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
+  import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import { useI18n } from '@/composables/useI18n';
   import type { ActiveSessionItem, SystemRole } from '@/types';
 
@@ -96,13 +97,19 @@
     };
   }
 
-  async function loadActiveSessions() {
+  async function loadActiveSessions(isPassive = false) {
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.get<{ items?: ActiveSessionItem[] } | ActiveSessionItem[]>(
-        '/api/v1/sessions/active',
-      );
+      const res =
+        isPassive === true
+          ? await http.get<{ items?: ActiveSessionItem[] } | ActiveSessionItem[]>(
+              '/api/v1/sessions/active',
+              { passivePoll: true },
+            )
+          : await http.get<{ items?: ActiveSessionItem[] } | ActiveSessionItem[]>(
+              '/api/v1/sessions/active',
+            );
       const raw = (Array.isArray(res.data) ? res.data : res.data?.items || []) as unknown as Array<
         Record<string, unknown>
       >;
@@ -161,14 +168,19 @@
     errorMessage.value = '';
 
     try {
+      const encodedReason = encodeURIComponent(revokeReason.value.trim());
       if (revokeAllForUser.value) {
-        await http.delete(`/api/v1/sessions/user/${sessionToRevoke.value.user_id}/all`);
+        await http.delete(
+          `/api/v1/sessions/user/${sessionToRevoke.value.user_id}/all?reason=${encodedReason}`,
+        );
         sessions.value = sessions.value.filter((s) => s.user_id !== sessionToRevoke.value?.user_id);
         successMessage.value = t('active_sessions.msg_revoked_all', {
           username: sessionToRevoke.value.username,
         });
       } else {
-        await http.delete(`/api/v1/sessions/${sessionToRevoke.value.session_id}`);
+        await http.delete(
+          `/api/v1/sessions/${sessionToRevoke.value.session_id}?reason=${encodedReason}`,
+        );
         sessions.value = sessions.value.filter(
           (s) => s.session_id !== sessionToRevoke.value?.session_id,
         );
@@ -211,7 +223,9 @@
     nocEventsStore.connectEventsWebSocket();
     // Sondeo de respaldo cada 30 segundos
     pollInterval = setInterval(() => {
-      loadActiveSessions();
+      if (!isPassivePollingPaused.value) {
+        void loadActiveSessions(true);
+      }
     }, 30000);
   });
 
@@ -248,7 +262,7 @@
           class="btn-refresh"
           :aria-label="t('active_sessions.btn_refresh_aria', 'Actualizar listado de sesiones')"
           :disabled="isLoading"
-          @click="loadActiveSessions"
+          @click="() => loadActiveSessions(false)"
         >
           {{ t('active_sessions.btn_refresh', '🔄 Refrescar') }}
         </button>

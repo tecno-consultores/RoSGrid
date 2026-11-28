@@ -4,7 +4,21 @@
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
-from src.core.config import is_dev_environment, settings
+from src.core.audit import _is_trusted_proxy_ip
+
+
+def _is_https_request(request: Request) -> bool:
+    url = getattr(request, "url", None)
+    if getattr(url, "scheme", None) == "https":
+        return True
+    client = getattr(request, "client", None)
+    peer_host = getattr(client, "host", None) if client else None
+    if isinstance(peer_host, str) and _is_trusted_proxy_ip(peer_host):
+        headers = getattr(request, "headers", None)
+        raw_xfp = headers.get("x-forwarded-proto", "") if headers is not None else ""
+        if isinstance(raw_xfp, str) and raw_xfp.split(",")[0].strip().lower() == "https":
+            return True
+    return False
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -20,12 +34,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
         response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; sandbox"
 
-        is_https = (
-            request.headers.get("x-forwarded-proto", "").strip().lower() == "https"
-            or request.url.scheme == "https"
-            or not is_dev_environment(settings.ROSGRID_ENV)
-        )
-        if is_https:
+        if _is_https_request(request):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
         if request.url.path.startswith("/api/"):

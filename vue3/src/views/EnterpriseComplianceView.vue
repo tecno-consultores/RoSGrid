@@ -1739,7 +1739,9 @@
                   <ul
                     v-if="d.enabled !== false && !d.passed && d.evidence && d.evidence.length > 0"
                     class="cis-evidence-list"
-                    :aria-label="t('enterprise.cis_evidence_aria', 'Evidencia técnica del hallazgo')"
+                    :aria-label="
+                      t('enterprise.cis_evidence_aria', 'Evidencia técnica del hallazgo')
+                    "
                     data-testid="cis-evidence-list"
                   >
                     <li

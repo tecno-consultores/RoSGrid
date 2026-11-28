@@ -10,6 +10,7 @@
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
+  import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import { useI18n } from '@/composables/useI18n';
   import { formatEventAction, formatEventMessage, isRawUuid } from '@/utils/eventFormatter';
 
@@ -149,15 +150,15 @@
   let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
   const isRefreshing = ref(false);
 
-  async function performAutoRefresh(forceProbe = false) {
+  async function performAutoRefresh(forceProbe = false, isPassive = false) {
     if (isRefreshing.value) return;
     isRefreshing.value = true;
     try {
       await Promise.allSettled([
-        loadRouters(forceProbe),
-        loadOpticalBoxes(),
-        loadSubscribers(),
-        loadEvents(),
+        loadRouters(forceProbe, isPassive),
+        loadOpticalBoxes(isPassive),
+        loadSubscribers(isPassive),
+        loadEvents(isPassive),
       ]);
     } finally {
       isRefreshing.value = false;
@@ -217,12 +218,15 @@
     { deep: true },
   );
 
-  async function loadRouters(forceProbe = false) {
+  async function loadRouters(forceProbe = false, isPassive = false) {
     try {
       const url = forceProbe
         ? '/api/v1/inventory/routers?refresh=true'
         : '/api/v1/inventory/routers';
-      const res = await http.get<RouterItem[] | { items: RouterItem[] }>(url);
+      const res =
+        isPassive === true
+          ? await http.get<RouterItem[] | { items: RouterItem[] }>(url, { passivePoll: true })
+          : await http.get<RouterItem[] | { items: RouterItem[] }>(url);
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       if (raw.length > 0) {
         routers.value = (raw as unknown as Record<string, unknown>[]).map((item) => ({
@@ -262,11 +266,15 @@
     }
   }
 
-  async function loadOpticalBoxes() {
+  async function loadOpticalBoxes(isPassive = false) {
     try {
-      const res = await http.get<OpticalBoxItem[] | { items: OpticalBoxItem[] }>(
-        '/api/v1/optical-boxes',
-      );
+      const res =
+        isPassive === true
+          ? await http.get<OpticalBoxItem[] | { items: OpticalBoxItem[] }>(
+              '/api/v1/optical-boxes',
+              { passivePoll: true },
+            )
+          : await http.get<OpticalBoxItem[] | { items: OpticalBoxItem[] }>('/api/v1/optical-boxes');
       const raw = Array.isArray(res.data)
         ? res.data
         : (res.data as { items?: OpticalBoxItem[] })?.items || [];
@@ -276,11 +284,17 @@
     }
   }
 
-  async function loadSubscribers() {
+  async function loadSubscribers(isPassive = false) {
     try {
-      const res = await http.get<SubscriberDeviceItem[] | { items: SubscriberDeviceItem[] }>(
-        '/api/v1/subscriber-devices',
-      );
+      const res =
+        isPassive === true
+          ? await http.get<SubscriberDeviceItem[] | { items: SubscriberDeviceItem[] }>(
+              '/api/v1/subscriber-devices',
+              { passivePoll: true },
+            )
+          : await http.get<SubscriberDeviceItem[] | { items: SubscriberDeviceItem[] }>(
+              '/api/v1/subscriber-devices',
+            );
       const raw = Array.isArray(res.data)
         ? res.data
         : (res.data as { items?: SubscriberDeviceItem[] })?.items || [];
@@ -290,9 +304,14 @@
     }
   }
 
-  async function loadEvents() {
+  async function loadEvents(isPassive = false) {
     try {
-      const res = await http.get<{ items: Record<string, unknown>[] }>('/api/v1/audit/logs');
+      const res =
+        isPassive === true
+          ? await http.get<{ items: Record<string, unknown>[] }>('/api/v1/audit/logs', {
+              passivePoll: true,
+            })
+          : await http.get<{ items: Record<string, unknown>[] }>('/api/v1/audit/logs');
       const items = res.data?.items || [];
 
       // Detección de caída masiva en eventos de auditoría recientes
@@ -406,7 +425,9 @@
 
     // Auto-refresco autónomo cada 15 segundos sin intervención de usuario
     autoRefreshTimer = setInterval(() => {
-      performAutoRefresh();
+      if (!isPassivePollingPaused.value) {
+        void performAutoRefresh(false, true);
+      }
     }, 15000);
 
     // Heartbeat de sesión activa para NOC_MONITOR en wallboard (cada 2 minutos)

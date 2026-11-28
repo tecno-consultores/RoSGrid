@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -30,7 +31,9 @@ logger = logging.getLogger(__name__)
 _CATALOG_PATH = Path(__file__).parent.parent / "data" / "cve_catalog_ros.json"
 CVE_CATALOG_REDIS_KEY = "rg:system:cve_catalog"
 CVE_UNANALYZED_REDIS_KEY = "rg:system:cve_unanalyzed"
+_CATALOG_MEM_TTL_SECONDS = 300.0
 _CACHED_CATALOG: list[CveItem] | None = None
+_CACHED_CATALOG_LOADED_AT: float | None = None
 _CACHED_UNANALYZED: list[UnanalyzedCveItem] | None = None
 
 _CVSS_METRIC_PRIORITY: tuple[tuple[str, str], ...] = (
@@ -106,13 +109,26 @@ def _check_single_clause(target: tuple[int, ...], clause: str) -> bool:
     return compare_ros_versions(target, op, ver)
 
 
+def _check_clause_group(target: tuple[int, ...], group_expr: str) -> bool:
+    clauses = [c.strip() for c in group_expr.split(",") if c.strip()]
+    return bool(clauses) and all(_check_single_clause(target, clause) for clause in clauses)
+
+
 def is_version_affected(version_str: str | None, expr: str) -> bool:
-    """Determina si una versión de RouterOS está afectada por una expresión de rango."""
+    """Determina si una versión de RouterOS está afectada por una expresión de rango simple o disjunta (|)."""
     target = parse_ros_version(version_str)
     if not target:
         return False
-    clauses = [c.strip() for c in expr.split(",") if c.strip()]
-    return all(_check_single_clause(target, clause) for clause in clauses)
+    groups = [g.strip() for g in expr.split("|") if g.strip()]
+    return any(_check_clause_group(target, grp) for grp in groups)
+
+
+def _is_catalog_cache_fresh() -> bool:
+    if _CACHED_CATALOG is None:
+        return False
+    if _CACHED_CATALOG_LOADED_AT is None:
+        return True
+    return (time.monotonic() - _CACHED_CATALOG_LOADED_AT) < _CATALOG_MEM_TTL_SECONDS
 
 
 def _read_catalog_from_disk() -> list[CveItem]:
@@ -128,20 +144,21 @@ def _read_catalog_from_disk() -> list[CveItem]:
 
 
 def load_cve_catalog(force_reload: bool = False) -> list[CveItem]:
-    """Carga síncrona de respaldo del catálogo local de CVEs desde el JSON embebido."""
-    global _CACHED_CATALOG
-    if _CACHED_CATALOG is not None and not force_reload:
+    """Carga síncrona de respaldo del catálogo local de CVEs con TTL de 5 minutos en memoria."""
+    global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
+    if not force_reload and _is_catalog_cache_fresh() and _CACHED_CATALOG is not None:
         return _CACHED_CATALOG
     items = _read_catalog_from_disk()
     if items:
         _CACHED_CATALOG = items
+        _CACHED_CATALOG_LOADED_AT = time.monotonic()
     return items
 
 
 async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
-    """Carga el catálogo CVE desde KeyDB o disco mediante asyncio.to_thread sin bloquear el loop."""
-    global _CACHED_CATALOG
-    if _CACHED_CATALOG is not None and not force_reload:
+    """Carga el catálogo CVE desde KeyDB o disco con TTL en memoria de 5 minutos."""
+    global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
+    if not force_reload and _is_catalog_cache_fresh() and _CACHED_CATALOG is not None:
         return _CACHED_CATALOG
     try:
         redis = get_redis_client()
@@ -152,12 +169,14 @@ async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
             if isinstance(raw_list, list) and raw_list:
                 items = [CveItem(**item) for item in raw_list]
                 _CACHED_CATALOG = items
+                _CACHED_CATALOG_LOADED_AT = time.monotonic()
                 return items
     except Exception as exc:
         logger.debug("Lectura de catálogo CVE en KeyDB omitida: %s", exc)
     items = await asyncio.to_thread(_read_catalog_from_disk)
     if items:
         _CACHED_CATALOG = items
+        _CACHED_CATALOG_LOADED_AT = time.monotonic()
     return items
 
 
@@ -188,7 +207,8 @@ def _calculate_highest_fixed_version(vulnerabilities: list[CveItem]) -> str | No
     highest_tuple: tuple[int, int, int, int, int] = (0, 0, 0, 0, 0)
     highest_str: str | None = None
     for item in vulnerabilities:
-        parsed = parse_ros_version(item.fixed_in_version)
+        clean_ver = (item.fixed_in_version or "").lstrip(">").strip()
+        parsed = parse_ros_version(clean_ver)
         if parsed and parsed > highest_tuple:
             highest_tuple = parsed
             highest_str = item.fixed_in_version
@@ -511,19 +531,31 @@ def _cpe_range_sort_key(r: tuple[str | None, bool, str | None, bool]) -> tuple[i
     return parsed if parsed is not None else (0, 0, 0, 0, 0)
 
 
+def _resolve_all_nvd_version_bounds(
+    v7_ranges: list[tuple[str | None, bool, str | None, bool]], full_text: str
+) -> list[tuple[str, bool, str, bool]]:
+    resolved: list[tuple[str, bool, str, bool]] = []
+    if v7_ranges:
+        for start_v, start_exc, end_v, end_exc in v7_ranges:
+            resolved_end = str(end_v) if end_v else _extract_fixed_version_from_text(full_text)
+            if not resolved_end or not resolved_end.startswith("7."):
+                continue
+            item = (str(start_v or "7.0.0"), (start_exc if start_v else False), resolved_end, end_exc)
+            if item not in resolved:
+                resolved.append(item)
+        resolved.sort(key=_cpe_range_sort_key)
+        return resolved
+    extracted = _extract_fixed_version_from_text(full_text)
+    if not extracted or not extracted.startswith("7."):
+        return []
+    return [("7.0.0", False, extracted, True)]
+
+
 def _resolve_nvd_version_bounds(
     v7_ranges: list[tuple[str | None, bool, str | None, bool]], full_text: str
 ) -> tuple[str, bool, str, bool] | None:
-    if v7_ranges:
-        start_v, start_exc, end_v, end_exc = max(v7_ranges, key=_cpe_range_sort_key)
-        resolved_end = str(end_v) if end_v else _extract_fixed_version_from_text(full_text)
-        if not resolved_end or not resolved_end.startswith("7."):
-            return None
-        return str(start_v or "7.0.0"), (start_exc if start_v else False), resolved_end, end_exc
-    extracted = _extract_fixed_version_from_text(full_text)
-    if not extracted or not extracted.startswith("7."):
-        return None
-    return "7.0.0", False, extracted, True
+    all_bounds = _resolve_all_nvd_version_bounds(v7_ranges, full_text)
+    return all_bounds[-1] if all_bounds else None
 
 
 def _extract_nvd_title(cve_data: dict[str, Any], cve_id: str) -> str:
@@ -551,20 +583,35 @@ def _validate_nvd_applicability(
     return v7_ranges
 
 
+def _format_single_bound_expr(bound: tuple[str, bool, str, bool]) -> str:
+    start_str, start_exc, fixed_ver, end_exc = bound
+    op_start = ">" if start_exc else ">="
+    op_end = "<" if end_exc else "<="
+    return f"{op_start}{start_str},{op_end}{fixed_ver}"
+
+
 def _build_nvd_cve_item(
     cve_id: str,
     cve_data: dict[str, Any],
     desc_es: str,
     desc_en: str,
-    bounds: tuple[str, bool, str, bool],
+    bounds: tuple[str, bool, str, bool] | list[tuple[str, bool, str, bool]],
 ) -> CveItem:
-    start_str, start_exc, fixed_ver, end_exc = bounds
+    bounds_list = bounds if isinstance(bounds, list) else [bounds]
+    _, _, fixed_ver, end_exc = bounds_list[-1]
     score, severity, cvss_ver, attack_vector = _extract_nvd_cvss(cve_data.get("metrics") or {})
     clean_desc = _truncate_desc(desc_es or desc_en or f"Boletín oficial NIST NVD ({cve_id}).", 320)
     title = _extract_nvd_title(cve_data, cve_id)
     pub_date = _format_nvd_published_date(str(cve_data.get("published", "")))
-    op_start = ">" if start_exc else ">="
-    op_end = "<" if end_exc else "<="
+    affected_expr = " | ".join(_format_single_bound_expr(b) for b in bounds_list)
+    if end_exc:
+        fixed_display = fixed_ver
+        remediation_msg = f"Actualizar a RouterOS v{fixed_ver} o superior según registro oficial NIST NVD ({cve_id})."
+    else:
+        fixed_display = f">{fixed_ver}"
+        remediation_msg = (
+            f"Actualizar a una versión superior a RouterOS v{fixed_ver} según registro oficial NIST NVD ({cve_id})."
+        )
 
     return CveItem(
         cve_id=cve_id,
@@ -573,10 +620,10 @@ def _build_nvd_cve_item(
         cvss_version=cvss_ver,
         attack_vector=attack_vector,
         severity=severity,
-        affected_versions_expr=f"{op_start}{start_str},{op_end}{fixed_ver}",
-        fixed_in_version=fixed_ver,
+        affected_versions_expr=affected_expr,
+        fixed_in_version=fixed_display,
         description_es=clean_desc,
-        remediation=f"Actualizar a RouterOS v{fixed_ver} o superior según registro oficial NIST NVD ({cve_id}).",
+        remediation=remediation_msg,
         published_date=pub_date,
         source="NIST_NVD",
     )
@@ -594,10 +641,10 @@ def _parse_nvd_item(cve_data: dict[str, Any]) -> CveItem | None:
     if v7_ranges is None:
         return None
 
-    bounds = _resolve_nvd_version_bounds(v7_ranges, full_text)
-    if not bounds:
+    bounds_list = _resolve_all_nvd_version_bounds(v7_ranges, full_text)
+    if not bounds_list:
         return None
-    return _build_nvd_cve_item(cve_id, cve_data, desc_es, desc_en, bounds)
+    return _build_nvd_cve_item(cve_id, cve_data, desc_es, desc_en, bounds_list)
 
 
 def _parse_single_unanalyzed_nvd_item(cve_data: dict[str, Any]) -> UnanalyzedCveItem | None:
@@ -726,14 +773,16 @@ async def fetch_nvd_cves(
 
 def _persist_catalog_safe(items: list[CveItem]) -> None:
     """Actualiza el caché en memoria sin escribir sobre el árbol de código fuente src/data/."""
-    global _CACHED_CATALOG
+    global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
     _CACHED_CATALOG = items
+    _CACHED_CATALOG_LOADED_AT = time.monotonic()
 
 
 async def _persist_catalog_keydb(items: list[CveItem]) -> None:
     """Persiste el catálogo CVE sincronizado en KeyDB y en memoria (sin escritura en disco src/data/)."""
-    global _CACHED_CATALOG
+    global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
     _CACHED_CATALOG = items
+    _CACHED_CATALOG_LOADED_AT = time.monotonic()
     try:
         redis = get_redis_client()
         payload = json.dumps([i.model_dump() for i in items])

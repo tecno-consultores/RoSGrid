@@ -922,18 +922,22 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     // 1. Fallo -> mantiene modal abierto con errorMessage visible
     stepUpModal.vm.$emit('submit-totp', '111222');
     await flushPromises();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', {
-      totp_code: '111222',
-    });
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/users/usr-2fa/reset-2fa',
+      { totp_code: '111222' },
+      { skipAuthRefresh: true },
+    );
     expect(stepUpModal.props('isOpen')).toBe(true);
     expect(stepUpModal.props('errorMessage')).toContain('TOTP inválido');
 
     // 2. Éxito -> cierra modal, limpia error, cierra sesión local y redirige a /login para re-enrolamiento 2FA
     stepUpModal.vm.$emit('submit-totp', '654321');
     await flushPromises();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/users/usr-2fa/reset-2fa', {
-      totp_code: '654321',
-    });
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/users/usr-2fa/reset-2fa',
+      { totp_code: '654321' },
+      { skipAuthRefresh: true },
+    );
     expect(stepUpModal.props('isOpen')).toBe(false);
     expect(stepUpModal.props('errorMessage')).toBe('');
     expect(authStore.user).toBeNull();
@@ -1135,5 +1139,34 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     expect(langGroup.attributes('aria-label')).not.toBe('Idioma del sistema');
 
     setLocale('es');
+  });
+
+  it('monta RgIdleTimeoutModal y propaga continue/logout de useIdleSessionGuard', async () => {
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-shell',
+      username: 'ops.shell',
+      email: 'ops@rosgrid.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+    });
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+    const idleModal = wrapper.findComponent({ name: 'RgIdleTimeoutModal' });
+    expect(idleModal.exists()).toBe(true);
+    expect(idleModal.props('isOpen')).toBe(false);
+    wrapper.unmount();
   });
 });

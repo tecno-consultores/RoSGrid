@@ -13,6 +13,7 @@
   import { useI18n } from '@/composables/useI18n';
   import { useContextualHelp } from '@/composables/useContextualHelp';
   import { useDiagnosticsCollector } from '@/composables/useDiagnosticsCollector';
+  import { useIdleSessionGuard } from '@/composables/useIdleSessionGuard';
   import { http } from '@/api/httpClient';
   import RgCommandPalette from './RgCommandPalette.vue';
   import RgSafeModeBanner from './RgSafeModeBanner.vue';
@@ -20,6 +21,7 @@
   import RgBrandLogo from './RgBrandLogo.vue';
   import RgContextualHelpDrawer from './RgContextualHelpDrawer.vue';
   import RgNotificationCenterBell from './RgNotificationCenterBell.vue';
+  import RgIdleTimeoutModal from './RgIdleTimeoutModal.vue';
   import ChangePasswordModal from '@/components/common/ChangePasswordModal.vue';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
   import RgTenantSwitcher from '@/components/admin/RgTenantSwitcher.vue';
@@ -34,6 +36,10 @@
   const { t, locale, toggleLocale } = useI18n();
   const { isHelpOpen, toggleHelp } = useContextualHelp();
   useDiagnosticsCollector();
+  const idleGuard = useIdleSessionGuard({
+    currentPath: () => route.path,
+    navigateToLogin: (targetUrl) => router.push(targetUrl),
+  });
 
   const isRouterContext = computed(() => route.path.includes('/routers/'));
   const currentRouterId = computed(() => String(route.params.routerId || ''));
@@ -110,7 +116,11 @@
     if (!authStore.user?.id) return;
     reset2faError.value = '';
     try {
-      await http.post(`/api/v1/users/${authStore.user.id}/reset-2fa`, { totp_code: totpCode });
+      await http.post(
+        `/api/v1/users/${authStore.user.id}/reset-2fa`,
+        { totp_code: totpCode },
+        { skipAuthRefresh: true },
+      );
       isReset2FAModalOpen.value = false;
       handleLogout();
     } catch (err: unknown) {
@@ -797,6 +807,15 @@
 
     <!-- Cajón de Ayuda Contextual In-App (Hito 27.14) -->
     <RgContextualHelpDrawer />
+
+    <!-- Modal de Pre-Aviso de Inactividad STIG (Idle Timeout) -->
+    <RgIdleTimeoutModal
+      :is-open="idleGuard.isWarningVisible.value"
+      :remaining-seconds="idleGuard.remainingSeconds.value"
+      :is-extending="idleGuard.isExtending.value"
+      @continue="idleGuard.continueSession"
+      @logout="idleGuard.logoutNow"
+    />
   </div>
 </template>
 

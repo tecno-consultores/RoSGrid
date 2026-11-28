@@ -591,8 +591,8 @@ describe('httpClient — Zero Trust & Interceptores', () => {
         await http.patch('/api/v1/operations/notification-channels/1', { x: 1 });
         expect(observedCsrf[observedCsrf.length - 1]).toBe('mem-rotated-csrf-123');
         await http.delete('/api/v1/inventory/routers/1');
-        const delHeaders = mockFetch.mock.calls[mockFetch.mock.calls.length - 1][1]
-          .headers as Headers;
+        const lastDelCall = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+        const delHeaders = lastDelCall[1].headers as Headers;
         expect(delHeaders.get('Idempotency-Key')).toBeTruthy();
 
         window.removeEventListener('rosgrid:csrf-refreshed', onCsrf);
@@ -717,6 +717,45 @@ describe('httpClient — Zero Trust & Interceptores', () => {
 
       window.removeEventListener('rosgrid:api-health-event', onHealth);
       window.removeEventListener('rosgrid:mutation-failed', onMutFail);
+    });
+
+    it('soporta passivePoll (X-RoSGrid-Passive-Poll), STEP_UP_2FA_INVALID sin refresh y detail {code, message}', async () => {
+      const fetchCalls: Array<{ url: string; headers: Headers }> = [];
+      let refreshCalled = false;
+
+      global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === '/api/v1/auth/refresh') {
+          refreshCalled = true;
+          return Promise.resolve(createMockResponse({ csrf_token: 'new-c' }, 200));
+        }
+        fetchCalls.push({ url, headers: new Headers(init?.headers) });
+        if (url === '/api/v1/stepup-test') {
+          const errorBody = JSON.stringify({
+            detail: { code: 'STEP_UP_2FA_INVALID', message: 'TOTP incorrecto' },
+          });
+          const stepUpResponse = new Response(errorBody, {
+            status: 401,
+            statusText: 'Unauthorized',
+            headers: {
+              'content-type': 'application/json',
+              'X-Auth-Error-Code': 'STEP_UP_2FA_INVALID',
+            },
+          });
+          return Promise.resolve(stepUpResponse);
+        }
+        return Promise.resolve(createMockResponse({ ok: true }, 200));
+      });
+
+      await http.get('/api/v1/sessions/active', { passivePoll: true });
+      expect(fetchCalls[0].headers.get('X-RoSGrid-Passive-Poll')).toBe('1');
+
+      const stepUpRequest = http.post('/api/v1/stepup-test', { totp_code: '000000' });
+      await expect(stepUpRequest).rejects.toMatchObject({
+        status: 401,
+        message: 'TOTP incorrecto',
+        detail: 'TOTP incorrecto',
+      });
+      expect(refreshCalled).toBe(false);
     });
   });
 });

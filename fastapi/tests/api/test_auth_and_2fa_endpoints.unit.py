@@ -532,20 +532,21 @@ async def test_refresh_token_success_and_reuse(
     )
     assert res_cross_site.status_code == 403
 
-    res = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
-    assert res.status_code == 200
-    assert res.json()["status"] == "refreshed"
-
-    # Concurrent retry within grace period succeeds without killing session
-    async_client.cookies.update(cookies)
-    res_grace = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
-    assert res_grace.status_code == 200
-    assert res_grace.json()["status"] == "refreshed"
-
-    # Reuse attack: reutilizar el token anterior fuera del período de gracia (grace_period = 0)
     session = MockAsyncSession(tenant=sample_tenant, user=sample_user)
     app.dependency_overrides[get_db_session] = lambda: session
     try:
+        res = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
+        assert res.status_code == 200
+        assert res.json()["status"] == "refreshed"
+        assert "user" in res.json()
+
+        # Concurrent retry within grace period succeeds without killing session
+        async_client.cookies.update(cookies)
+        res_grace = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
+        assert res_grace.status_code == 200
+        assert res_grace.json()["status"] == "refreshed"
+
+        # Reuse attack: reutilizar el token anterior fuera del período de gracia (grace_period = 0)
         monkeypatch.setattr(settings, "ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS", 0)
         async_client.cookies.update(cookies)
         res_reuse = await async_client.post("/api/v1/auth/refresh", headers=csrf_headers)
@@ -681,7 +682,10 @@ async def test_register_user_success_with_single_tenant_fallback(
         assert data["status"] == "PENDING_APPROVAL"
         assert data["username"] == "nuevo_operador"
         assert data["is_active"] is False
-        assert len(session.added) == 1
+        assert len(session.added) == 2
+        audit_events = [x for x in session.added if hasattr(x, "event_action")]
+        assert len(audit_events) == 1
+        assert audit_events[0].event_action == "USER_REGISTERED_PENDING_APPROVAL"
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 

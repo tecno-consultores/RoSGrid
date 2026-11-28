@@ -170,7 +170,7 @@
       const res = await http.post<McpTokenResponse>(
         `/api/v1/users/${props.user.id}/mcp-token`,
         { expiry_days: Number(expiryDays.value), totp_code: cleanTotp },
-        { headers: { 'Idempotency-Key': idempotencyKey } },
+        { headers: { 'Idempotency-Key': idempotencyKey }, skipAuthRefresh: true },
       );
 
       generatedTokenData.value = res.data;

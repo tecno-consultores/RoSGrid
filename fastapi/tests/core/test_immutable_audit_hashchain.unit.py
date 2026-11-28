@@ -161,11 +161,11 @@ def test_sanitize_log_string_crlf_and_control_chars() -> None:
 @pytest.mark.asyncio
 async def test_audit_hardening_payload_ip_fallback_and_soft_rollback() -> None:
     """Valida hash WORM completo, truncado safe_router_name, IP proxy confiable y rollback listener."""
-    # 1. extract_client_ip respetando trusted proxies (127.0.0.1 sí, 8.8.8.8 no)
+    # 1. extract_client_ip respetando trusted proxies (127.0.0.1 sí, 8.8.8.8 no) y priorizando XFF rightmost untrusted
     req_trusted = MagicMock()
     req_trusted.client.host = "127.0.0.1"
     req_trusted.headers = {"X-Real-IP": "203.0.113.5", "X-Forwarded-For": "198.51.100.7, 127.0.0.1"}
-    assert extract_client_ip(req_trusted) == "203.0.113.5"
+    assert extract_client_ip(req_trusted) == "198.51.100.7"
 
     req_untrusted = MagicMock()
     req_untrusted.client.host = "8.8.8.8"
@@ -175,7 +175,7 @@ async def test_audit_hardening_payload_ip_fallback_and_soft_rollback() -> None:
     # 2. audit_actor_from_claims soporta tid=None sin lanzar ValueError
     actor = audit_actor_from_claims({"sub": "11111111-1111-1111-1111-111111111111", "tid": None}, req_trusted)
     assert actor["tenant_id"] == uuid.UUID("00000000-0000-0000-0000-000000000000")
-    assert actor["actor_ip"] == "203.0.113.5"
+    assert actor["actor_ip"] == "198.51.100.7"
 
     # 3. Payload WORM incluye campos extendidos y trunca router_name a 120 chars
     class _FakeScalarResult:

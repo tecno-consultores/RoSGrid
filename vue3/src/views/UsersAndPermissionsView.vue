@@ -93,6 +93,7 @@
   // Modal Step-Up para Reset 2FA
   const isStepUpReset2FAOpen = ref(false);
   const targetUserForReset = ref<UserManagementItem | null>(null);
+  const stepUpResetError = ref('');
 
   // Modal Matriz de Routers
   const isMatrixModalOpen = ref(false);
@@ -467,14 +468,19 @@
 
   function openReset2FAModal(user: UserManagementItem) {
     targetUserForReset.value = user;
+    stepUpResetError.value = '';
     isStepUpReset2FAOpen.value = true;
   }
 
   async function handleStepUpReset2FA(totpCode: string) {
     if (!targetUserForReset.value) return;
+    stepUpResetError.value = '';
+    const isSelfReset =
+      Boolean(authStore.user?.id) && targetUserForReset.value.id === authStore.user?.id;
+    const payload = isSelfReset ? { totp_code: totpCode } : { admin_totp_code: totpCode };
     try {
-      await http.post(`/api/v1/users/${targetUserForReset.value.id}/reset-2fa`, {
-        admin_totp_code: totpCode,
+      await http.post(`/api/v1/users/${targetUserForReset.value.id}/reset-2fa`, payload, {
+        skipAuthRefresh: true,
       });
 
       targetUserForReset.value.totp_enabled = false;
@@ -484,8 +490,9 @@
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || 'Error al reiniciar 2FA con Step-Up.';
+      const msg = extractApiErrorMessage(err, 'Error al reiniciar 2FA con Step-Up.');
+      stepUpResetError.value = msg;
+      errorMessage.value = msg;
     }
   }
 
@@ -1074,7 +1081,11 @@
     <RgStepUp2FAModal
       :is-open="isStepUpReset2FAOpen"
       title="Step-Up 2FA Requerido para Resetear Credencial"
-      @close="isStepUpReset2FAOpen = false"
+      :error-message="stepUpResetError"
+      @close="
+        isStepUpReset2FAOpen = false;
+        stepUpResetError = '';
+      "
       @submit-totp="handleStepUpReset2FA"
     />
 

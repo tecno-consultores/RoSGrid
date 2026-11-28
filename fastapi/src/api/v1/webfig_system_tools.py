@@ -458,6 +458,7 @@ async def run_script(
             menu="system/script",
             action="run",
             coro_fn=lambda: client.post("/system/script/run", json_data={".id": item_id}),
+            allow_noop=True,
         )
     await _audit_webfig_mutation(
         db,
@@ -618,11 +619,41 @@ async def _clear_active_safemode_job(
     if not redis:
         return
     tid_prefix = str(tenant_id) if tenant_id is not None else "default"
-    for key in (f"rg:{tid_prefix}:safemode:router:{router_id}", f"rg:{tid_prefix}:safemode:host:{host}"):
+    for key in (
+        f"rg:{tid_prefix}:safemode:router:{router_id}",
+        f"rg:{tid_prefix}:safemode:host:{host}",
+        f"rg:{tid_prefix}:safemode_lock:{router_id}",
+    ):
         try:
             await redis.delete(key)
         except Exception:
             pass
+
+
+_SAFEMODE_OVERRIDE_ROLES: frozenset[str] = frozenset(
+    {
+        SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        SystemRoleEnum.TENANT_ADMIN.value,
+        SystemRoleEnum.SUPERVISOR.value,
+    }
+)
+
+
+def _assert_safemode_owner_or_supervisor(job: dict[str, Any] | None, claims: dict[str, Any]) -> None:
+    """Valida que solo el propietario de la sesión Safe Mode o un rol superior pueda confirmarla o revertirla."""
+    if not job:
+        return
+    owner_user_id = job.get("owner_user_id")
+    if not owner_user_id:
+        return
+    actor_user_id = str(claims.get("sub") or "")
+    actor_role = str(claims.get("rol") or claims.get("role") or "")
+    if actor_user_id == str(owner_user_id) or actor_role in _SAFEMODE_OVERRIDE_ROLES:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Solo el propietario de la sesión Safe Mode o un rol superior (SUPERVISOR+) puede confirmarla o revertirla.",
+    )
 
 
 async def _check_safemode_job_live(client: MikrotikRestClient, job: dict[str, Any]) -> tuple[bool, Any]:
@@ -743,6 +774,7 @@ async def confirm_safemode_changes(
     redis = get_redis_client()
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
+    _assert_safemode_owner_or_supervisor(job, claims)
     job_name = job.get("job_name") if job else None
     menu = job.get("menu") if job else None
 
@@ -778,6 +810,7 @@ async def rollback_safemode_changes(
     redis = get_redis_client()
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     job = await _load_active_safemode_job(redis, router_id, client.host, tenant_id=tenant_id)
+    _assert_safemode_owner_or_supervisor(job, claims)
     job_name = job.get("job_name") if job else None
     menu = job.get("menu") if job else None
 

@@ -7,7 +7,7 @@ import logging
 import secrets
 import string
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pyotp
@@ -85,6 +85,7 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Código 2FA TOTP inválido o expirado",
+            headers={"X-Auth-Error-Code": "STEP_UP_2FA_INVALID"},
         )
     was_initialized = (
         redis_client_mod._redis_client is not None or get_redis_client is not redis_client_mod.get_redis_client
@@ -98,6 +99,7 @@ async def _verify_admin_totp(db: AsyncSession, tenant_id: uuid.UUID, user_id: uu
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Código 2FA TOTP ya utilizado recientemente (anti-replay)",
+                    headers={"X-Auth-Error-Code": "STEP_UP_2FA_INVALID"},
                 )
         except HTTPException:
             raise
@@ -245,7 +247,7 @@ async def _revert_manual_rotation_on_device(
     vault: RouterCredentialsVault,
     new_pass: str,
     orig_pass: str,
-) -> None:
+) -> bool:
     host = _extract_vault_host(r.api_base_url)
     try:
         async with MikrotikRestClient(
@@ -258,10 +260,12 @@ async def _revert_manual_rotation_on_device(
             timeout=10.0,
         ) as revert_client:
             await revert_client.patch(f"/user/{vault.api_username}", json_data={"password": orig_pass})
+        return True
     except Exception as exc:
         logger.warning(
             "No se pudo revertir contraseña en RouterOS tras fallo de verificación (%s): %s", r.display_name, exc
         )
+        return False
 
 
 @router.post(
@@ -341,23 +345,32 @@ async def rotate_now(
     try:
         await _rotate_on_device(r, r.vault, cur_pass, new_pass, previous_pass=prev_pass)
     except Exception:
-        await _revert_manual_rotation_on_device(r, r.vault, new_pass, cur_pass)
-        r.vault.previous_password_ciphertext = orig_previous[0]
-        r.vault.previous_password_iv = orig_previous[1]
-        r.vault.previous_password_tag = orig_previous[2]
-        r.vault.last_rotation_status = "FAILED"
+        reverted = await _revert_manual_rotation_on_device(r, r.vault, new_pass, cur_pass)
+        if reverted:
+            r.vault.previous_password_ciphertext = orig_previous[0]
+            r.vault.previous_password_iv = orig_previous[1]
+            r.vault.previous_password_tag = orig_previous[2]
+            r.vault.last_rotation_status = "FAILED"
+        else:
+            r.vault.previous_password_ciphertext = new_ct
+            r.vault.previous_password_iv = new_iv
+            r.vault.previous_password_tag = new_tag
+            r.vault.last_rotation_status = "ROTATION_VERIFY_FAILED"
         r.vault.updated_by = user_id
         await db.commit()
         raise
 
     # Fase 2: promover nueva credencial a current_password y conservar original en previous_password
+    now_utc = datetime.now(UTC)
+    interval_days = r.vault.rotation_interval_days or 30
     r.vault.previous_password_ciphertext = orig_current[0]
     r.vault.previous_password_iv = orig_current[1]
     r.vault.previous_password_tag = orig_current[2]
     r.vault.current_password_ciphertext = new_ct
     r.vault.current_password_iv = new_iv
     r.vault.current_password_tag = new_tag
-    r.vault.last_rotated_at = datetime.now(UTC)
+    r.vault.last_rotated_at = now_utc
+    r.vault.next_rotation_due_at = now_utc + timedelta(days=interval_days)
     r.vault.last_rotation_status = "SUCCESS"
     r.vault.updated_by = user_id
 

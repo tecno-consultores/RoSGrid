@@ -204,9 +204,16 @@ async def test_tenants_crud_endpoints(async_client: AsyncClient, superadmin_auth
         assert res_create_explicit.json()["hq_latitude"] == 10.2123
         assert res_create_explicit.json()["hq_longitude"] == -67.9876
 
-        # 3. Modificar tenant (incluyendo cuotas, slug, tax_id, safemode de 10s y coordenadas sede)
+        # 3. Modificar tenant (incluyendo cuotas, slug, tax_id, safemode mínimo 15s y coordenadas sede)
         app.dependency_overrides[get_db_session] = lambda: db
         patch_headers = {**headers, "Idempotency-Key": str(uuid.uuid4())}
+        res_patch_too_low = await async_client.patch(
+            f"/api/v1/tenants/{t.id}",
+            json={"default_safemode_seconds": 10},
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_patch_too_low.status_code == 422
+
         res_patch = await async_client.patch(
             f"/api/v1/tenants/{t.id}",
             json={
@@ -215,7 +222,7 @@ async def test_tenants_crud_endpoints(async_client: AsyncClient, superadmin_auth
                 "tax_id": "J-12345678-0",
                 "max_routers_quota": 120,
                 "max_users_quota": 40,
-                "default_safemode_seconds": 10,
+                "default_safemode_seconds": 15,
                 "hq_latitude": 10.123456,
                 "hq_longitude": -67.654321,
             },
@@ -228,7 +235,7 @@ async def test_tenants_crud_endpoints(async_client: AsyncClient, superadmin_auth
         assert patched_json["tax_id"] == "J-12345678-0"
         assert patched_json["max_routers_quota"] == 120
         assert patched_json["max_users_quota"] == 40
-        assert patched_json["default_safemode_seconds"] == 10
+        assert patched_json["default_safemode_seconds"] == 15
         assert patched_json["hq_latitude"] == 10.123456
         assert patched_json["hq_longitude"] == -67.654321
         assert "active_routers_count" in patched_json

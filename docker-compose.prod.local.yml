@@ -131,6 +131,9 @@ services:
       ROSGRID_VERSION_CHECK_ENABLED: "${ROSGRID_VERSION_CHECK_ENABLED:-true}"
       ROSGRID_GITHUB_RELEASES_API_URL: "${ROSGRID_GITHUB_RELEASES_API_URL:-https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest}"
       ROSGRID_VERSION_CHECK_INTERVAL_SECONDS: "${ROSGRID_VERSION_CHECK_INTERVAL_SECONDS:-21600}"
+      ROSGRID_CVE_PRIMARY_SOURCE: "${ROSGRID_CVE_PRIMARY_SOURCE:-https://mikrotik.com/supportsec}"
+      ROSGRID_CVE_RSS_SOURCE: "${ROSGRID_CVE_RSS_SOURCE:-https://cdn.mikrotik.com/web-assets/supportsec/rss.xml}"
+      ROSGRID_CVE_NVD_SEARCH_SOURCE: '${ROSGRID_CVE_NVD_SEARCH_SOURCE:-https://nvd.nist.gov/vuln/search?keyword=mikrotik&resultType=records}'
       ROSGRID_CVE_NVD_API_URL: "${ROSGRID_CVE_NVD_API_URL:-https://services.nvd.nist.gov/rest/json/cves/2.0}"
       ROSGRID_CVE_NVD_API_KEY: "${ROSGRID_CVE_NVD_API_KEY:-}"
       ROSGRID_CVE_NVD_SYNC_ENABLED: "${ROSGRID_CVE_NVD_SYNC_ENABLED:-true}"
@@ -147,8 +150,8 @@ services:
       ROSGRID_USER_IDLE_TIMEOUT_SECONDS: "${ROSGRID_USER_IDLE_TIMEOUT_SECONDS:-900}"
       ROSGRID_PASSWORD_HISTORY_GENERATIONS: "${ROSGRID_PASSWORD_HISTORY_GENERATIONS:-5}"
       ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS: "${ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS:-5}"
-      ROSGRID_FORWARDED_ALLOW_IPS: "${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
-      ROSGRID_TRUSTED_PROXIES: '${ROSGRID_TRUSTED_PROXIES:-["127.0.0.1/32","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}'
+      ROSGRID_FORWARDED_ALLOW_IPS: "${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+      ROSGRID_TRUSTED_PROXIES: '${ROSGRID_TRUSTED_PROXIES:-["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"]}'
       ROSGRID_MIKROTIK_FETCH_VERIFY_TLS: "${ROSGRID_MIKROTIK_FETCH_VERIFY_TLS:-true}"
       ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-}"
     security_opt:
@@ -197,6 +200,9 @@ services:
       ROSGRID_VERSION_CHECK_ENABLED: "${ROSGRID_VERSION_CHECK_ENABLED:-true}"
       ROSGRID_GITHUB_RELEASES_API_URL: "${ROSGRID_GITHUB_RELEASES_API_URL:-https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest}"
       ROSGRID_VERSION_CHECK_INTERVAL_SECONDS: "${ROSGRID_VERSION_CHECK_INTERVAL_SECONDS:-21600}"
+      ROSGRID_CVE_PRIMARY_SOURCE: "${ROSGRID_CVE_PRIMARY_SOURCE:-https://mikrotik.com/supportsec}"
+      ROSGRID_CVE_RSS_SOURCE: "${ROSGRID_CVE_RSS_SOURCE:-https://cdn.mikrotik.com/web-assets/supportsec/rss.xml}"
+      ROSGRID_CVE_NVD_SEARCH_SOURCE: '${ROSGRID_CVE_NVD_SEARCH_SOURCE:-https://nvd.nist.gov/vuln/search?keyword=mikrotik&resultType=records}'
       ROSGRID_CVE_NVD_API_URL: "${ROSGRID_CVE_NVD_API_URL:-https://services.nvd.nist.gov/rest/json/cves/2.0}"
       ROSGRID_CVE_NVD_API_KEY: "${ROSGRID_CVE_NVD_API_KEY:-}"
       ROSGRID_CVE_NVD_SYNC_ENABLED: "${ROSGRID_CVE_NVD_SYNC_ENABLED:-true}"
@@ -223,7 +229,7 @@ services:
     volumes:
       - rosgrid_backups_local:/var/lib/rosgrid/backups
     ports:
-      - "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp"
+      - "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp"
     entrypoint: ["python3", "-m", "src.workers.runner"]
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/worker_heartbeat -mmin -2 | grep -q worker_heartbeat || exit 1"]

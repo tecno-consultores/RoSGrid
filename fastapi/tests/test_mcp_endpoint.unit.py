@@ -636,7 +636,8 @@ def test_helper_edge_cases() -> None:
 
 def test_client_ip_headers() -> None:
     assert api_mcp._is_trusted_proxy_peer(None) is False
-    assert api_mcp._is_trusted_proxy_peer("testclient") is True
+    assert api_mcp._is_trusted_proxy_peer("testclient") is False
+    assert api_mcp._is_trusted_proxy_peer("127.0.0.1") is True
     assert api_mcp._is_trusted_proxy_peer("198.51.100.99") is False
 
     req = MagicMock()
@@ -644,8 +645,11 @@ def test_client_ip_headers() -> None:
     req.headers = {"X-Real-IP": "203.0.113.195, 10.0.0.1"}
     assert api_mcp._extract_client_ip(req) == "203.0.113.195"
 
-    req.headers = {"X-Forwarded-For": "198.51.100.12, 10.0.0.1"}
+    req.headers = {"X-Forwarded-For": "198.51.100.12, 127.0.0.1"}
     assert api_mcp._extract_client_ip(req) == "198.51.100.12"
+
+    req.headers = {"X-Forwarded-For": "198.51.100.12, 10.0.0.1"}
+    assert api_mcp._extract_client_ip(req) == "10.0.0.1"
 
     req.headers = {}
     req.client.host = "192.168.1.1"

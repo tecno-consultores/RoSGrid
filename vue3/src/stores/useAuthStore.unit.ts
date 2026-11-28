@@ -635,5 +635,35 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(swEvents[0].detail).toEqual({ tenantId: 't-sw', tenantSlug: 'slug-sw' });
     window.removeEventListener('rosgrid:tenant-switched', onSw);
     postSpy.mockRestore();
+
+    // Verifica 27 claves exactas de tenantFeatures por defecto (Contrato 1)
+    expect(Object.keys(auth.tenantFeatures)).toHaveLength(27);
+    expect(auth.tenantFeatures).toMatchObject({
+      onboarding_completed: false,
+      hq_latitude: 10.4806,
+      hq_longitude: -66.9036,
+    });
+
+    // handleSessionRevoked delega en kill-switch y logout limpia sesión vía backend
+    const revokedEvents: Array<CustomEvent> = [];
+    const onRevoked = (ev: Event) => revokedEvents.push(ev as CustomEvent);
+    window.addEventListener('rosgrid:kill-switch', onRevoked);
+    auth.handleSessionRevoked('SESSION_KILLED');
+    expect(revokedEvents[0]?.detail).toEqual({ reason: 'SESSION_KILLED' });
+    window.removeEventListener('rosgrid:kill-switch', onRevoked);
+
+    const logoutPostSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      data: {},
+    });
+    await auth.logout();
+    expect(logoutPostSpy).toHaveBeenCalledWith(
+      '/api/v1/auth/logout',
+      {},
+      { skipAuthRefresh: true },
+    );
+    expect(auth.isAuthenticated).toBe(false);
+    logoutPostSpy.mockRestore();
   });
 });

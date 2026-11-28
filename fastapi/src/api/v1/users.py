@@ -18,6 +18,7 @@ from src.api.deps import (
     commit_or_handle_integrity,
     flush_or_handle_integrity,
     get_client_ip,
+    get_current_user_claims,
     require_action,
     require_roles,
     resolve_claim_actor,
@@ -465,6 +466,72 @@ async def _load_caller_for_admin_reset(db: AsyncSession, caller_id: uuid.UUID) -
     return None
 
 
+_USER_MGMT_CHECKER = require_action("USER_MANAGEMENT")
+
+
+async def _verify_step_up_totp(db: AsyncSession, tenant_id: uuid.UUID, caller_id: uuid.UUID, code: str) -> None:
+    from src.api.v1.vault import _verify_admin_totp
+
+    try:
+        await _verify_admin_totp(db, tenant_id, caller_id, code)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            headers = dict(exc.headers or {})
+            headers["X-Auth-Error-Code"] = "STEP_UP_2FA_INVALID"
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=headers) from exc
+        raise
+
+
+async def _require_reset_2fa_permission(
+    user_id: uuid.UUID,
+    request: Request,
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+) -> dict[str, Any]:
+    if str(user_id) == str(claims.get("sub")):
+        return claims
+    return await _USER_MGMT_CHECKER(request=request, claims=claims)
+
+
+async def _revoke_superadmin_sessions_across_tenants(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    primary_tenant_id: str,
+    killed_by: str,
+) -> None:
+    tenant_ids: set[str] = set()
+    if hasattr(db, "scalars"):
+        try:
+            await set_tenant_context(db, None, is_superadmin=True)
+            rows = (await db.scalars(select(Tenant.id))).all()
+            tenant_ids.update(str(t) for t in rows if t is not None)
+        except Exception:
+            pass
+    redis = get_redis_client()
+    scan_iter = getattr(redis, "scan_iter", None)
+    if callable(scan_iter):
+        try:
+            async for raw_key in scan_iter(f"rg:*:user_sessions:{user_id}"):
+                key_str = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
+                parts = key_str.split(":")
+                if len(parts) >= 4 and parts[1]:
+                    tenant_ids.add(parts[1])
+        except Exception:
+            pass
+    else:
+        fake_sets = getattr(redis, "sets", None)
+        if isinstance(fake_sets, dict):
+            suffix = f":user_sessions:{user_id}"
+            for key_str in list(fake_sets.keys()):
+                if isinstance(key_str, str) and key_str.startswith("rg:") and key_str.endswith(suffix):
+                    parts = key_str.split(":")
+                    if len(parts) >= 4 and parts[1]:
+                        tenant_ids.add(parts[1])
+    for tid_str in tenant_ids:
+        if tid_str != primary_tenant_id:
+            await kill_all_user_sessions(tid_str, str(user_id), killed_by=killed_by, reason="Reinicio de 2FA")
+
+
 async def _verify_self_2fa_reset(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -483,15 +550,20 @@ async def _verify_self_2fa_reset(
             target_user.password_hash and await verify_password_async(body.current_password, target_user.password_hash)
         )
         if not valid_pwd:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contraseña actual inválida")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Contraseña actual inválida",
+                headers={"X-Auth-Error-Code": "STEP_UP_2FA_INVALID"},
+            )
         return
     if body.totp_code:
-        from src.api.v1.vault import _verify_admin_totp
-
-        await _verify_admin_totp(db, tenant_id, caller_id, body.totp_code)
+        await _verify_step_up_totp(db, tenant_id, caller_id, body.totp_code)
 
 
-@router.post("/{user_id}/reset-2fa")
+@router.post(
+    "/{user_id}/reset-2fa",
+    dependencies=[Depends(_require_reset_2fa_permission)],
+)
 async def reset_user_2fa(
     user_id: uuid.UUID,
     body: Reset2FARequest | None = None,
@@ -535,9 +607,7 @@ async def reset_user_2fa(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Código 2FA TOTP del administrador requerido para reiniciar el 2FA de un usuario",
                 )
-            from src.api.v1.vault import _verify_admin_totp
-
-            await _verify_admin_totp(db, tenant_id, caller_id, body.admin_totp_code)
+            await _verify_step_up_totp(db, tenant_id, caller_id, body.admin_totp_code)
 
     stmt = select(User).where(User.id == user_id)
     if not is_sa:
@@ -575,10 +645,17 @@ async def reset_user_2fa(
     )
     await db.commit()
 
-    # Expulsión de sesiones activas del usuario por Kill-Switch
+    # Expulsión de sesiones activas del usuario por Kill-Switch (todos los tenants si es SUPERADMIN_GLOBAL)
     await kill_all_user_sessions(
         str(target_user.tenant_id), str(user_id), killed_by=claims["sub"], reason="Reinicio de 2FA"
     )
+    if target_user.role == SystemRoleEnum.SUPERADMIN_GLOBAL:
+        await _revoke_superadmin_sessions_across_tenants(
+            db,
+            user_id,
+            primary_tenant_id=str(target_user.tenant_id),
+            killed_by=str(claims["sub"]),
+        )
 
     return {"status": "2fa_reset_completed"}
 
@@ -653,11 +730,13 @@ async def change_password(
     target_user_id = body.user_id or caller_id
     is_self = target_user_id == caller_id
 
-    if not is_self and not is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para modificar la contraseña de otro usuario.",
-        )
+    if not is_self:
+        if not is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No tienes permisos para modificar la contraseña de otro usuario.",
+            )
+        await _USER_MGMT_CHECKER(request=request, claims=claims)
 
     await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
     stmt = select(User).where(User.id == target_user_id)
@@ -675,6 +754,11 @@ async def change_password(
         )
 
     if is_self:
+        if not user.is_active or user.is_locked:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cuenta inactiva o bloqueada; contacta a un administrador.",
+            )
         if not body.current_password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -897,6 +981,7 @@ async def reject_user(
         await db.commit()
     except Exception:
         await db.rollback()
+        await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
         # Se recarga el usuario para aplicar soft-delete / revocación definitiva
         res_reload = await db.execute(stmt)
         u_reload = res_reload.scalar_one_or_none()
@@ -959,9 +1044,7 @@ async def generate_user_mcp_token(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Se requiere código 2FA TOTP vigente (totp_code) para emitir un token MCP",
         )
-    from src.api.v1.vault import _verify_admin_totp
-
-    await _verify_admin_totp(db, caller_tenant_id, caller_id, body.totp_code)
+    await _verify_step_up_totp(db, caller_tenant_id, caller_id, body.totp_code)
 
     if is_sa:
         stmt = select(User).where(User.id == user_id)
@@ -1054,6 +1137,7 @@ async def generate_user_mcp_token(
         "sid": session_id,
         "rol": target_user.role.value,
         "scope": "mcp_only",
+        "typ": "access",
         "all_r": target_user.has_all_routers_access,
         "preferred_username": target_user.username,
         "iat": now,

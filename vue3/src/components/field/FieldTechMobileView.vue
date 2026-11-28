@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import type { WebFigDynamic } from '@/types';
+  import type { Endpoint360Response, OperationalLock, SubscriberDeviceItem } from '@/types';
   import { computed, onMounted, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { http, ApiError, extractApiErrorMessage } from '@/api/httpClient';
@@ -11,7 +11,6 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
   import UnifiedNetworkMap from '@/components/network/UnifiedNetworkMap.vue';
-  import type { SubscriberDeviceItem, OperationalLock } from '@/types';
 
   const router = useRouter();
   const fieldStore = useFieldOpsStore();
@@ -47,7 +46,7 @@
   // Formulario 2: Registrar Nuevo Cliente FTTH
   const customerForm = ref({
     endpoint_identifier: '',
-    service_type: 'DHCP' as 'DHCP' | 'PPPOE' | 'STATIC_IP',
+    service_type: 'DHCP' as 'DHCP' | 'PPPOE' | 'STATIC',
     assigned_ipv4: '',
     optical_box_id: '',
     optical_box_port: 1,
@@ -475,6 +474,60 @@
     await handleRun1ClickPing(true, true);
   }
 
+  interface Endpoint360Target {
+    routerId: string;
+    targetIp: string;
+    deviceSerial: string | null;
+  }
+
+  interface FormattedEndpoint360Outcome {
+    ping: {
+      status: 'ONLINE' | 'OFFLINE';
+      latency_ms?: number;
+      packet_loss: number;
+      message: string;
+      is_cached: boolean;
+    };
+    sessionStatus: 'ACTIVE' | 'IDLE';
+    mtuTestResult: 'PASS' | 'FAIL';
+  }
+
+  function resolveEndpoint360Target(
+    dev: SubscriberDeviceItem | null,
+    fallbackRouterId: string,
+  ): Endpoint360Target {
+    const routerId = dev?.router_id || fallbackRouterId;
+    const onuIpRaw = (dev as (SubscriberDeviceItem & { onu_ip?: unknown }) | null)?.onu_ip;
+    const assignedIp = dev?.assigned_ipv4?.trim() ?? '';
+    const fallbackOnuIp = typeof onuIpRaw === 'string' ? onuIpRaw.trim() : '';
+    const targetIp = assignedIp || fallbackOnuIp;
+    const deviceSerial = dev?.device_serial || dev?.onu_serial_number || null;
+    return { routerId, targetIp, deviceSerial };
+  }
+
+  function formatEndpoint360Result(
+    data: Endpoint360Response | null | undefined,
+  ): FormattedEndpoint360Outcome {
+    const overallStatus = data?.overall_status ?? 'DOWN';
+    const ping64 = data?.multi_mtu?.ping_64;
+    const ping1472 = data?.multi_mtu?.ping_1472;
+    const matchedLogsCount = data?.disconnect_analysis?.matched_logs?.length ?? 0;
+    const mtu1472Ok = ping1472?.packet_loss_pct === 0;
+    const isOnline = overallStatus === 'OPTIMAL' || overallStatus === 'DEGRADED';
+
+    return {
+      ping: {
+        status: isOnline ? 'ONLINE' : 'OFFLINE',
+        latency_ms: ping64?.avg_rtt_ms ?? undefined,
+        packet_loss: ping64?.packet_loss_pct ?? 0,
+        message: `Diagnóstico 360° Completado: Estado ${overallStatus}. MTU 1472: ${mtu1472Ok ? 'OK' : 'Pérdida'}. Desconexiones detectadas: ${matchedLogsCount}.`,
+        is_cached: false,
+      },
+      sessionStatus: overallStatus === 'DOWN' ? 'IDLE' : 'ACTIVE',
+      mtuTestResult: mtu1472Ok ? 'PASS' : 'FAIL',
+    };
+  }
+
   // Diagnóstico 360° Integral desde MikroTik REST API v7 (Ping Multi-MTU + Logs + Torch)
   async function handleRunEndpoint360Diagnostics() {
     const devId = diagTargetId.value || selectedSubscriberForDiag.value?.id;
@@ -482,44 +535,38 @@
       showMessage('Seleccione un cliente registrado para diagnosticar', 'error');
       return;
     }
-    const dev = selectedSubscriberForDiag.value;
-    const routerId =
-      dev?.router_id || inventoryStore.routers[0]?.id || '00000000-0000-0000-0000-000000000001';
-    const targetIp =
-      (dev as WebFigDynamic)?.assigned_ipv4 || (dev as WebFigDynamic)?.onu_ip || '100.64.0.2';
+    const { routerId, targetIp, deviceSerial } = resolveEndpoint360Target(
+      selectedTargetDev.value,
+      inventoryStore.routers[0]?.id ?? '',
+    );
+
+    if (!routerId || !targetIp) {
+      showMessage(
+        t(
+          'field_tech.err_endpoint360_missing_target',
+          'El abonado seleccionado requiere router e IP asignada para ejecutar el diagnóstico 360°.',
+        ),
+        'error',
+      );
+      return;
+    }
 
     isPinging.value = true;
     pingResult.value = null;
     try {
-      const res = await http.post<{
-        overall_health?: string;
-        ping_64?: { avg_rtt_ms?: number; packet_loss_pct?: number };
-        ping_1472?: { packet_loss_pct?: number };
-        disconnection_logs?: unknown[];
-      }>('/api/v1/diagnostics/endpoint-360', {
+      const res = await http.post<Endpoint360Response>('/api/v1/diagnostics/endpoint-360', {
         router_id: routerId,
         target_ip: targetIp,
-        duration_seconds: 5,
+        device_serial: deviceSerial,
       });
-      const data = res.data;
-      pingResult.value = {
-        status:
-          data?.overall_health === 'OPTIMAL'
-            ? 'ONLINE'
-            : data?.overall_health === 'DEGRADED'
-              ? 'ONLINE'
-              : 'OFFLINE',
-        latency_ms: data?.ping_64?.avg_rtt_ms || 15.2,
-        packet_loss: data?.ping_64?.packet_loss_pct || 0,
-        message: `Diagnóstico 360° Completado: Estado ${data?.overall_health || 'OPTIMAL'}. MTU 1472: ${data?.ping_1472?.packet_loss_pct === 0 ? 'OK' : 'Pérdida'}. Desconexiones detectadas: ${data?.disconnection_logs?.length || 0}.`,
-        is_cached: false,
-      };
-      sessionStatus.value = 'ACTIVE';
-      mtuTestResult.value = data?.ping_1472?.packet_loss_pct === 0 ? 'PASS' : 'FAIL';
+      const formatted = formatEndpoint360Result(res.data);
+      pingResult.value = formatted.ping;
+      sessionStatus.value = formatted.sessionStatus;
+      mtuTestResult.value = formatted.mtuTestResult;
       showMessage('Diagnóstico 360° Integral completado con éxito.', 'success');
     } catch (err: unknown) {
       showMessage(
-        (err as Error)?.message || 'Error al ejecutar diagnóstico 360° en el endpoint',
+        extractApiErrorMessage(err, 'Error al ejecutar diagnóstico 360° en el endpoint'),
         'error',
       );
     } finally {

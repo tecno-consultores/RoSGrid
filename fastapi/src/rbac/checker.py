@@ -78,10 +78,28 @@ def verify_router_access(
     return base_policy
 
 
+_DESTRUCTIVE_RPC_SUFFIXES: tuple[str, ...] = ("/remove", "/disable", "/reset")
+_SYSTEM_CRITICAL_RPCS: frozenset[str] = frozenset(
+    {
+        "/rest/system/reboot",
+        "/rest/system/shutdown",
+        "/rest/system/reset-configuration",
+        "/rest/system/package/update/install",
+        "/rest/system/package/downgrade",
+    }
+)
+
+
+def _is_destructive_post(method: str, path: str) -> bool:
+    return method.upper() == "POST" and path.endswith(_DESTRUCTIVE_RPC_SUFFIXES)
+
+
 def _check_routing_critical(method: str, path: str, payload: dict[str, Any]) -> bool:
     if path.startswith("/rest/routing/"):
         return True
     if path.startswith(("/rest/ip/route", "/rest/ipv6/route")):
+        if _is_destructive_post(method, path):
+            return True
         dst = str(payload.get("dst-address", ""))
         if dst in ("0.0.0.0/0", "::/0"):
             return True
@@ -92,6 +110,8 @@ def _check_routing_critical(method: str, path: str, payload: dict[str, Any]) -> 
 
 def _check_firewall_or_service(method: str, path: str, payload: dict[str, Any]) -> bool:
     if path.startswith(("/rest/ip/firewall/filter", "/rest/ipv6/firewall/filter")):
+        if _is_destructive_post(method, path):
+            return True
         if payload.get("chain") == "input":
             return True
         if method.upper() in ("DELETE", "PATCH") and "chain" not in payload:
@@ -104,7 +124,11 @@ def _check_interface_or_ip(method: str, path: str, payload: dict[str, Any]) -> b
     if path.startswith(("/rest/ip/address", "/rest/ipv6/address")):
         return True
     if path.startswith("/rest/interface"):
-        return method.upper() == "DELETE" or payload.get("disabled") in ("true", "yes", True)
+        return (
+            method.upper() == "DELETE"
+            or _is_destructive_post(method, path)
+            or payload.get("disabled") in ("true", "yes", True)
+        )
     return False
 
 
@@ -115,7 +139,22 @@ def _normalize_critical_ros_path(ros_path: str) -> str:
         base = base.replace("//", "/")
     if not base:
         return ""
-    return posixpath.normpath(base).rstrip("/")
+    norm = posixpath.normpath(base).rstrip("/")
+    if not norm.startswith("/"):
+        norm = f"/{norm}"
+    if not norm.startswith("/rest/"):
+        norm = f"/rest{norm}"
+    return norm
+
+
+def _classify_generic_destructive_post(method: str, clean_path: str) -> CriticalActionTypeEnum | None:
+    if not _is_destructive_post(method, clean_path):
+        return None
+    if clean_path.startswith("/rest/system/"):
+        if clean_path.endswith("/reset"):
+            return CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
+        return CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT
+    return CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE
 
 
 def classify_critical_mikrotik_operation(
@@ -124,7 +163,7 @@ def classify_critical_mikrotik_operation(
     data = payload or {}
     clean_path = _normalize_critical_ros_path(ros_path)
 
-    if clean_path in ("/rest/system/reboot", "/rest/system/shutdown", "/rest/system/reset-configuration"):
+    if clean_path in _SYSTEM_CRITICAL_RPCS:
         return CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
 
     if _check_routing_critical(method, clean_path, data):
@@ -144,4 +183,4 @@ def classify_critical_mikrotik_operation(
     if clean_path.startswith("/rest/user"):
         return CriticalActionTypeEnum.ROUTER_INTERNAL_USER_CHANGE
 
-    return None
+    return _classify_generic_destructive_post(method, clean_path)

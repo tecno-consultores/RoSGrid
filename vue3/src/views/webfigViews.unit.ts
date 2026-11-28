@@ -705,10 +705,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(chkSync.exists()).toBe(true);
     expect(chkSync.element.checked).toBe(true);
 
-    // Enviar el formulario
+    // Enviar el formulario (sin doble disparador @click, vía submit del formulario)
     const btnSubmit = wrapper.find('#btn-confirm-identity');
     expect(btnSubmit.exists()).toBe(true);
-    await btnSubmit.trigger('click');
+    await wrapper.find('.modal-form').trigger('submit');
     await flushPromises();
 
     // Comprobar llamada HTTP PATCH
@@ -761,13 +761,13 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
 
     await wrapper.find('#btn-change-identity').trigger('click');
     await wrapper.find('#input-router-identity').setValue('CCR2004-Safe');
-    await wrapper.find('#btn-confirm-identity').trigger('click');
+    await wrapper.find('.modal-form').trigger('submit');
     await flushPromises();
     expect(webFigStore.isSafeModeActive).toBe(true);
 
     await wrapper.find('#btn-change-identity').trigger('click');
     await wrapper.find('#input-router-identity').setValue('CCR2004-MC');
-    await wrapper.find('#btn-confirm-identity').trigger('click');
+    await wrapper.find('.modal-form').trigger('submit');
     await flushPromises();
     expect(webFigStore.isMakerCheckerPending).toBe(true);
 
@@ -2643,5 +2643,64 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       expect(w.text()).toContain(item.expected);
       w.unmount();
     }
+  });
+
+  it('RouterWebFigLayout — cierre WebSocket 4401/4403 detiene reconexión y dispara SESSION_KILLED', async () => {
+    const { useAuthStore } = await import('@/stores/useAuthStore');
+    const authStore = useAuthStore();
+    const revokedSpy = vi.spyOn(authStore, 'handleSessionRevoked');
+
+    type MockWsLike = { onclose: ((ev?: CloseEvent) => void) | null; close: () => void };
+    const createdSockets: MockWsLike[] = [];
+    const OriginalWs = window.WebSocket;
+    class LocalMockWs {
+      onopen: (() => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev?: CloseEvent) => void) | null = null;
+      close = vi.fn();
+      constructor() {
+        createdSockets.push(this);
+      }
+    }
+    vi.stubGlobal('WebSocket', LocalMockWs);
+
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: [], headers: new Headers() });
+    const wrapper = mount(RouterWebFigLayout, {
+      global: { stubs: { RouterView: true } },
+    });
+    await flushPromises();
+
+    expect(createdSockets.length).toBeGreaterThanOrEqual(1);
+    createdSockets[0].onclose?.({ code: 4403 } as CloseEvent);
+    expect(revokedSpy).toHaveBeenCalledWith('SESSION_KILLED');
+
+    wrapper.unmount();
+    vi.stubGlobal('WebSocket', OriginalWs);
+  });
+
+  it('RouterLiveDashboardView — guardia anti-doble-envío bloquea PATCH duplicado en handleChangeIdentity', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: [], headers: new Headers() });
+    let resolvePatch!: (v: unknown) => void;
+    const patchSpy = vi.spyOn(http, 'patch').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve;
+        }) as never,
+    );
+
+    const wrapper = mount(RouterLiveDashboardView);
+    await flushPromises();
+
+    await wrapper.find('#btn-change-identity').trigger('click');
+    await wrapper.find('#input-router-identity').setValue('Core-SingleSubmit');
+
+    await wrapper.find('.modal-form').trigger('submit');
+    await wrapper.find('.modal-form').trigger('submit');
+    expect(patchSpy).toHaveBeenCalledTimes(1);
+
+    resolvePatch({ status: 200, data: { name: 'Core-SingleSubmit' }, headers: new Headers() });
+    await flushPromises();
+    wrapper.unmount();
   });
 });

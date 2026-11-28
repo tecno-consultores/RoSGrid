@@ -1212,7 +1212,9 @@ async def test_ipam_endpoints_and_mikrotik_sync_branches() -> None:
 
     # 6. _get_router_client y _sync_single_router_ipam / _sync_all_tenant_routers_ipam (líneas 508-814)
     with patch("src.api.v1.ipam._create_client_from_vault", side_effect=RuntimeError("vault err")):
-        assert ipam_get_router_client(r_obj, tid).username == "admin"
+        with pytest.raises(HTTPException) as exc_vault_err:
+            ipam_get_router_client(r_obj, tid)
+        assert exc_vault_err.value.status_code == 503
 
     # Primera pasada: todos los GET de _sync_single_router_ipam lanzan excepción (líneas 539-568)
     err_cli = AsyncMock()
@@ -1629,17 +1631,20 @@ async def test_webfig_layer2_missing_branches() -> None:
     assert desc_none is None
 
     mc_desc = Layer2RpcActionDescriptor(
-        action="sign",
-        label="Sign",
-        description="Sign cert",
-        ros_endpoint="certificate/sign",
+        action="make-static",
+        label="Make Static",
+        description="Make ARP static",
+        ros_endpoint="ip/arp/make-static",
         id_param_key="numbers",
         requires_safemode=True,
         requires_maker_checker=True,
     )
     with (
         patch("src.api.v1.webfig_layer2.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
-        patch("src.api.v1.webfig_layer2._resolve_rpc_target_and_args", return_value=("certificate/sign", {}, mc_desc)),
+        patch(
+            "src.api.v1.webfig_layer2._resolve_rpc_target_and_args",
+            return_value=("ip/arp/make-static", {}, mc_desc),
+        ),
         patch(
             "src.api.v1.webfig_layer2.intercept_maker_checker_if_needed",
             AsyncMock(return_value={"status": "AWAITING_APPROVAL"}),
@@ -1647,13 +1652,24 @@ async def test_webfig_layer2_missing_branches() -> None:
     ):
         mc_res = await execute_command(
             r_obj.id,
+            "ip/arp",
+            DynamicLayer2CommandRequest(action="make-static", item_id="*1", arguments={}),
+            request=req,
+            claims=claims,
+            db=db,
+        )
+    assert mc_res["status"] == "AWAITING_APPROVAL"
+
+    with pytest.raises(HTTPException) as exc_cert_403:
+        await execute_command(
+            r_obj.id,
             "certificate",
             DynamicLayer2CommandRequest(action="sign", item_id="*1", arguments={}),
             request=req,
             claims=claims,
             db=db,
         )
-    assert mc_res["status"] == "AWAITING_APPROVAL"
+    assert exc_cert_403.value.status_code == 403
 
 
 @pytest.mark.asyncio

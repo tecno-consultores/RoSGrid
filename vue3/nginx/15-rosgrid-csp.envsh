@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+# Entrypoint envsh para nginx:alpine (/docker-entrypoint.d/15-rosgrid-csp.envsh).
+# Calcula ROSGRID_CSP_CONNECT_SRC a partir de VITE_API_BASE_URL antes de 20-envsubst-on-templates.sh.
+
+csp_connect="'self' ws: wss:"
+api_base="${VITE_API_BASE_URL:-}"
+api_base="$(printf '%s' "$api_base" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+case "$api_base" in
+    http://* | https://*)
+        scheme="${api_base%%://*}"
+        rest="${api_base#*://}"
+        authority="${rest%%/*}"
+        authority="${authority%%\?*}"
+        authority="${authority%%#*}"
+        case "$authority" in
+            "" | *[!A-Za-z0-9.:_\[\]-]*)
+                authority=""
+                ;;
+        esac
+        if [ -n "$authority" ]; then
+            origin="${scheme}://${authority}"
+            if [ "$scheme" = "https" ]; then
+                ws_origin="wss://${authority}"
+            else
+                ws_origin="ws://${authority}"
+            fi
+            csp_connect="${csp_connect} ${origin} ${ws_origin}"
+        fi
+        ;;
+esac
+
+export ROSGRID_CSP_CONNECT_SRC="$csp_connect"
+export NGINX_ENVSUBST_FILTER="^ROSGRID_CSP_CONNECT_SRC$"

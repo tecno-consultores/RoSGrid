@@ -503,7 +503,8 @@ def test_hardening_helpers_csv_rsc_and_mcp_proxy_guards() -> None:
 
     # 3. MCP proxy fail-closed & CIDR validation
     assert _is_trusted_proxy_peer(None) is False
-    assert _is_trusted_proxy_peer("testclient") is True
+    assert _is_trusted_proxy_peer("testclient") is False
+    assert _is_trusted_proxy_peer("127.0.0.1") is True
     _verify_ip_in_cidrs("203.0.113.10", ["not-a-cidr", "203.0.113.0/24"])
     with pytest.raises(HTTPException) as exc_cidr:
         _verify_ip_in_cidrs("198.51.100.1", ["invalid-cidr"])

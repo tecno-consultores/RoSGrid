@@ -266,12 +266,13 @@ async def test_audit_router_cis_benchmark_score_and_auto_hardening(
         mock_safe.assert_called_once()
         mock_audit.assert_called_once()
 
-        # Hardening global completo
+        # Hardening global completo (score real desde re-auditoría CIS, sin score fabricado)
         full_payload = CisAutoHardenRequest(router_id=router_id)
         full_res = await auto_harden_router(
             router_id=router_id, payload=full_payload, request=mock_request, db=db, claims=sample_claims
         )
-        assert full_res.new_security_score == 100
+        expected_audit = await run_cis_audit(router_id=router_id, db=db, claims=sample_claims)
+        assert full_res.new_security_score == expected_audit.security_score
         assert full_res.applied_directives_count == 23
 
 
@@ -842,7 +843,8 @@ async def test_capsman_overview_ssids_and_clients(sample_tenant_id: uuid.UUID, s
                 "rates": "100M/50M",
             }
         ],
-        # Verificación de conectividad de Safe Mode durante create_capsman_ssid
+        # Lectura de reloj en inject_deadmans_switch + verificación de conectividad de Safe Mode durante create_capsman_ssid
+        {"date": "2026-11-28", "time": "21:00:00"},
         {"version": "7.15"},
         # Para list_wifi_clients
         [
@@ -959,7 +961,7 @@ async def test_cis_1_8_bruteforce_remediation_and_audit_reactivity(
         harden_res = await auto_harden_router(
             router_id=router_id, payload=harden_payload, request=mock_request, db=db, claims=sample_claims
         )
-        assert harden_res.new_security_score == 75
+        assert harden_res.new_security_score == initial_audit.security_score
         assert harden_res.applied_directives_count == 1
         assert harden_res.executed_under_safemode is True
         mock_safe.assert_called_once()

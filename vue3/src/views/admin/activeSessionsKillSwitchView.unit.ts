@@ -238,7 +238,7 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
     await killButtons[0].trigger('click');
     await wrapper.find('#revoke-reason').setValue('Cierre por auditoría');
 
-    vi.spyOn(http, 'delete').mockResolvedValueOnce({
+    const delSpy = vi.spyOn(http, 'delete').mockResolvedValueOnce({
       status: 200,
       data: { success: true },
       headers: new Headers(),
@@ -246,6 +246,9 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
 
     await wrapper.find('.btn-confirm-kill').trigger('click');
     await flushPromises();
+    expect(delSpy).toHaveBeenCalledWith(
+      expect.stringContaining('?reason=Cierre%20por%20auditor%C3%ADa'),
+    );
     expect(wrapper.find('.banner--success').exists()).toBe(true);
 
     // Avanzar timers para limpiar mensaje de éxito
@@ -337,5 +340,37 @@ describe('ActiveSessionsKillSwitchView.vue — Control de Sesiones y Kill-Switch
 
     setLocale('es');
     wrapper.unmount();
+  });
+
+  it('marca polling pasivo con { passivePoll: true } y lo pausa cuando isUserIdle es true', async () => {
+    vi.useFakeTimers();
+    const { isUserIdle, resetIdleGuardState } = await import('@/composables/useIdleSessionGuard');
+    resetIdleGuardState();
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { items: [] },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(ActiveSessionsKillSwitchView, {
+      global: { stubs: { RouterLink: true } },
+    });
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/sessions/active');
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/sessions/active', { passivePoll: true });
+
+    const callsBeforeIdle = getSpy.mock.calls.length;
+    isUserIdle.value = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBe(callsBeforeIdle);
+
+    resetIdleGuardState();
+    wrapper.unmount();
+    vi.useRealTimers();
   });
 });

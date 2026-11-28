@@ -91,6 +91,7 @@ async def test_service_account_mcp_only_scope_blocked_outside_mcp() -> None:
             "sid": "mcp-sid-1",
             "rol": "SERVICE_ACCOUNT",
             "scope": "mcp_only",
+            "typ": "access",
         },
         settings.ROSGRID_JWT_SECRET_KEY,
         algorithm="HS256",
@@ -98,6 +99,7 @@ async def test_service_account_mcp_only_scope_blocked_outside_mcp() -> None:
     mock_req = MagicMock()
     mock_req.cookies = {}
     mock_req.headers = {"Authorization": f"Bearer {token}"}
+    mock_req.method = "POST"
     mock_req.url.path = "/api/v1/routers"
 
     with pytest.raises(HTTPException) as exc:

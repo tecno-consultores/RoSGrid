@@ -2,14 +2,19 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import CorporateIpv6ManagerModal from './CorporateIpv6ManagerModal.vue';
 import { useIpamStore } from '@/stores/useIpamStore';
 import { useI18n } from '@/composables/useI18n';
+import { http } from '@/api/httpClient';
 
 describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporativo', () => {
   const { setLocale } = useI18n();
+  const SUPERNET_ID = 'pfx-v6-super-1';
+  const NEXT_V6_BLOCK = '2803:cafe:1::/48';
+  const ROLE_CORP = 'CUSTOMER_CORPORATE';
+  const SEL_PREVIEW_CIDR = '.preview-cidr';
 
   beforeEach(() => {
     setLocale('es');
@@ -40,29 +45,75 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     ipamStore.vrfs = [{ id: 'vrf-01', name: 'default', rd: '65000:1', tenant_id: 't-1' } as never];
     ipamStore.prefixes = [
       {
-        id: 'pfx-v6-super-1',
+        id: SUPERNET_ID,
         vrf_id: 'vrf-01',
         prefix: '2803:cafe::/32',
         ip_family: 'IPv6',
-        role: 'CUSTOMER_CORPORATE',
+        role: ROLE_CORP,
       } as never,
     ];
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        prefix_id: SUPERNET_ID,
+        next_available: NEXT_V6_BLOCK,
+        ip_family: 'IPv6',
+        is_subnet: true,
+        message: 'Siguiente subred disponible',
+      },
+      headers: new Headers(),
+    });
     const createSpy = vi.spyOn(ipamStore, 'createPrefix').mockResolvedValue({} as never);
 
     const wrapper = mount(CorporateIpv6ManagerModal);
     // Botón deshabilitado sin supernet base seleccionada ni cliente
     const submitBtn = wrapper.find('button[type="submit"]');
     expect((submitBtn.element as HTMLButtonElement).disabled).toBe(true);
-    expect(wrapper.find('.preview-cidr').text()).toBe('');
+    expect(wrapper.find(SEL_PREVIEW_CIDR).text()).toBe('');
 
     await wrapper.find('#corp-client').setValue('Banco Central');
     await wrapper.find('#corp-contract').setValue('RIF-J-0000000-1');
-    await wrapper.find('#corp-supernet').setValue('pfx-v6-super-1');
-    expect(wrapper.find('.preview-cidr').text()).toBe('2803:cafe:b4800::/48');
+    await wrapper.find('#corp-supernet').setValue(SUPERNET_ID);
+    await flushPromises();
+
+    expect(getSpy).toHaveBeenCalledWith(
+      `/api/v1/ipam/prefixes/${SUPERNET_ID}/next-available?prefix_length=48`,
+    );
+    expect(wrapper.find(SEL_PREVIEW_CIDR).text()).toBe(NEXT_V6_BLOCK);
+    expect(wrapper.find(SEL_PREVIEW_CIDR).text()).not.toContain(':b4800:');
     await wrapper.find('form').trigger('submit');
 
-    expect(createSpy).toHaveBeenCalled();
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: NEXT_V6_BLOCK }));
     expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('usa cálculo aritmético RFC 4291 válido como fallback si next-available falla', async () => {
+    const ipamStore = useIpamStore();
+    ipamStore.vrfs = [{ id: 'vrf-01', name: 'default', rd: '65000:1', tenant_id: 't-1' } as never];
+    ipamStore.prefixes = [
+      {
+        id: SUPERNET_ID,
+        vrf_id: 'vrf-01',
+        prefix: '2803:cafe::/32',
+        ip_family: 'IPv6',
+        role: ROLE_CORP,
+      } as never,
+      {
+        id: 'pfx-v6-child-0',
+        vrf_id: 'vrf-01',
+        prefix: '2803:cafe::/48',
+        ip_family: 'IPv6',
+        role: ROLE_CORP,
+      } as never,
+    ];
+    vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
+
+    const wrapper = mount(CorporateIpv6ManagerModal);
+    await wrapper.find('#corp-supernet').setValue(SUPERNET_ID);
+    await flushPromises();
+
+    // Salta la colisión 2803:cafe::/48 hacia el siguiente bloque válido RFC 4291
+    expect(wrapper.find(SEL_PREVIEW_CIDR).text()).toBe(NEXT_V6_BLOCK);
   });
 
   it('renderiza en inglés bajo setLocale("en")', () => {

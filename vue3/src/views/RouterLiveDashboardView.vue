@@ -487,6 +487,7 @@
   }
 
   async function handleChangeIdentity(): Promise<void> {
+    if (isSubmittingIdentity.value) return;
     const trimmed = newIdentityName.value.trim();
     if (!trimmed) return;
     isChangingIdentity.value = true;
@@ -885,7 +886,6 @@
               type="submit"
               class="btn-primary"
               :disabled="isSubmittingIdentity || !newIdentityName.trim()"
-              @click="handleChangeIdentity"
             >
               {{ isSubmittingIdentity ? '⏳ Guardando...' : '💾 Guardar Identity' }}
             </button>

@@ -707,7 +707,12 @@ async def test_maker_checker_client_close_poe_batch_and_docs_cis_extra_coverage(
     from src.models.ipam import SubscriberDevice
     from src.schemas.bulk_and_updates import RosUpdateExecuteRequest
     from src.schemas.enterprise import CapsmanToggleRequest
-    from src.services.compliance.cis_hardening import _harden_cis_1_1, _harden_cis_1_2, _harden_cis_1_3
+    from src.services.compliance.cis_hardening import (
+        CisPreconditionError,
+        _harden_cis_1_1,
+        _harden_cis_1_2,
+        _harden_cis_1_3,
+    )
 
     tid = uuid.uuid4()
     rid = uuid.uuid4()
@@ -817,8 +822,22 @@ async def test_maker_checker_client_close_poe_batch_and_docs_cis_extra_coverage(
     with pytest.raises(ValueError):
         FieldCertifyOrderRequest.model_validate({"customer_signature_svg": 123})
 
+    cli_missing = AsyncMock()
+    cli_missing.get = AsyncMock(return_value=[])
+    with pytest.raises(CisPreconditionError):
+        await _harden_cis_1_7(cli_missing, CisHardenSecrets())
+    with pytest.raises(CisPreconditionError):
+        await _harden_cis_1_10(cli_missing, CisHardenSecrets())
+
+    async def _fake_cis_create_get(path: str) -> list[dict[str, Any]]:
+        if path == "/ip/firewall/address-list":
+            return [{"list": "bogons"}]
+        if path == "/interface":
+            return [{"name": "ether1"}]
+        return []
+
     cli_create = AsyncMock()
-    cli_create.get = AsyncMock(return_value=[])
+    cli_create.get = AsyncMock(side_effect=_fake_cis_create_get)
     cli_create.put = AsyncMock(return_value={})
     await _harden_cis_1_7(cli_create, CisHardenSecrets())
     await _harden_cis_1_8(cli_create, CisHardenSecrets())
@@ -842,6 +861,7 @@ async def test_optical_boxes_csv_commit_audit_helpers_and_cis_isp_idempotency() 
     from src.models.ipam import OpticalBox
     from src.schemas.ipam import OpticalBoxCsvCommitRequest, OpticalBoxCsvRowPreview
     from src.services.compliance.cis_hardening import (
+        CisPreconditionError,
         _harden_bgp_md5,
         _harden_cis_2_2,
         _harden_cis_isp_1,
@@ -977,7 +997,7 @@ async def test_optical_boxes_csv_commit_audit_helpers_and_cis_isp_idempotency() 
         assert audit_mod._parse_forwarded_for("198.51.100.5, , 10.1.2.3") == "198.51.100.5"
     assert audit_mod._parse_valid_ip_header("not-ip") is None
 
-    # CIS ISP idempotency early returns & non-list branches
+    # CIS ISP idempotency early returns & fail-closed preconditions (D4)
     cli_isp_skip = AsyncMock()
     cli_isp_skip.put = AsyncMock()
     cli_isp_skip.get = AsyncMock(
@@ -986,17 +1006,18 @@ async def test_optical_boxes_csv_commit_audit_helpers_and_cis_isp_idempotency() 
             [{"comment": "CIS-ISP-1"}],
             [{"comment": "CIS-ISP-2"}],
             [{"comment": "CIS-ISP-4"}],
-            None,
-            None,
-            None,
         ]
     )
     await _harden_cis_2_2(cli_isp_skip, CisHardenSecrets())
     await _harden_cis_isp_1(cli_isp_skip, CisHardenSecrets())
     await _harden_cis_isp_2(cli_isp_skip, CisHardenSecrets())
     await _harden_cis_isp_4(cli_isp_skip, CisHardenSecrets())
-    await _harden_bgp_md5(cli_isp_skip, CisHardenSecrets())
-    await _harden_cis_isp_5(cli_isp_skip, CisHardenSecrets())
+
+    cli_isp_skip.get = AsyncMock(return_value=None)
+    with pytest.raises(CisPreconditionError):
+        await _harden_bgp_md5(cli_isp_skip, CisHardenSecrets())
+    with pytest.raises(CisPreconditionError):
+        await _harden_cis_isp_5(cli_isp_skip, CisHardenSecrets())
     await _harden_cis_isp_6(cli_isp_skip, CisHardenSecrets())
     cli_isp_skip.put.assert_not_awaited()
 
@@ -1538,6 +1559,7 @@ async def test_iteration4_csv_commit_nan_inf_and_production_422_anti_enumeration
             "tid": str(tid),
             "sid": sid,
             "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+            "typ": "access",
             "username": "qa_superadmin",
         },
         settings.ROSGRID_JWT_SECRET_KEY,

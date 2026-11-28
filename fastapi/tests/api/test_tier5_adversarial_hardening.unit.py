@@ -941,13 +941,11 @@ async def test_webfig_l2_forbidden_paths_maker_checker_and_auto_safemode(
         )
         assert isinstance(res_bulk, JSONResponse) and res_bulk.status_code == 202
 
-        # execute_command con descriptor.requires_maker_checker=False (add-acme) también debe interceptarse
+        # execute_command con descriptor.requires_maker_checker=False (make-static en ip/arp) también debe interceptarse
         res_cmd = await api_l2.execute_command(
             rid,
-            "certificate",
-            DynamicLayer2CommandRequest(
-                action="add-acme", arguments={"dns-name": "gw.isp.local"}, enable_safemode=False
-            ),
+            "ip/arp",
+            DynamicLayer2CommandRequest(action="make-static", item_id="*1", enable_safemode=False),
             req,
             claims=l3_claims,
             db=db,
@@ -1041,10 +1039,8 @@ async def test_webfig_l2_forbidden_paths_maker_checker_and_auto_safemode(
         assert bulk_sm_res.safemode_applied is True
         await api_l2.execute_command(
             rid,
-            "certificate",
-            DynamicLayer2CommandRequest(
-                action="add-acme", arguments={"dns-name": "gw2.isp.local"}, enable_safemode=False
-            ),
+            "ip/arp",
+            DynamicLayer2CommandRequest(action="make-static", item_id="*1", enable_safemode=False),
             req,
             claims=l3_claims,
             db=db,
@@ -1058,7 +1054,7 @@ async def test_webfig_l2_forbidden_paths_maker_checker_and_auto_safemode(
         "mpls/interface",
         "system/ntp/client",
         "mpls/interface",
-        "certificate/add-acme",
+        "ip/arp/make-static",
     ]
 
 
@@ -5961,37 +5957,52 @@ async def test_g31_ipam_next_available_skips_deprecated_and_handles_race() -> No
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as async_client:
-            # 1. Existing DEPRECATED (.1/32) & CIDR-masked (.2/29) rows are skipped -> reserves .3
+            # 1. GET next-available is strictly read-only (no db.add, skips DEPRECATED/CIDR -> returns .3)
+            db_ro = AsyncMock()
+            db_ro.add = MagicMock()
+            db_ro.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), _addrs_res(["10.99.0.1/32", "10.99.0.2/29"])])
+            app.dependency_overrides[get_tenant_db_session] = lambda: db_ro
+            r_ro = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            assert r_ro.status_code == 200, r_ro.text
+            assert r_ro.json()["next_available"] == "10.99.0.3"
+            db_ro.add.assert_not_called()
+
+            # 1b. POST reserve-next purges expired SOFT_LOCKED & atomically reserves .3
             db_ok = AsyncMock()
             db_ok.add = MagicMock()
-            db_ok.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), _addrs_res(["10.99.0.1/32", "10.99.0.2/29"])])
+            db_ok.execute = AsyncMock(
+                side_effect=[_pfx_res(pfx_29), MagicMock(), _addrs_res(["10.99.0.1/32", "10.99.0.2/29"])]
+            )
             app.dependency_overrides[get_tenant_db_session] = lambda: db_ok
-            r_ok = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            r_ok = await async_client.post(
+                f"/api/v1/ipam/prefixes/{pid}/reserve-next",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+            )
             assert r_ok.status_code == 200, r_ok.text
             assert r_ok.json()["next_available"] == "10.99.0.3"
             added_obj = db_ok.add.call_args[0][0]
             assert added_obj.address == "10.99.0.3/32"
             assert added_obj.status == IPAddressStatusEnum.SOFT_LOCKED
-            # Verify SQL did NOT exclude DEPRECATED rows
-            executed_sql = str(db_ok.execute.call_args_list[1][0][0])
-            assert "DEPRECATED" not in executed_sql and "status !=" not in executed_sql
 
-            # 2. Full /30 (only .1 and .2 hosts, both existing) -> 404
+            # 2. Full /30 (only .1 and .2 hosts, both existing) -> 404 on GET & POST
             db_full = AsyncMock()
             db_full.execute = AsyncMock(side_effect=[_pfx_res(pfx_30), _addrs_res(["10.99.0.1/32", "10.99.0.2/32"])])
             app.dependency_overrides[get_tenant_db_session] = lambda: db_full
             r_full = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
             assert r_full.status_code == 404, r_full.text
 
-            # 3. Concurrent UniqueViolationError on commit -> 409 Conflict + rollback
+            # 3. Concurrent UniqueViolationError on POST reserve-next commit -> 409 Conflict + rollback
             db_race = AsyncMock()
             db_race.add = MagicMock()
-            db_race.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), _addrs_res([])])
+            db_race.execute = AsyncMock(side_effect=[_pfx_res(pfx_29), MagicMock(), _addrs_res([])])
             db_race.commit = AsyncMock(
                 side_effect=IntegrityError("INSERT", {}, Exception("uq_ipam_addresses_prefix_addr"))
             )
             app.dependency_overrides[get_tenant_db_session] = lambda: db_race
-            r_race = await async_client.get(f"/api/v1/ipam/prefixes/{pid}/next-available", headers=hdrs)
+            r_race = await async_client.post(
+                f"/api/v1/ipam/prefixes/{pid}/reserve-next",
+                headers={**hdrs, "Idempotency-Key": str(uuid.uuid4())},
+            )
             assert r_race.status_code == 409, r_race.text
             db_race.rollback.assert_awaited_once()
     finally:
@@ -6247,7 +6258,7 @@ async def test_g34_router_tags_and_sibling_schema_bounds() -> None:
 
 
 @pytest.mark.asyncio
-async def test_g35_autoflush_before_audit_golden_template_and_siblings() -> None:
+async def test_g35_autoflush_before_audit_golden_template_and_siblings(fake_redis: FakeAsyncRedis) -> None:
     from datetime import UTC, datetime
 
     from sqlalchemy.exc import IntegrityError
@@ -6261,6 +6272,7 @@ async def test_g35_autoflush_before_audit_golden_template_and_siblings() -> None
     from src.models.operations import AlertChannelTypeEnum, AuditLog, NotificationChannel
 
     tid = uuid.uuid4()
+    await fake_redis.hset(f"rg:{tid}:features", "outbound_webhooks_enabled", "1")
     uid = uuid.uuid4()
     claims = {
         "tid": str(tid),
@@ -6919,6 +6931,7 @@ async def test_g36_reject_user_soft_revoke_and_sibling_bounded_columns() -> None
         side_effect=[
             [{"address": "10.99.50.1/24", "interface": long_iface, "comment": long_comment}],
             [{"name": "pool-" + ("p" * 150), "ranges": "10.99.50.10-10.99.50.200"}],
+            [{"pool": "pool-" + ("p" * 150), "address": "10.99.50.10"}],
             [{"name": long_srv, "address-pool": "pool-" + ("p" * 150), "interface": long_iface}],
             [{"address": "10.99.50.0/24"}],
             [

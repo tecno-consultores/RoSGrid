@@ -336,9 +336,10 @@ async def test_export_router_rsc_bypass_stale_session_when_group_has_ftp() -> No
         "src.api.v1.backups._export_via_fresh_ephemeral_session",
         new=AsyncMock(return_value="/ip address add address=10.250.3.20/24 interface=ether1"),
     ) as mock_fresh:
-        result = await export_router_rsc(client)
-        assert "/ip address add address=10.250.3.20/24" in result
-        mock_fresh.assert_awaited_once()
+        with pytest.raises(HTTPException) as exc_502:
+            await export_router_rsc(client)
+        assert exc_502.value.status_code == 502
+        mock_fresh.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -417,56 +418,55 @@ async def test_export_router_rsc_large_file_over_4kb_via_file_get_and_read() -> 
 
 
 @pytest.mark.asyncio
-async def test_export_router_rsc_self_heal_group_and_rest_synthesis_fallback() -> None:
-    """Verifica auto-reparación de política ftp (r6) y síntesis REST cuando faltan ftp y policy (r4)."""
+async def test_export_router_rsc_forbids_group_escalation_and_fails_actionably() -> None:
+    """D5: Nunca mutar /user/group ni crear usuarios efímeros; fallar con mensaje accionable y evento WORM."""
+    from src.mikrotik.rsc_export import _export_via_fresh_ephemeral_session, _try_self_heal_group_ftp_policy
+
     client = AsyncMock()
     client.host = "10.250.3.19"
     client.port = 443
     client.username = "rosgrid_agent"
     client.ssl_pinned_fingerprint = "AA:BB"
     client.timeout = 10.0
+    client.tenant_id = uuid.uuid4()
+    client.router_id = uuid.uuid4()
     client.post.side_effect = Exception("RouterOS REST API Error [500]: not enough permissions (9)")
 
-    # Escenario r6: grupo tiene policy e .id -> auto-habilita ftp via PATCH y exporta en sesión efímera
-    async def fake_get_r6(path: str) -> list[dict[str, Any]]:
+    # 1. _try_self_heal_group_ftp_policy nunca modifica /user/group
+    healed = await _try_self_heal_group_ftp_policy(
+        client,
+        {".id": "*4", "name": "rosgrid-api-group", "policy": "read,write,policy,!ftp"},
+    )
+    assert healed is False
+    client.patch.assert_not_awaited()
+
+    # 2. _export_via_fresh_ephemeral_session prohibido por D5
+    with pytest.raises(Exception, match="D5"):
+        await _export_via_fresh_ephemeral_session(client, "full", "rosgrid_bk_test")
+
+    # 3. Falta policy=ftp -> falla con detalle accionable y evento WORM
+    async def fake_get_no_ftp(path: str) -> list[dict[str, Any]]:
         if path == "user":
             return [{"name": "rosgrid_agent", "group": "rosgrid-api-group"}]
         if path == "user/group":
-            return [
-                {
-                    ".id": "*4",
-                    "name": "rosgrid-api-group",
-                    "policy": "reboot,read,write,policy,test,sensitive,api,rest-api,!ftp",
-                }
-            ]
+            return [{".id": "*4", "name": "rosgrid-api-group", "policy": "read,write,test,api,rest-api,!ftp"}]
         return []
 
-    client.get.side_effect = fake_get_r6
-    with patch(
-        "src.api.v1.backups._export_via_fresh_ephemeral_session",
-        new=AsyncMock(return_value="/system identity\nset name=r6"),
-    ):
-        res_r6 = await export_router_rsc(client)
-        assert "set name=r6" in res_r6
-        client.patch.assert_awaited_once()
+    client.get.side_effect = fake_get_no_ftp
+    with pytest.raises(HTTPException) as exc_no_ftp:
+        await export_router_rsc(client)
+    assert exc_no_ftp.value.status_code == 502
+    assert "no tiene la política 'ftp'" in exc_no_ftp.value.detail
+    client.patch.assert_not_awaited()
 
-    # Escenario r4: grupo carece de ftp y policy -> sintetiza .rsc desde endpoints REST
-    async def fake_get_r4(path: str) -> list[dict[str, Any]]:
-        if path == "user":
-            return [{"name": "rosgrid_agent", "group": "rosgrid-api-group"}]
-        if path == "user/group":
-            return [
-                {
-                    ".id": "*4",
-                    "name": "rosgrid-api-group",
-                    "policy": "read,write,test,api,rest-api,!ftp,!policy",
-                }
-            ]
-        if path == "ip/address":
-            return [{"address": "10.250.3.15/24", "interface": "ether1", "comment": "wan r4"}]
+    # 4. /ip/service ftp deshabilitado -> falla con mensaje accionable
+    async def fake_get_ftp_disabled(path: str) -> list[dict[str, Any]]:
+        if path == "ip/service":
+            return [{"name": "ftp", "port": 21, "disabled": "true"}]
         return []
 
-    client.get.side_effect = fake_get_r4
-    res_r4 = await export_router_rsc(client)
-    assert "/ip address" in res_r4
-    assert 'address=10.250.3.15/24 interface=ether1 comment="wan r4"' in res_r4
+    client.get.side_effect = fake_get_ftp_disabled
+    with pytest.raises(HTTPException) as exc_ftp_dis:
+        await export_router_rsc(client)
+    assert exc_ftp_dis.value.status_code == 502
+    assert "/ip/service ftp" in exc_ftp_dis.value.detail

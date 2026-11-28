@@ -353,6 +353,7 @@
     "err_no_target_selected": "Select a valid subscriber or work order before certifying installation.",
     "err_invalid_signature_svg": "Digital signature or certification payload rejected by security validation (422).",
     "err_certify_generic": "Error certifying installation in WORM audit log",
+    "err_endpoint360_missing_target": "The selected subscriber requires a router and assigned IP to run 360° diagnostics.",
     "msg_worm_locked": "Order certified and sealed in WORM audit. Re-certification is not allowed.",
     "btn_already_certified": "🔒 Order Certified (WORM)",
     "btn_certifying": "⏳ Certifying...",
@@ -4261,5 +4262,13 @@
   "password_policy": {
     "err_min_length": "Password must be at least 15 characters long (DISA STIG V-222536).",
     "err_complexity": "Password must include uppercase, lowercase, digits, and special characters (DISA STIG V-222537..V-222540)."
+  },
+  "idle_guard": {
+    "title": "Session about to expire due to inactivity",
+    "description": "For operational security (STIG), your session will automatically close unless you confirm activity.",
+    "remaining_label": "Time remaining:",
+    "btn_logout": "Log out",
+    "btn_extending": "Extending...",
+    "btn_continue": "Continue session"
   }
 }

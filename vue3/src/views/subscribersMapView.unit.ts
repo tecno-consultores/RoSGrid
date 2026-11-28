@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import SubscribersMapView from './SubscribersMapView.vue';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -618,5 +618,37 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
         '500 filas',
       );
     });
+  });
+
+  it('marca polling automático de mapa con { passivePoll: true } y se pausa en idle', async () => {
+    vi.useFakeTimers();
+    const { isUserIdle, resetIdleGuardState } = await import('@/composables/useIdleSessionGuard');
+    resetIdleGuardState();
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(SubscribersMapView, {
+      global: { stubs: { RouterLink: true } },
+    });
+    await flushPromises();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/subscriber-devices', { passivePoll: true });
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/inventory/routers', { passivePoll: true });
+
+    const callsBeforeIdle = getSpy.mock.calls.length;
+    isUserIdle.value = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBe(callsBeforeIdle);
+
+    resetIdleGuardState();
+    wrapper.unmount();
+    vi.useRealTimers();
   });
 });

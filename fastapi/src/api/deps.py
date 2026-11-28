@@ -58,11 +58,19 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
             detail="Token de acceso inválido o expirado",
         ) from exc
 
+    token_typ = payload.get("typ")
+    scope = payload.get("scope")
+    is_legacy_mcp_token = token_typ is None and scope == "mcp_only"
+    if token_typ not in {"access", "mcp"} and not is_legacy_mcp_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Tipo de token inválido para autenticación de sesión",
+        )
+
     session_id = payload.get("sid")
     tenant_id = payload.get("tid")
     user_id = payload.get("sub")
     role = payload.get("rol")
-    scope = payload.get("scope")
 
     if not session_id or not tenant_id or not user_id:
         raise HTTPException(
@@ -70,13 +78,21 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
             detail="Token malformado (claims requeridos faltantes)",
         )
 
-    if (role == SystemRoleEnum.SERVICE_ACCOUNT.value or scope == "mcp_only") and not request.url.path.startswith(
-        "/api/v1/mcp"
-    ):
+    if (
+        role == SystemRoleEnum.SERVICE_ACCOUNT.value or scope == "mcp_only" or token_typ == "mcp"
+    ) and not request.url.path.startswith("/api/v1/mcp"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="El rol SERVICE_ACCOUNT y los tokens MCP están restringidos exclusivamente al endpoint /api/v1/mcp",
         )
+
+    is_passive_poll = (request.headers.get("X-RoSGrid-Passive-Poll") or "").strip() == "1"
+    is_noc_heartbeat = (
+        getattr(request, "method", "").upper() == "POST"
+        and request.url.path == "/api/v1/sessions/heartbeat"
+        and role == SystemRoleEnum.NOC_MONITOR.value
+    )
+    touch_activity = True if is_noc_heartbeat else not is_passive_poll
 
     # Verificación en tiempo real contra Redis (Kill-Switch e inactividad STIG)
     redis = get_redis_client()
@@ -84,6 +100,7 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
         str(tenant_id),
         str(session_id),
         str(role or ""),
+        touch_activity=touch_activity,
         redis_client=redis,
     )
     if not is_valid:
@@ -92,8 +109,9 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
             detail=err_detail or "Sesión expirada o revocada por Kill-Switch",
         )
 
-    # Cancelación reactiva de período de gracia ante reactivación/recarga
-    await cancel_session_closing(str(tenant_id), str(session_id))
+    # Cancelación reactiva de período de gracia solo ante actividad real (no passive poll)
+    if touch_activity:
+        await cancel_session_closing(str(tenant_id), str(session_id))
 
     request.state.tenant_id = uuid.UUID(str(tenant_id))
     request.state.session_id = str(session_id)
@@ -171,8 +189,26 @@ async def _read_db_feature(tenant_id: uuid.UUID, flag_name: str) -> bool:
     return bool(row and row[0])
 
 
+_CRITICAL_FAIL_CLOSED_FLAGS: frozenset[str] = frozenset(
+    {
+        "ai_mcp_integration_enabled",
+        "outbound_webhooks_enabled",
+        "sdwan_orchestrator_enabled",
+        "bgp_looking_glass_enabled",
+        "ipfix_analytics_enabled",
+        "config_drift_monitoring_enabled",
+    }
+)
+_SECURITY_ENFORCEMENT_FLAGS: frozenset[str] = frozenset(
+    {
+        "enforce_maker_checker",
+        "auto_safemode_enforced",
+    }
+)
+
+
 async def resolve_tenant_feature(tenant_id: uuid.UUID, flag_name: str) -> bool:
-    """Resuelve un flag por tenant: KeyDB (L2) -> PostgreSQL -> valor por defecto de la especificación."""
+    """Resuelve un flag por tenant: KeyDB (L2) -> PostgreSQL -> política fail-closed/default."""
     from src.schemas.tenants import TENANT_FEATURE_DEFAULTS
 
     cache_key = f"rg:{tenant_id}:features"
@@ -181,7 +217,12 @@ async def resolve_tenant_feature(tenant_id: uuid.UUID, flag_name: str) -> bool:
         return cached
     try:
         enabled = await _read_db_feature(tenant_id, flag_name)
-    except Exception:
+    except Exception as exc:
+        logger.error("Error consultando feature flag '%s' en BD para tenant %s: %s", flag_name, tenant_id, exc)
+        if flag_name in _CRITICAL_FAIL_CLOSED_FLAGS:
+            return False
+        if flag_name in _SECURITY_ENFORCEMENT_FLAGS:
+            return True
         return bool(TENANT_FEATURE_DEFAULTS.get(flag_name, False))
     await _store_cached_feature(cache_key, flag_name, enabled)
     return enabled

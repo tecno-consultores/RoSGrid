@@ -577,7 +577,14 @@
     if (!newSubscriber.value.customer_name || !newSubscriber.value.router_id) return;
     modalErrorMessage.value = '';
     try {
-      await ipamStore.createCustomerService(newSubscriber.value);
+      const trimmedPppoe = newSubscriber.value.pppoe_username?.trim();
+      const payload: Partial<CustomerService> = {
+        ...newSubscriber.value,
+        pppoe_username:
+          newSubscriber.value.service_type === 'PPPOE' && trimmedPppoe ? trimmedPppoe : undefined,
+        assigned_ipv4: newSubscriber.value.assigned_ipv4?.trim() || undefined,
+      };
+      await ipamStore.createCustomerService(payload);
       newSubscriberModalOpen.value = false;
       setStatusMessage(t('ipam.msg_subscriber_created'));
     } catch (err: unknown) {

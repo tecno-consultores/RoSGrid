@@ -227,4 +227,40 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
     expect(viewVue).toContain('background: var(--rg-hud-glass-card-bg);');
     expect(viewVue).toContain('backdrop-filter: blur(5px)');
   });
+
+  it('envía { passivePoll: true } en auto-refresco y se pausa si isUserIdle es true', async () => {
+    vi.useFakeTimers();
+    const { http } = await import('@/api/httpClient');
+    const { isUserIdle, resetIdleGuardState } = await import('@/composables/useIdleSessionGuard');
+    resetIdleGuardState();
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(NocWallboardView, {
+      global: {
+        plugins: [pinia],
+        stubs: { UnifiedNetworkMap: true, L2TopologyView: true },
+      },
+    });
+    await flushPromises();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/inventory/routers', { passivePoll: true });
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/audit/logs', { passivePoll: true });
+
+    const callsBeforeIdle = getSpy.mock.calls.length;
+    isUserIdle.value = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBe(callsBeforeIdle);
+
+    resetIdleGuardState();
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
 });

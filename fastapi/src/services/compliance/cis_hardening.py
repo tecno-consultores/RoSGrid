@@ -12,12 +12,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+class CisPreconditionError(RuntimeError):
+    """Error lanzado cuando faltan precondiciones operativas (VRF, bogons, WAN, mgmt) para aplicar una directiva CIS."""
+
+
 @dataclass
 class CisHardenSecrets:
-    """Credenciales efímeras generadas o provistas para CIS-ISP-6 y CIS-CORP-8."""
+    """Credenciales efímeras generadas o provistas para CIS-ISP-6, CIS-CORP-8 y BGP MD5."""
 
     backup_password: str | None = None
     ospf_auth_key: str | None = None
+    bgp_md5_key: str | None = None
 
 
 CisRemediatorFn = Callable[[Any, CisHardenSecrets], Awaitable[None]]
@@ -27,15 +32,41 @@ def resolve_harden_secrets(
     target_codes: list[str],
     backup_encryption_password: str | None,
     ospf_auth_key: str | None,
+    bgp_md5_key: str | None = None,
 ) -> CisHardenSecrets:
-    """Genera secretos aleatorios seguros cuando CIS-CORP-8 o CIS-ISP-6 están activos."""
+    """Genera secretos aleatorios seguros para CIS-CORP-8/CIS-ISP-6 y preserva bgp_md5_key solo si es explícito."""
     backup_pwd: str | None = None
     if "CIS-CORP-8" in target_codes:
         backup_pwd = backup_encryption_password.strip() if backup_encryption_password else secrets.token_urlsafe(24)
     ospf_key: str | None = None
     if "CIS-ISP-6" in target_codes:
         ospf_key = ospf_auth_key.strip() if ospf_auth_key else secrets.token_urlsafe(24)
-    return CisHardenSecrets(backup_password=backup_pwd, ospf_auth_key=ospf_key)
+    bgp_key = bgp_md5_key.strip() if bgp_md5_key and bgp_md5_key.strip() else None
+    return CisHardenSecrets(backup_password=backup_pwd, ospf_auth_key=ospf_key, bgp_md5_key=bgp_key)
+
+
+async def _has_existing_named_resource(client: Any, endpoint: str, key: str, expected: str) -> bool:
+    rows = await client.get(endpoint)
+    if not isinstance(rows, list):
+        return False
+    return any(isinstance(r, dict) and str(r.get(key, "")).strip() == expected for r in rows)
+
+
+async def _resolve_mgmt_interface(client: Any) -> str:
+    ifaces = await client.get("/interface")
+    if not isinstance(ifaces, list) or not ifaces:
+        raise CisPreconditionError(
+            "REQUIERE_PRECONDICION: No existen interfaces en /interface para crear vlan99-mgmt (CIS-1.10)."
+        )
+    names = [str(i.get("name", "")).strip() for i in ifaces if isinstance(i, dict) and i.get("name")]
+    for candidate in names:
+        if candidate in {"ether1", "bridge"} or "mgmt" in candidate.lower():
+            return candidate
+    if names:
+        return names[0]
+    raise CisPreconditionError(
+        "REQUIERE_PRECONDICION: No se encontró interfaz de gestión válida en /interface (CIS-1.10)."
+    )
 
 
 async def _harden_cis_1_1(client: Any, _secrets: CisHardenSecrets) -> None:
@@ -132,6 +163,10 @@ async def _harden_cis_1_6(client: Any, _secrets: CisHardenSecrets) -> None:
 async def _harden_cis_1_7(client: Any, _secrets: CisHardenSecrets) -> None:
     if await _has_existing_item_with_comment(client, "/ip/firewall/raw", "CIS-1.7"):
         return
+    if not await _has_existing_named_resource(client, "/ip/firewall/address-list", "list", "bogons"):
+        raise CisPreconditionError(
+            "REQUIERE_PRECONDICION: address-list 'bogons' no existe en /ip/firewall/address-list para CIS-1.7."
+        )
     await client.put(
         "/ip/firewall/raw",
         json_data={
@@ -221,20 +256,29 @@ async def _harden_cis_1_10(client: Any, _secrets: CisHardenSecrets) -> None:
         for v in existing
     ):
         return
+    mgmt_iface = await _resolve_mgmt_interface(client)
     await client.put(
         "/interface/vlan",
-        json_data={"name": "vlan99-mgmt", "vlan-id": 99, "interface": "ether1", "comment": "CIS-1.10: Management VLAN"},
+        json_data={
+            "name": "vlan99-mgmt",
+            "vlan-id": 99,
+            "interface": mgmt_iface,
+            "comment": "CIS-1.10: Management VLAN",
+        },
     )
 
 
-async def _harden_bgp_md5(client: Any, _secrets: CisHardenSecrets) -> None:
+async def _harden_bgp_md5(client: Any, secrets_cfg: CisHardenSecrets) -> None:
+    bgp_key = (secrets_cfg.bgp_md5_key or "").strip()
+    if not bgp_key:
+        raise CisPreconditionError("REQUIERE_PRECONDICION: bgp_md5_key explícito requerido para BGP MD5.")
     bgp_conns = await client.get("/routing/bgp/connection")
     if not isinstance(bgp_conns, list):
         return
     for c in bgp_conns:
         c_id = c.get(".id")
         if c_id:
-            await client.patch(f"/routing/bgp/connection/{c_id}", json_data={"tcp-md5-key": "yes"})
+            await client.patch(f"/routing/bgp/connection/{c_id}", json_data={"tcp-md5-key": bgp_key})
 
 
 async def _harden_cis_2_2(client: Any, _secrets: CisHardenSecrets) -> None:
@@ -255,6 +299,12 @@ async def _harden_cis_2_2(client: Any, _secrets: CisHardenSecrets) -> None:
 async def _harden_cis_isp_1(client: Any, _secrets: CisHardenSecrets) -> None:
     if await _has_existing_item_with_comment(client, "/ip/firewall/raw", "CIS-ISP-1"):
         return
+    has_wan = await _has_existing_named_resource(client, "/interface/list", "name", "WAN")
+    has_bogons = await _has_existing_named_resource(client, "/ip/firewall/address-list", "list", "bogons")
+    if not (has_wan and has_bogons):
+        raise CisPreconditionError(
+            "REQUIERE_PRECONDICION: interface list 'WAN' y address-list 'bogons' requeridas para CIS-ISP-1."
+        )
     await client.put(
         "/ip/firewall/raw",
         json_data={
@@ -300,6 +350,8 @@ async def _harden_cis_isp_4(client: Any, _secrets: CisHardenSecrets) -> None:
 
 
 async def _harden_cis_isp_5(client: Any, _secrets: CisHardenSecrets) -> None:
+    if not await _has_existing_named_resource(client, "/ip/vrf", "name", "mgmt-vrf"):
+        raise CisPreconditionError("REQUIERE_PRECONDICION: VRF 'mgmt-vrf' no existe en /ip/vrf para CIS-ISP-5.")
     srv_list = await client.get("/ip/service")
     if not isinstance(srv_list, list):
         return
@@ -502,29 +554,59 @@ CIS_REMEDIATION_HANDLERS: dict[str, CisRemediatorFn] = {
 }
 
 
+async def _run_cis_remediator(
+    code: str,
+    client: Any,
+    secrets_cfg: CisHardenSecrets,
+    has_bgp_key: bool,
+) -> tuple[str, str | None]:
+    if code in {"CIS-2.1", "CIS-ISP-3"} and not has_bgp_key:
+        return "skipped", None
+    handler = CIS_REMEDIATION_HANDLERS.get(code)
+    if handler is None:
+        return "skipped", None
+    try:
+        await handler(client, secrets_cfg)
+        return "applied", None
+    except CisPreconditionError as exc:
+        logger.info("Directiva %s omitida por precondición faltante: %s", code, exc)
+        return "precondition", str(exc)
+    except Exception as exc:
+        logger.warning("Fallo al aplicar %s en router: %s", code, exc)
+        return "failed", str(exc)
+
+
 async def apply_cis_hardening_directives(
     client: Any,
     target_codes: list[str],
     secrets_cfg: CisHardenSecrets,
 ) -> dict[str, Any]:
-    """Aplica secuencialmente los remediadores CIS seleccionados registrando éxitos y fallos."""
+    """Aplica secuencialmente los remediadores CIS seleccionados registrando éxitos, precondiciones y fallos."""
     applied_codes: list[str] = []
     failed_codes: list[str] = []
     skipped_codes: list[str] = []
+    precondition_required_codes: list[str] = []
+    precondition_details: dict[str, str] = {}
+    has_bgp_key = bool(secrets_cfg.bgp_md5_key and secrets_cfg.bgp_md5_key.strip())
+
     for code in target_codes:
-        handler = CIS_REMEDIATION_HANDLERS.get(code)
-        if handler is None:
-            skipped_codes.append(code)
-            continue
-        try:
-            await handler(client, secrets_cfg)
+        outcome, detail = await _run_cis_remediator(code, client, secrets_cfg, has_bgp_key)
+        if outcome == "applied":
             applied_codes.append(code)
-        except Exception as exc:
-            logger.warning("Fallo al aplicar %s en router: %s", code, exc)
+        elif outcome == "precondition":
+            precondition_required_codes.append(code)
+            precondition_details[code] = detail or "REQUIERE_PRECONDICION"
+        elif outcome == "failed":
             failed_codes.append(code)
+        else:
+            skipped_codes.append(code)
+
+    status_val = "REQUIERE_PRECONDICION" if precondition_required_codes and not applied_codes else "ok"
     return {
-        "status": "ok",
+        "status": status_val,
         "applied_codes": applied_codes,
         "failed_codes": failed_codes,
         "skipped_codes": skipped_codes,
+        "precondition_required_codes": precondition_required_codes,
+        "precondition_details": precondition_details,
     }

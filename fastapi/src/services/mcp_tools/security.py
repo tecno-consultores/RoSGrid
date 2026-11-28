@@ -13,6 +13,8 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.audit import _is_trusted_proxy_ip
+from src.core.audit import extract_client_ip as _audit_extract_client_ip
 from src.core.config import settings
 from src.models.core import SystemRoleEnum, Tenant, User, UserRouterPermission
 from src.models.inventory import Router
@@ -58,31 +60,12 @@ def is_trusted_proxy_peer(peer_host: str | None) -> bool:
     """Determina si la conexión entrante proviene de un proxy inverso de confianza."""
     if not peer_host or not isinstance(peer_host, str):
         return False
-    if peer_host == "testclient":
-        return True
-    try:
-        ip_obj = ipaddress.ip_address(peer_host)
-    except ValueError:
-        return False
-    trusted_cidrs = getattr(
-        settings,
-        "ROSGRID_TRUSTED_PROXIES",
-        ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
-    )
-    return any(_ip_matches_cidr(ip_obj, str(cidr)) for cidr in trusted_cidrs)
+    return _is_trusted_proxy_ip(peer_host)
 
 
 def extract_client_ip(request: Request) -> str:
-    """Extrae la IP real del cliente respetando únicamente proxies de confianza."""
-    raw_peer = request.client.host if request.client else None
-    peer_host = raw_peer if isinstance(raw_peer, str) else None
-    if not is_trusted_proxy_peer(peer_host):
-        return peer_host if peer_host else "127.0.0.1"
-    for header_name in ("X-Real-IP", "X-Forwarded-For"):
-        hdr_val = request.headers.get(header_name)
-        if hdr_val:
-            return hdr_val.split(",")[0].strip()
-    return peer_host if peer_host else "127.0.0.1"
+    """Extrae la IP real del cliente delegando al extractor central de auditoría."""
+    return _audit_extract_client_ip(request)
 
 
 def verify_ip_in_cidrs(client_ip: str, cidrs: list[str]) -> None:

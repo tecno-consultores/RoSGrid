@@ -29,16 +29,24 @@ def test_generate_safemode_job_name() -> None:
 
 
 def test_build_rollback_command() -> None:
-    # Set/patch con selector entrecomillado y filtrado de llaves
+    # Set/patch/update con selector RouterOS v7 [find where .id=*1] y filtrado de llaves
     cmd_set = build_rollback_command(
         menu_path="/ip/firewall/filter",
         action="set",
         item_id="*1",
         before_state={".id": "*1", "disabled": True, "comment": "blocked"},
     )
-    assert '/ip/firewall/filter/set [find .id="*1"]' in cmd_set
+    assert "/ip/firewall/filter/set [find where .id=*1]" in cmd_set
     assert "disabled=yes" in cmd_set
     assert 'comment="blocked"' in cmd_set
+
+    cmd_update = build_rollback_command(
+        menu_path="/ip/firewall/filter",
+        action="update",
+        item_id="*1A",
+        before_state={"disabled": False},
+    )
+    assert cmd_update == "/ip/firewall/filter/set [find where .id=*1A] disabled=no"
 
     # Create/put con item_id
     cmd_create_id = build_rollback_command(
@@ -46,7 +54,7 @@ def test_build_rollback_command() -> None:
         action="create",
         item_id="*2",
     )
-    assert cmd_create_id == '/interface/vlan/remove [find .id="*2"]'
+    assert cmd_create_id == "/interface/vlan/remove [find where .id=*2]"
 
     # Create/put con comment en before_state
     cmd_create_comment = build_rollback_command(
@@ -56,12 +64,10 @@ def test_build_rollback_command() -> None:
     )
     assert cmd_create_comment == '/interface/vlan/remove [find comment="my-vlan"]'
 
-    # Create/put sin item_id ni comment: nunca emitir remove [find] sin selector
-    cmd_create_none = build_rollback_command(
-        menu_path="/interface/vlan",
-        action="create",
-    )
-    assert cmd_create_none == ":nothing"
+    # Create/put sin selector ni allow_noop lanza ValueError; con allow_noop=True retorna :nothing
+    with pytest.raises(ValueError, match="allow_noop=False"):
+        build_rollback_command(menu_path="/interface/vlan", action="create")
+    assert build_rollback_command(menu_path="/interface/vlan", action="create", allow_noop=True) == ":nothing"
 
     # Delete
     cmd_delete = build_rollback_command(
@@ -69,16 +75,18 @@ def test_build_rollback_command() -> None:
         action="delete",
         item_id="*3",
     )
-    assert cmd_delete == '/ip/address/set [find .id="*3"] disabled=no'
+    assert cmd_delete == "/ip/address/set [find where .id=*3] disabled=no"
 
-    # Unknown
-    assert build_rollback_command("/menu", "unknown") == ":nothing"
+    # Unknown sin allow_noop lanza ValueError; con allow_noop=True retorna :nothing
+    with pytest.raises(ValueError, match="allow_noop=False"):
+        build_rollback_command("/menu", "unknown")
+    assert build_rollback_command("/menu", "unknown", allow_noop=True) == ":nothing"
 
 
 def test_build_script_payload() -> None:
     payload = build_script_payload(
         job_name="rosgrid-safemode-test",
-        rollback_cli='/ip/address/remove [find .id="*1"]',
+        rollback_cli="/ip/address/remove [find where .id=*1]",
     )
     assert payload["name"] == "rosgrid-safemode-test"
     assert payload["comment"] == "ROSGRID_DEADMAN_SWITCH_AUTO_ROLLBACK"
@@ -88,13 +96,18 @@ def test_build_script_payload() -> None:
 
 
 def test_build_scheduler_payload() -> None:
+    from datetime import datetime
+
     payload = build_scheduler_payload(
         job_name="rosgrid-safemode-test",
-        rollback_cli='/ip/address/remove [find .id="*1"]',
+        rollback_cli="/ip/address/remove [find where .id=*1]",
         interval_seconds=60,
+        router_now=datetime(2026, 11, 28, 14, 0, 0),
     )
     assert payload["name"] == "rosgrid-safemode-test"
-    assert payload["interval"] == "00:01:00"
+    assert payload["start-date"] == "2026-11-28"
+    assert payload["start-time"] == "14:01:00"
+    assert payload["interval"] == "00:00:00"
     assert "on-event" in payload
     assert "/system/script/run" in payload["on-event"]
     assert "/ip/address/remove" in payload["on-event"]
@@ -104,13 +117,15 @@ def test_build_scheduler_payload() -> None:
 @pytest.mark.asyncio
 async def test_inject_deadmans_switch() -> None:
     client = AsyncMock()
+    client.get = AsyncMock(return_value={"date": "2026-11-28", "time": "10:00:00"})
     job_name = await inject_deadmans_switch(
         client=client,
-        rollback_cli='/ip/address/remove [find .id="*1"]',
+        rollback_cli="/ip/address/remove [find where .id=*1]",
         interval_seconds=30,
         job_name="my-job",
     )
     assert job_name == "my-job"
+    client.get.assert_awaited_once_with("/system/clock")
     # Debe haber inyectado script y scheduler
     assert client.put.await_count == 2
     call_args_list = client.put.await_args_list
@@ -118,6 +133,9 @@ async def test_inject_deadmans_switch() -> None:
     assert call_args_list[0][1]["json_data"]["name"] == "my-job"
     assert call_args_list[1][0][0] == "/system/scheduler"
     assert call_args_list[1][1]["json_data"]["name"] == "my-job"
+    assert call_args_list[1][1]["json_data"]["start-date"] == "2026-11-28"
+    assert call_args_list[1][1]["json_data"]["start-time"] == "10:00:30"
+    assert call_args_list[1][1]["json_data"]["interval"] == "00:00:00"
 
 
 @pytest.mark.asyncio
@@ -210,6 +228,7 @@ async def test_execute_rollback_on_router_fallback_script() -> None:
 async def test_execute_with_safemode_success() -> None:
     client = AsyncMock()
     client.get.side_effect = [
+        {"date": "2026-11-28", "time": "21:00:00"},  # inject_deadmans_switch (/system/clock)
         {"name": "AliveRouter"},  # verify_connectivity
         [{".id": "*sched1", "name": "rosgrid-safemode-1"}],  # scheduler
         [{".id": "*script1", "name": "rosgrid-safemode-1"}],  # script
@@ -334,8 +353,8 @@ def test_safemode_anti_injection_escaping_and_single_execution_scheduler() -> No
     sched = build_scheduler_payload(
         job_name="rosgrid-sm-once",
         interval_seconds=60,
-        rollback_cli='/ip/address/set [find .id="*1"] disabled=no',
+        rollback_cli="/ip/address/set [find where .id=*1] disabled=no",
     )
     on_event = sched["on-event"]
-    assert on_event.count('/ip/address/set [find .id="*1"] disabled=no') == 1
+    assert on_event.count("/ip/address/set [find where .id=*1] disabled=no") == 1
     assert ':do { /system/script/run [find name="rosgrid-sm-once"] } on-error={' in on_event

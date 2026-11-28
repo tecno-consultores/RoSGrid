@@ -263,18 +263,18 @@ else
     exit 1
 fi
 
-# Prueba 8: Contrato de Enlace de Red del Receptor Syslog UDP 5514 (no aislado a 127.0.0.1 por defecto)
+# Prueba 8: Contrato de Enlace de Red del Receptor Syslog UDP (no aislado a 127.0.0.1 por defecto)
 SYSLOG_HOST_PORT="${ROSGRID_SYSLOG_PORT:-5514}"
-SYSLOG_BIND_LINE=$(docker port rosgrid_worker_local 5514/udp 2>/dev/null | head -n 1 || true)
+SYSLOG_BIND_LINE=$(docker port rosgrid_worker_local "${SYSLOG_HOST_PORT}/udp" 2>/dev/null | head -n 1 || true)
 if [ -z "$SYSLOG_BIND_LINE" ]; then
-    echo -e "\e[31m[ERROR] El contenedor rosgrid_worker_local no publica el puerto 5514/udp.\e[0m" >&2
+    echo -e "\e[31m[ERROR] El contenedor rosgrid_worker_local no publica el puerto ${SYSLOG_HOST_PORT}/udp.\e[0m" >&2
     exit 1
 fi
 if [ "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}" != "127.0.0.1" ] && [[ "$SYSLOG_BIND_LINE" == 127.0.0.1:* ]]; then
-    echo -e "\e[31m[ERROR] Regresión Syslog: 5514/udp quedó enlazado exclusivamente a loopback (${SYSLOG_BIND_LINE}), bloqueando routers MikroTik externos.\e[0m" >&2
+    echo -e "\e[31m[ERROR] Regresión Syslog: ${SYSLOG_HOST_PORT}/udp quedó enlazado exclusivamente a loopback (${SYSLOG_BIND_LINE}), bloqueando routers MikroTik externos.\e[0m" >&2
     exit 1
 fi
-echo "✔ Receptor Syslog UDP publicado correctamente en el host (${SYSLOG_BIND_LINE} -> 5514/udp)."
+echo "✔ Receptor Syslog UDP publicado correctamente en el host (${SYSLOG_BIND_LINE} -> ${SYSLOG_HOST_PORT}/udp)."
 
 # Fase 5: Aprovisionamiento E2E, Token Bearer MCP y Validación de Contratos
 if [ "$CLEAN_WIZARD" = true ]; then

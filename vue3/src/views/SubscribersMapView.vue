@@ -8,6 +8,7 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useFieldOpsStore } from '@/stores/useFieldOpsStore';
   import { http, ApiError, extractApiErrorMessage } from '@/api/httpClient';
+  import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import type { OpticalBoxDetailItem, SubscriberDeviceItem, RouterItem } from '@/types';
 
   const { t } = useI18n();
@@ -59,9 +60,12 @@
     lock_tech?: string;
   } | null>(null);
 
-  async function loadRouters() {
+  async function loadRouters(isPassive = false) {
     try {
-      const res = await http.get<RouterItem[]>('/api/v1/inventory/routers');
+      const res =
+        isPassive === true
+          ? await http.get<RouterItem[]>('/api/v1/inventory/routers', { passivePoll: true })
+          : await http.get<RouterItem[]>('/api/v1/inventory/routers');
       routers.value = Array.isArray(res.data) ? res.data : [];
     } catch {
       // Preservar estado previo en memoria ante fallo transitorio
@@ -115,10 +119,15 @@
     return 'OPTIMAL';
   }
 
-  async function loadSubscriberDevices() {
+  async function loadSubscriberDevices(isPassive = false) {
     try {
       isLoading.value = true;
-      const res = await http.get<SubscriberDeviceItem[]>('/api/v1/subscriber-devices');
+      const res =
+        isPassive === true
+          ? await http.get<SubscriberDeviceItem[]>('/api/v1/subscriber-devices', {
+              passivePoll: true,
+            })
+          : await http.get<SubscriberDeviceItem[]>('/api/v1/subscriber-devices');
       const items = Array.isArray(res.data) ? res.data : [];
 
       onus.value = items.map((item) => {
@@ -338,13 +347,14 @@
   const isRefreshingMap = ref<boolean>(false);
   let mapAutoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
-  async function handleRefreshSubscribersMap(): Promise<void> {
+  async function handleRefreshSubscribersMap(isPassive = false): Promise<void> {
     if (isRefreshingMap.value) return;
     isRefreshingMap.value = true;
+    const passive = isPassive === true;
     try {
       await Promise.allSettled([
-        loadSubscriberDevices(),
-        loadRouters(),
+        loadSubscriberDevices(passive),
+        loadRouters(passive),
         fieldStore.fetchOpticalBoxes(),
       ]);
     } finally {
@@ -608,7 +618,9 @@
     await handleRefreshSubscribersMap();
     if (isUnmounted) return;
     mapAutoRefreshTimer = setInterval(() => {
-      void handleRefreshSubscribersMap();
+      if (!isPassivePollingPaused.value) {
+        void handleRefreshSubscribersMap(true);
+      }
     }, 30000);
   });
 
@@ -774,7 +786,7 @@
           class="btn-refresh-map"
           :disabled="isRefreshingMap"
           aria-label="Refrescar datos del mapa"
-          @click="handleRefreshSubscribersMap"
+          @click="() => handleRefreshSubscribersMap(false)"
         >
           <span v-if="isRefreshingMap">⏳</span>
           <span v-else>🔄</span>

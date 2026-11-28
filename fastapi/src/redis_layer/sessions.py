@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,16 +15,22 @@ from src.redis_layer.client import get_redis_client
 
 SESSION_TTL_SECONDS = 28800  # 8 horas
 _PRIVILEGED_ROLES = {"SUPERADMIN_GLOBAL", "TENANT_ADMIN", "SUPERVISOR"}
-_LOCAL_RT_LOCKS: dict[str, asyncio.Lock] = {}
+_MAX_LOCAL_RT_LOCKS = 4096
+_LOCAL_RT_LOCKS: OrderedDict[str, asyncio.Lock] = OrderedDict()
 
 
 def _get_rt_family_lock(rt_key: str) -> asyncio.Lock:
     lock = _LOCAL_RT_LOCKS.get(rt_key)
-    if lock is None:
-        lock = asyncio.Lock()
-        if len(_LOCAL_RT_LOCKS) > 4096:
-            _LOCAL_RT_LOCKS.clear()
-        _LOCAL_RT_LOCKS[rt_key] = lock
+    if lock is not None:
+        _LOCAL_RT_LOCKS.move_to_end(rt_key)
+        return lock
+    lock = asyncio.Lock()
+    if len(_LOCAL_RT_LOCKS) >= _MAX_LOCAL_RT_LOCKS:
+        for oldest_key, oldest_lock in list(_LOCAL_RT_LOCKS.items()):
+            if not oldest_lock.locked():
+                _LOCAL_RT_LOCKS.pop(oldest_key, None)
+                break
+    _LOCAL_RT_LOCKS[rt_key] = lock
     return lock
 
 
@@ -134,28 +141,35 @@ async def _should_evict_active_session(redis: Any, tenant_id: str, sid: str) -> 
     return True
 
 
+async def _maybe_await_call(fn: Any, *args: Any) -> Any:
+    if not callable(fn):
+        return None
+    res = fn(*args)
+    return await res if asyncio.iscoroutine(res) else res
+
+
 async def purge_expired_active_sessions(tenant_id: str, user_id: str | None = None) -> int:
-    """Purga miembros expirados de active_sessions preservando sesiones SERVICE_ACCOUNT vivas y limpia user_sessions."""
+    """Purga miembros expirados de active_sessions preservando SERVICE_ACCOUNT y limpia índices huérfanos."""
     redis = get_redis_client()
     active_sess_key = f"rg:{tenant_id}:active_sessions"
     cutoff = float(int(time.time()) - SESSION_TTL_SECONDS)
     removed = 0
     zrangebyscore = getattr(redis, "zrangebyscore", None)
     zrem = getattr(redis, "zrem", None)
+    delete_fn = getattr(redis, "delete", None)
     if callable(zrangebyscore) and callable(zrem):
-        raw_candidates = zrangebyscore(active_sess_key, "-inf", cutoff)
-        candidates = await raw_candidates if asyncio.iscoroutine(raw_candidates) else raw_candidates
+        candidates = await _maybe_await_call(zrangebyscore, active_sess_key, "-inf", cutoff)
         for raw_sid in candidates or ():
             sid = _decode_redis_field(raw_sid)
             if sid and await _should_evict_active_session(redis, tenant_id, sid):
-                res_rem = zrem(active_sess_key, sid)
-                rem_count = await res_rem if asyncio.iscoroutine(res_rem) else res_rem
+                rem_count = await _maybe_await_call(zrem, active_sess_key, sid)
+                await _maybe_await_call(delete_fn, f"rg:sess_idx:{sid}")
                 removed += int(rem_count) if isinstance(rem_count, int) else 1
     else:
         zremrange = getattr(redis, "zremrangebyscore", None)
         if callable(zremrange):
-            res = zremrange(active_sess_key, "-inf", cutoff)
-            removed = int(await res if asyncio.iscoroutine(res) else res)
+            res = await _maybe_await_call(zremrange, active_sess_key, "-inf", cutoff)
+            removed = int(res) if res is not None else 0
     if user_id:
         user_sess_key = f"rg:{tenant_id}:user_sessions:{user_id}"
         members = await redis.smembers(user_sess_key)
@@ -163,6 +177,8 @@ async def purge_expired_active_sessions(tenant_id: str, user_id: str | None = No
             sid = raw_sid.decode("utf-8") if isinstance(raw_sid, bytes) else str(raw_sid)
             if not await redis.exists(f"rg:{tenant_id}:sess:{sid}"):
                 await redis.srem(user_sess_key, sid)
+                await _maybe_await_call(zrem, active_sess_key, sid)
+                await _maybe_await_call(delete_fn, f"rg:sess_idx:{sid}")
     return removed
 
 
@@ -195,6 +211,7 @@ async def validate_and_touch_session_activity(
     role: str,
     *,
     current_view_path: str | None = None,
+    touch_activity: bool = True,
     redis_client: Any = None,
 ) -> tuple[bool, str | None]:
     """Valida idle_timeout_seconds (600s admin / 900s operador) y renueva last_activity_at en KeyDB."""
@@ -233,6 +250,9 @@ async def validate_and_touch_session_activity(
             reason=f"Sesión expirada por inactividad STIG ({idle_limit}s)",
         )
         return False, "Sesión expirada por inactividad (timeout STIG excedido)"
+
+    if not touch_activity:
+        return True, None
 
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(now_epoch)))
     touch_mapping: dict[str, str] = {

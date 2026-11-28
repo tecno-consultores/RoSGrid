@@ -162,11 +162,17 @@
       formatter: (row: Record<string, unknown>) => {
         const r = row as unknown as RouterItem;
         if (r.cpu_load_percent == null) return '—';
-        const warn = r.effective_cpu_warning_pct ?? authStore.tenantFeatures.cpu_warning_threshold_pct ?? 75;
-        const crit = r.effective_cpu_critical_pct ?? authStore.tenantFeatures.cpu_critical_threshold_pct ?? 90;
+        const warn =
+          r.effective_cpu_warning_pct ?? authStore.tenantFeatures.cpu_warning_threshold_pct ?? 75;
+        const crit =
+          r.effective_cpu_critical_pct ?? authStore.tenantFeatures.cpu_critical_threshold_pct ?? 90;
         const sev =
           r.cpu_severity ||
-          (r.cpu_load_percent >= crit ? 'CRITICAL' : r.cpu_load_percent >= warn ? 'WARNING' : 'NORMAL');
+          (r.cpu_load_percent >= crit
+            ? 'CRITICAL'
+            : r.cpu_load_percent >= warn
+              ? 'WARNING'
+              : 'NORMAL');
         const symbol = sev === 'CRITICAL' ? '◆' : sev === 'WARNING' ? '▲' : '●';
         return `${symbol} ${r.cpu_load_percent}%`;
       },
@@ -848,7 +854,11 @@
               {{ t('common.cancel', 'Cancelar') }}
             </button>
             <button type="submit" class="btn btn-primary" :disabled="isSavingCpuThresholds">
-              {{ isSavingCpuThresholds ? t('common.saving', 'Guardando...') : t('common.save', 'Guardar') }}
+              {{
+                isSavingCpuThresholds
+                  ? t('common.saving', 'Guardando...')
+                  : t('common.save', 'Guardar')
+              }}
             </button>
           </div>
         </form>

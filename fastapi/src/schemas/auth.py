@@ -38,6 +38,8 @@ class LoginStep1Response(BaseModel):
     challenge_id: str
     tenant_slug: str
     next_step: str  # "VERIFY_2FA_TOTP" | "ENROLL_2FA_REQUIRED"
+    totp_secret: str | None = None
+    qr_uri: str | None = None
     totp_provisioning_uri: str | None = None
     expires_in_seconds: int = 180
 
@@ -46,7 +48,7 @@ class Verify2FARequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     challenge_id: str
-    totp_code: str = Field(..., min_length=6, max_length=10)
+    totp_code: str = Field(..., min_length=6, max_length=32)
 
 
 class UserProfileResponse(BaseModel):
@@ -60,6 +62,9 @@ class UserProfileResponse(BaseModel):
     tenant_slug: str
     tenant_name: str
     has_all_routers_access: bool
+    totp_enabled: bool = False
+    feature_flags_override: dict[str, str] = Field(default_factory=dict)
+    assigned_router_ids: list[uuid.UUID] = Field(default_factory=list)
     features: dict[str, Any] = Field(default_factory=dict)
     last_login_at: str | None = None
     last_login_ip: str | None = None

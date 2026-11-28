@@ -99,7 +99,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
         api_username: 'rosgrid_admin',
         current_password: 'SecretMikrotikKey#2026', // qa-secret-fixture-ok
         previous_password: 'PreviousSecret#123', // qa-secret-fixture-ok
-        auto_purge_seconds: 30,
+        display_ttl_seconds: 30,
       },
       headers: new Headers(),
     });
@@ -185,9 +185,11 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await stepupFormsOk[stepupFormsOk.length - 1].trigger('submit');
     await flushPromises();
     expect(wrapper.emitted('rotated')).toBeTruthy();
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/vault/rotate-now', {
-      totp_code: '123456',
-    });
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/inventory/routers/r-vault-1/vault/rotate-now',
+      { totp_code: '123456' },
+      { skipAuthRefresh: true },
+    );
 
     // Re-pin SSL con rechazo
     vi.spyOn(http, 'post').mockRejectedValueOnce({
@@ -207,7 +209,11 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.find('.btn-op--repin').trigger('click');
     await flushPromises();
     expect(wrapper.emitted('repinned')).toBeTruthy();
-    expect(repinSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/repin-ssl');
+    expect(repinSpy).toHaveBeenCalledWith(
+      '/api/v1/inventory/routers/r-vault-1/repin-ssl',
+      undefined,
+      { skipAuthRefresh: true },
+    );
 
     // Cerrar modal
     await wrapper.find('.btn-close').trigger('click');
@@ -245,7 +251,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       data: {
         api_username: 'rosgrid_admin',
         current_password: 'RealSecurePassword123!', // qa-secret-fixture-ok
-        auto_purge_seconds: 30,
+        display_ttl_seconds: 30,
       },
     });
     await wrapper.find('.stepup-form').trigger('submit');
@@ -377,7 +383,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       api_username: 'rosgrid_admin',
       current_password: 'SecretValueOne#2026', // qa-secret-fixture-ok
       previous_password: 'PrevValueOne#2026', // qa-secret-fixture-ok
-      auto_purge_seconds: 3,
+      display_ttl_seconds: 3,
     };
     let resolveReveal!: (v: ApiResponse<unknown>) => void;
     postSpy.mockImplementationOnce(
@@ -399,10 +405,14 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     resolveReveal({ status: 200, headers: new Headers(), data: vaultPayload });
     await flushPromises();
 
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-vault-1/vault/reveal', {
-      reason: 'Auditoría BGP',
-      totp_code: '654321',
-    });
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/inventory/routers/r-vault-1/vault/reveal',
+      {
+        reason: 'Auditoría BGP',
+        totp_code: '654321',
+      },
+      { skipAuthRefresh: true },
+    );
     expect(wrapper.find('.timer-seconds').text()).toBe('3s');
     expect(wrapper.find('.btn-copy').text()).toBe('Copiar');
 

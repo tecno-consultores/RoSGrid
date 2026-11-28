@@ -158,7 +158,7 @@ def _parse_forwarded_for(raw_header: str | None) -> str | None:
 
 
 def extract_client_ip(request: Any) -> str:
-    """Extrae la IP real del cliente respetando ROSGRID_TRUSTED_PROXIES (X-Real-IP / X-Forwarded-For)."""
+    """Extrae la IP real del cliente respetando ROSGRID_TRUSTED_PROXIES (X-Forwarded-For / X-Real-IP)."""
     if request is None:
         return _LOOPBACK_ACTOR_IP
     client = getattr(request, "client", None)
@@ -168,8 +168,24 @@ def extract_client_ip(request: Any) -> str:
     if not _is_trusted_proxy_ip(peer_host):
         return peer_host
     headers = getattr(request, "headers", {})
-    forwarded = _parse_valid_ip_header(headers.get("X-Real-IP")) or _parse_forwarded_for(headers.get("X-Forwarded-For"))
+    forwarded = _parse_forwarded_for(headers.get("X-Forwarded-For")) or _parse_valid_ip_header(headers.get("X-Real-IP"))
     return forwarded or peer_host
+
+
+def extract_forwarded_proto(request: Any) -> str:
+    """Resuelve el protocolo real (http/https) respetando X-Forwarded-Proto solo desde proxies de confianza."""
+    if request is None:
+        return "http"
+    client = getattr(request, "client", None)
+    peer_host = getattr(client, "host", None) if client else None
+    if isinstance(peer_host, str) and _is_trusted_proxy_ip(peer_host):
+        headers = getattr(request, "headers", {})
+        raw_proto = headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto") or ""
+        proto = str(raw_proto).split(",")[0].strip().lower()
+        if proto in ("http", "https"):
+            return proto
+    scheme = str(getattr(getattr(request, "url", None), "scheme", "") or "").strip().lower()
+    return scheme if scheme in ("http", "https") else "http"
 
 
 def _safe_parse_uuid(raw_val: Any, default: uuid.UUID | None = None) -> uuid.UUID | None:

@@ -281,7 +281,7 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
           'Error al reiniciar 2FA con Step-Up.',
         );
 
-        // Éxito en reset-2fa
+        // Éxito en reset-2fa hacia otro operador (envía admin_totp_code + skipAuthRefresh)
         const resetPostSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
           status: 200,
           data: { success: true },
@@ -290,10 +290,36 @@ describe('UsersAndPermissionsView.vue — Gestión de 11 Roles y Matriz RBAC', (
 
         modal.vm.$emit('submit-totp', '123456');
         await flushPromises();
-        expect(resetPostSpy).toHaveBeenCalledWith('/api/v1/users/u-01/reset-2fa', {
-          admin_totp_code: '123456',
-        });
+        expect(resetPostSpy).toHaveBeenCalledWith(
+          '/api/v1/users/u-01/reset-2fa',
+          { admin_totp_code: '123456' },
+          { skipAuthRefresh: true },
+        );
         expect(wrapper.find('.banner--success').text()).toContain('2FA reiniciado con éxito');
+
+        // Auto-reset 2FA cuando el objetivo coincide con authStore.user.id (envía totp_code)
+        const authStore = useAuthStore();
+        authStore.user = {
+          id: 'u-01',
+          username: 'admin1',
+          email: 'admin1@rosgrid.local',
+          role: 'TENANT_ADMIN',
+          tenant_id: 't-1',
+          tenant_slug: 'corp',
+          totp_enabled: true,
+        };
+        const selfResetSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+          status: 200,
+          data: { success: true },
+          headers: new Headers(),
+        });
+        modal.vm.$emit('submit-totp', '654321');
+        await flushPromises();
+        expect(selfResetSpy).toHaveBeenCalledWith(
+          '/api/v1/users/u-01/reset-2fa',
+          { totp_code: '654321' },
+          { skipAuthRefresh: true },
+        );
 
         // Avanzar timers para limpiar mensaje de éxito
         vi.advanceTimersByTime(5000);

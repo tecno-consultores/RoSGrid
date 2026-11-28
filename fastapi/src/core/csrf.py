@@ -75,18 +75,29 @@ def validate_csrf_token(
     return hmac.compare_digest(signature, expected_sig)
 
 
+def _parse_origin_base(origin: str) -> tuple[str, str]:
+    parsed = urlparse(origin)
+    netloc = parsed.netloc.lower()
+    scheme = parsed.scheme.lower()
+    base = f"{scheme}://{netloc}" if scheme and netloc else ""
+    return netloc, base
+
+
 def _is_same_origin_request(request: Request) -> bool:
     sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    origin = (request.headers.get("Origin") or "").strip()
+    allowed_origins = [o.rstrip("/").lower() for o in settings.cors_origins_list if o != "*"]
+    origin_netloc, origin_base = _parse_origin_base(origin) if origin else ("", "")
+
+    if sec_fetch_site in ("same-site", "cross-site"):
+        return bool(origin_base and origin_base in allowed_origins)
     if sec_fetch_site and sec_fetch_site != "same-origin":
         return False
 
-    origin = (request.headers.get("Origin") or "").strip()
     if origin:
-        parsed_origin = urlparse(origin)
-        origin_netloc = parsed_origin.netloc.lower()
         req_host = (request.headers.get("Host") or request.url.netloc or "").strip().lower()
-        allowed_origins = [o.lower() for o in settings.cors_origins_list if o != "*"]
-        origin_base = f"{parsed_origin.scheme.lower()}://{origin_netloc}"
+        if not origin_base:
+            return False
         if req_host and origin_netloc != req_host and origin_base not in allowed_origins:
             return False
     return True

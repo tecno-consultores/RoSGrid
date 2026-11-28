@@ -208,4 +208,36 @@ describe('RouterSyslogTerminalView.vue — Hito 23.5 Consola Syslog en Vivo', ()
       'KeyDB unreachable',
     );
   });
+
+  it('envía { passivePoll: true } en ticks automáticos y pausa polling cuando isUserIdle es true', async () => {
+    vi.useFakeTimers();
+    const { isUserIdle, resetIdleGuardState } = await import('@/composables/useIdleSessionGuard');
+    resetIdleGuardState();
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      data: { router_id: ROUTER_ID, total_events: 0, critical_count: 0, events: [] },
+    } as unknown as ApiResponse);
+
+    const wrapper = mount(RouterSyslogTerminalView);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith(`/api/v1/routers/${ROUTER_ID}/syslog?limit=500`);
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith(`/api/v1/routers/${ROUTER_ID}/syslog?limit=500`, {
+      passivePoll: true,
+    });
+
+    const callsBeforeIdle = getSpy.mock.calls.length;
+    isUserIdle.value = true;
+    await vi.advanceTimersByTimeAsync(6_000);
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBe(callsBeforeIdle);
+
+    resetIdleGuardState();
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
 });

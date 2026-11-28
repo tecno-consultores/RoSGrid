@@ -322,10 +322,18 @@ class FakeAsyncRedis:
 
     async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
         keys = [str(k) for k in keys_and_args[:numkeys]]
+        args = [str(a) for a in keys_and_args[numkeys:]]
         if not keys:
             return 0
         primary = keys[0]
         self._purge_if_expired(primary)
+        script_norm = script.lower().replace("'", '"')
+        if "get" in script_norm and "keys[1]" in script_norm and "argv[1]" in script_norm and "==" in script_norm:
+            expected = args[0] if args else None
+            current = self.strings.get(primary)
+            if current is None or expected is None or current != expected:
+                return 0
+            return await self.delete(primary)
         existed = (
             primary in self.strings
             or primary in self.hashes

@@ -5,8 +5,10 @@
 
 import asyncio
 import logging
+import re
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.mikrotik.client import (
@@ -15,7 +17,7 @@ from src.mikrotik.client import (
     MikrotikRestClient,
     MikrotikTimeoutError,
 )
-from src.mikrotik.normalizers import format_routeros_duration
+from src.mikrotik.normalizers import format_routeros_duration as format_routeros_duration
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +69,7 @@ class SafeModeError(MikrotikClientError):
 class SafeModeRollbackTriggeredError(SafeModeError):
     """Lanzada cuando un cambio corta la conectividad y se delega la reversión al scheduler."""
 
-    def __init__(self, job_name: str, interval_seconds: int):
+    def __init__(self, job_name: str, interval_seconds: int) -> None:
         self.job_name = job_name
         self.interval_seconds = interval_seconds
         super().__init__(
@@ -139,9 +141,23 @@ def _extract_writable_pairs(
     return items
 
 
+_ROS_HEX_ID_RE = re.compile(r"^\*[0-9A-Fa-f]+$")
+
+
+def _format_id_selector(item_id: str) -> str:
+    """Formatea un selector RouterOS v7 compatible con internal ID (*1A) o nombre."""
+    raw = str(item_id).strip()
+    if _ROS_HEX_ID_RE.match(raw):
+        return f"[find where .id={raw}]"
+    safe_id = _escape_ros_selector_val(raw)
+    if raw.startswith("*"):
+        return f'[find where .id="{safe_id}"]'
+    return f'[find name="{safe_id}"]'
+
+
 def _build_set_command(
     clean_menu: str,
-    item_id: str,
+    item_id: str | None,
     before_state: dict[str, Any],
     mutated_keys: set[str] | list[str] | None = None,
 ) -> str:
@@ -153,8 +169,11 @@ def _build_set_command(
                 prev_val = before_state.get(norm_k, before_state.get(mk, ""))
                 items.append(f"{norm_k}={_format_cli_val(prev_val)}")
     params_str = " ".join(items)
-    safe_id = _escape_ros_selector_val(str(item_id))
-    target_selector = f'[find .id="{safe_id}"]' if str(item_id).startswith("*") else f'[find name="{safe_id}"]'
+    if not params_str:
+        return ":nothing"
+    if not item_id:
+        return f"/{clean_menu}/set {params_str}".strip()
+    target_selector = _format_id_selector(str(item_id))
     return f"/{clean_menu}/set {target_selector} {params_str}".strip()
 
 
@@ -197,7 +216,7 @@ def _format_selector_scalar(val: Any) -> str:
 
 def _build_create_command(clean_menu: str, item_id: str | None, before_state: dict[str, Any] | None) -> str:
     if item_id:
-        return f'/{clean_menu}/remove [find .id="{_escape_ros_selector_val(str(item_id))}"]'
+        return f"/{clean_menu}/remove {_format_id_selector(str(item_id))}"
     if before_state:
         norm_state = {_normalize_ros_key(k): v for k, v in before_state.items() if v is not None and str(v) != ""}
         name = norm_state.get("name")
@@ -236,8 +255,7 @@ def _build_delete_command(clean_menu: str, item_id: str, before_state: dict[str,
         items = _extract_writable_pairs(before_state)
         if items:
             return f"/{clean_menu}/add {' '.join(items)}"
-    safe_id = _escape_ros_selector_val(str(item_id))
-    return f'/{clean_menu}/set [find .id="{safe_id}"] disabled=no'
+    return f"/{clean_menu}/set {_format_id_selector(str(item_id))} disabled=no"
 
 
 def build_rollback_command(
@@ -246,17 +264,24 @@ def build_rollback_command(
     item_id: str | None = None,
     before_state: dict[str, Any] | None = None,
     mutated_keys: set[str] | list[str] | None = None,
+    allow_noop: bool = False,
 ) -> str:
     """Construye la instrucción CLI de RouterOS para revertir una operación de Safe Mode."""
     clean_menu = menu_path.strip("/")
     act = action.lower()
-    if act in {"set", "modify", "patch"} and item_id and before_state is not None:
-        return _build_set_command(clean_menu, item_id, before_state, mutated_keys=mutated_keys)
-    if act in {"create", "put", "add"}:
-        return _build_create_command(clean_menu, item_id, before_state)
-    if act in {"delete", "remove"} and item_id:
-        return _build_delete_command(clean_menu, item_id, before_state)
-    return ":nothing"
+    cmd = ":nothing"
+    if act in {"set", "modify", "patch", "update", "update_singleton"} and before_state is not None:
+        cmd = _build_set_command(clean_menu, item_id, before_state, mutated_keys=mutated_keys)
+    elif act in {"create", "put", "add"}:
+        cmd = _build_create_command(clean_menu, item_id, before_state)
+    elif act in {"delete", "remove"} and item_id:
+        cmd = _build_delete_command(clean_menu, item_id, before_state)
+
+    if cmd == ":nothing" and not allow_noop:
+        raise ValueError(
+            f"No se pudo construir comando de rollback para '/{clean_menu}' acción '{action}' (allow_noop=False)."
+        )
+    return cmd
 
 
 def build_script_payload(job_name: str, rollback_cli: str) -> dict[str, Any]:
@@ -273,13 +298,32 @@ def build_script_payload(job_name: str, rollback_cli: str) -> dict[str, Any]:
     }
 
 
+def _parse_ros_clock(clock_raw: Any) -> datetime | None:
+    """Extrae fecha/hora actual del router desde GET /system/clock."""
+    entry = clock_raw[0] if isinstance(clock_raw, list) and clock_raw else clock_raw
+    if not isinstance(entry, dict):
+        return None
+    date_str = str(entry.get("date") or "").strip()
+    time_str = str(entry.get("time") or "").strip()
+    if not date_str or not time_str:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%b/%d/%Y %H:%M:%S"):
+        try:
+            return datetime.strptime(f"{date_str} {time_str}", fmt)
+        except ValueError:
+            continue
+    return None
+
+
 def build_scheduler_payload(
     job_name: str,
     rollback_cli: str,
     interval_seconds: int = 60,
+    router_now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Genera el payload para crear el /system/scheduler de reversión automática."""
-    interval_str = format_routeros_duration(interval_seconds)
+    """Genera el payload para crear el /system/scheduler de reversión automática única."""
+    base_dt = router_now if router_now is not None else datetime.now(UTC)
+    fire_dt = base_dt + timedelta(seconds=max(1, int(interval_seconds)))
     on_event = (
         f':do {{ /system/script/run [find name="{job_name}"] }} on-error={{ :do {{ {rollback_cli} }} on-error={{}} }}; '
         f':do {{ /system/scheduler/remove [find name="{job_name}"] }} on-error={{}}; '
@@ -287,8 +331,9 @@ def build_scheduler_payload(
     )
     return {
         "name": job_name,
-        "start-time": "startup",
-        "interval": interval_str,
+        "start-date": fire_dt.strftime("%Y-%m-%d"),
+        "start-time": fire_dt.strftime("%H:%M:%S"),
+        "interval": "00:00:00",
         "comment": "ROSGRID_DEADMAN_SWITCH_AUTO_ROLLBACK",
         "on-event": on_event,
     }
@@ -308,7 +353,14 @@ async def inject_deadmans_switch(
     except Exception as exc:
         logger.debug("Creación opcional de /system/script '%s' omitida: %s", name, exc)
 
-    payload = build_scheduler_payload(name, rollback_cli, interval_seconds)
+    router_now: datetime | None = None
+    try:
+        clock_raw = await client.get("/system/clock")
+        router_now = _parse_ros_clock(clock_raw)
+    except Exception as exc:
+        logger.debug("No se pudo consultar /system/clock, usando reloj UTC local: %s", exc)
+
+    payload = build_scheduler_payload(name, rollback_cli, interval_seconds, router_now=router_now)
     await client.put("/system/scheduler", json_data=payload)
     logger.info("SafeMode script+scheduler '%s' inyectado con intervalo %ds", name, interval_seconds)
     return name
@@ -374,7 +426,7 @@ async def execute_rollback_on_router(
     clean_menu = menu.strip("/")
     act = action.lower()
     try:
-        if act in {"set", "modify", "patch"} and item_id and before_state:
+        if act in {"set", "modify", "patch", "update", "update_singleton"} and before_state:
             restore_payload: dict[str, Any] = {}
             target_keys = mutated_keys or list(before_state.keys())
             for k in target_keys:
@@ -382,7 +434,11 @@ async def execute_rollback_on_router(
                 if norm_k not in _READONLY_ROS_KEYS and (norm_k in before_state or k in before_state):
                     restore_payload[norm_k] = before_state.get(norm_k, before_state.get(k))
             if restore_payload:
-                await client.patch(f"/{clean_menu}/{item_id}", json_data=restore_payload)
+                target_url = f"/{clean_menu}/{item_id}" if item_id else f"/{clean_menu}/set"
+                if item_id:
+                    await client.patch(target_url, json_data=restore_payload)
+                else:
+                    await client.post(target_url, json_data=restore_payload)
                 reverted = True
         elif act in {"create", "put", "add"} and item_id:
             await client.delete(f"/{clean_menu}/{item_id}")

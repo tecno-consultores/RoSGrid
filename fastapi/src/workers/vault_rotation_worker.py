@@ -4,6 +4,8 @@
 """Worker 4: Rotación Automática Transaccional de Credenciales API de la Bóveda Criptográfica."""
 
 import asyncio
+import base64
+import json
 import logging
 import secrets
 import string
@@ -16,9 +18,10 @@ from sqlalchemy.orm import selectinload
 
 from src.core.audit import write_audit_log
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
-from src.db.session import async_session_maker
+from src.db.session import async_session_maker, set_tenant_context
 from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
-from src.models.inventory import Router, RouterCredentialsVault
+from src.models.core import Tenant, TenantStatusEnum
+from src.models.inventory import Router, RouterAdminStateEnum, RouterCredentialsVault
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +130,38 @@ async def _revert_router_password(
         logger.error("No se pudo revertir contraseña en RouterOS %s tras fallo de commit: %s", display_name, rev_exc)
 
 
+async def _store_pending_rotation_candidate(
+    tenant_id: Any,
+    router_id: Any,
+    enc_tuple: tuple[bytes, bytes, bytes],
+) -> None:
+    try:
+        from src.redis_layer.client import get_redis_client
+
+        redis = get_redis_client()
+        if not redis:
+            return
+        payload = {
+            "ct": base64.b64encode(enc_tuple[0]).decode("ascii"),
+            "iv": base64.b64encode(enc_tuple[1]).decode("ascii"),
+            "tag": base64.b64encode(enc_tuple[2]).decode("ascii"),
+        }
+        await redis.set(f"rg:{tenant_id}:vault_rot_pending:{router_id}", json.dumps(payload), ex=300)
+    except Exception:
+        pass
+
+
+async def _clear_pending_rotation_candidate(tenant_id: Any, router_id: Any) -> None:
+    try:
+        from src.redis_layer.client import get_redis_client
+
+        redis = get_redis_client()
+        if redis:
+            await redis.delete(f"rg:{tenant_id}:vault_rot_pending:{router_id}")
+    except Exception:
+        pass
+
+
 async def _persist_rotation_failure(
     session: Any,
     vault: RouterCredentialsVault,
@@ -134,8 +169,14 @@ async def _persist_rotation_failure(
 ) -> None:
     try:
         await session.rollback()
+        if isinstance(session, AsyncSession):
+            await set_tenant_context(session, None, is_superadmin=True)
     except Exception:
         pass
+    await _clear_pending_rotation_candidate(
+        getattr(router_obj, "tenant_id", None),
+        getattr(router_obj, "id", None),
+    )
     attached_vault = await _reload_attached_vault(session, vault, getattr(router_obj, "id", None))
     attempt = await _record_vault_failure_attempt(
         getattr(router_obj, "tenant_id", None),
@@ -169,10 +210,8 @@ async def _rotate_single_vault(
             vault.current_password_tag,
         )
 
-        # Fase 1 anti-lockout: persistir credencial pendiente en previous_password antes de mutar RouterOS
-        vault.previous_password_ciphertext = new_tuple[0]
-        vault.previous_password_iv = new_tuple[1]
-        vault.previous_password_tag = new_tuple[2]
+        # Fase 1: resguardar candidato cifrado en KeyDB sin sobrescribir previous_password_* antes del PATCH
+        await _store_pending_rotation_candidate(router_obj.tenant_id, router_obj.id, new_tuple)
         vault.last_rotation_status = "PENDING"
         await session.commit()
 
@@ -180,7 +219,7 @@ async def _rotate_single_vault(
         await client.patch(f"user/{vault.api_username}", {"password": new_password})
         ros_password_updated = True
 
-        # Fase 2: promover nueva credencial a current_password y registrar respaldo anterior
+        # Fase 2: confirmar nueva credencial en current_password y mover orig_current a previous_password
         _apply_encrypted_vault_fields(vault, current_tuple=new_tuple, previous_tuple=orig_current)
         vault.last_rotated_at = now_utc
         interval = vault.rotation_interval_days or 30
@@ -200,6 +239,7 @@ async def _rotate_single_vault(
             status_code=200,
         )
         await session.commit()
+        await _clear_pending_rotation_candidate(router_obj.tenant_id, router_obj.id)
         await _clear_vault_failure_attempt(router_obj.tenant_id, router_obj.id)
     except Exception as exc:
         logger.error("Fallo al rotar contraseña en MikroTik %s: %s", router_obj.display_name, exc)
@@ -213,23 +253,29 @@ async def _rotate_single_vault(
 
 
 async def run_vault_rotation_cycle() -> None:
-    """Busca credenciales vencidas y ejecuta cada rotación en una AsyncSession independiente."""
-    from src.db.session import set_tenant_context
-
+    """Busca credenciales vencidas de tenants activos y routers no retirados en sesiones aisladas."""
     now_utc = datetime.now(UTC)
     async with async_session_maker() as session:
         if isinstance(session, AsyncSession):
             await set_tenant_context(session, None, is_superadmin=True)
         stmt = (
             select(RouterCredentialsVault)
+            .join(Router, RouterCredentialsVault.router_id == Router.id)
+            .join(Tenant, Router.tenant_id == Tenant.id)
             .options(selectinload(RouterCredentialsVault.router))
             .where(
                 RouterCredentialsVault.auto_rotate_enabled.is_(True),
                 RouterCredentialsVault.next_rotation_due_at <= now_utc,
+                Tenant.status == TenantStatusEnum.ACTIVE,
+                Router.admin_state != RouterAdminStateEnum.RETIRED,
             )
         )
         vaults = (await session.execute(stmt)).scalars().all()
-        targets = [(v.router_id, v.router.tenant_id, v) for v in vaults if v.router]
+        targets = [
+            (v.router_id, v.router.tenant_id, v)
+            for v in vaults
+            if v.router and getattr(v.router, "admin_state", None) != RouterAdminStateEnum.RETIRED
+        ]
 
     for router_id, tenant_id, fallback_vault in targets:
         async with async_session_maker() as v_session:

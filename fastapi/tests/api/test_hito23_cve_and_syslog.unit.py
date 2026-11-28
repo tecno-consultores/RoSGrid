@@ -1082,7 +1082,9 @@ def test_compose_syslog_udp_bind_contract_and_db_isolation() -> None:
         workspace_root / "docker-compose.prod.yml",
         workspace_root / "docker-compose.prod.local.yml",
     )
-    expected_re = re.compile(r'-\s*"\$\{ROSGRID_SYSLOG_BIND_IP:-0\.0\.0\.0\}:\$\{ROSGRID_SYSLOG_PORT:-5514\}:5514/udp"')
+    expected_re = re.compile(
+        r'-\s*"\$\{ROSGRID_SYSLOG_BIND_IP:-0\.0\.0\.0\}:\$\{ROSGRID_SYSLOG_PORT:-5514\}(?::(?:\$\{ROSGRID_SYSLOG_PORT:-5514\}|5514))?/udp"'
+    )
 
     for compose_path in compose_files:
         assert compose_path.is_file(), f"Archivo Compose ausente: {compose_path}"

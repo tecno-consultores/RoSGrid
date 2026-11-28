@@ -63,7 +63,7 @@ class CreateTenantRequest(BaseModel):
     max_routers_quota: int = Field(100, gt=0, le=2_147_483_647)
     max_users_quota: int = Field(50, gt=0, le=2_147_483_647)
     require_2fa_all_users: bool = True
-    default_safemode_seconds: int = Field(60, ge=10, le=300)
+    default_safemode_seconds: int = Field(60, ge=15, le=300)
     hq_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     hq_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
 
@@ -140,7 +140,7 @@ class UpdateTenantRequest(UpdateTenantFeaturesRequest):
     max_routers_quota: int | None = Field(None, gt=0, le=2_147_483_647)
     max_users_quota: int | None = Field(None, gt=0, le=2_147_483_647)
     require_2fa_all_users: bool | None = None
-    default_safemode_seconds: int | None = Field(None, ge=10, le=300)
+    default_safemode_seconds: int | None = Field(None, ge=15, le=300)
 
     @field_validator("slug", "name", "tax_id", mode="before")
     @classmethod

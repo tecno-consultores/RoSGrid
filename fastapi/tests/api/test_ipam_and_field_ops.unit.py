@@ -12,7 +12,7 @@ from src.api.v1.auth import create_jwt_access_token
 from src.db.session import get_tenant_db_session
 from src.main import app
 from src.models.core import SystemRoleEnum
-from src.models.inventory import Router, RouterAdminStateEnum, RouterNetworkRoleEnum
+from src.models.inventory import Router, RouterAdminStateEnum, RouterCredentialsVault, RouterNetworkRoleEnum
 from src.models.ipam import (
     CustomerService,
     CustomerServiceStatusEnum,
@@ -516,13 +516,21 @@ async def test_ipam_customer_services_and_sync_mikrotik(
         assert resp_list.status_code == 200
         assert len(resp_list.json()) >= 1
 
-        # 3. Sincronizar desde MikroTik con Mock
+        # 3. Sin bóveda configurada -> 503 fail-closed (prohibido fallback admin/"")
+        resp_no_vault = await async_client.post(
+            f"/api/v1/ipam/sync-mikrotik/{router_id}",
+            headers=make_headers(token),
+        )
+        assert resp_no_vault.status_code == 503
+
+        # 3b. Sincronizar desde MikroTik con bóveda configurada y Mock
+        mock_db.routers[0].vault = RouterCredentialsVault(router_id=router_id, api_username="vault_admin")
         mock_client = AsyncMock()
         mock_client.get.return_value = [{"address": "172.16.10.1/24", "interface": "ether2"}]
         mock_client.__aenter__.return_value = mock_client
         mock_client.__aexit__.return_value = None
 
-        with patch("src.api.v1.ipam.MikrotikRestClient", return_value=mock_client):
+        with patch("src.api.v1.ipam._create_client_from_vault", return_value=mock_client):
             resp_sync = await async_client.post(
                 f"/api/v1/ipam/sync-mikrotik/{router_id}",
                 headers=make_headers(token),
@@ -560,7 +568,7 @@ async def test_ipam_customer_services_and_sync_mikrotik(
         mock_client2.__aenter__.return_value = mock_client2
         mock_client2.__aexit__.return_value = None
 
-        with patch("src.api.v1.ipam.MikrotikRestClient", return_value=mock_client2):
+        with patch("src.api.v1.ipam._create_client_from_vault", return_value=mock_client2):
             resp_sync2 = await async_client.post(
                 f"/api/v1/ipam/sync-mikrotik/{router_id}",
                 headers=make_headers(token),

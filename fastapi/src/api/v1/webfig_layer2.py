@@ -74,6 +74,13 @@ _FORBIDDEN_L2_PREFIXES = (
     "system/backup/load",
     "system/script",
     "import",
+    "certificate",
+    "file",
+    "tool/fetch",
+    "ip/ssh",
+    "ip/cloud",
+    "system/package",
+    "system/routerboard/settings",
 )
 
 _GLOBAL_L2_WRITE_ROLES = {
@@ -1411,7 +1418,7 @@ async def _execute_bulk_on_client(
 
     effective_safemode = enable_safemode or await is_auto_safemode_enforced(tenant_id)
     if effective_safemode:
-        await execute_safe_mutation(client, validated_path, f"bulk_{action}", _batch_action)
+        await execute_safe_mutation(client, validated_path, f"bulk_{action}", _batch_action, allow_noop=True)
     else:
         await _batch_action()
 
@@ -1717,7 +1724,11 @@ async def execute_command(
             or (descriptor.requires_safemode if descriptor else False)
             or await is_auto_safemode_enforced(tenant_id)
         )
-        res = await execute_safe_mutation(client, target_ep, "rpc", _rpc_call) if use_sm else await _rpc_call()
+        res = (
+            await execute_safe_mutation(client, target_ep, "rpc", _rpc_call, allow_noop=True)
+            if use_sm
+            else await _rpc_call()
+        )
     finally:
         await client.close()
     await invalidate_webfig_cache(from_deps_redis(), uuid.UUID(claims["tid"]), router_id, clean_path)

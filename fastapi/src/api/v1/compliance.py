@@ -372,7 +372,11 @@ async def revert_config_drift(
             return await apply_revert_baseline(client, baseline_content)
 
         safe_res = await execute_safe_mutation(
-            client=client, menu="/compliance", action="revert", coro_fn=_apply_revert
+            client=client,
+            menu="/compliance",
+            action="revert",
+            coro_fn=_apply_revert,
+            allow_noop=True,
         )
     except HTTPException:
         raise
@@ -590,6 +594,29 @@ async def _persist_cis_applied_codes(tenant_id: uuid.UUID, router_id: uuid.UUID,
         logger.warning("No se pudo persistir en KeyDB cis_applied: %s", exc)
 
 
+async def _resolve_post_harden_audit_score(
+    router_id: uuid.UUID,
+    db: AsyncSession,
+    claims: dict[str, Any],
+) -> tuple[int, bool]:
+    """Re-ejecuta run_cis_audit real tras auto-hardening sin fabricar puntuaciones."""
+    try:
+        reaudit = await run_cis_audit(router_id, db=db, claims=claims)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Re-auditoría CIS post-hardening diferida para %s: %s", router_id, exc)
+        return 0, True
+    unreachable = (
+        reaudit.total_directives > 0
+        and reaudit.passed_directives == 0
+        and any("inalcanzable" in d.finding.lower() for d in reaudit.directives)
+    )
+    if unreachable:
+        return 0, True
+    return reaudit.security_score, False
+
+
 @router.post(
     "/cis-audit/{router_id}/auto-harden",
     response_model=CisAutoHardenResponse,
@@ -616,7 +643,12 @@ async def auto_harden_router(
         if payload.directive_codes_to_apply
         else list(enabled_rules_map.keys())
     )
-    secrets_cfg = resolve_harden_secrets(target_codes, payload.backup_encryption_password, payload.ospf_auth_key)
+    secrets_cfg = resolve_harden_secrets(
+        target_codes,
+        payload.backup_encryption_password,
+        payload.ospf_auth_key,
+        bgp_md5_key=getattr(payload, "bgp_md5_key", None),
+    )
 
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     harden_result: dict[str, Any] = {}
@@ -626,7 +658,11 @@ async def auto_harden_router(
             return await apply_cis_hardening_directives(client, target_codes, secrets_cfg)
 
         raw_res = await execute_safe_mutation(
-            client=client, menu="/compliance", action="auto_harden", coro_fn=_apply_cis
+            client=client,
+            menu="/compliance",
+            action="auto_harden",
+            coro_fn=_apply_cis,
+            allow_noop=True,
         )
         if isinstance(raw_res, dict):
             harden_result = raw_res
@@ -648,13 +684,9 @@ async def auto_harden_router(
     else:
         succeeded_codes = [c for c in target_codes if c in CIS_REMEDIATION_HANDLERS and c in enabled_rules_map]
     await _persist_cis_applied_codes(tenant_id, router_id, succeeded_codes)
-    applied_weight = sum(enabled_rules_map[c].weight for c in succeeded_codes)
-    new_score = (
-        100
-        if (payload.directive_codes_to_apply is None and not harden_result.get("failed_codes"))
-        else min(100, 65 + applied_weight)
-    )
+    new_score, pending_reaudit = await _resolve_post_harden_audit_score(router_id, db, claims)
     applied_cmds = [enabled_rules_map[c].remediation_cmd for c in succeeded_codes]
+    precondition_codes = harden_result.get("precondition_required_codes", [])
     actor = build_audit_actor(claims, request)
     log_entry = await write_audit_log(
         session=db,
@@ -668,8 +700,13 @@ async def auto_harden_router(
         event_action="AUTO_HARDEN_ROUTER",
         router_id=router_obj.id,
         router_display_name=router_obj.display_name,
-        before_state={"security_score": 65},
-        after_state={"security_score": new_score, "directives_applied": len(applied_cmds)},
+        before_state={"security_score": 0},
+        after_state={
+            "security_score": new_score,
+            "pending_reaudit": pending_reaudit,
+            "directives_applied": len(applied_cmds),
+            "precondition_required_codes": precondition_codes,
+        },
         status_code=200,
     )
     await db.commit()

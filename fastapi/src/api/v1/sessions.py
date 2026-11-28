@@ -2,10 +2,11 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import json
+import time
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,9 @@ from src.db.session import get_db_session, set_tenant_context
 from src.models.core import SystemRoleEnum, User
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import (
+    _is_long_lived_service_session,
+    _parse_activity_epoch,
+    get_role_idle_timeout_seconds,
     kill_all_user_sessions,
     kill_session,
     purge_expired_active_sessions,
@@ -28,6 +32,24 @@ from src.schemas.sessions import (
 )
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
+
+
+def _decode_sess_val(val: Any) -> str:
+    if val is None:
+        return ""
+    return val.decode("utf-8") if isinstance(val, bytes) else str(val)
+
+
+def _is_session_idle_expired(sess_data: dict[Any, Any]) -> bool:
+    if _is_long_lived_service_session(sess_data):
+        return False
+    role_str = _decode_sess_val(sess_data.get("role") or sess_data.get(b"role")).upper()
+    if role_str == SystemRoleEnum.SERVICE_ACCOUNT.value:
+        return False
+    raw_idle = _decode_sess_val(sess_data.get("idle_timeout_seconds") or sess_data.get(b"idle_timeout_seconds"))
+    idle_limit = int(raw_idle) if raw_idle.isdigit() else get_role_idle_timeout_seconds(role_str)
+    last_epoch = _parse_activity_epoch(sess_data.get("last_activity_at") or sess_data.get(b"last_activity_at"))
+    return idle_limit > 0 and last_epoch is not None and (time.time() - last_epoch) > float(idle_limit)
 
 
 @router.get(
@@ -56,6 +78,14 @@ async def list_active_sessions(
         sess_data = await redis.hgetall(f"rg:{tenant_id}:sess:{sid_str}")
         if not sess_data:
             await redis.zrem(f"rg:{tenant_id}:active_sessions", sid_str)
+            continue
+        if _is_session_idle_expired(sess_data):
+            await kill_session(
+                tenant_id,
+                sid_str,
+                killed_by="IDLE_TIMEOUT",
+                reason="Sesión expirada por inactividad STIG",
+            )
             continue
         if sess_data:
             is_sa = str(sess_data.get("is_service_account", "")).lower() in ("true", "1")
@@ -99,12 +129,36 @@ async def list_active_sessions(
     return ActiveSessionsListResponse(total_active_sessions=len(items), items=items)
 
 
+async def _assert_not_terminating_superadmin_in_redis(
+    redis: Any,
+    tenant_id: str,
+    user_id: uuid.UUID,
+    is_sa: bool,
+) -> None:
+    if is_sa or redis is None or not hasattr(redis, "smembers") or not hasattr(redis, "hgetall"):
+        return
+    members = await redis.smembers(f"rg:{tenant_id}:user_sessions:{user_id}")
+    for raw_sid in members or ():
+        sid_str = _decode_sess_val(raw_sid)
+        if not sid_str:
+            continue
+        sess_meta = await redis.hgetall(f"rg:{tenant_id}:sess:{sid_str}")
+        if isinstance(sess_meta, dict):
+            sess_role = _decode_sess_val(sess_meta.get("role") or sess_meta.get(b"role"))
+            if sess_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Solo un SUPERADMIN_GLOBAL puede revocar las sesiones de un Superadministrador.",
+                )
+
+
 @router.delete(
     "/{session_id}",
     dependencies=[Depends(require_action("VIEW_ACTIVE_SESSIONS_KILLSWITCH"))],
 )
 async def terminate_session(
     session_id: str,
+    reason: Annotated[str | None, Query(max_length=255)] = None,
     body: TerminateSessionRequest | None = None,
     request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(
@@ -130,8 +184,8 @@ async def terminate_session(
                     detail="Solo un SUPERADMIN_GLOBAL puede revocar sesiones de un Superadministrador.",
                 )
 
-    reason = body.reason if body else "Revocación manual por el Administrador"
-    success = await kill_session(tenant_id, session_id, killed_by=claims["sub"], reason=reason)
+    clean_reason = (body.reason if body and body.reason else None) or reason or "Revocación manual por el Administrador"
+    success = await kill_session(tenant_id, session_id, killed_by=claims["sub"], reason=clean_reason)
     if not success:
         raise HTTPException(status_code=404, detail="Sesión no encontrada o ya finalizada")
     if db is not None and hasattr(db, "add"):
@@ -147,7 +201,7 @@ async def terminate_session(
             actor_ip=get_client_ip(request),
             event_category="SECURITY",
             event_action="SESSION_TERMINATED",
-            after_state={"terminated_session_id": session_id, "reason": reason},
+            after_state={"terminated_session_id": session_id, "reason": clean_reason},
             status_code=200,
         )
         await db.commit()
@@ -160,6 +214,7 @@ async def terminate_session(
 )
 async def terminate_all_user_sessions(
     user_id: uuid.UUID,
+    reason: Annotated[str | None, Query(max_length=255)] = None,
     request: Request = None,  # type: ignore[assignment]
     claims: dict[str, Any] = Depends(
         require_roles(
@@ -173,17 +228,22 @@ async def terminate_all_user_sessions(
     tenant_id = claims["tid"]
     is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
     if db is not None and hasattr(db, "execute"):
-        await set_tenant_context(db, uuid.UUID(str(tenant_id)), is_superadmin=is_sa)
-        target_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        await set_tenant_context(db, uuid.UUID(str(tenant_id)), is_superadmin=True)
+        try:
+            target_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        finally:
+            await set_tenant_context(db, uuid.UUID(str(tenant_id)), is_superadmin=is_sa)
         if isinstance(target_user, User) and target_user.role == SystemRoleEnum.SUPERADMIN_GLOBAL and not is_sa:
             raise HTTPException(
                 status_code=403,
                 detail="Solo un SUPERADMIN_GLOBAL puede revocar las sesiones de un Superadministrador.",
             )
 
-    count = await kill_all_user_sessions(
-        tenant_id, str(user_id), killed_by=claims["sub"], reason="Revocación global de sesiones"
-    )
+    redis = get_redis_client()
+    await _assert_not_terminating_superadmin_in_redis(redis, str(tenant_id), user_id, is_sa)
+
+    clean_reason = reason or "Revocación global de sesiones"
+    count = await kill_all_user_sessions(tenant_id, str(user_id), killed_by=claims["sub"], reason=clean_reason)
     if db is not None and hasattr(db, "add"):
         actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         await write_audit_log(
@@ -195,7 +255,7 @@ async def terminate_all_user_sessions(
             actor_ip=get_client_ip(request),
             event_category="SECURITY",
             event_action="USER_ALL_SESSIONS_TERMINATED",
-            after_state={"target_user_id": str(user_id), "revoked_count": count},
+            after_state={"target_user_id": str(user_id), "revoked_count": count, "reason": clean_reason},
             status_code=200,
         )
         await db.commit()

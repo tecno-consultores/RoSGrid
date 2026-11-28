@@ -16,7 +16,7 @@ class MockWebSocket {
   public readyState = 0; // CONNECTING
   public onopen: (() => void) | null = null;
   public onmessage: ((event: { data: string }) => void) | null = null;
-  public onclose: (() => void) | null = null;
+  public onclose: ((ev?: CloseEvent) => void) | null = null;
   public onerror: (() => void) | null = null;
 
   constructor(public url: string) {
@@ -437,6 +437,18 @@ describe('useNocEventsStore — WebSocket Global & Alertas NOC', () => {
     expect(store.isConnected).toBe(true);
 
     window.dispatchEvent(new CustomEvent('rosgrid:session-expired'));
+    expect(store.isConnected).toBe(false);
+
+    // Cierre WebSocket con código 4401/4403 detiene reconexión y dispara SESSION_KILLED
+    const { useAuthStore } = await import('@/stores/useAuthStore');
+    const authStore = useAuthStore();
+    const revokedSpy = vi.spyOn(authStore, 'handleSessionRevoked');
+    store.connectEventsWebSocket('ws://localhost:8000/ws/test');
+    vi.advanceTimersByTime(20);
+    expect(store.isConnected).toBe(true);
+    const activeSocket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    activeSocket?.onclose?.({ code: 4401 } as CloseEvent);
+    expect(revokedSpy).toHaveBeenCalledWith('SESSION_KILLED');
     expect(store.isConnected).toBe(false);
 
     getSpy.mockRestore();

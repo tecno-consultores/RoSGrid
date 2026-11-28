@@ -66,14 +66,19 @@ export interface UserInfo {
   id: string;
   email: string;
   username: string;
+  full_name?: string;
   tenant_id: string;
   tenant_slug: string;
+  tenant_name?: string;
   role: SystemRole;
+  has_all_routers_access?: boolean;
   totp_enabled: boolean;
   assigned_router_ids?: string[];
   features?: Partial<TenantFeatureFlags>;
   tenant_feature_flags?: Partial<TenantFeatureFlags> | Record<string, boolean>;
   feature_flags_override?: Record<string, string>;
+  last_login_at?: string | null;
+  last_login_ip?: string | null;
 }
 
 export type TableDensityMode = 'auto' | 'compact' | 'comfortable';
@@ -276,7 +281,7 @@ export interface VaultSecretData {
   previous_password?: string;
   last_rotated_at?: string;
   next_rotation_due_at?: string;
-  auto_purge_seconds: number;
+  display_ttl_seconds: number;
 }
 
 export interface SfpOpticalDdmInfo {

@@ -30,6 +30,9 @@ export const defaultTenantFeatures: TenantFeatureFlags = {
   cve_scanner_enabled: true,
   prometheus_fleet_exporter_enabled: true,
   rogue_dhcp_enabled: true,
+  onboarding_completed: false,
+  hq_latitude: 10.4806,
+  hq_longitude: -66.9036,
   cpu_warning_threshold_pct: 75,
   cpu_critical_threshold_pct: 90,
   cpu_sustained_cycles: 4,
@@ -480,6 +483,15 @@ export const ROLE_POLICY_MATRIX: Record<SystemRole, Record<PolicyActionKey, Poli
   },
 };
 
+function resolveInitialTenantFeatures(userInfo: UserInfo | null): Partial<TenantFeatureFlags> {
+  if (!userInfo) return {};
+  return {
+    ...defaultTenantFeatures,
+    ...((userInfo.tenant_feature_flags as Partial<TenantFeatureFlags>) || {}),
+    ...(userInfo.features || {}),
+  };
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const storage = getSafeLocalStorage();
   const initialUser = getStoredUser();
@@ -487,9 +499,7 @@ export const useAuthStore = defineStore('auth', () => {
   const tenantSlug = ref<string | null>(initialUser?.tenant_slug ?? null);
   const currentRole = ref<SystemRole | null>(initialUser?.role ?? null);
   const tenantFeatures = ref<Partial<TenantFeatureFlags>>(
-    (initialUser?.tenant_feature_flags as Partial<TenantFeatureFlags>) ||
-      initialUser?.features ||
-      {},
+    resolveInitialTenantFeatures(initialUser),
   );
   const csrfToken = ref<string | null>(storage ? storage.getItem('rosgrid_csrf') : null);
   const sessionId = ref<string | null>(storage ? storage.getItem('rosgrid_session_id') : null);
@@ -506,11 +516,7 @@ export const useAuthStore = defineStore('auth', () => {
         user.value = nextUser;
         currentRole.value = nextUser?.role ?? null;
         tenantSlug.value = nextUser?.tenant_slug ?? null;
-        tenantFeatures.value = {
-          ...((nextUser?.tenant_feature_flags as Partial<TenantFeatureFlags>) ||
-            nextUser?.features ||
-            {}),
-        };
+        tenantFeatures.value = resolveInitialTenantFeatures(nextUser);
         if (!nextUser) {
           csrfToken.value = null;
           sessionId.value = null;
@@ -550,11 +556,7 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = userInfo;
     currentRole.value = userInfo.role;
     tenantSlug.value = userInfo.tenant_slug;
-    tenantFeatures.value = {
-      ...((userInfo.tenant_feature_flags as Partial<TenantFeatureFlags>) ||
-        userInfo.features ||
-        {}),
-    };
+    tenantFeatures.value = resolveInitialTenantFeatures(userInfo);
     saveSafeStorageItem('rosgrid_user', JSON.stringify(userInfo));
     if (token) {
       csrfToken.value = token;
@@ -722,6 +724,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function handleSessionRevoked(reason = 'SESSION_KILLED'): void {
+    forceKillSwitchLogout(reason);
+  }
+
+  async function logout(): Promise<void> {
+    try {
+      await http.post('/api/v1/auth/logout', {}, { skipAuthRefresh: true });
+    } catch {
+      // Ignora fallos de red en logout para garantizar limpieza local
+    } finally {
+      clearAuth();
+    }
+  }
+
   async function switchTenant(targetTenantId: string): Promise<boolean> {
     try {
       const res = await http.post<{
@@ -767,5 +783,7 @@ export const useAuthStore = defineStore('auth', () => {
     canUseUserFeature,
     hasCapability,
     forceKillSwitchLogout,
+    handleSessionRevoked,
+    logout,
   };
 });

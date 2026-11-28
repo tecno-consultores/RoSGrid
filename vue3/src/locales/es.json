@@ -353,6 +353,7 @@
     "err_no_target_selected": "Seleccione un abonado u orden de campo válida antes de certificar la instalación.",
     "err_invalid_signature_svg": "La firma digital o los datos de certificación fueron rechazados por validación de seguridad (422).",
     "err_certify_generic": "Error al certificar instalación en auditoría WORM",
+    "err_endpoint360_missing_target": "El abonado seleccionado requiere router e IP asignada para ejecutar el diagnóstico 360°.",
     "msg_worm_locked": "Orden certificada y sellada en auditoría WORM. No admite recertificación.",
     "btn_already_certified": "🔒 Orden Certificada (WORM)",
     "btn_certifying": "⏳ Certificando...",
@@ -4261,5 +4262,13 @@
   "password_policy": {
     "err_min_length": "La contraseña debe tener al menos 15 caracteres (DISA STIG V-222536).",
     "err_complexity": "La contraseña debe incluir mayúsculas, minúsculas, números y caracteres especiales (DISA STIG V-222537..V-222540)."
+  },
+  "idle_guard": {
+    "title": "Sesión próxima a expirar por inactividad",
+    "description": "Por seguridad operativa (STIG), tu sesión se cerrará automáticamente si no confirmas actividad.",
+    "remaining_label": "Tiempo restante:",
+    "btn_logout": "Cerrar sesión",
+    "btn_extending": "Renovando...",
+    "btn_continue": "Continuar sesión"
   }
 }

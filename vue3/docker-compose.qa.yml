@@ -151,7 +151,7 @@ services:
     profiles:
       - observability
     command:
-      - "-nginx.scrape-uri=http://ui-prod:8080/stub_status"
+      - "-nginx.scrape-uri=http://ui-prod:8081/stub_status"
     ports:
       - "127.0.0.1:9113:9113"
     depends_on:

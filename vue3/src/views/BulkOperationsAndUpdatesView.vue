@@ -747,6 +747,7 @@
           safety_stop_threshold_percent: safetyStopThreshold.value,
           totp_code: totpCode,
         },
+        { skipAuthRefresh: true },
       );
       const itemResult = Array.isArray(res.data?.results)
         ? (res.data.results.find((item) => item.router_id === router.id) ?? res.data.results[0])
@@ -804,6 +805,7 @@
           safety_stop_threshold_percent: safetyStopThreshold.value,
           totp_code: totpCode,
         },
+        { skipAuthRefresh: true },
       );
       const resultsById = new Map<string, RosUpdateExecutionItemResult>();
       if (Array.isArray(res.data?.results)) {

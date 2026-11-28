@@ -237,4 +237,71 @@ describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes
     expect(wrapper.find('.view-title').text()).toContain('IPAM Manager & Subscriber Services');
     expect(wrapper.findAll(TAB_BTN_CLS)[3].text()).toContain('Bandwidth Plans (QoS)');
   });
+
+  it('omite pppoe_username cuando service_type es STATIC/DHCP y lo incluye en PPPOE (Contrato 6)', async () => {
+    const ipamStore = useIpamStore();
+    const invStore = useInventoryStore();
+    const ROUTER_IPAM_ID = 'r-ipam-1';
+
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchCustomerServices').mockResolvedValue();
+    vi.spyOn(invStore, 'fetchRouters').mockImplementation(async () => {
+      invStore.routers = [
+        {
+          id: ROUTER_IPAM_ID,
+          tenant_id: 't-1',
+          display_name: 'Core-1',
+          ip_address: '10.0.0.1',
+          network_role: 'BNG',
+          is_reachable: true,
+        } as never,
+      ];
+    });
+    const createSubSpy = vi
+      .spyOn(ipamStore, 'createCustomerService')
+      .mockResolvedValue({} as never);
+
+    const wrapper = mount(IpamManagementView);
+    await flushPromises();
+
+    await wrapper.findAll(TAB_BTN_CLS)[1].trigger('click');
+    const regBtn = wrapper.findAll('button').find((b) => b.text().includes('Registrar'));
+    expect(regBtn).toBeDefined();
+    await regBtn!.trigger('click');
+    await flushPromises();
+
+    // 1. STATIC sin pppoe_username
+    await wrapper.find('#sub-r').setValue(ROUTER_IPAM_ID);
+    await wrapper.find('#sub-name').setValue('Cliente Estatico');
+    await wrapper.find('#sub-type').setValue('STATIC');
+    await wrapper.find('#sub-ipv4').setValue('10.10.10.50');
+    await wrapper.find('form.modal-body').trigger('submit');
+    await flushPromises();
+
+    expect(createSubSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service_type: 'STATIC',
+        pppoe_username: undefined,
+      }),
+    );
+
+    // 2. PPPOE con pppoe_username real
+    createSubSpy.mockClear();
+    await regBtn!.trigger('click');
+    await flushPromises();
+    await wrapper.find('#sub-r').setValue(ROUTER_IPAM_ID);
+    await wrapper.find('#sub-name').setValue('Cliente PPPoE');
+    await wrapper.find('#sub-type').setValue('PPPOE');
+    await wrapper.find('#sub-user').setValue('  usr_pppoe_01  ');
+    await wrapper.find('form.modal-body').trigger('submit');
+    await flushPromises();
+
+    expect(createSubSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service_type: 'PPPOE',
+        pppoe_username: 'usr_pppoe_01',
+      }),
+    );
+  });
 });

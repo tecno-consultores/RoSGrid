@@ -54,7 +54,7 @@ def generate_direct_token() -> str:
     import asyncio
     from sqlalchemy import select
     from src.api.v1.auth import create_jwt_access_token
-    from src.db.session import async_session_maker
+    from src.db.session import async_session_maker, set_tenant_context
     from src.models.core import Tenant, User
     from src.redis_layer.sessions import create_session
 
@@ -66,6 +66,7 @@ def generate_direct_token() -> str:
         full_name = SMOKE_FULL_NAME
         try:
             async with async_session_maker() as session:
+                await set_tenant_context(session, None, is_superadmin=True)
                 u_res = await session.execute(select(User).where(User.role == "SUPERADMIN_GLOBAL").limit(1))
                 u_obj = u_res.scalar_one_or_none()
                 if u_obj:

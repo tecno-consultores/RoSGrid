@@ -74,10 +74,7 @@
     },
     {
       id: 'CPU_RECOVERED',
-      label: t(
-        'notifications_channels.events.CPU_RECOVERED',
-        'Recuperación de CPU (Normalizada)',
-      ),
+      label: t('notifications_channels.events.CPU_RECOVERED', 'Recuperación de CPU (Normalizada)'),
     },
     {
       id: 'SSL_MISMATCH',

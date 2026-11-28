@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import hashlib
+import hmac
 import inspect
 import json
 import logging
@@ -19,7 +20,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import extract_token_from_request, get_client_ip, get_current_user_claims
-from src.core.audit import _ZERO_TENANT_UUID, write_audit_log
+from src.core.audit import _ZERO_TENANT_UUID, extract_forwarded_proto, write_audit_log
 from src.core.config import is_dev_environment, settings
 from src.core.crypto import (
     decrypt_aes_gcm,
@@ -32,7 +33,7 @@ from src.core.crypto import (
 )
 from src.core.csrf import generate_csrf_token
 from src.db.session import get_db_session, set_tenant_context
-from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
+from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User, UserRouterPermission
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import (
     CLOSING_GRACE_PERIOD_SECONDS,
@@ -41,6 +42,7 @@ from src.redis_layer.sessions import (
     kill_session,
     mark_session_closing,
     rotate_refresh_token,
+    validate_and_touch_session_activity,
 )
 from src.schemas.auth import (
     AuthSessionResponse,
@@ -57,6 +59,7 @@ from src.schemas.auth import (
     UserProfileResponse,
     Verify2FARequest,
 )
+from src.schemas.tenants import TENANT_FEATURE_DEFAULTS
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 logger = logging.getLogger(__name__)
@@ -296,10 +299,55 @@ return 1
 """
 
 
+def _resolve_is_secure_request(request: Request | None) -> bool:
+    if request is None:
+        return False
+    return extract_forwarded_proto(request) == "https"
+
+
+def _hash_recovery_code(user_id: uuid.UUID, clean_code: str) -> str:
+    msg = f"recovery:{user_id}:{clean_code}".encode("utf-8")
+    digest = hmac.new(settings.ROSGRID_JWT_SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    return f"hmac-v1:{digest}"
+
+
+def _match_recovery_code(user_id: uuid.UUID, clean_code: str, stored_hashes: list[str]) -> str | None:
+    expected_hmac = _hash_recovery_code(user_id, clean_code)
+    legacy_sha = hashlib.sha256(clean_code.encode("utf-8")).hexdigest()
+    for candidate in stored_hashes:
+        if candidate.startswith("hmac-v1:") and hmac.compare_digest(candidate, expected_hmac):
+            return candidate
+        if not candidate.startswith("hmac-v1:") and hmac.compare_digest(candidate, legacy_sha):
+            return candidate
+    return None
+
+
+async def _enforce_ip_rate_limit(request: Request | None, action: str, limit: int, window_seconds: int) -> None:
+    if request is None:
+        return
+    redis = get_redis_client()
+    incr_fn = getattr(redis, "incr", None)
+    if not callable(incr_fn):
+        return
+    ip_addr = get_client_ip(request)
+    rl_key = f"rg:rl:{action}:{ip_addr}"
+    res = incr_fn(rl_key)
+    count = await res if inspect.isawaitable(res) else res
+    if count == 1 and hasattr(redis, "expire"):
+        exp_res = redis.expire(rl_key, window_seconds)
+        if inspect.isawaitable(exp_res):
+            await exp_res
+    if isinstance(count, int) and count > limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados intentos desde esta dirección IP. Intenta nuevamente más tarde.",
+        )
+
+
 async def _dispatch_preauth_challenge(redis: Any, tenant: Tenant, user: User) -> LoginStep1Response:
     challenge_id = secrets.token_hex(16)
     preauth_key = f"rg:{tenant.id}:preauth:{challenge_id}"
-    ttl_sec = min(_PREAUTH_TTL_SECONDS, 300)
+    ttl_sec = min(_PREAUTH_TTL_SECONDS, 180)
     await redis.set(f"rg:preauth_idx:{challenge_id}", str(tenant.id), ex=ttl_sec)
 
     if not user.totp_enabled:
@@ -319,6 +367,8 @@ async def _dispatch_preauth_challenge(redis: Any, tenant: Tenant, user: User) ->
             challenge_id=challenge_id,
             tenant_slug=tenant.slug,
             next_step="ENROLL_2FA_REQUIRED",
+            totp_secret=secret,
+            qr_uri=uri,
             totp_provisioning_uri=uri,
             expires_in_seconds=ttl_sec,
         )
@@ -347,6 +397,7 @@ async def login_step1(
     request: Request,
     db: AsyncSession = Depends(get_db_session),
 ) -> LoginStep1Response:
+    await _enforce_ip_rate_limit(request, "login", 15, 60)
     tenant = await _get_active_tenant(db, body.tenant_slug)
     await set_tenant_context(db, tenant.id, is_superadmin=False)
 
@@ -487,12 +538,12 @@ async def _execute_2fa_enrollment(db: AsyncSession, user: User, code: str, secre
 
 async def _execute_2fa_verification(db: AsyncSession, user: User, code: str, aad: bytes) -> None:
     clean_code = code.strip().upper()
-    code_hash = hashlib.sha256(clean_code.encode("utf-8")).hexdigest()
 
-    # 1. Comprobar si coincide con un código de recuperación de emergencia
-    current_hashes = list(user.totp_recovery_codes_hashes or [])
-    if code_hash in current_hashes:
-        current_hashes.remove(code_hash)
+    # 1. Comprobar si coincide con un código de recuperación de emergencia (HMAC-SHA256 o legado SHA-256)
+    current_hashes = [str(h) for h in (user.totp_recovery_codes_hashes or [])]
+    matched_hash = _match_recovery_code(user.id, clean_code, current_hashes)
+    if matched_hash is not None:
+        current_hashes.remove(matched_hash)
         user.totp_recovery_codes_hashes = current_hashes
         await db.commit()
         return
@@ -514,45 +565,75 @@ async def _execute_2fa_verification(db: AsyncSession, user: User, code: str, aad
             raise HTTPException(status_code=401, detail="Código 2FA ya utilizado recientemente")
 
 
-def _extract_tenant_features(tenant: Tenant) -> dict[str, Any]:
-    features_dict: dict[str, Any] = {
-        "isp_module_enabled": True,
-        "bgp_looking_glass_enabled": False,
-        "sfp_ddm_telemetry_enabled": True,
-        "ipfix_analytics_enabled": False,
-        "enforce_maker_checker": True,
-        "auto_safemode_enforced": True,
-        "ai_mcp_integration_enabled": True,
-        "nightly_backups_enabled": True,
-        "outbound_webhooks_enabled": True,
-        "config_drift_monitoring_enabled": False,
-        "cis_audit_enabled": True,
-        "sdwan_orchestrator_enabled": False,
-        "capsman_wifi_enabled": False,
-        "sla_tracker_enabled": False,
-        "l2_topology_enabled": True,
-        "syslog_collector_enabled": True,
-        "cve_scanner_enabled": True,
-        "prometheus_fleet_exporter_enabled": True,
-        "rogue_dhcp_enabled": True,
-        "onboarding_completed": False,
-        "mass_outage_threshold": 10,
-        "default_locale": "es",
-        "hq_latitude": 10.4806,
-        "hq_longitude": -66.9036,
-    }
-    for key in list(features_dict.keys()):
-        val = getattr(tenant, key, None)
-        if val is not None:
-            if key in ("hq_latitude", "hq_longitude"):
-                val = float(val)
-            features_dict[key] = val
+def _extract_tenant_features(tenant: Tenant | None) -> dict[str, Any]:
+    features_dict: dict[str, Any] = dict(TENANT_FEATURE_DEFAULTS)
+    if tenant is not None:
+        for key in list(features_dict.keys()):
+            val = getattr(tenant, key, None)
+            if val is not None:
+                if key in ("hq_latitude", "hq_longitude"):
+                    val = float(val)
+                features_dict[key] = val
 
-    custom_features = getattr(tenant, "features", None)
-    if isinstance(custom_features, dict):
-        features_dict.update(custom_features)
+        custom_features = getattr(tenant, "features", None)
+        if isinstance(custom_features, dict):
+            features_dict.update(custom_features)
 
     return features_dict
+
+
+async def _fetch_assigned_router_ids(db: AsyncSession | None, user: User) -> list[uuid.UUID]:
+    if bool(getattr(user, "has_all_routers_access", False)) or db is None or not hasattr(db, "scalars"):
+        return []
+    try:
+        rows = (
+            await db.scalars(
+                select(UserRouterPermission.router_id).where(
+                    UserRouterPermission.user_id == user.id,
+                    UserRouterPermission.tenant_id == user.tenant_id,
+                )
+            )
+        ).all()
+        return [r for r in rows if isinstance(r, uuid.UUID)]
+    except Exception:
+        return []
+
+
+def _normalize_feature_overrides(raw_overrides: Any) -> dict[str, str]:
+    if not isinstance(raw_overrides, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw_overrides.items()}
+
+
+async def _build_user_profile_response(
+    *,
+    db: AsyncSession | None,
+    user: User,
+    tenant_id: uuid.UUID,
+    tenant_slug: str,
+    tenant_name: str,
+    features: dict[str, Any],
+    last_login_at: str | None,
+    last_login_ip: str | None,
+) -> UserProfileResponse:
+    assigned_router_ids = await _fetch_assigned_router_ids(db, user)
+    return UserProfileResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+        tenant_id=tenant_id,
+        tenant_slug=tenant_slug,
+        tenant_name=tenant_name,
+        has_all_routers_access=user.has_all_routers_access,
+        totp_enabled=bool(getattr(user, "totp_enabled", False)),
+        feature_flags_override=_normalize_feature_overrides(getattr(user, "feature_flags_override", None)),
+        assigned_router_ids=assigned_router_ids,
+        features=features,
+        last_login_at=last_login_at,
+        last_login_ip=last_login_ip,
+    )
 
 
 async def _build_auth_session_response(
@@ -607,7 +688,13 @@ async def _build_auth_session_response(
         preferred_username=user.username,
     )
     csrf_token = generate_csrf_token(session_id, str(tenant_id))
-    set_auth_cookies(response, access_token, initial_rt, csrf_token, is_secure=(request.url.scheme == "https"))
+    set_auth_cookies(
+        response,
+        access_token,
+        initial_rt,
+        csrf_token,
+        is_secure=_resolve_is_secure_request(request),
+    )
 
     last_login_dt = user.last_login_at
     prev_login_iso = last_login_dt.isoformat() if last_login_dt is not None else None
@@ -632,22 +719,20 @@ async def _build_auth_session_response(
             request=request,
         )
 
+    user_profile = await _build_user_profile_response(
+        db=db,
+        user=user,
+        tenant_id=tenant_id,
+        tenant_slug=tenant_slug,
+        tenant_name=tenant_name,
+        features=features or dict(TENANT_FEATURE_DEFAULTS),
+        last_login_at=prev_login_iso,
+        last_login_ip=prev_login_ip,
+    )
+
     return AuthSessionResponse(
         session_id=session_id,
-        user=UserProfileResponse(
-            id=user.id,
-            username=user.username,
-            email=user.email,
-            full_name=user.full_name,
-            role=user.role,
-            tenant_id=tenant_id,
-            tenant_slug=tenant_slug,
-            tenant_name=tenant_name,
-            has_all_routers_access=user.has_all_routers_access,
-            features=features or {},
-            last_login_at=prev_login_iso,
-            last_login_ip=prev_login_ip,
-        ),
+        user=user_profile,
         csrf_token=csrf_token,
     )
 
@@ -794,12 +879,53 @@ def _resolve_role_enum(raw_role: Any) -> SystemRoleEnum:
         return SystemRoleEnum.AUDITOR
 
 
+async def _load_refresh_db_entities(
+    db: AsyncSession,
+    tid_uuid: uuid.UUID | None,
+    uid_uuid: uuid.UUID | None,
+    tenant_id: str,
+    session_id: str,
+    role: str,
+    all_r: bool,
+    username: str,
+) -> tuple[User | None, Tenant | None, str, bool, str]:
+    if tid_uuid is None or uid_uuid is None:
+        return None, None, role, all_r, username
+    db_user: User | None = None
+    db_tenant: Tenant | None = None
+    try:
+        await set_tenant_context(db, tid_uuid, is_superadmin=(role == SystemRoleEnum.SUPERADMIN_GLOBAL.value))
+        if hasattr(db, "get"):
+            maybe_user = await db.get(User, uid_uuid)
+            if isinstance(maybe_user, User):
+                db_user = maybe_user
+                if not db_user.is_active or db_user.is_locked:
+                    await kill_session(tenant_id, session_id, killed_by="SYSTEM_SECURITY", reason="Usuario inactivo")
+                    raise HTTPException(status_code=401, detail="Cuenta de usuario inactiva o bloqueada")
+                role = db_user.role.value if hasattr(db_user.role, "value") else str(db_user.role)
+                all_r = bool(db_user.has_all_routers_access)
+                if db_user.username:
+                    username = db_user.username
+            maybe_tenant = await db.get(Tenant, tid_uuid)
+            if isinstance(maybe_tenant, Tenant):
+                db_tenant = maybe_tenant
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error de base de datos validando refresh token para sesión %s: %s", session_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Base de datos no disponible para validar la sesión",
+        ) from exc
+    return db_user, db_tenant, role, all_r, username
+
+
 @router.post("/refresh")
 async def refresh_access_token(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db_session),
-) -> dict[str, str]:
+) -> dict[str, Any]:
     rt, token = _extract_refresh_cookies(request)
     claims = _decode_refresh_claims(token)
 
@@ -823,42 +949,38 @@ async def refresh_access_token(
     if not sess_data:
         raise HTTPException(status_code=401, detail="Sesión revocada o finalizada")
 
+    is_valid_idle, idle_err = await validate_and_touch_session_activity(
+        tenant_id,
+        session_id,
+        role,
+        touch_activity=True,
+        redis_client=redis,
+    )
+    if not is_valid_idle:
+        raise HTTPException(status_code=401, detail=idle_err or "Sesión expirada por inactividad STIG")
+
     if sess_data.get("role"):
         role = str(sess_data["role"])
     username = str(
         sess_data.get("username") or claims.get("preferred_username") or claims.get("username") or ""
     ).strip()
 
-    try:
-        tid_uuid = uuid.UUID(str(tenant_id))
-        uid_uuid = uuid.UUID(str(user_id))
-        await set_tenant_context(db, tid_uuid, is_superadmin=(role == SystemRoleEnum.SUPERADMIN_GLOBAL.value))
-        if hasattr(db, "get"):
-            db_user = await db.get(User, uid_uuid)
-            if isinstance(db_user, User):
-                if not db_user.is_active or db_user.is_locked:
-                    await kill_session(tenant_id, session_id, killed_by="SYSTEM_SECURITY", reason="Usuario inactivo")
-                    raise HTTPException(status_code=401, detail="Cuenta de usuario inactiva o bloqueada")
-                role = db_user.role.value if hasattr(db_user.role, "value") else str(db_user.role)
-                all_r = bool(db_user.has_all_routers_access)
-                if db_user.username:
-                    username = db_user.username
-    except HTTPException:
-        raise
-    except Exception:
-        pass
+    tid_uuid = _parse_optional_uuid(tenant_id)
+    uid_uuid = _parse_optional_uuid(user_id)
+    db_user, db_tenant, role, all_r, username = await _load_refresh_db_entities(
+        db, tid_uuid, uid_uuid, tenant_id, session_id, role, all_r, username
+    )
 
     family_id = str(sess_data.get("refresh_family_id", ""))
     ok, error_code, new_rt = await rotate_refresh_token(tenant_id, family_id, rt)
     if not ok or not new_rt:
         if error_code == "REUSE_DETECTED":
-            tid_audit = _parse_optional_uuid(tenant_id) or _ZERO_TENANT_UUID
             await _log_login_event(
                 db=db,
-                tenant_id=tid_audit,
+                tenant_id=tid_uuid or _ZERO_TENANT_UUID,
                 actor_username=username or str(user_id),
                 actor_role=_resolve_role_enum(role),
-                actor_user_id=_parse_optional_uuid(user_id),
+                actor_user_id=uid_uuid,
                 event_action="REFRESH_TOKEN_REUSE_DETECTED",
                 status_code=401,
                 error_message="Reúso de Refresh Token detectado; sesión revocada por Kill-Switch",
@@ -867,9 +989,7 @@ async def refresh_access_token(
             )
         raise HTTPException(status_code=401, detail=f"Fallo de rotación de sesión: {error_code}")
 
-    tid_uuid_ok = _parse_optional_uuid(tenant_id)
-    uid_uuid_ok = _parse_optional_uuid(user_id)
-    if tid_uuid_ok is None or uid_uuid_ok is None:
+    if tid_uuid is None or uid_uuid is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token malformado (identificadores de sesión inválidos)",
@@ -885,19 +1005,75 @@ async def refresh_access_token(
         preferred_username=username or None,
     )
     new_csrf = generate_csrf_token(session_id, tenant_id)
-    set_auth_cookies(response, new_at, new_rt, new_csrf, is_secure=(request.url.scheme == "https"))
+    set_auth_cookies(response, new_at, new_rt, new_csrf, is_secure=_resolve_is_secure_request(request))
     await _log_login_event(
         db=db,
-        tenant_id=tid_uuid_ok,
+        tenant_id=tid_uuid,
         actor_username=username or str(user_id),
         actor_role=_resolve_role_enum(role),
-        actor_user_id=uid_uuid_ok,
+        actor_user_id=uid_uuid,
         event_action="SESSION_TOKEN_RENEWED",
         status_code=200,
         extra_details={"session_id": session_id},
         request=request,
     )
-    return {"status": "refreshed", "csrf_token": new_csrf}
+    user_payload = await _build_refresh_user_payload(
+        db=db,
+        db_user=db_user,
+        db_tenant=db_tenant,
+        tid_uuid=tid_uuid,
+        uid_uuid=uid_uuid,
+        tslug=tslug,
+        username=username,
+        role=role,
+        all_r=all_r,
+        sess_data=sess_data,
+    )
+    return {"status": "refreshed", "csrf_token": new_csrf, "user": user_payload}
+
+
+async def _build_refresh_user_payload(
+    *,
+    db: AsyncSession,
+    db_user: User | None,
+    db_tenant: Tenant | None,
+    tid_uuid: uuid.UUID,
+    uid_uuid: uuid.UUID,
+    tslug: str,
+    username: str,
+    role: str,
+    all_r: bool,
+    sess_data: dict[Any, Any],
+) -> dict[str, Any]:
+    features = _extract_tenant_features(db_tenant)
+    if db_user is not None:
+        profile = await _build_user_profile_response(
+            db=db,
+            user=db_user,
+            tenant_id=tid_uuid,
+            tenant_slug=db_tenant.slug if db_tenant else (tslug or "default"),
+            tenant_name=db_tenant.name if db_tenant else (tslug or "Tenant"),
+            features=features,
+            last_login_at=db_user.last_login_at.isoformat() if db_user.last_login_at else None,
+            last_login_ip=str(db_user.last_login_ip) if db_user.last_login_ip else None,
+        )
+        return profile.model_dump(mode="json")
+    fallback_profile = UserProfileResponse(
+        id=uid_uuid,
+        username=username or str(uid_uuid),
+        email=f"{username or uid_uuid}@rosgrid.local",
+        full_name=str(sess_data.get("full_name") or username or uid_uuid),
+        role=_resolve_role_enum(role),
+        tenant_id=tid_uuid,
+        tenant_slug=tslug or "default",
+        tenant_name=db_tenant.name if db_tenant else (tslug or "Tenant"),
+        has_all_routers_access=all_r,
+        totp_enabled=False,
+        feature_flags_override={},
+        assigned_router_ids=[],
+        features=features,
+    )
+    return fallback_profile.model_dump(mode="json")
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -913,14 +1089,18 @@ async def logout(
     role_str = str(claims.get("rol") or SystemRoleEnum.AUDITOR.value)
     await kill_session(tenant_id, session_id, killed_by="USER_LOGOUT", reason="Cierre voluntario")
 
-    try:
-        role_enum = SystemRoleEnum(role_str)
-    except ValueError:
-        role_enum = SystemRoleEnum.AUDITOR
+    role_enum = _resolve_role_enum(role_str)
+    tid_uuid = uuid.UUID(str(tenant_id))
+    is_sa = role_str == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    if db is not None and hasattr(db, "execute"):
+        try:
+            await set_tenant_context(db, tid_uuid, is_superadmin=is_sa)
+        except Exception as exc:
+            logger.warning("No se pudo establecer contexto RLS antes de USER_LOGOUT: %s", exc)
 
     await _log_login_event(
         db=db,
-        tenant_id=uuid.UUID(str(tenant_id)),
+        tenant_id=tid_uuid,
         actor_username=str(claims.get("preferred_username") or claims.get("username") or user_id or "user"),
         actor_role=role_enum,
         actor_user_id=uuid.UUID(str(user_id)) if user_id else None,
@@ -930,13 +1110,15 @@ async def logout(
         request=request,
     )
 
+    is_secure = _resolve_is_secure_request(request)
+    cookie_secure = True if settings.ROSGRID_CROSS_ORIGIN_COOKIES else is_secure
     response.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
-    response.delete_cookie("__Host-rg_at", path="/")
-    response.delete_cookie("rg_at", path="/")
-    response.delete_cookie("__Secure-rg_rt", path="/api/v1/auth/refresh")
-    response.delete_cookie("__Host-rg_rt", path="/api/v1/auth/refresh")
-    response.delete_cookie("rg_rt", path="/api/v1/auth/refresh")
-    response.delete_cookie("rg_csrf", path="/")
+    response.delete_cookie("__Host-rg_at", path="/", secure=True)
+    response.delete_cookie("rg_at", path="/", secure=cookie_secure)
+    response.delete_cookie("__Secure-rg_rt", path="/api/v1/auth/refresh", secure=True)
+    response.delete_cookie("__Host-rg_rt", path="/api/v1/auth/refresh", secure=True)
+    response.delete_cookie("rg_rt", path="/api/v1/auth/refresh", secure=cookie_secure)
+    response.delete_cookie("rg_csrf", path="/", secure=cookie_secure)
 
 
 @router.post(
@@ -1121,7 +1303,67 @@ async def switch_tenant(
 
 
 @router.get("/me")
-async def get_me(claims: dict[str, Any] = Depends(get_current_user_claims)) -> dict[str, Any]:
+async def get_me(
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    tid_uuid = _parse_optional_uuid(claims.get("tid"))
+    uid_uuid = _parse_optional_uuid(claims.get("sub"))
+    role_str = str(claims.get("rol") or SystemRoleEnum.AUDITOR.value)
+    tslug = str(claims.get("tslug") or "default")
+    username = str(claims.get("preferred_username") or claims.get("username") or uid_uuid or "user")
+    all_r = bool(claims.get("all_r", False))
+
+    db_user: User | None = None
+    db_tenant: Tenant | None = None
+    if db is not None and tid_uuid is not None and uid_uuid is not None:
+        try:
+            if hasattr(db, "execute"):
+                await set_tenant_context(
+                    db,
+                    tid_uuid,
+                    is_superadmin=(role_str == SystemRoleEnum.SUPERADMIN_GLOBAL.value),
+                )
+            if hasattr(db, "get"):
+                maybe_user = await db.get(User, uid_uuid)
+                if isinstance(maybe_user, User):
+                    db_user = maybe_user
+                maybe_tenant = await db.get(Tenant, tid_uuid)
+                if isinstance(maybe_tenant, Tenant):
+                    db_tenant = maybe_tenant
+        except Exception:
+            pass
+
+    if db_user is not None and tid_uuid is not None:
+        profile = await _build_user_profile_response(
+            db=db,
+            user=db_user,
+            tenant_id=tid_uuid,
+            tenant_slug=db_tenant.slug if db_tenant else tslug,
+            tenant_name=db_tenant.name if db_tenant else tslug,
+            features=_extract_tenant_features(db_tenant),
+            last_login_at=db_user.last_login_at.isoformat() if db_user.last_login_at else None,
+            last_login_ip=str(db_user.last_login_ip) if db_user.last_login_ip else None,
+        )
+        return {**claims, **profile.model_dump(mode="json")}
+
+    if tid_uuid is not None and uid_uuid is not None:
+        fallback_profile = UserProfileResponse(
+            id=uid_uuid,
+            username=username,
+            email=f"{username}@rosgrid.local",
+            full_name=username,
+            role=_resolve_role_enum(role_str),
+            tenant_id=tid_uuid,
+            tenant_slug=tslug,
+            tenant_name=db_tenant.name if db_tenant else tslug,
+            has_all_routers_access=all_r,
+            totp_enabled=False,
+            feature_flags_override={},
+            assigned_router_ids=[],
+            features=_extract_tenant_features(db_tenant),
+        )
+        return {**claims, **fallback_profile.model_dump(mode="json")}
     return claims
 
 
@@ -1135,14 +1377,15 @@ def _parse_bool_flag(raw_val: Any) -> bool | None:
 async def _resolve_public_registration_enabled(redis: Any, tenant_id: uuid.UUID | None = None) -> bool:
     """Consulta rg:{tenant_id}:config:public_registration_enabled, luego clave global, default seguro en producción."""
     get_fn = getattr(redis, "get", None)
-    if callable(get_fn):
-        if tenant_id is not None:
-            tenant_flag = _parse_bool_flag(await get_fn(f"rg:{tenant_id}:config:public_registration_enabled"))
-            if tenant_flag is not None:
-                return tenant_flag
-        global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
-        if global_flag is not None:
-            return global_flag
+    if not callable(get_fn):
+        return False
+    if tenant_id is not None:
+        tenant_flag = _parse_bool_flag(await get_fn(f"rg:{tenant_id}:config:public_registration_enabled"))
+        if tenant_flag is not None:
+            return tenant_flag
+    global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
+    if global_flag is not None:
+        return global_flag
     return is_dev_environment()
 
 
@@ -1185,8 +1428,10 @@ async def get_bootstrap_status(
 @router.post("/register", response_model=RegisterUserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
     body: RegisterUserRequest,
+    request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_db_session),
 ) -> RegisterUserResponse:
+    await _enforce_ip_rate_limit(request, "register", 10, 300)
     if isinstance(db, AsyncSession):
         await set_tenant_context(db, None, is_superadmin=True)
     redis = get_redis_client()
@@ -1197,7 +1442,7 @@ async def register_user(
             detail="El sistema requiere inicialización mediante bootstrap para crear el Super Administrador inicial.",
         )
 
-    # 1. Buscar tenant por slug, nombre o fallback si existe un único tenant
+    # 1. Buscar tenant activo por slug, nombre o fallback si existe un único tenant activo
     clean_slug = body.tenant_slug.strip().lower()
     stmt_t = select(Tenant).where(Tenant.slug == clean_slug)
     res_t = await db.execute(stmt_t)
@@ -1218,6 +1463,13 @@ async def register_user(
             detail="La empresa o tenant especificada no existe en RoSGrid. Verifica el identificador de la organización.",
         )
 
+    tenant_status = getattr(tenant, "status", TenantStatusEnum.ACTIVE)
+    if tenant_status is not None and tenant_status != TenantStatusEnum.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La organización especificada no está activa para recibir nuevos registros.",
+        )
+
     # 2. Verificar si el auto-registro está habilitado (clave del tenant -> clave global)
     if not await _resolve_public_registration_enabled(redis, tenant.id):
         raise HTTPException(
@@ -1227,6 +1479,15 @@ async def register_user(
 
     if isinstance(db, AsyncSession):
         await set_tenant_context(db, tenant.id, is_superadmin=False)
+
+    max_users_quota = getattr(tenant, "max_users_quota", 0) or 0
+    if max_users_quota > 0:
+        tenant_users_count = await db.scalar(select(func.count(User.id)).where(User.tenant_id == tenant.id)) or 0
+        if tenant_users_count >= max_users_quota:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="La organización ha alcanzado la cuota máxima de usuarios permitida.",
+            )
 
     # 3. Verificar unicidad de username y email
     clean_username = body.username.strip()
@@ -1266,6 +1527,24 @@ async def register_user(
         has_all_routers_access=False,
     )
     db.add(new_user)
+    await db.flush()
+    await write_audit_log(
+        session=db,
+        tenant_id=tenant.id,
+        actor_user_id=new_user.id,
+        actor_username=new_user.username[:64],
+        actor_role=SystemRoleEnum.NOC_MONITOR,
+        actor_ip=get_client_ip(request),
+        actor_user_agent=request.headers.get("User-Agent") if request else None,
+        event_category="AUTHENTICATION",
+        event_action="USER_REGISTERED_PENDING_APPROVAL",
+        after_state={
+            "user_id": str(new_user.id),
+            "username": new_user.username,
+            "tenant_slug": tenant.slug,
+        },
+        status_code=201,
+    )
     await db.commit()
     await db.refresh(new_user)
 
@@ -1304,15 +1583,15 @@ async def bootstrap_initial_admin(
     db.add(tenant)
     await db.flush()
 
-    # 2. Generar secreto 2FA y códigos de respaldo
+    # 2. Generar secreto 2FA y códigos de respaldo (64-bit entropía + HMAC-SHA256 con salt por usuario)
+    admin_id = uuid.uuid4()
     totp_secret = pyotp.random_base32()
     totp = pyotp.totp.TOTP(totp_secret)
     totp_uri = totp.provisioning_uri(name=body.admin_email, issuer_name="RoSGrid")
-    backup_codes = [secrets.token_hex(4).upper() for _ in range(8)]
-    backup_hashes = [hashlib.sha256(c.encode("utf-8")).hexdigest() for c in backup_codes]
+    backup_codes = [secrets.token_hex(8).upper() for _ in range(8)]
+    backup_hashes = [_hash_recovery_code(admin_id, c) for c in backup_codes]
 
     # 3. Cifrar secretos con AES-256-GCM
-    admin_id = uuid.uuid4()
     aad = f"{tenant.id}:{admin_id}".encode("utf-8")
     ct, iv, tag = encrypt_aes_gcm(totp_secret.encode("utf-8"), aad)
 

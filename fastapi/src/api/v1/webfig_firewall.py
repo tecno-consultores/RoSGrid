@@ -405,6 +405,18 @@ async def delete_connection(
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     ros_proto = "ipv6" if proto == "ipv6" else "ip"
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Cerrar conexión activa ({ros_proto}/{conn_id})",
+            ros_rest_method="DELETE",
+            ros_rest_path=f"/{ros_proto}/firewall/connection/{conn_id}",
+            request_payload={"conn_id": conn_id, "proto": ros_proto},
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
         res = await client.delete(f"/{ros_proto}/firewall/connection/{conn_id}")
     await _audit_webfig_mutation(
         db,
@@ -590,6 +602,7 @@ async def move_rule(
             action="move",
             before_state=body,
             coro_fn=lambda: client.post(f"/{menu}/move", json_data=body),
+            allow_noop=True,
         )
     await invalidate_webfig_cache(get_redis_client(), uuid.UUID(claims["tid"]), router_id, f"/{menu}")
     await _audit_webfig_mutation(
@@ -628,6 +641,18 @@ async def reset_counters(
     _, client = await get_router_and_client(router_id, claims, db, require_write=True)
     endpoint = f"/{proto}/firewall/{table_type}/reset-counters-all"
     async with client:
+        intercepted = await intercept_maker_checker_if_needed(
+            db=db,
+            claims=claims,
+            router_id=router_id,
+            summary=f"Reiniciar contadores Firewall {proto.upper()}/{table_type}",
+            ros_rest_method="POST",
+            ros_rest_path=endpoint,
+            request_payload={"proto": proto, "table_type": table_type},
+            action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        )
+        if intercepted is not None:
+            return intercepted
         res = await client.post(endpoint)
     await _audit_webfig_mutation(
         db,

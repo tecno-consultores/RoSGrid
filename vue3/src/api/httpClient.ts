@@ -6,6 +6,7 @@ export interface RequestOptions extends RequestInit {
   idempotencyKey?: string;
   skipAuthRefresh?: boolean;
   csrfToken?: string | null;
+  passivePoll?: boolean;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -28,6 +29,12 @@ function extractDetailFromPayload(data: unknown): string | undefined {
         .map((item) => (typeof item?.msg === 'string' ? item.msg : JSON.stringify(item)))
         .join(', ');
       if (joined) return joined;
+    }
+    if (d && typeof d === 'object') {
+      const detailObj = d as Record<string, unknown>;
+      if (typeof detailObj.message === 'string' && detailObj.message.trim()) {
+        return detailObj.message;
+      }
     }
   }
   if (typeof record.message === 'string' && record.message.trim()) {
@@ -190,6 +197,9 @@ function buildHeaders(method: string, options: RequestOptions, csrfToken?: strin
   }
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
+  }
+  if (options.passivePoll) {
+    headers.set('X-RoSGrid-Passive-Poll', '1');
   }
   if (isMutableMethod(method)) {
     const token = csrfToken || readCsrfCookie() || readStoredCsrfToken();
@@ -381,7 +391,14 @@ export async function request<T = unknown>(
     url.includes('/api/v1/auth/refresh') ||
     url.includes('/api/v1/system/diagnostics/ui-error');
 
-  if (response.status === 401 && !isAuthEndpoint && !options.skipAuthRefresh) {
+  const isStepUp2FAInvalid = response.headers.get('X-Auth-Error-Code') === 'STEP_UP_2FA_INVALID';
+
+  if (
+    response.status === 401 &&
+    !isAuthEndpoint &&
+    !options.skipAuthRefresh &&
+    !isStepUp2FAInvalid
+  ) {
     const refreshResult = await requestTokenRefresh();
     if (refreshResult.ok) {
       const retryHeaders = options.headers ? new Headers(options.headers) : undefined;

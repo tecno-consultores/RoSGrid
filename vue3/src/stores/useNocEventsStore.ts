@@ -52,7 +52,7 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
   function handleIncomingEvent(rawMessage: string): void {
     try {
       const payload = JSON.parse(rawMessage);
-      const eventName = payload.event_name || payload.event || 'UNKNOWN';
+      const eventName = payload.event_name || payload.event || payload.type || 'UNKNOWN';
 
       // Captura reactiva de cambio de estado de abonados/clientes en tiempo real
       if (eventName === 'DEVICE_STATUS_CHANGED') {
@@ -175,9 +175,14 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
         handleIncomingEvent(event.data);
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event?: CloseEvent) => {
         isConnected.value = false;
         socket = null;
+        if (event?.code === 4401 || event?.code === 4403) {
+          disconnectEventsWebSocket();
+          useAuthStore().handleSessionRevoked('SESSION_KILLED');
+          return;
+        }
         const authStore = useAuthStore();
         if (!authStore.isAuthenticated) {
           return;

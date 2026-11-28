@@ -2,7 +2,8 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+  import { http } from '@/api/httpClient';
   import { useIpamStore } from '@/stores/useIpamStore';
   import { useI18n } from '@/composables/useI18n';
 
@@ -24,6 +25,95 @@
     description: '',
   });
 
+  const apiCalculatedPrefix = ref<string>('');
+
+  function expandIpv6ToBigInt(addr: string): bigint {
+    const clean = addr.trim();
+    const parts = clean.split('::');
+    if (parts.length > 2) return 0n;
+    const left = parts[0] ? parts[0].split(':').filter(Boolean) : [];
+    const right = parts.length === 2 && parts[1] ? parts[1].split(':').filter(Boolean) : [];
+    const missing = parts.length === 2 ? Math.max(0, 8 - left.length - right.length) : 0;
+    const groups = [...left, ...Array<string>(missing).fill('0'), ...right].slice(0, 8);
+    while (groups.length < 8) {
+      groups.push('0');
+    }
+    return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16) || 0), 0n);
+  }
+
+  function findLongestZeroRun(hextets: string[]): { start: number; len: number } {
+    let bestStart = -1;
+    let bestLen = 0;
+    let curStart = -1;
+    let curLen = 0;
+    for (const [idx, val] of hextets.entries()) {
+      if (val === '0') {
+        if (curStart === -1) curStart = idx;
+        curLen += 1;
+        if (curLen > bestLen) {
+          bestStart = curStart;
+          bestLen = curLen;
+        }
+      } else {
+        curStart = -1;
+        curLen = 0;
+      }
+    }
+    return { start: bestStart, len: bestLen };
+  }
+
+  function formatIpv6FromBigInt(value: bigint): string {
+    const hextets: string[] = [];
+    for (let i = 7; i >= 0; i--) {
+      const part = Number((value >> BigInt(i * 16)) & 0xffffn);
+      hextets.push(part.toString(16));
+    }
+    const { start, len } = findLongestZeroRun(hextets);
+    if (len < 2) {
+      return hextets.join(':');
+    }
+    const head = hextets.slice(0, start).join(':');
+    const tail = hextets.slice(start + len).join(':');
+    return `${head}::${tail}`;
+  }
+
+  function parseIpv6Cidr(cidr: string): { net: bigint; len: number } | null {
+    const [ipPart, lenPart] = cidr.split('/');
+    const len = Number(lenPart);
+    if (!ipPart || !Number.isInteger(len) || len < 0 || len > 128) return null;
+    const raw = expandIpv6ToBigInt(ipPart);
+    const shift = BigInt(128 - len);
+    const net = shift === 128n ? 0n : (raw >> shift) << shift;
+    return { net, len };
+  }
+
+  function computeRfc4291FallbackPrefix(supernetCidr: string, targetLen: number): string {
+    const parsed = parseIpv6Cidr(supernetCidr);
+    if (!parsed) return '';
+    const effectiveLen = Math.max(parsed.len, Math.min(128, targetLen));
+    const step = 1n << BigInt(128 - effectiveLen);
+    const superEnd = parsed.net + (1n << BigInt(128 - parsed.len));
+
+    const existingRanges = ipamStore.prefixes
+      .filter((p) => p.ip_family === 'IPv6' && p.prefix !== supernetCidr)
+      .map((p) => parseIpv6Cidr(p.prefix))
+      .filter((r): r is { net: bigint; len: number } => r !== null)
+      .map((r) => ({ start: r.net, end: r.net + (1n << BigInt(128 - r.len)) }));
+
+    let candidate = parsed.net;
+    let attempts = 0;
+    while (candidate + step <= superEnd && attempts < 4096) {
+      const candEnd = candidate + step;
+      const overlaps = existingRanges.some((r) => candidate < r.end && candEnd > r.start);
+      if (!overlaps) {
+        return `${formatIpv6FromBigInt(candidate)}/${effectiveLen}`;
+      }
+      candidate += step;
+      attempts += 1;
+    }
+    return `${formatIpv6FromBigInt(parsed.net)}/${effectiveLen}`;
+  }
+
   // Prefijos IPv6 disponibles para carving
   const availableV6Supernets = computed(() => {
     return ipamStore.prefixes.filter(
@@ -31,13 +121,50 @@
     );
   });
 
-  const calculatedPrefixPreview = computed(() => {
+  const fallbackCalculatedPrefix = computed(() => {
     if (!corpForm.value.baseSupernetId) return '';
     const supernet = ipamStore.prefixes.find((p) => p.id === corpForm.value.baseSupernetId);
     if (!supernet) return '';
-    const root = supernet.prefix.split('::')[0];
-    return `${root}:b${corpForm.value.prefixLength}00::/${corpForm.value.prefixLength}`;
+    return computeRfc4291FallbackPrefix(supernet.prefix, corpForm.value.prefixLength);
   });
+
+  const calculatedPrefixPreview = computed(() => {
+    if (!corpForm.value.baseSupernetId) return '';
+    return apiCalculatedPrefix.value || fallbackCalculatedPrefix.value;
+  });
+
+  watch(
+    () => [corpForm.value.baseSupernetId, corpForm.value.prefixLength] as const,
+    async ([supernetId, targetLen]) => {
+      apiCalculatedPrefix.value = '';
+      if (!supernetId) return;
+      const supernet = ipamStore.prefixes.find((p) => p.id === supernetId);
+      if (!supernet) return;
+      try {
+        const res = await http.get<{ next_available?: string; is_subnet?: boolean }>(
+          `/api/v1/ipam/prefixes/${encodeURIComponent(supernetId)}/next-available?prefix_length=${targetLen}`,
+        );
+        if (
+          corpForm.value.baseSupernetId !== supernetId ||
+          corpForm.value.prefixLength !== targetLen
+        ) {
+          return;
+        }
+        const rawNext = res.data?.next_available;
+        if (res.data?.is_subnet && typeof rawNext === 'string' && rawNext.includes('/')) {
+          const parsedNext = parseIpv6Cidr(rawNext);
+          if (parsedNext) {
+            const aligned = parseIpv6Cidr(`${rawNext.split('/')[0]}/${targetLen}`);
+            if (aligned) {
+              apiCalculatedPrefix.value = `${formatIpv6FromBigInt(aligned.net)}/${targetLen}`;
+            }
+          }
+        }
+      } catch {
+        // Mantiene el fallback aritmético RFC 4291 válido cuando el backend no está disponible
+      }
+    },
+  );
 
   const generatedMikrotikCommand = computed(() => {
     return `/ipv6/route add dst-address=${calculatedPrefixPreview.value} blackhole comment="CORP-${corpForm.value.clientName || 'CLIENT'}"`;

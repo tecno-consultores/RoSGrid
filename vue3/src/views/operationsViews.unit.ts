@@ -170,6 +170,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
       expect(http.post).toHaveBeenCalledWith(
         expect.stringContaining('/approve'),
         expect.objectContaining({ totp_code: '654321' }),
+        { skipAuthRefresh: true },
       );
     }
 
@@ -742,6 +743,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
         expect(postSpy).toHaveBeenCalledWith(
           '/api/v1/operations/ros-updates/execute',
           expect.objectContaining({ totp_code: '123456' }),
+          { skipAuthRefresh: true },
         );
 
         // Probar error fallback en siguiente botón pendiente con Step-Up 2FA
@@ -1417,6 +1419,7 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     expect(fleetPostSpy).toHaveBeenCalledWith(
       '/api/v1/operations/ros-updates/execute',
       expect.objectContaining({ totp_code: '778899' }),
+      { skipAuthRefresh: true },
     );
     expect(bulkVm.updateSuccess).toContain('Error en actualización masiva (1/2 iniciados)');
     expect(secondRouter.upgraded_in_session).toBe(true);
@@ -1601,5 +1604,35 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     expect(wrapper.find('#bulk-title').text()).toContain('Bulk Operations & Fleet Updates');
     expect(wrapper.findAll('.tab-btn')[0].text()).toContain('Golden Config Templates');
     expect(wrapper.findAll('.tab-btn')[1].text()).toContain('RouterOS Upgrades');
+  });
+
+  it('ApprovalsInboxView — marca polling con { passivePoll: true } y lo pausa en isUserIdle', async () => {
+    vi.useFakeTimers();
+    const { isUserIdle, resetIdleGuardState } = await import('@/composables/useIdleSessionGuard');
+    resetIdleGuardState();
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { items: [] },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(ApprovalsInboxView);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/operations/approvals');
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/operations/approvals', { passivePoll: true });
+
+    const callsBeforeIdle = getSpy.mock.calls.length;
+    isUserIdle.value = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await flushPromises();
+    expect(getSpy.mock.calls.length).toBe(callsBeforeIdle);
+
+    resetIdleGuardState();
+    wrapper.unmount();
+    vi.useRealTimers();
   });
 });

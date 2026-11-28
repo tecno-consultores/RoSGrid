@@ -104,11 +104,12 @@
           reason: consultationReason.value.trim(),
           totp_code: totpCode.value,
         },
+        { skipAuthRefresh: true },
       );
 
       vaultData.value = res.data;
       isUnlocked.value = true;
-      startPurgeTimer(vaultData.value?.auto_purge_seconds || 30);
+      startPurgeTimer(vaultData.value?.display_ttl_seconds ?? 30);
     } catch (err: unknown) {
       const e = err as {
         detail?: string;
@@ -169,9 +170,13 @@
     errorMessage.value = '';
     rotateStepUpError.value = '';
     try {
-      await http.post(`/api/v1/inventory/routers/${props.router.id}/vault/rotate-now`, {
-        totp_code: code,
-      });
+      await http.post(
+        `/api/v1/inventory/routers/${props.router.id}/vault/rotate-now`,
+        {
+          totp_code: code,
+        },
+        { skipAuthRefresh: true },
+      );
       closeRotateStepUpModal();
       successMessage.value = t(
         'vault_modal.msg_rotate_success',
@@ -207,7 +212,9 @@
     isOperating.value = true;
     errorMessage.value = '';
     try {
-      await http.post(`/api/v1/inventory/routers/${props.router.id}/repin-ssl`);
+      await http.post(`/api/v1/inventory/routers/${props.router.id}/repin-ssl`, undefined, {
+        skipAuthRefresh: true,
+      });
       successMessage.value = t(
         'vault_modal.msg_repin_success',
         'Certificado SSL re-anclado (Pinned) correctamente.',

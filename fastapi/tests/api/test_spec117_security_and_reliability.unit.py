@@ -917,11 +917,19 @@ async def test_spec117_review_hardening_regression_guards(async_client: AsyncCli
         )
     assert exc_assign_sa.value.status_code == 403
 
-    # 5. _resolve_rpc_target_and_args reconoce ros_endpoint aunque action == "enable-ssl-certificate"
-    ep_ssl, _args_ssl, desc_ssl = _resolve_rpc_target_and_args(
-        "certificate",
-        DynamicLayer2CommandRequest(action="enable-ssl-certificate", arguments={"dns-name": "r1.local"}),
+    # 5. _resolve_rpc_target_and_args reconoce ros_endpoint válido y bloquea 'certificate' con 403
+    ep_arp, args_arp, desc_arp = _resolve_rpc_target_and_args(
+        "ip/arp",
+        DynamicLayer2CommandRequest(action="make-static", item_id="*1", arguments={}),
     )
-    assert ep_ssl == "certificate/enable-ssl-certificate"
-    assert desc_ssl is not None
-    assert desc_ssl.action == "add-acme"
+    assert ep_arp == "ip/arp/make-static"
+    assert args_arp["numbers"] == "*1"
+    assert desc_arp is not None
+    assert desc_arp.action == "make-static"
+
+    with pytest.raises(HTTPException) as exc_cert_l2:
+        _resolve_rpc_target_and_args(
+            "certificate",
+            DynamicLayer2CommandRequest(action="enable-ssl-certificate", arguments={"dns-name": "r1.local"}),
+        )
+    assert exc_cert_l2.value.status_code == 403

@@ -16,6 +16,7 @@
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { http } from '@/api/httpClient';
   import type { RouterItem, TelemetryPoint } from '@/types';
   import RouterContextHeader from '@/components/webfig/RouterContextHeader.vue';
@@ -27,6 +28,7 @@
   const webFigStore = useWebFigStore();
   const liveTelemetryStore = useLiveTelemetryStore();
   const inventoryStore = useInventoryStore();
+  const authStore = useAuthStore();
   const { openHelp, currentHelpEntry } = useContextualHelp();
   const { t } = useI18n();
 
@@ -125,9 +127,14 @@
           isTelemetryWsConnected.value = false;
         };
 
-        wsInstance.onclose = () => {
+        wsInstance.onclose = (event?: CloseEvent) => {
           isTelemetryWsConnected.value = false;
           wsInstance = null;
+          if (event?.code === 4401 || event?.code === 4403) {
+            disconnectTelemetryWebSocket();
+            authStore.handleSessionRevoked('SESSION_KILLED');
+            return;
+          }
           if (!isUnmounting && routerId.value && wsReconnectAttempts < 10) {
             const baseDelay = Math.min(30000, 1000 * Math.pow(2, wsReconnectAttempts));
             const jitter = Math.floor(Math.random() * 400);

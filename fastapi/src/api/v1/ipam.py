@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,7 +27,6 @@ from src.api.deps import (
 )
 from src.api.v1.webfig_common import _create_client_from_vault
 from src.core.audit import write_audit_log
-from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
 from src.models.core import SystemRoleEnum
@@ -152,24 +151,13 @@ async def list_prefixes(
     vrf_id: Optional[uuid.UUID] = Query(None),
     ip_family: Optional[IPFamilyEnum] = Query(None),
     role: Optional[IPPrefixRoleEnum] = Query(None),
-    auto_sync: bool = Query(True),
+    auto_sync: bool = Query(False),
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> Any:
-    """Lista prefijos y subredes con filtros por VRF, Familia de IP y Rol."""
+    """Lista prefijos y subredes con filtros por VRF, Familia de IP y Rol (estrictamente solo lectura)."""
+    _ = auto_sync
     tenant_id = get_tenant_id(claims)
-
-    # Si el tenant no tiene ningún prefijo registrado, auto-descubrir desde la flota alcanzable
-    if auto_sync and not vrf_id and not ip_family and not role:
-        existing_pfxs = (
-            (await db.execute(select(IPAMPrefix.id).where(IPAMPrefix.tenant_id == tenant_id))).scalars().all()
-        )
-        if not existing_pfxs:
-            logger.info(f"Tenant {tenant_id} sin prefijos en IPAM. Iniciando auto-descubrimiento desde la flota...")
-            try:
-                await _sync_all_tenant_routers_ipam(tenant_id, db)
-            except Exception as e:
-                logger.warning(f"Error en auto-descubrimiento IPAM inicial: {e}")
 
     stmt = select(IPAMPrefix).where(IPAMPrefix.tenant_id == tenant_id)
     if vrf_id:
@@ -224,15 +212,34 @@ async def create_prefix(
     )
 
     # Verificar solapamientos o duplicados en la misma VRF
-    stmt_dup = select(IPAMPrefix).where(
+    stmt_existing = select(IPAMPrefix).where(
         IPAMPrefix.tenant_id == tenant_id,
         IPAMPrefix.vrf_id == payload.vrf_id,
-        IPAMPrefix.prefix == str(network_obj),
     )
-    if (await db.execute(stmt_dup)).scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=f"El prefijo {network_obj} ya está registrado en esta VRF"
+    for existing_p in (await db.execute(stmt_existing)).scalars().all():
+        raw_p = getattr(existing_p, "prefix", None)
+        if not raw_p:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El prefijo {network_obj} ya está registrado en esta VRF",
+            )
+        existing_net = ipaddress.ip_network(str(raw_p), strict=False)
+        if existing_net == network_obj:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El prefijo {network_obj} ya está registrado en esta VRF",
+            )
+        is_expected_parent = (
+            payload.parent_id is not None
+            and getattr(existing_p, "id", None) == payload.parent_id
+            and existing_net.version == network_obj.version
+            and network_obj.subnet_of(existing_net)  # type: ignore[arg-type]
         )
+        if not is_expected_parent and existing_net.overlaps(network_obj):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El prefijo {network_obj} se solapa con el prefijo existente {existing_net} en esta VRF",
+            )
 
     prefix = IPAMPrefix(
         tenant_id=tenant_id,
@@ -271,6 +278,51 @@ async def create_prefix(
     return prefix
 
 
+def _collect_allocated_ips(rows: Any, now: datetime) -> set[str]:
+    allocated: set[str] = set()
+    for row in rows:
+        if isinstance(row, IPAMAddress):
+            if row.status == IPAddressStatusEnum.SOFT_LOCKED and (
+                row.soft_lock_until is None or row.soft_lock_until <= now
+            ):
+                continue
+            addr_str = str(row.address)
+        else:
+            addr_str = str(row)
+        allocated.add(addr_str)
+        allocated.add(addr_str.split("/")[0])
+    return allocated
+
+
+async def _load_prefix_and_next_context(
+    db: AsyncSession, prefix_id: uuid.UUID, tenant_id: uuid.UUID
+) -> tuple[IPAMPrefix, ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    stmt_p = select(IPAMPrefix).where(IPAMPrefix.id == prefix_id, IPAMPrefix.tenant_id == tenant_id)
+    prefix = (await db.execute(stmt_p)).scalar_one_or_none()
+    if not prefix:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prefijo no encontrado")
+    return prefix, ipaddress.ip_network(prefix.prefix)
+
+
+async def _find_next_ipv6_subnet(
+    db: AsyncSession, prefix: IPAMPrefix, net: ipaddress.IPv4Network | ipaddress.IPv6Network
+) -> IPAMPrefixNextAvailableResponse:
+    target_len = int(prefix.default_child_prefix_len or 64)
+    stmt_children = select(IPAMPrefix.prefix).where(IPAMPrefix.parent_id == prefix.id)
+    allocated_subnets = set((await db.execute(stmt_children)).scalars().all())
+    for child in net.subnets(new_prefix=target_len):
+        child_str = str(child)
+        if child_str not in allocated_subnets:
+            return IPAMPrefixNextAvailableResponse(
+                prefix_id=prefix.id,
+                next_available=child_str,
+                ip_family=IPFamilyEnum.IPv6,
+                is_subnet=True,
+                message=f"Siguiente subred delegada /{target_len} disponible",
+            )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No hay subredes IPv6 disponibles en este bloque")
+
+
 @router.get(
     "/prefixes/{prefix_id}/next-available",
     response_model=IPAMPrefixNextAvailableResponse,
@@ -281,53 +333,64 @@ async def get_next_available_resource(
     db: AsyncSession = Depends(get_tenant_db_session),
     claims: dict[str, Any] = Depends(get_current_user_claims),
 ) -> Any:
-    """Calcula la siguiente IP libre o el siguiente prefijo delegado (/56) dentro del bloque."""
+    """Calcula en modo estrictamente solo lectura la siguiente IP libre o prefijo delegado (/56)."""
     tenant_id = get_tenant_id(claims)
-    stmt_p = select(IPAMPrefix).where(IPAMPrefix.id == prefix_id, IPAMPrefix.tenant_id == tenant_id)
-    prefix = (await db.execute(stmt_p)).scalar_one_or_none()
-    if not prefix:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prefijo no encontrado")
+    prefix, net = await _load_prefix_and_next_context(db, prefix_id, tenant_id)
 
-    net = ipaddress.ip_network(prefix.prefix)
-
-    # Caso A: IPv6 con delegación de subredes (ej: /56 desde un /48)
     if net.version == 6 and prefix.default_child_prefix_len and prefix.default_child_prefix_len > net.prefixlen:
-        target_len = prefix.default_child_prefix_len
-        # Obtener subredes hijas existentes
-        stmt_children = select(IPAMPrefix.prefix).where(IPAMPrefix.parent_id == prefix.id)
-        allocated_subnets = set((await db.execute(stmt_children)).scalars().all())
+        return await _find_next_ipv6_subnet(db, prefix, net)
 
-        for child in net.subnets(new_prefix=target_len):
-            child_str = str(child)
-            if child_str not in allocated_subnets:
-                return IPAMPrefixNextAvailableResponse(
-                    prefix_id=prefix.id,
-                    next_available=child_str,
-                    ip_family=IPFamilyEnum.IPv6,
-                    is_subnet=True,
-                    message=f"Siguiente subred delegada /{target_len} disponible",
-                )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="No hay subredes IPv6 disponibles en este bloque"
-        )
-
-    # Caso B: IPv4 o IPv6 para asignación de IPs de host (incluir DEPRECATED/RESERVED para evitar colisión única)
-    stmt_allocated = select(IPAMAddress.address).where(IPAMAddress.prefix_id == prefix.id)
-    allocated_ips: set[str] = set()
-    for raw_addr in (await db.execute(stmt_allocated)).scalars().all():
-        addr_str = str(raw_addr)
-        allocated_ips.add(addr_str)
-        allocated_ips.add(addr_str.split("/")[0])
-
-    # Iterar hosts disponibles
     now = datetime.now(UTC)
+    stmt_allocated = select(IPAMAddress).where(IPAMAddress.prefix_id == prefix.id)
+    allocated_ips = _collect_allocated_ips((await db.execute(stmt_allocated)).scalars().all(), now)
+
     for host in net.hosts():
-        # Representación en notación de host (/32 o /128)
         host_str = f"{host}/32" if net.version == 4 else f"{host}/128"
         host_ip = str(host)
-
         if host_str not in allocated_ips and host_ip not in allocated_ips:
-            # Soft-lock de 5 minutos anti-colisión
+            return IPAMPrefixNextAvailableResponse(
+                prefix_id=prefix.id,
+                next_available=str(host),
+                ip_family=prefix.ip_family,
+                is_subnet=False,
+                message="Siguiente dirección IP libre disponible (solo lectura)",
+            )
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El bloque se encuentra al 100% de capacidad")
+
+
+@router.post(
+    "/prefixes/{prefix_id}/reserve-next",
+    response_model=IPAMPrefixNextAvailableResponse,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT", allow_read_only=False))],
+)
+async def reserve_next_available_resource(
+    prefix_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db_session),
+    claims: dict[str, Any] = Depends(get_current_user_claims),
+) -> Any:
+    """Reserva atómicamente (Soft-Lock 5 min) la siguiente IP libre purgando reservas expiradas."""
+    tenant_id = get_tenant_id(claims)
+    prefix, net = await _load_prefix_and_next_context(db, prefix_id, tenant_id)
+
+    if net.version == 6 and prefix.default_child_prefix_len and prefix.default_child_prefix_len > net.prefixlen:
+        return await _find_next_ipv6_subnet(db, prefix, net)
+
+    now = datetime.now(UTC)
+    await db.execute(
+        delete(IPAMAddress).where(
+            IPAMAddress.prefix_id == prefix.id,
+            IPAMAddress.status == IPAddressStatusEnum.SOFT_LOCKED,
+            IPAMAddress.soft_lock_until <= now,
+        )
+    )
+    stmt_allocated = select(IPAMAddress).where(IPAMAddress.prefix_id == prefix.id)
+    allocated_ips = _collect_allocated_ips((await db.execute(stmt_allocated)).scalars().all(), now)
+
+    for host in net.hosts():
+        host_str = f"{host}/32" if net.version == 4 else f"{host}/128"
+        host_ip = str(host)
+        if host_str not in allocated_ips and host_ip not in allocated_ips:
             soft_locked_addr = IPAMAddress(
                 tenant_id=tenant_id,
                 prefix_id=prefix.id,
@@ -343,7 +406,6 @@ async def get_next_available_resource(
                 conflict_detail="La dirección IP seleccionada fue reservada concurrentemente",
                 fk_detail="Prefijo IPAM inválido",
             )
-
             return IPAMPrefixNextAvailableResponse(
                 prefix_id=prefix.id,
                 next_available=str(host),
@@ -355,9 +417,24 @@ async def get_next_available_resource(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El bloque se encuentra al 100% de capacidad")
 
 
-# ============================================================================
-# 3. DIRECCIONES IP INDIVIDUALES
-# ============================================================================
+async def _recalculate_prefix_utilization(db: AsyncSession, prefix_obj: Any) -> None:
+    if not isinstance(prefix_obj, IPAMPrefix) or not getattr(prefix_obj, "prefix", None):
+        return
+    try:
+        net = ipaddress.ip_network(str(prefix_obj.prefix), strict=False)
+        capacity = (net.num_addresses - 2) if (net.version == 4 and net.prefixlen < 31) else net.num_addresses
+        if capacity <= 0:
+            return
+        rows = (await db.execute(select(IPAMAddress).where(IPAMAddress.prefix_id == prefix_obj.id))).scalars().all()
+        used_ips = _collect_allocated_ips(rows, datetime.now(UTC))
+        # _collect_allocated_ips agrega tanto ip/mask como ip plana; contar IPs únicas normalizadas
+        unique_hosts = {item.split("/")[0] for item in used_ips if item}
+        pct = min(100.0, (len(unique_hosts) / float(capacity)) * 100.0)
+        prefix_obj.utilization_pct = Decimal(f"{pct:.2f}")
+    except Exception:
+        pass
+
+
 @router.get(
     "/addresses",
     response_model=list[IPAMAddressResponse],
@@ -412,6 +489,19 @@ async def create_address(
     )
     await ensure_tenant_fk_exists(db, Router, payload.router_id, tenant_id, "Router no encontrado en el tenant")
 
+    prefix_obj = (
+        await db.execute(
+            select(IPAMPrefix).where(IPAMPrefix.id == payload.prefix_id, IPAMPrefix.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if isinstance(prefix_obj, IPAMPrefix) and getattr(prefix_obj, "prefix", None):
+        prefix_net = ipaddress.ip_network(str(prefix_obj.prefix), strict=False)
+        if ip_iface.ip.version != prefix_net.version or ip_iface.ip not in prefix_net:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"La dirección IP {ip_iface.ip} no pertenece al prefijo {prefix_obj.prefix}",
+            )
+
     # Verificar si ya existe
     stmt_check = select(IPAMAddress).where(
         IPAMAddress.prefix_id == payload.prefix_id,
@@ -434,6 +524,7 @@ async def create_address(
                 conflict_detail=f"La IP {ip_iface} ya está asignada",
                 fk_detail="Referencia de prefijo o router inválida",
             )
+            await _recalculate_prefix_utilization(db, prefix_obj)
             await write_audit_log(
                 session=db,
                 tenant_id=tenant_id,
@@ -477,6 +568,7 @@ async def create_address(
         conflict_detail=f"La IP {ip_iface} ya está asignada",
         fk_detail="Referencia de prefijo o router inválida",
     )
+    await _recalculate_prefix_utilization(db, prefix_obj)
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -608,10 +700,11 @@ async def create_customer_service(
         cpe_wifi_mac_address=payload.cpe_wifi_mac_address,
         pon_port=payload.pon_port,
         optical_box=payload.optical_box,
+        optical_box_id=payload.optical_box_id,
         latitude=payload.latitude,
         longitude=payload.longitude,
         status=CustomerServiceStatusEnum.PENDING_INSTALL,
-        last_reachability_status="ONLINE",
+        last_reachability_status="UNKNOWN",
     )
     if payload.assigned_ipv4:
         svc.assigned_ipv4 = payload.assigned_ipv4.strip().split("/")[0].strip()
@@ -655,14 +748,51 @@ async def create_customer_service(
 # 5. SINCRONIZACIÓN Y DESCUBRIMIENTO DESDE MIKROTIK
 # ============================================================================
 def _get_router_client(r: Router, tenant_id: uuid.UUID) -> MikrotikRestClient:
-    """Obtiene un cliente REST configurado con credenciales descifradas de la bóveda o valores por defecto."""
-    if r.vault:
+    """Obtiene un cliente REST configurado estrictamente desde credenciales cifradas de la bóveda."""
+    if not getattr(r, "vault", None):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Router '{r.display_name}' sin credenciales cifradas configuradas en la bóveda",
+        )
+    try:
+        return _create_client_from_vault(r, tenant_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("No se pudieron descifrar credenciales de bóveda para %s: %s", r.display_name, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"No se pudieron descifrar las credenciales de bóveda para '{r.display_name}'",
+        ) from exc
+
+
+def _count_pool_ranges_capacity(ranges: str) -> int:
+    total = 0
+    for chunk in ranges.split(","):
+        part = chunk.strip()
+        if not part:
+            continue
         try:
-            return _create_client_from_vault(r, tenant_id)
-        except Exception as e:
-            logger.warning(f"No se pudieron descifrar credenciales de bóveda para {r.display_name}: {e}")
-    host = extract_host_from_target(r.api_base_url)
-    return MikrotikRestClient(host=host, port=r.api_port, username="admin", password="")
+            if "-" in part:
+                start_s, end_s = [p.strip() for p in part.split("-", 1)]
+                total += max(0, int(ipaddress.ip_address(end_s)) - int(ipaddress.ip_address(start_s)) + 1)
+            elif "/" in part:
+                total += ipaddress.ip_network(part, strict=False).num_addresses
+            else:
+                ipaddress.ip_address(part)
+                total += 1
+        except ValueError:
+            continue
+    return total
+
+
+def _is_lease_dynamic(lease: dict[str, Any]) -> bool:
+    raw = lease.get("dynamic")
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in {"true", "1", "yes"}
 
 
 async def _sync_single_router_ipam(
@@ -680,6 +810,7 @@ async def _sync_single_router_ipam(
         async with client:
             raw_addrs: list[dict[str, Any]] = []
             raw_pools: list[dict[str, Any]] = []
+            raw_pool_used: list[dict[str, Any]] = []
             raw_dhcp_servers: list[dict[str, Any]] = []
             raw_dhcp_networks: list[dict[str, Any]] = []
             raw_leases: list[dict[str, Any]] = []
@@ -697,6 +828,20 @@ async def _sync_single_router_ipam(
                     raw_pools = res
             except Exception as e:
                 logger.warning(f"Error consultando /ip/pool en {r.display_name}: {e}")
+
+            try:
+                res = await client.get("/ip/pool/used")
+                if isinstance(res, list):
+                    raw_pool_used = res
+            except Exception as e:
+                logger.warning(f"Error consultando /ip/pool/used en {r.display_name}: {e}")
+
+            pool_used_counts: dict[str, int] = {}
+            for used_item in raw_pool_used:
+                if isinstance(used_item, dict):
+                    u_pool = str(used_item.get("pool") or "").strip()
+                    if u_pool:
+                        pool_used_counts[u_pool] = pool_used_counts.get(u_pool, 0) + 1
 
             try:
                 res = await client.get("/ip/dhcp-server")
@@ -788,11 +933,13 @@ async def _sync_single_router_ipam(
                     else:
                         continue
 
-                # Calcular utilización
+                # Calcular utilización (priorizar /ip/pool/used + rango del pool)
                 try:
-                    total = int(p_item.get("total", 0) or 0)
-                    used = int(p_item.get("used", 0) or 0)
-                    util_pct = Decimal(str(round((used / total) * 100, 2))) if total > 0 else Decimal("0.00")
+                    total = int(p_item.get("total", 0) or 0) or _count_pool_ranges_capacity(ranges)
+                    used = pool_used_counts.get(pool_name, 0) or int(p_item.get("used", 0) or 0)
+                    util_pct = (
+                        Decimal(str(round(min(100.0, (used / total) * 100), 2))) if total > 0 else Decimal("0.00")
+                    )
                 except (ValueError, TypeError):
                     util_pct = Decimal("0.00")
 
@@ -923,7 +1070,7 @@ async def _sync_single_router_ipam(
 
                     mac = lease.get("mac-address") or lease.get("active-mac-address") or lease.get("src-mac-address")
                     hostname = lease.get("host-name")
-                    is_dynamic = lease.get("dynamic") != "false"
+                    is_dynamic = _is_lease_dynamic(lease)
                     lease_status = IPAddressStatusEnum.DHCP_DYNAMIC if is_dynamic else IPAddressStatusEnum.DHCP_STATIC
 
                     stmt_l = select(IPAMAddress).where(
@@ -987,13 +1134,21 @@ async def _sync_all_tenant_routers_ipam(tenant_id: uuid.UUID, db: AsyncSession) 
     total_pfx = 0
     total_ips = 0
     for r in routers:
-        p, i = await _sync_single_router_ipam(r, tenant_id, db, default_vrf)
-        total_pfx += p
-        total_ips += i
+        try:
+            p, i = await _sync_single_router_ipam(r, tenant_id, db, default_vrf)
+            total_pfx += p
+            total_ips += i
+        except HTTPException as exc:
+            logger.warning("Omitiendo sincronización IPAM para %s: %s", r.display_name, exc.detail)
 
     return total_pfx, total_ips
 
 
+@router.post(
+    "/sync",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_action("IPAM_VRFS_PREFIXES_MGMT"))],
+)
 @router.post(
     "/sync-all",
     status_code=status.HTTP_200_OK,

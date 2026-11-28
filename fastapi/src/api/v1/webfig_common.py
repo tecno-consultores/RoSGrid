@@ -10,7 +10,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, status
 from fastapi.responses import JSONResponse
@@ -48,6 +48,7 @@ _GLOBAL_ACCESS_ROLES = {
     SystemRoleEnum.TENANT_ADMIN.value,
     SystemRoleEnum.SUPERVISOR.value,
     SystemRoleEnum.INVENTORY_MANAGER.value,
+    SystemRoleEnum.NOC_MONITOR.value,
     SystemRoleEnum.AUDITOR.value,
 }
 
@@ -168,6 +169,7 @@ async def get_router_and_client(
     client = _create_client_from_vault(r, tenant_id)
     client.tenant_id = tenant_id
     client.router_id = r.id
+    cast(Any, client).user_id = user_id
 
     if r.ssl_trust_status == SSLTrustStatusEnum.PENDING_TOFU or not r.ssl_sha256_fingerprint:
         try:
@@ -530,7 +532,7 @@ async def intercept_maker_checker_if_needed(
         return None
 
     clean_path = f"/{ros_rest_path.strip('/')}"
-    overrides = await _load_role_and_user_overrides(str(tenant_id), str(user_id), role_enum.value, fail_closed=False)
+    overrides = await _load_role_and_user_overrides(str(tenant_id), str(user_id), role_enum.value, fail_closed=True)
     effective_action_key = _infer_maker_checker_action_key(ros_rest_path, action_type, action_key)
     decision = evaluate_role_permission(role_enum, effective_action_key, overrides=overrides or None)
 
@@ -714,6 +716,120 @@ async def _store_active_safemode_job(
         logger.debug("No se pudo persistir metadatos de Safe Mode en KeyDB: %s", exc)
 
 
+def _parse_optional_uuid(raw_val: Any) -> uuid.UUID | None:
+    if isinstance(raw_val, uuid.UUID):
+        return raw_val
+    if isinstance(raw_val, str):
+        try:
+            return uuid.UUID(raw_val)
+        except ValueError:
+            return None
+    return None
+
+
+def _resolve_safemode_ids(
+    client: MikrotikRestClient,
+    router_id: uuid.UUID | None,
+    tenant_id: uuid.UUID | str | None,
+    owner_user_id: uuid.UUID | str | None,
+) -> tuple[str, uuid.UUID | None, str | None]:
+    raw_tid = tenant_id if tenant_id is not None else getattr(client, "tenant_id", None)
+    effective_tid = str(raw_tid) if isinstance(raw_tid, (uuid.UUID, str)) and str(raw_tid) else "default"
+    raw_rid = router_id if router_id is not None else getattr(client, "router_id", None)
+    effective_rid = _parse_optional_uuid(raw_rid)
+    raw_uid = owner_user_id if owner_user_id is not None else getattr(client, "user_id", None)
+    effective_owner = str(raw_uid) if isinstance(raw_uid, (uuid.UUID, str)) and str(raw_uid) else None
+    return effective_tid, effective_rid, effective_owner
+
+
+async def _acquire_safemode_router_lock(
+    redis: Any,
+    effective_tid: str,
+    effective_rid: uuid.UUID | None,
+    effective_owner: str | None,
+) -> bool:
+    if not redis or effective_rid is None:
+        return False
+    lock_key = f"rg:{effective_tid}:safemode_lock:{effective_rid}"
+    lock_owner = effective_owner or "system"
+    acquired = await redis.set(lock_key, lock_owner, ex=75, nx=True)
+    if acquired:
+        return True
+    cur_raw = await redis.get(lock_key)
+    cur_owner = cur_raw.decode() if isinstance(cur_raw, bytes) else str(cur_raw or "")
+    if effective_owner is not None and cur_owner == effective_owner:
+        await redis.set(lock_key, lock_owner, ex=75)
+        return False
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Otro operador tiene una sesión Safe Mode pendiente de confirmación en este router.",
+    )
+
+
+async def _release_safemode_router_lock(
+    redis: Any,
+    effective_tid: str,
+    effective_rid: uuid.UUID | None,
+) -> None:
+    if not redis or effective_rid is None:
+        return
+    try:
+        await redis.delete(f"rg:{effective_tid}:safemode_lock:{effective_rid}")
+    except Exception:
+        pass
+
+
+async def _cleanup_prior_safemode_scheduler(
+    redis: Any,
+    client: MikrotikRestClient,
+    effective_tid: str,
+) -> None:
+    from src.mikrotik.safemode import remove_deadmans_switch
+
+    try:
+        prev_raw = await redis.get(f"rg:{effective_tid}:safemode:host:{client.host}") if redis else None
+        if prev_raw:
+            prev_job = json.loads(prev_raw)
+            prev_name = prev_job.get("job_name")
+            if prev_name:
+                await remove_deadmans_switch(client, prev_name)
+    except Exception as exc:
+        logger.debug("Omitiendo limpieza de Safe Mode previo: %s", exc)
+
+
+async def _patch_named_ros_resource(
+    client: MikrotikRestClient,
+    endpoint: str,
+    job_name: str,
+    patch_body: dict[str, Any],
+) -> None:
+    try:
+        items = await client.get(endpoint, params={"name": job_name})
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if isinstance(item, dict) and item.get("name") == job_name:
+                item_id = item.get(".id") or item.get("id")
+                if item_id:
+                    await client.patch(f"{endpoint}/{item_id}", json_data=patch_body)
+    except Exception as exc:
+        logger.debug("No se pudo actualizar %s '%s' con .id definitivo: %s", endpoint, job_name, exc)
+
+
+async def _patch_safemode_script_rollback(
+    client: MikrotikRestClient,
+    job_name: str,
+    rollback_cmd: str,
+) -> None:
+    """Actualiza /system/script/{id} y on-event de /system/scheduler/{id} tras obtener .id de creación."""
+    from src.mikrotik.safemode import build_scheduler_payload, build_script_payload
+
+    script_payload = build_script_payload(job_name, rollback_cmd)
+    await _patch_named_ros_resource(client, "/system/script", job_name, {"source": script_payload["source"]})
+    sched_event = build_scheduler_payload(job_name, rollback_cmd)["on-event"]
+    await _patch_named_ros_resource(client, "/system/scheduler", job_name, {"on-event": sched_event})
+
+
 async def execute_safe_mutation(
     client: MikrotikRestClient,
     menu: str,
@@ -725,38 +841,28 @@ async def execute_safe_mutation(
     router_id: uuid.UUID | None = None,
     summary: str | None = None,
     tenant_id: uuid.UUID | str | None = None,
+    owner_user_id: uuid.UUID | str | None = None,
+    allow_noop: bool = True,
 ) -> Any:
     """Envuelve una mutación sensible en el motor Dead Man's Switch de 2 fases (Safe Mode a 60s)."""
-    from src.mikrotik.safemode import generate_safemode_job_name, remove_deadmans_switch
+    from src.mikrotik.safemode import SafeModeRollbackTriggeredError, generate_safemode_job_name
+    from src.redis_layer.client import get_redis_client
 
-    raw_tid = tenant_id if tenant_id is not None else getattr(client, "tenant_id", None)
-    effective_tid = str(raw_tid) if isinstance(raw_tid, (uuid.UUID, str)) and str(raw_tid) else "default"
-    raw_rid = router_id if router_id is not None else getattr(client, "router_id", None)
-    effective_rid = raw_rid if isinstance(raw_rid, uuid.UUID) else None
-
-    # Si ya existía un job previo pendiente en el mismo router/tenant, eliminar su scheduler antes de encadenar
-    try:
-        from src.redis_layer.client import get_redis_client
-
-        redis = get_redis_client()
-        prev_raw = await redis.get(f"rg:{effective_tid}:safemode:host:{client.host}") if redis else None
-        if prev_raw:
-            prev_job = json.loads(prev_raw)
-            prev_name = prev_job.get("job_name")
-            if prev_name:
-                await remove_deadmans_switch(client, prev_name)
-    except Exception as exc:
-        logger.debug("Omitiendo limpieza de Safe Mode previo: %s", exc)
+    effective_tid, effective_rid, effective_owner = _resolve_safemode_ids(client, router_id, tenant_id, owner_user_id)
+    redis = get_redis_client()
+    acquired_lock = await _acquire_safemode_router_lock(redis, effective_tid, effective_rid, effective_owner)
+    await _cleanup_prior_safemode_scheduler(redis, client, effective_tid)
 
     job_name = generate_safemode_job_name()
-    rollback_cmd = build_rollback_command(
-        menu_path=menu,
-        action=action,
-        item_id=item_id,
-        before_state=before_state,
-        mutated_keys=mutated_keys,
-    )
     try:
+        rollback_cmd = build_rollback_command(
+            menu_path=menu,
+            action=action,
+            item_id=item_id,
+            before_state=before_state,
+            mutated_keys=mutated_keys,
+            allow_noop=allow_noop,
+        )
         result = await execute_with_safemode(
             client=client,
             rollback_cli=rollback_cmd,
@@ -765,13 +871,23 @@ async def execute_safe_mutation(
             job_name=job_name,
             keep_alive_for_confirmation=True,
         )
+    except SafeModeRollbackTriggeredError:
+        raise
     except HTTPException:
+        if acquired_lock:
+            await _release_safemode_router_lock(redis, effective_tid, effective_rid)
         raise
     except (ConnectionError, TimeoutError, OSError, MikrotikClientError, MikrotikSSLError) as exc:
+        if acquired_lock:
+            await _release_safemode_router_lock(redis, effective_tid, effective_rid)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"No se pudo ejecutar mutación en el router MikroTik ({menu}): {exc}",
         ) from exc
+    except Exception:
+        if acquired_lock:
+            await _release_safemode_router_lock(redis, effective_tid, effective_rid)
+        raise
 
     effective_item_id = item_id
     if action.lower() in {"create", "put", "add"} and isinstance(result, dict):
@@ -782,7 +898,9 @@ async def execute_safe_mutation(
                 action="create",
                 item_id=effective_item_id,
                 before_state=before_state,
+                allow_noop=allow_noop,
             )
+            await _patch_safemode_script_rollback(client, job_name, rollback_cmd)
 
     now_utc = datetime.now(UTC)
     job_metadata = {
@@ -790,6 +908,7 @@ async def execute_safe_mutation(
         "menu": menu.strip("/"),
         "action": action.lower(),
         "item_id": effective_item_id,
+        "owner_user_id": effective_owner,
         "before_state": before_state or {},
         "mutated_keys": list(mutated_keys) if mutated_keys else [],
         "rollback_cli": rollback_cmd,

@@ -22,6 +22,7 @@ from src.services.compliance.cis_evaluator import (
 from src.services.compliance.cis_hardening import (
     CIS_REMEDIATION_HANDLERS,
     CisHardenSecrets,
+    CisPreconditionError,
     apply_cis_hardening_directives,
     resolve_harden_secrets,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "CIS_DIRECTIVE_EVALUATORS",
     "CIS_REMEDIATION_HANDLERS",
     "CisHardenSecrets",
+    "CisPreconditionError",
     "CisRouterTelemetryState",
     "DEFAULT_BASELINE_TEMPLATES",
     "apply_bridge_set",

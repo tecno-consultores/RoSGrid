@@ -3,6 +3,7 @@
 
 """Sondas REST modulares (CC <= 5) para recopilar el estado de seguridad CIS (36 directivas) en RouterOS v7."""
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -59,6 +60,10 @@ class CisRouterTelemetryState:
     encrypted_backup_scheduled: bool = False
     wifi_security_hardened: bool = False
     poe_safe_mode: bool = False
+    wifi_applicable: bool = True
+    poe_applicable: bool = True
+    bgp_applicable: bool = True
+    ospf_applicable: bool = True
     unreachable: bool = False
     probed_groups: set[str] = field(default_factory=set)
     reachable_responses: int = 0
@@ -338,16 +343,30 @@ async def _probe_vlans(client: Any, state: CisRouterTelemetryState) -> None:
 
 
 def _is_bgp_conn_secure(b: dict[str, Any]) -> bool:
-    return _is_ros_true(b.get("tcp-md5-key")) or _is_ros_true(b.get("tcp-ao"))
+    md5_val = str(b.get("tcp-md5-key") or "").strip()
+    ao_val = str(b.get("tcp-ao") or "").strip()
+    md5_ok = bool(md5_val) and md5_val.lower() not in {"no", "false", "none", "disabled"}
+    ao_ok = bool(ao_val) and ao_val.lower() not in {"no", "false", "none", "disabled"}
+    return md5_ok or ao_ok
+
+
+def _record_insecure_bgp_peers(bgp_conns: list[Any], state: CisRouterTelemetryState) -> bool:
+    peers = [b for b in bgp_conns if isinstance(b, dict)]
+    insecure = [str(b.get("name") or b.get(".id") or "bgp") for b in peers if not _is_bgp_conn_secure(b)]
+    for pname in insecure:
+        _add_evidence(state, "CIS-2.1", f"/routing/bgp/connection '{pname}': sin tcp-md5-key ni tcp-ao")
+    return not insecure
 
 
 async def _probe_bgp(client: Any, state: CisRouterTelemetryState) -> None:
     try:
         bgp_conns = await client.get("/routing/bgp/connection")
-        if isinstance(bgp_conns, list):
-            state.reachable_responses += 1
-            state.probed_groups.add("bgp")
-            state.bgp_secure = any(_is_bgp_conn_secure(b) for b in bgp_conns)
+        if not isinstance(bgp_conns, list):
+            return
+        state.reachable_responses += 1
+        state.probed_groups.add("bgp")
+        state.bgp_applicable = bool(bgp_conns)
+        state.bgp_secure = _record_insecure_bgp_peers(bgp_conns, state) if bgp_conns else True
     except Exception as exc:
         logger.debug("Sondeo /routing/bgp/connection en CIS audit: %s", exc)
 
@@ -602,13 +621,27 @@ async def _probe_ip_cloud(client: Any, state: CisRouterTelemetryState) -> None:
         logger.debug("Sondeo /ip/cloud en CIS audit: %s", exc)
 
 
+def _record_insecure_ospf_templates(ospf_tpl: list[Any], state: CisRouterTelemetryState) -> bool:
+    templates = [t for t in ospf_tpl if isinstance(t, dict)]
+    insecure = [
+        str(t.get("interfaces") or t.get(".id") or "ospf")
+        for t in templates
+        if str(t.get("auth", "")).lower() not in ("sha256", "md5")
+    ]
+    for tname in insecure:
+        _add_evidence(state, "CIS-ISP-6", f"/routing/ospf/interface-template '{tname}': sin auth sha256/md5")
+    return not insecure
+
+
 async def _probe_ospf(client: Any, state: CisRouterTelemetryState) -> None:
     try:
         ospf_tpl = await client.get("/routing/ospf/interface-template")
-        if isinstance(ospf_tpl, list):
-            state.reachable_responses += 1
-            state.probed_groups.add("ospf")
-            state.ospf_auth_present = any(str(t.get("auth", "")).lower() in ("sha256", "md5") for t in ospf_tpl)
+        if not isinstance(ospf_tpl, list):
+            return
+        state.reachable_responses += 1
+        state.probed_groups.add("ospf")
+        state.ospf_applicable = bool(ospf_tpl)
+        state.ospf_auth_present = _record_insecure_ospf_templates(ospf_tpl, state) if ospf_tpl else True
     except Exception as exc:
         logger.debug("Sondeo /routing/ospf/interface-template en CIS audit: %s", exc)
 
@@ -705,14 +738,30 @@ async def _probe_routerboard(client: Any, state: CisRouterTelemetryState) -> Non
     await _probe_routerboot_settings(client, state, rb_info)
 
 
-async def _safe_get_list(client: Any, path: str) -> tuple[bool, list[dict[str, Any]]]:
+def _is_missing_menu_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (400, 404):
+        return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("400", "bad command", "no such command", "not found", "unknown command"))
+
+
+async def _safe_get_optional_menu(client: Any, path: str) -> tuple[bool, bool, list[dict[str, Any]]]:
     try:
         res = await client.get(path)
         if isinstance(res, list):
-            return True, [item for item in res if isinstance(item, dict)]
+            return True, False, [item for item in res if isinstance(item, dict)]
     except Exception as exc:
+        if _is_missing_menu_error(exc):
+            logger.debug("Menú opcional %s inexistente en este hardware/paquete: %s", path, exc)
+            return False, True, []
         logger.debug("Sondeo opcional %s omitido en CIS audit: %s", path, exc)
-    return False, []
+    return False, False, []
+
+
+async def _safe_get_list(client: Any, path: str) -> tuple[bool, list[dict[str, Any]]]:
+    responded, _, items = await _safe_get_optional_menu(client, path)
+    return responded, items
 
 
 def _check_wifi_qcom_profile(prof: dict[str, Any], state: CisRouterTelemetryState) -> bool:
@@ -754,18 +803,29 @@ def _check_wireless_ifaces_wps(ifaces: list[dict[str, Any]], state: CisRouterTel
 
 
 async def _probe_wifi_security(client: Any, state: CisRouterTelemetryState) -> None:
-    ok1, wifi_sec = await _safe_get_list(client, "/interface/wifi/security")
-    ok2, wifi_ifaces = await _safe_get_list(client, "/interface/wifi")
-    ok3, legacy_sec = await _safe_get_list(client, "/interface/wireless/security-profiles")
-    ok4, legacy_ifaces = await _safe_get_list(client, "/interface/wireless")
-    if not (ok1 or ok2 or ok3 or ok4):
+    menus = await asyncio.gather(
+        _safe_get_optional_menu(client, "/interface/wifi/security"),
+        _safe_get_optional_menu(client, "/interface/wifi"),
+        _safe_get_optional_menu(client, "/interface/wireless/security-profiles"),
+        _safe_get_optional_menu(client, "/interface/wireless"),
+    )
+    any_responded = any(m[0] for m in menus)
+    any_missing = any(m[1] for m in menus)
+    if not any_responded:
+        if any_missing:
+            state.wifi_applicable = False
+            state.wifi_security_hardened = True
+            state.probed_groups.add("wifi_security")
+            state.reachable_responses += 1
         return
+    wifi_sec, wifi_ifaces, legacy_sec, legacy_ifaces = (m[2] for m in menus)
+    state.probed_groups.add("wifi_security")
     if not (wifi_sec or wifi_ifaces or legacy_sec or legacy_ifaces):
-        state.probed_groups.add("wifi_security")
+        state.wifi_applicable = False
         state.wifi_security_hardened = True
         return
+    state.wifi_applicable = True
     state.reachable_responses += 1
-    state.probed_groups.add("wifi_security")
     ok_qcom = all(_check_wifi_qcom_profile(p, state) for p in wifi_sec)
     ok_leg = all(_check_legacy_wireless_profile(p, state) for p in legacy_sec)
     ok_if = _check_wireless_ifaces_wps(legacy_ifaces, state)
@@ -773,13 +833,20 @@ async def _probe_wifi_security(client: Any, state: CisRouterTelemetryState) -> N
 
 
 async def _probe_poe(client: Any, state: CisRouterTelemetryState) -> None:
-    responded, poe_ports = await _safe_get_list(client, "/interface/ethernet/poe")
+    responded, menu_missing, poe_ports = await _safe_get_optional_menu(client, "/interface/ethernet/poe")
     if not responded:
+        if menu_missing:
+            state.poe_applicable = False
+            state.poe_safe_mode = True
+            state.probed_groups.add("poe")
+            state.reachable_responses += 1
         return
     if not poe_ports:
+        state.poe_applicable = False
         state.probed_groups.add("poe")
         state.poe_safe_mode = True
         return
+    state.poe_applicable = True
     state.reachable_responses += 1
     state.probed_groups.add("poe")
     forced = [
@@ -822,12 +889,28 @@ _PROBE_PIPELINE = (
 )
 
 
+class _SemaphoreProbeClient:
+    """Envuelve un cliente MikroTik para acotar concurrencia real de GET HTTP con asyncio.Semaphore."""
+
+    def __init__(self, inner: Any, semaphore: asyncio.Semaphore) -> None:
+        self._inner = inner
+        self._semaphore = semaphore
+
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        async with self._semaphore:
+            return await self._inner.get(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 async def collect_cis_router_state(client: Any, router_id: uuid.UUID) -> CisRouterTelemetryState:
-    """Ejecuta las sondas REST de seguridad sobre el cliente MikroTik para las 36 directivas CIS."""
+    """Ejecuta en paralelo acotado (Semaphore(4)) las sondas REST de seguridad sobre el cliente MikroTik."""
     state = CisRouterTelemetryState()
+    bounded_client = _SemaphoreProbeClient(client, asyncio.Semaphore(4))
+
     try:
-        for probe_fn in _PROBE_PIPELINE:
-            await probe_fn(client, state)
+        await asyncio.gather(*(probe_fn(bounded_client, state) for probe_fn in _PROBE_PIPELINE))
     except Exception as exc:
         logger.debug("Sondeo en vivo de RouterOS en CIS audit para %s: %s (fail-closed)", router_id, exc)
         return CisRouterTelemetryState.unreachable_state()
