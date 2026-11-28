@@ -362,7 +362,7 @@ Devuelve el catálogo de las 23 herramientas semánticas con sus esquemas JSON d
 ### Herramienta 15: `rosgrid_run_cis_audit`
 
 - **Nivel de Riesgo:** Auditoría de Ciberseguridad.
-- **Descripción:** Evalúa en vivo las 28 directivas críticas de endurecimiento CIS Benchmark (`12 Base + 8 ISP + 8 CORP`) en RouterOS y retorna el Security Score (0 a 100) junto con la lista detallada de vulnerabilidades detectadas.
+- **Descripción:** Evalúa en vivo las 36 directivas críticas de endurecimiento CIS Benchmark (`16 Base + 10 ISP + 10 CORP`) en RouterOS v7 y retorna el Security Score (0 a 100) junto con la lista detallada de vulnerabilidades y evidencias granulares (`evidence[]`) detectadas.
 - **Argumentos:**
   - `router_id` (UUID requerido).
 

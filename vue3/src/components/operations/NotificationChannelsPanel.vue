@@ -35,6 +35,7 @@
     'ROUTER_OFFLINE',
     'ROUTER_ONLINE',
     'DEGRADED_HIGH_LOAD',
+    'CPU_RECOVERED',
     'SSL_MISMATCH',
   ]);
 
@@ -72,6 +73,13 @@
       ),
     },
     {
+      id: 'CPU_RECOVERED',
+      label: t(
+        'notifications_channels.events.CPU_RECOVERED',
+        'Recuperación de CPU (Normalizada)',
+      ),
+    },
+    {
       id: 'SSL_MISMATCH',
       label: t('notifications_channels.events.SSL_MISMATCH', 'Discrepancia de Certificado TLS'),
     },
@@ -91,8 +99,15 @@
     },
   ]);
 
+  const EVENT_ALIAS_MAP = new Map<string, string>([
+    ['ROUTER_DOWN', 'ROUTER_OFFLINE'],
+    ['ROUTER_UP', 'ROUTER_ONLINE'],
+    ['HIGH_CPU', 'DEGRADED_HIGH_LOAD'],
+  ]);
+
   function getEventLabel(code: string): string {
-    const found = availableEvents.value.find((e) => e.id === code);
+    const canonical = EVENT_ALIAS_MAP.get(code) ?? code;
+    const found = availableEvents.value.find((e) => e.id === canonical);
     return found ? found.label : code;
   }
 
@@ -124,6 +139,7 @@
       'ROUTER_OFFLINE',
       'ROUTER_ONLINE',
       'DEGRADED_HIGH_LOAD',
+      'CPU_RECOVERED',
       'SSL_MISMATCH',
     ];
     telegramBotToken.value = '';

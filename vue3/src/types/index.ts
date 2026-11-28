@@ -57,6 +57,9 @@ export interface TenantFeatureFlags {
   onboarding_completed?: boolean;
   hq_latitude?: number | null;
   hq_longitude?: number | null;
+  cpu_warning_threshold_pct?: number;
+  cpu_critical_threshold_pct?: number;
+  cpu_sustained_cycles?: number;
 }
 
 export interface UserInfo {
@@ -104,6 +107,13 @@ export interface RouterItem {
   syslog_active?: boolean;
   syslog_event_count?: number;
   is_online?: boolean;
+  cpu_load_percent?: number | null;
+  memory_used_percent?: number | null;
+  cpu_warning_threshold_pct?: number | null;
+  cpu_critical_threshold_pct?: number | null;
+  effective_cpu_warning_pct?: number;
+  effective_cpu_critical_pct?: number;
+  cpu_severity?: 'NORMAL' | 'WARNING' | 'CRITICAL' | string;
 }
 
 export interface MaintenanceWindowItem {
@@ -979,6 +989,7 @@ export interface CisDirectiveResult {
   standard_url?: string;
   reference_url?: string;
   rationale?: string;
+  evidence?: string[];
 }
 
 export interface CisAuditResponse {
@@ -1020,6 +1031,7 @@ export interface CisPolicyRule {
   standard_url?: string;
   reference_url?: string;
   rationale?: string;
+  evidence?: string[];
 }
 
 export interface CisPoliciesConfigRequest {
@@ -1293,6 +1305,8 @@ export interface CveItem {
   cve_id: string;
   title: string;
   cvss_score: number;
+  cvss_version?: string;
+  attack_vector?: string | null;
   severity: CveSeverity;
   affected_versions_expr: string;
   fixed_in_version: string;
@@ -1300,6 +1314,14 @@ export interface CveItem {
   remediation: string;
   published_date: string;
   source?: CveSource;
+}
+
+export interface UnanalyzedCveItem {
+  cve_id: string;
+  vuln_status: string;
+  published_date: string;
+  description_es: string;
+  nvd_url: string;
 }
 
 export interface RouterCveEvaluation {
@@ -1329,6 +1351,7 @@ export interface FleetCveSummary {
   cache_ttl_seconds?: number | null;
   is_cache_fresh?: boolean;
   auto_synced?: boolean;
+  unanalyzed_cves?: UnanalyzedCveItem[];
 }
 
 export interface CveSyncResponse {
@@ -1337,6 +1360,7 @@ export interface CveSyncResponse {
   total_cves: number;
   mikrotik_cves_count?: number;
   nvd_cves_count?: number;
+  unanalyzed_cves_count?: number;
   updated_at: string;
   message: string;
 }

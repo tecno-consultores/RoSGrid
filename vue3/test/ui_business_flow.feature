@@ -549,7 +549,7 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And match text("#modal-vlan-title") contains 'Definir VLAN en Bridge'
 
   @enterprise
-  Scenario: 51. Suite Corporativa — Cumplimiento CIS Hardening con 28 Directivas, Enlaces Normativos y Filtros (Hito 27.11)
+  Scenario: 51. Suite Corporativa — Cumplimiento CIS Hardening con 36 Directivas, Enlaces Normativos y Filtros (Hito 27.11 / v1.3.0)
     Given driver baseUrl + '/enterprise/compliance?tab=cis'
     And waitFor(".enterprise-compliance-view")
     And waitFor("#tab-btn-cis")
@@ -1372,35 +1372,20 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("#btn-webfig-refresh")
     Then match script("!document.querySelector('.router-context-header')?.innerText.includes('14d 06:32:11')") == true
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  @smoke @inventory @webfig
+  Scenario: 134. Umbrales configurables de CPU en Inventario y semáforo accesible en Dashboard en Vivo (v1.3.0)
+    Given driver baseUrl + '/inventory'
+    And waitFor("[data-testid='btn-tenant-cpu-thresholds']")
+    When click("[data-testid='btn-tenant-cpu-thresholds']")
+    Then waitFor("#inv-cpu-warn")
+    And waitFor("#inv-cpu-crit")
+    And waitFor("#inv-cpu-cycles")
+    Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live'
+    And waitFor("[data-testid='kpi-cpu-card']")
+    And waitFor("[data-testid='cpu-severity-badge']")
+    Given driver baseUrl + '/enterprise/compliance?tab=cis'
+    And waitFor(".enterprise-compliance-view")
+    And waitFor("#tab-btn-cis")
+    When click("#tab-btn-cis")
+    Then waitFor("#filter-cis-all")
+    And match script("document.querySelector('#filter-cis-all')?.innerText.includes('36')") == true

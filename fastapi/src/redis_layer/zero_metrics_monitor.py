@@ -13,7 +13,12 @@ STATUS_SSL_MISMATCH = "SSL_MISMATCH"
 ALERT_ROUTER_DOWN = "ROUTER_DOWN"
 ALERT_ROUTER_UP = "ROUTER_UP"
 ALERT_HIGH_CPU = "HIGH_CPU"
+ALERT_CPU_RECOVERED = "CPU_RECOVERED"
 ALERT_SSL_MISMATCH = "SSL_MISMATCH"
+
+CPU_SEV_NORMAL = "NORMAL"
+CPU_SEV_WARNING = "WARNING"
+CPU_SEV_CRITICAL = "CRITICAL"
 
 
 def get_default_monitor_state(now_epoch: int) -> dict[str, str]:
@@ -23,10 +28,21 @@ def get_default_monitor_state(now_epoch: int) -> dict[str, str]:
         "consecutive_high_cpu": "0",
         "last_cpu_load_pct": "0",
         "last_free_memory_pct": "100",
+        "cpu_warning_pct": "75",
+        "cpu_critical_pct": "90",
+        "cpu_severity": CPU_SEV_NORMAL,
         "in_maintenance_window": "false",
         "last_state_change_epoch": str(now_epoch),
         "last_check_epoch": str(now_epoch),
     }
+
+
+def _compute_cpu_severity(cpu_load: int, status: str, warning_cpu_pct: int, critical_cpu_pct: int) -> str:
+    if status == STATUS_DEGRADED or cpu_load >= critical_cpu_pct:
+        return CPU_SEV_CRITICAL
+    if cpu_load >= warning_cpu_pct:
+        return CPU_SEV_WARNING
+    return CPU_SEV_NORMAL
 
 
 def _process_failure(prev_status: str, failures: int, in_maint: bool, now_epoch: int) -> tuple[str, str | None, int]:
@@ -38,17 +54,32 @@ def _process_failure(prev_status: str, failures: int, in_maint: bool, now_epoch:
 
 
 def _process_success_cpu(
-    prev_status: str, cpu_load: int, high_cpu_count: int, now_epoch: int
+    prev_status: str,
+    cpu_load: int,
+    high_cpu_count: int,
+    now_epoch: int,
+    *,
+    in_maintenance: bool = False,
+    warning_cpu_pct: int = 75,
+    critical_cpu_pct: int = 90,
+    required_high_cpu_cycles: int = 4,
 ) -> tuple[str, str | None, int, int]:
-    if cpu_load >= 90:
+    if cpu_load >= critical_cpu_pct:
         high_cpu_count += 1
-        if high_cpu_count >= 4 and prev_status != STATUS_DEGRADED:
-            return STATUS_DEGRADED, ALERT_HIGH_CPU, high_cpu_count, now_epoch
+        if high_cpu_count >= required_high_cpu_cycles and prev_status != STATUS_DEGRADED:
+            alert = None if in_maintenance else ALERT_HIGH_CPU
+            return STATUS_DEGRADED, alert, high_cpu_count, now_epoch
         return prev_status, None, high_cpu_count, 0
 
-    # CPU normal
-    if prev_status in (STATUS_OFFLINE, STATUS_DEGRADED):
-        alert = ALERT_ROUTER_UP if prev_status == STATUS_OFFLINE else None
+    if prev_status == STATUS_DEGRADED:
+        hysteresis_floor = max(warning_cpu_pct, critical_cpu_pct - 5)
+        if cpu_load >= hysteresis_floor:
+            return STATUS_DEGRADED, None, high_cpu_count, 0
+        alert = None if in_maintenance else ALERT_CPU_RECOVERED
+        return STATUS_ONLINE, alert, 0, now_epoch
+
+    if prev_status == STATUS_OFFLINE:
+        alert = None if in_maintenance else ALERT_ROUTER_UP
         return STATUS_ONLINE, alert, 0, now_epoch
 
     return STATUS_ONLINE, None, 0, 0
@@ -62,6 +93,10 @@ def evaluate_router_monitoring_cycle(
     is_ssl_mismatch: bool = False,
     in_maintenance: bool = False,
     custom_epoch: int | None = None,
+    *,
+    warning_cpu_pct: int = 75,
+    critical_cpu_pct: int = 90,
+    required_high_cpu_cycles: int = 4,
 ) -> tuple[str, str | None, dict[str, str]]:
     now_epoch = custom_epoch if custom_epoch is not None else int(time.time())
     state = dict(current_state or get_default_monitor_state(now_epoch))
@@ -75,18 +110,28 @@ def evaluate_router_monitoring_cycle(
         new_status = STATUS_SSL_MISMATCH
         alert = ALERT_SSL_MISMATCH if prev_status != STATUS_SSL_MISMATCH else None
         last_change_epoch = now_epoch if prev_status != STATUS_SSL_MISMATCH else last_change_epoch
+        cpu_severity = CPU_SEV_NORMAL
     elif not is_reachable:
         new_status, alert, change_epoch = _process_failure(prev_status, failures, in_maintenance, now_epoch)
         failures += 1
         if change_epoch:
             last_change_epoch = change_epoch
+        cpu_severity = CPU_SEV_NORMAL
     else:
         failures = 0
         new_status, alert, high_cpu_count, change_epoch = _process_success_cpu(
-            prev_status, cpu_load_pct, high_cpu_count, now_epoch
+            prev_status,
+            cpu_load_pct,
+            high_cpu_count,
+            now_epoch,
+            in_maintenance=in_maintenance,
+            warning_cpu_pct=warning_cpu_pct,
+            critical_cpu_pct=critical_cpu_pct,
+            required_high_cpu_cycles=required_high_cpu_cycles,
         )
         if change_epoch:
             last_change_epoch = change_epoch
+        cpu_severity = _compute_cpu_severity(cpu_load_pct, new_status, warning_cpu_pct, critical_cpu_pct)
 
     state.update(
         {
@@ -95,6 +140,9 @@ def evaluate_router_monitoring_cycle(
             "consecutive_high_cpu": str(high_cpu_count),
             "last_cpu_load_pct": str(cpu_load_pct),
             "last_free_memory_pct": str(free_memory_pct),
+            "cpu_warning_pct": str(warning_cpu_pct),
+            "cpu_critical_pct": str(critical_cpu_pct),
+            "cpu_severity": cpu_severity,
             "in_maintenance_window": "true" if in_maintenance else "false",
             "last_state_change_epoch": str(last_change_epoch),
             "last_check_epoch": str(now_epoch),

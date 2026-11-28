@@ -97,6 +97,25 @@ async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
             assert col_row is not None, "Columna users.password_history_hashes ausente tras migración 0020"
             assert str(col_row[0]).lower() == "jsonb"
 
+            # 1c. Verificar columnas de umbrales CPU configurables (migración 0021_cpu_alert_thresholds)
+            cpu_cols_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT table_name, column_name, is_nullable "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND ((table_name = 'tenants' AND column_name IN ('cpu_warning_threshold_pct', 'cpu_critical_threshold_pct', 'cpu_sustained_cycles')) "
+                        "OR (table_name = 'routers' AND column_name IN ('cpu_warning_threshold_pct', 'cpu_critical_threshold_pct')))"
+                    )
+                )
+            ).fetchall()
+            cpu_cols = {(r[0], r[1]): r[2] for r in cpu_cols_rows}
+            assert cpu_cols.get(("tenants", "cpu_warning_threshold_pct")) == "NO"
+            assert cpu_cols.get(("tenants", "cpu_critical_threshold_pct")) == "NO"
+            assert cpu_cols.get(("tenants", "cpu_sustained_cycles")) == "NO"
+            assert cpu_cols.get(("routers", "cpu_warning_threshold_pct")) == "YES"
+            assert cpu_cols.get(("routers", "cpu_critical_threshold_pct")) == "YES"
+
             # 2. Verificar que las 25 tablas multi-tenant tienen ENABLE y FORCE ROW LEVEL SECURITY
             for rls_table in EXPECTED_RLS_TABLES:
                 assert rls_table in pg_table_map, f"Tabla RLS '{rls_table}' ausente en PostgreSQL"

@@ -16,13 +16,29 @@ import httpx
 from src.core.config import settings
 from src.core.ssrf import is_safe_outbound_url_async
 from src.redis_layer.client import get_redis_client
-from src.schemas.cve import CveItem, CveSeverity, CveSyncResponse, FleetCveSummary, RouterCveEvaluation
+from src.schemas.cve import (
+    CveItem,
+    CveSeverity,
+    CveSyncResponse,
+    FleetCveSummary,
+    RouterCveEvaluation,
+    UnanalyzedCveItem,
+)
 
 logger = logging.getLogger(__name__)
 
 _CATALOG_PATH = Path(__file__).parent.parent / "data" / "cve_catalog_ros.json"
 CVE_CATALOG_REDIS_KEY = "rg:system:cve_catalog"
+CVE_UNANALYZED_REDIS_KEY = "rg:system:cve_unanalyzed"
 _CACHED_CATALOG: list[CveItem] | None = None
+_CACHED_UNANALYZED: list[UnanalyzedCveItem] | None = None
+
+_CVSS_METRIC_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("cvssMetricV40", "4.0"),
+    ("cvssMetricV31", "3.1"),
+    ("cvssMetricV30", "3.0"),
+    ("cvssMetricV2", "2.0"),
+)
 
 
 _PRERELEASE_STAGE_RANK = {"alpha": 0, "beta": 1, "rc": 2}
@@ -37,18 +53,25 @@ _VERSION_COMPARATORS: dict[str, Callable[[tuple[int, ...], tuple[int, ...]], boo
 
 
 def parse_ros_version(version_str: str | None) -> tuple[int, int, int, int, int] | None:
-    """Parsea una cadena de versión RouterOS a (major, minor, patch, stage_rank, stage_num)."""
+    """Parsea una cadena de versión RouterOS (incluyendo sufijos de canal y rc/beta) a 5-tupla comparable."""
     if not version_str:
         return None
-    clean = version_str.strip().lower().lstrip("v")
+    tokens = version_str.strip().split()
+    if not tokens:
+        return None
+    clean = tokens[0].lower().lstrip("v")
+    if len(tokens) >= 2 and re.match(r"^(?:alpha|beta|rc)\d*$", tokens[1], re.IGNORECASE):
+        clean = f"{clean}{tokens[1].lower()}"
     match = re.match(
-        r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[\s._-]*(alpha|beta|rc)\s*(\d*))?",
+        r"^(\d+)\.(\d+)(?:\.(\d+))?(?:[._:-]*(alpha|beta|rc)\s*(\d*))?$",
         clean,
     )
     if not match:
         return None
     major = int(match.group(1))
-    minor = int(match.group(2) or 0)
+    if major > 99:
+        return None
+    minor = int(match.group(2))
     patch = int(match.group(3) or 0)
     raw_stage = match.group(4)
     if raw_stage:
@@ -138,6 +161,26 @@ async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
     return items
 
 
+async def load_unanalyzed_cves_async(force_reload: bool = False) -> list[UnanalyzedCveItem]:
+    """Carga los boletines NVD recientes pendientes de análisis CPE desde KeyDB."""
+    global _CACHED_UNANALYZED
+    if _CACHED_UNANALYZED is not None and not force_reload:
+        return _CACHED_UNANALYZED
+    try:
+        redis = get_redis_client()
+        raw_cached = await redis.get(CVE_UNANALYZED_REDIS_KEY)
+        if isinstance(raw_cached, (str, bytes)) and raw_cached:
+            decoded = raw_cached.decode("utf-8") if isinstance(raw_cached, bytes) else raw_cached
+            raw_list = json.loads(decoded)
+            if isinstance(raw_list, list):
+                items = [UnanalyzedCveItem(**item) for item in raw_list]
+                _CACHED_UNANALYZED = items
+                return items
+    except Exception as exc:
+        logger.debug("Lectura de CVEs pendientes de análisis en KeyDB omitida: %s", exc)
+    return list(_CACHED_UNANALYZED or [])
+
+
 def _calculate_highest_fixed_version(vulnerabilities: list[CveItem]) -> str | None:
     """Encuentra la versión mínima requerida para solventar todas las vulnerabilidades."""
     if not vulnerabilities:
@@ -200,6 +243,7 @@ def evaluate_fleet_cves(
     cache_ttl_seconds: int | None = None,
     is_cache_fresh: bool = True,
     auto_synced: bool = False,
+    unanalyzed_cves: list[UnanalyzedCveItem] | None = None,
 ) -> FleetCveSummary:
     """Evalúa el inventario completo de routers del tenant contra el catálogo CVE."""
     active_catalog = catalog if catalog is not None else load_cve_catalog()
@@ -239,6 +283,7 @@ def evaluate_fleet_cves(
         cache_ttl_seconds=cache_ttl_seconds,
         is_cache_fresh=is_cache_fresh,
         auto_synced=auto_synced,
+        unanalyzed_cves=list(unanalyzed_cves or []),
     )
 
 
@@ -353,14 +398,16 @@ def _parse_mikrotik_rss(xml_content: str, existing_catalog: list[CveItem]) -> li
     return list(existing_map.values())
 
 
-def _extract_metric_score_severity(metric_list: Any) -> tuple[float, str] | None:
+def _extract_metric_score_severity(metric_list: Any) -> tuple[float, str, str | None] | None:
     if not (isinstance(metric_list, list) and metric_list):
         return None
     first = metric_list[0]
     cdata = first.get("cvssData", {})
     score = float(cdata.get("baseScore", 5.0))
     raw_sev = str(cdata.get("baseSeverity") or first.get("baseSeverity") or "").upper()
-    return score, raw_sev
+    raw_av = cdata.get("attackVector") or cdata.get("accessVector")
+    attack_vector = str(raw_av).strip().upper() if raw_av else None
+    return score, raw_sev, attack_vector
 
 
 def _score_to_severity(score: float, raw_sev: str) -> CveSeverity:
@@ -375,16 +422,19 @@ def _score_to_severity(score: float, raw_sev: str) -> CveSeverity:
     return "LOW"
 
 
-def _extract_nvd_cvss(metrics: dict[str, Any]) -> tuple[float, CveSeverity]:
-    """Extrae puntuación CVSS y severidad normalizada desde el bloque metrics de NIST NVD v2.0."""
+def _extract_nvd_cvss(metrics: dict[str, Any]) -> tuple[float, CveSeverity, str, str | None]:
+    """Extrae puntuación CVSS (prioridad v4.0 -> v3.1 -> v3.0 -> v2.0), severidad y attack_vector."""
     score = 5.0
     raw_sev = ""
-    for v_key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV40", "cvssMetricV2"):
+    cvss_ver = "3.1"
+    attack_vector: str | None = None
+    for v_key, ver_label in _CVSS_METRIC_PRIORITY:
         res = _extract_metric_score_severity(metrics.get(v_key))
         if res:
-            score, raw_sev = res
+            score, raw_sev, attack_vector = res
+            cvss_ver = ver_label
             break
-    return score, _score_to_severity(score, raw_sev)
+    return score, _score_to_severity(score, raw_sev), cvss_ver, attack_vector
 
 
 def _extract_cpe_version(match: dict[str, Any]) -> tuple[str | None, bool, str | None, bool]:
@@ -396,8 +446,18 @@ def _extract_cpe_version(match: dict[str, Any]) -> tuple[str | None, bool, str |
     e_inc = match.get("versionEndIncluding")
     parts = str(match.get("criteria", "")).split(":")
     spec_ver = parts[5] if len(parts) > 5 and parts[5] not in ("*", "-", "") else None
+    if spec_ver and len(parts) > 6:
+        upd = parts[6].strip().lower()
+        if re.match(r"^(?:alpha|beta|rc)\d*$", upd):
+            spec_ver = f"{spec_ver}{upd}"
     end_v = e_exc or e_inc or spec_ver
     return start_v, start_exc, end_v, bool(e_exc)
+
+
+def _has_corrupt_version_bound(start_v: str | None, end_v: str | None) -> bool:
+    if start_v is not None and parse_ros_version(str(start_v)) is None:
+        return True
+    return end_v is not None and parse_ros_version(str(end_v)) is None
 
 
 def _is_cpe_criteria_relevant(criteria: str) -> bool:
@@ -411,6 +471,8 @@ def _check_cpe_match_v7(
     if not _is_cpe_criteria_relevant(crit):
         return None, False
     start_v, start_exc, end_v, end_exc = _extract_cpe_version(match)
+    if _has_corrupt_version_bound(start_v, end_v):
+        return None, True
     if (end_v and str(end_v).startswith("7.")) or (start_v and str(start_v).startswith("7.")):
         return (start_v, start_exc, end_v, end_exc), True
     return None, True
@@ -497,7 +559,7 @@ def _build_nvd_cve_item(
     bounds: tuple[str, bool, str, bool],
 ) -> CveItem:
     start_str, start_exc, fixed_ver, end_exc = bounds
-    score, severity = _extract_nvd_cvss(cve_data.get("metrics") or {})
+    score, severity, cvss_ver, attack_vector = _extract_nvd_cvss(cve_data.get("metrics") or {})
     clean_desc = _truncate_desc(desc_es or desc_en or f"Boletín oficial NIST NVD ({cve_id}).", 320)
     title = _extract_nvd_title(cve_data, cve_id)
     pub_date = _format_nvd_published_date(str(cve_data.get("published", "")))
@@ -508,6 +570,8 @@ def _build_nvd_cve_item(
         cve_id=cve_id,
         title=title,
         cvss_score=score,
+        cvss_version=cvss_ver,
+        attack_vector=attack_vector,
         severity=severity,
         affected_versions_expr=f"{op_start}{start_str},{op_end}{fixed_ver}",
         fixed_in_version=fixed_ver,
@@ -536,6 +600,39 @@ def _parse_nvd_item(cve_data: dict[str, Any]) -> CveItem | None:
     return _build_nvd_cve_item(cve_id, cve_data, desc_es, desc_en, bounds)
 
 
+def _parse_single_unanalyzed_nvd_item(cve_data: dict[str, Any]) -> UnanalyzedCveItem | None:
+    cve_id = str(cve_data.get("id", "")).strip()
+    if not (cve_id and re.match(r"^CVE-\d{4}-\d{4,}$", cve_id)):
+        return None
+    if cve_data.get("configurations"):
+        return None
+    vuln_status = str(cve_data.get("vulnStatus", "Awaiting Analysis")).strip() or "Awaiting Analysis"
+    if vuln_status.lower() == "rejected":
+        return None
+    desc_es, desc_en = _extract_nvd_descriptions(cve_data)
+    full_text = f"{desc_es} {desc_en}".strip()
+    low_text = full_text.lower()
+    if ("routeros" not in low_text and "mikrotik" not in low_text) or _is_exclusively_legacy_ros(full_text, cve_id):
+        return None
+    return UnanalyzedCveItem(
+        cve_id=cve_id,
+        vuln_status=vuln_status,
+        published_date=_format_nvd_published_date(str(cve_data.get("published", ""))),
+        description_es=_truncate_desc(desc_es or desc_en or f"Boletín pendiente en NIST NVD ({cve_id}).", 320),
+        nvd_url=f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+    )
+
+
+def _extract_unanalyzed_nvd_cves(nvd_payload: dict[str, Any]) -> list[UnanalyzedCveItem]:
+    """Extrae boletines recientes de RouterOS en NIST NVD sin rango CPE asignado aún (CC = 3)."""
+    seen: dict[str, UnanalyzedCveItem] = {}
+    for entry in nvd_payload.get("vulnerabilities", []):
+        parsed = _parse_single_unanalyzed_nvd_item(entry.get("cve") or {})
+        if parsed and parsed.cve_id not in seen:
+            seen[parsed.cve_id] = parsed
+    return sorted(seen.values(), key=lambda x: (x.published_date, x.cve_id), reverse=True)
+
+
 def _merge_single_nvd_cve(existing: CveItem, parsed: CveItem) -> CveItem:
     use_nvd_desc = existing.title.startswith("Aviso de seguridad MikroTik") and bool(parsed.description_es)
     existing_ver = parse_ros_version(existing.fixed_in_version)
@@ -547,6 +644,8 @@ def _merge_single_nvd_cve(existing: CveItem, parsed: CveItem) -> CveItem:
         cve_id=existing.cve_id,
         title=parsed.title if existing.title.startswith("Aviso de seguridad MikroTik") else existing.title,
         cvss_score=existing.cvss_score,
+        cvss_version=parsed.cvss_version or existing.cvss_version,
+        attack_vector=parsed.attack_vector or existing.attack_vector,
         severity=existing.severity,
         affected_versions_expr=parsed.affected_versions_expr if use_nvd_ver else existing.affected_versions_expr,
         fixed_in_version=parsed.fixed_in_version if use_nvd_ver else existing.fixed_in_version,
@@ -573,7 +672,11 @@ def _parse_nvd_response(nvd_payload: dict[str, Any], existing_catalog: list[CveI
 
 
 def _build_nvd_request_params(
-    api_url: str | None, api_key: str | None, results_per_page: int | None
+    api_url: str | None,
+    api_key: str | None,
+    results_per_page: int | None,
+    *,
+    query_params: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     target_url = str(
         api_url or getattr(settings, "ROSGRID_CVE_NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
@@ -587,7 +690,12 @@ def _build_nvd_request_params(
     }
     if key:
         headers["apiKey"] = str(key)
-    return target_url, headers, {"keywordSearch": "mikrotik", "resultsPerPage": min(page_size, 2000)}
+    params = (
+        dict(query_params)
+        if query_params is not None
+        else {"virtualMatchString": "cpe:2.3:o:mikrotik:routeros", "resultsPerPage": min(page_size, 2000)}
+    )
+    return target_url, headers, params
 
 
 async def fetch_nvd_cves(
@@ -595,9 +703,13 @@ async def fetch_nvd_cves(
     api_url: str | None = None,
     api_key: str | None = None,
     results_per_page: int | None = None,
+    *,
+    query_params: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Consulta la API REST v2.0 oficial de NIST NVD para vulnerabilidades de MikroTik RouterOS."""
-    target_url, headers, params = _build_nvd_request_params(api_url, api_key, results_per_page)
+    target_url, headers, params = _build_nvd_request_params(
+        api_url, api_key, results_per_page, query_params=query_params
+    )
     if not await is_safe_outbound_url_async(target_url, allow_private_cidrs=[]):
         logger.warning("URL de NVD bloqueada por validación Anti-SSRF: %s", target_url)
         return None
@@ -628,6 +740,18 @@ async def _persist_catalog_keydb(items: list[CveItem]) -> None:
         await redis.set(CVE_CATALOG_REDIS_KEY, payload)
     except Exception as exc:
         logger.debug("No se pudo persistir catálogo CVE en KeyDB: %s", exc)
+
+
+async def _persist_unanalyzed_keydb(items: list[UnanalyzedCveItem]) -> None:
+    """Persiste la bandeja de CVEs recientes sin análisis CPE en KeyDB y en caché de memoria."""
+    global _CACHED_UNANALYZED
+    _CACHED_UNANALYZED = items
+    try:
+        redis = get_redis_client()
+        payload = json.dumps([i.model_dump() for i in items])
+        await redis.set(CVE_UNANALYZED_REDIS_KEY, payload)
+    except Exception as exc:
+        logger.debug("No se pudo persistir bandeja CVE unanalyzed en KeyDB: %s", exc)
 
 
 _PersistCatalogSafe = _persist_catalog_safe
@@ -677,11 +801,21 @@ async def _download_mikrotik_rss_safe(
     return items, False
 
 
-async def _download_nvd_safe(client: httpx.AsyncClient, items: list[CveItem]) -> tuple[list[CveItem], bool]:
-    nvd_data = await fetch_nvd_cves(client)
-    if nvd_data:
-        return _parse_nvd_response(nvd_data, items), True
-    return items, False
+async def _download_nvd_safe(
+    client: httpx.AsyncClient, items: list[CveItem]
+) -> tuple[list[CveItem], bool, list[UnanalyzedCveItem]]:
+    nvd_cpe_data = await fetch_nvd_cves(client)
+    ok_nvd = False
+    merged_items = items
+    if nvd_cpe_data:
+        merged_items = _parse_nvd_response(nvd_cpe_data, merged_items)
+        ok_nvd = True
+    nvd_kw_data = await fetch_nvd_cves(client, query_params={"keywordSearch": "routeros", "resultsPerPage": 100})
+    unanalyzed: list[UnanalyzedCveItem] = []
+    if nvd_kw_data:
+        unanalyzed = _extract_unanalyzed_nvd_cves(nvd_kw_data)
+        ok_nvd = True
+    return merged_items, ok_nvd, unanalyzed
 
 
 async def _download_rss_and_nvd(
@@ -691,18 +825,26 @@ async def _download_rss_and_nvd(
     catalog: list[CveItem],
     sync_nvd: bool,
     nvd_sync_enabled: bool,
-) -> tuple[list[CveItem], bool]:
+) -> tuple[list[CveItem], bool, list[UnanalyzedCveItem]]:
     items, ok_rss = await _download_mikrotik_rss_safe(client, rss_source, headers, list(catalog))
     ok_nvd = False
+    unanalyzed: list[UnanalyzedCveItem] = []
     if sync_nvd and nvd_sync_enabled:
-        items, ok_nvd = await _download_nvd_safe(client, items)
-    return items, (ok_rss or ok_nvd)
+        items, ok_nvd, unanalyzed = await _download_nvd_safe(client, items)
+    return items, (ok_rss or ok_nvd), unanalyzed
 
 
 async def _build_sync_success_response(
-    items: list[CveItem], primary_source: str, nvd_search_source: str, now_utc: datetime
+    items: list[CveItem],
+    primary_source: str,
+    nvd_search_source: str,
+    now_utc: datetime,
+    unanalyzed_items: list[UnanalyzedCveItem] | None = None,
 ) -> CveSyncResponse:
     await _persist_catalog_keydb(items)
+    if unanalyzed_items is not None:
+        await _persist_unanalyzed_keydb(unanalyzed_items)
+    unanalyzed_count = len(unanalyzed_items) if unanalyzed_items is not None else 0
     mk_count = sum(1 for x in items if x.source in ("MIKROTIK", "BOTH"))
     nvd_count = sum(1 for x in items if x.source in ("NIST_NVD", "BOTH"))
     return CveSyncResponse(
@@ -711,6 +853,7 @@ async def _build_sync_success_response(
         total_cves=len(items),
         mikrotik_cves_count=mk_count,
         nvd_cves_count=nvd_count,
+        unanalyzed_cves_count=unanalyzed_count,
         updated_at=now_utc,
         message=(
             f"Catálogo de CVEs actualizado exitosamente desde MikroTik Security ({primary_source}) "
@@ -736,16 +879,19 @@ async def sync_cve_catalog(feed_url: str | None = None, sync_nvd: bool = True) -
         timeout_cfg = httpx.Timeout(6.0, connect=3.0)
         async with httpx.AsyncClient(timeout=timeout_cfg, follow_redirects=False) as client:
             headers = {"User-Agent": "RoSGrid-NOC-CVE-Scanner/2.0 (+https://mikrotik.com/supportsec)"}
+            unanalyzed: list[UnanalyzedCveItem] | None = None
             if feed_url:
                 items = await _sync_custom_feed_url(client, feed_url, headers, catalog)
                 any_ok = bool(items)
             else:
-                items, any_ok = await _download_rss_and_nvd(
+                items, any_ok, unanalyzed = await _download_rss_and_nvd(
                     client, rss_source, headers, catalog, sync_nvd, nvd_sync_enabled
                 )
 
             if any_ok and items:
-                return await _build_sync_success_response(items, primary_source, nvd_search_source, now_utc)
+                return await _build_sync_success_response(
+                    items, primary_source, nvd_search_source, now_utc, unanalyzed_items=unanalyzed
+                )
     except Exception as exc:
         logger.warning("Fallo al sincronizar catálogo CVE (%s). Manteniendo catálogo local.", exc)
 

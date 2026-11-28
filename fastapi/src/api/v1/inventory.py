@@ -309,6 +309,39 @@ async def delete_custom_network_role(
     )
 
 
+async def _get_tenant_cpu_thresholds(db: AsyncSession, tenant_id: uuid.UUID) -> tuple[int, int]:
+    """Obtiene umbrales warning/critical de CPU del tenant con fallback seguro (75/90)."""
+    try:
+        tenant = await db.get(Tenant, tenant_id)
+        if tenant is not None:
+            raw_w = getattr(tenant, "cpu_warning_threshold_pct", None)
+            raw_c = getattr(tenant, "cpu_critical_threshold_pct", None)
+            warn = raw_w if isinstance(raw_w, int) and not isinstance(raw_w, bool) else 75
+            crit = raw_c if isinstance(raw_c, int) and not isinstance(raw_c, bool) else 90
+            return warn, crit
+    except Exception:
+        pass
+    return 75, 90
+
+
+def _validate_effective_router_cpu_thresholds(
+    warn_override: int | None,
+    crit_override: int | None,
+    tenant_warn: int,
+    tenant_crit: int,
+) -> None:
+    eff_warn = warn_override if warn_override is not None else tenant_warn
+    eff_crit = crit_override if crit_override is not None else tenant_crit
+    if eff_warn >= eff_crit:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"El umbral warning efectivo de CPU ({eff_warn}%) debe ser estrictamente menor "
+                f"que el umbral crítico efectivo ({eff_crit}%)."
+            ),
+        )
+
+
 async def _check_tenant_router_quota(db: AsyncSession, tenant_id: uuid.UUID) -> None:
     tenant = await db.get(Tenant, tenant_id)
     if not tenant:
@@ -426,6 +459,7 @@ async def list_routers(
 
         await asyncio.gather(*[_probe_router(r) for r in routers], return_exceptions=True)
 
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
     response_items = []
     for r in routers:
         telemetry = await enrich_router_telemetry(redis, tenant_id, r.id)
@@ -433,6 +467,8 @@ async def list_routers(
             r,
             telemetry,
             in_active_maintenance_window=(r.id in active_mw_router_ids),
+            tenant_cpu_warning_pct=t_warn,
+            tenant_cpu_critical_pct=t_crit,
         )
         if admin_state is not None and item_resp.admin_state != admin_state:
             continue
@@ -502,8 +538,9 @@ async def sync_router_syslog(
             except Exception as exc:
                 logger.debug("Error limpiando estado Syslog en KeyDB para router %s: %s", router_id, exc)
 
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
     telemetry = await enrich_router_telemetry(redis, tenant_id, r.id)
-    return build_router_response(r, telemetry)
+    return build_router_response(r, telemetry, tenant_cpu_warning_pct=t_warn, tenant_cpu_critical_pct=t_crit)
 
 
 _ROUTER_CONFLICT_DETAIL = "Ya existe un router con ese nombre, URL base o número de serie en este tenant."
@@ -608,6 +645,11 @@ async def create_router(
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     await _check_tenant_router_quota(db, tenant_id)
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
+    if payload.cpu_warning_threshold_pct is not None or payload.cpu_critical_threshold_pct is not None:
+        _validate_effective_router_cpu_thresholds(
+            payload.cpu_warning_threshold_pct, payload.cpu_critical_threshold_pct, t_warn, t_crit
+        )
     normalized_role = payload.network_role.strip().upper()
     await _ensure_custom_network_roles(
         db,
@@ -630,6 +672,8 @@ async def create_router(
         serial_number=payload.serial_number.strip(),
         operational_notes=payload.operational_notes,
         site_contact_info=payload.site_contact_info,
+        cpu_warning_threshold_pct=payload.cpu_warning_threshold_pct,
+        cpu_critical_threshold_pct=payload.cpu_critical_threshold_pct,
         created_by=user_id,
     )
     db.add(new_router)
@@ -688,7 +732,7 @@ async def create_router(
 
     redis = get_redis_client()
     telemetry = await enrich_router_telemetry(redis, tenant_id, new_router.id)
-    return build_router_response(new_router, telemetry)
+    return build_router_response(new_router, telemetry, tenant_cpu_warning_pct=t_warn, tenant_cpu_critical_pct=t_crit)
 
 
 @router.get(
@@ -712,6 +756,7 @@ async def get_router(
     if not r:
         raise HTTPException(status_code=404, detail="Router no encontrado")
 
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
     active_mw_router_ids = await resolve_active_maintenance_router_ids(db, tenant_id, [r])
     redis = get_redis_client()
     telemetry = await enrich_router_telemetry(redis, tenant_id, r.id)
@@ -719,6 +764,8 @@ async def get_router(
         r,
         telemetry,
         in_active_maintenance_window=(r.id in active_mw_router_ids),
+        tenant_cpu_warning_pct=t_warn,
+        tenant_cpu_critical_pct=t_crit,
     )
 
 
@@ -758,7 +805,18 @@ async def update_router(
         "admin_state": r.admin_state.value if hasattr(r.admin_state, "value") else str(r.admin_state),
         "network_role": r.network_role,
     }
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
     apply_router_scalar_updates(r, payload)
+    if (
+        "cpu_warning_threshold_pct" in payload.model_fields_set
+        or "cpu_critical_threshold_pct" in payload.model_fields_set
+    ):
+        _validate_effective_router_cpu_thresholds(
+            getattr(r, "cpu_warning_threshold_pct", None),
+            getattr(r, "cpu_critical_threshold_pct", None),
+            t_warn,
+            t_crit,
+        )
     if payload.admin_state == RouterAdminStateEnum.PRODUCTION:
         try:
             from src.models.inventory import MaintenanceWindow
@@ -816,6 +874,8 @@ async def update_router(
         r,
         telemetry,
         in_active_maintenance_window=(r.id in active_mw_router_ids),
+        tenant_cpu_warning_pct=t_warn,
+        tenant_cpu_critical_pct=t_crit,
     )
 
 
@@ -992,8 +1052,9 @@ async def sync_discovery(
     await db.commit()
     await db.refresh(r, ["tags"])
     redis = get_redis_client()
+    t_warn, t_crit = await _get_tenant_cpu_thresholds(db, tenant_id)
     telemetry = await enrich_router_telemetry(redis, tenant_id, r.id)
-    return build_router_response(r, telemetry)
+    return build_router_response(r, telemetry, tenant_cpu_warning_pct=t_warn, tenant_cpu_critical_pct=t_crit)
 
 
 @inventory_legacy_router.post(

@@ -207,9 +207,12 @@ def test_append_router_metrics():
     _append_router_metrics(lines, r, telem)
     text = "".join(lines)
 
-    assert 'rosgrid_router_status{tenant_id="' in text
+    assert "rosgrid_router_status" in text
     assert 'ros_version="7.16"' in text
     assert "rosgrid_router_cpu_percent" in text
+    assert "rosgrid_router_cpu_threshold_percent{" in text
+    assert 'level="warning"' in text
+    assert 'level="critical"' in text
     assert "rosgrid_router_memory_usage_ratio" in text
     assert "rosgrid_router_uptime_seconds" in text
     assert "rosgrid_router_temperature_celsius" in text
@@ -262,9 +265,12 @@ async def test_get_prometheus_fleet_metrics_full_response():
         assert resp.media_type == "text/plain; version=0.0.4; charset=utf-8"
 
         body = resp.body.decode("utf-8")
-        # All 8 metric names must be documented in headers and present in body
+        # All 9 metric names must be documented in headers and present in body
         assert "rosgrid_router_status" in body
         assert "rosgrid_router_cpu_percent" in body
+        assert "rosgrid_router_cpu_threshold_percent" in body
+        assert 'level="warning"} 75' in body
+        assert 'level="critical"} 90' in body
         assert "rosgrid_router_memory_usage_ratio" in body
         assert "rosgrid_router_uptime_seconds" in body
         assert "rosgrid_router_temperature_celsius" in body

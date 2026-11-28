@@ -24,6 +24,8 @@ from src.workers.alert_dispatcher_worker import (
     _dispatch_telegram,
     _dispatch_to_channel,
     _dispatch_webhook,
+    _format_cpu_detail_line,
+    _is_channel_subscribed_to_event,
     _process_alert_payload,
     _resolve_smtp_recipients,
     alert_dispatcher_worker_loop,
@@ -436,6 +438,134 @@ async def test_alert_dispatcher_channel_selection_and_process() -> None:
 
         # Invalid json handling
         await _process_alert_payload("bad-uuid", "invalid-json")
+
+
+@pytest.mark.asyncio
+async def test_alert_dispatcher_event_aliases_and_cpu_formatting() -> None:
+    """Verifica homologación bidireccional de nombres de evento y detalle CPU en Telegram/SMTP."""
+    assert _is_channel_subscribed_to_event("HIGH_CPU", ["DEGRADED_HIGH_LOAD"]) is True
+    assert _is_channel_subscribed_to_event("DEGRADED_HIGH_LOAD", ["HIGH_CPU"]) is True
+    assert _is_channel_subscribed_to_event("ROUTER_DOWN", ["ROUTER_OFFLINE"]) is True
+    assert _is_channel_subscribed_to_event("ROUTER_UP", ["ROUTER_ONLINE"]) is True
+    assert _is_channel_subscribed_to_event("CPU_RECOVERED", ["CPU_RECOVERED"]) is True
+    assert _is_channel_subscribed_to_event("HIGH_CPU", ["SSL_MISMATCH"]) is False
+    assert _is_channel_subscribed_to_event("HIGH_CPU", []) is False
+
+    cpu_alert = {
+        "event_name": "HIGH_CPU",
+        "router_display_name": "Core-BGP-01",
+        "operational_status": "DEGRADED_HIGH_LOAD",
+        "timestamp_iso": "2026-11-28T10:00:00Z",
+        "cpu_load_pct": 94,
+        "cpu_threshold_pct": 85,
+    }
+    assert "94%" in _format_cpu_detail_line(cpu_alert)
+    assert "85%" in _format_cpu_detail_line(cpu_alert)
+    assert _format_cpu_detail_line({"event_name": "ROUTER_DOWN"}) == ""
+
+    t_id = uuid.uuid4()
+    ch_id = uuid.uuid4()
+    conf = {"bot_token": "tok-cpu", "chat_id": "chat-cpu"}
+    aad = f"{t_id}:{ch_id}".encode()
+    ct, iv, tag = encrypt_aes_gcm(json.dumps(conf).encode("utf-8"), aad)
+    ch = NotificationChannel(
+        id=ch_id,
+        tenant_id=t_id,
+        name="Telegram CPU",
+        channel_type=AlertChannelTypeEnum.TELEGRAM_BOT,
+        config_ciphertext=ct,
+        config_iv=iv,
+        config_tag=tag,
+        subscribed_events=["DEGRADED_HIGH_LOAD", "CPU_RECOVERED"],
+    )
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        await _dispatch_to_channel(t_id, ch, cpu_alert)
+        mock_post.assert_awaited_once()
+        sent_text = mock_post.call_args.kwargs["json"]["text"]
+        assert "94%" in sent_text
+        assert "85%" in sent_text
+
+    smtp_conf = {
+        "smtp_host": "smtp.example.com",
+        "smtp_port": 587,
+        "smtp_user": "alert@example.com",
+        "smtp_password": "pwd",
+        "to_emails": ["noc@example.com"],
+        "use_tls": True,
+    }
+    mock_smtp_inst = MagicMock()
+    with patch("smtplib.SMTP", return_value=mock_smtp_inst):
+        mock_smtp_inst.__enter__.return_value = mock_smtp_inst
+        _dispatch_smtp_sync(smtp_conf, cpu_alert)
+        sent_msg = mock_smtp_inst.send_message.call_args.args[0]
+        body_text = sent_msg.get_content()
+        assert "94%" in body_text
+        assert "85%" in body_text
+
+
+@pytest.mark.asyncio
+async def test_health_monitor_uses_tenant_and_router_cpu_thresholds() -> None:
+    """Verifica que _evaluate_single_router aplica umbrales del Tenant y overrides por Router."""
+    from src.models.core import Tenant
+
+    redis = AsyncMock()
+    session = AsyncMock()
+    router_obj, _ = _build_test_router()
+    router_obj.cpu_warning_threshold_pct = 62
+    router_obj.cpu_critical_threshold_pct = 82
+
+    tenant_obj = Tenant(
+        id=router_obj.tenant_id,
+        slug="t-cpu",
+        name="Tenant CPU",
+        cpu_warning_threshold_pct=70,
+        cpu_critical_threshold_pct=88,
+        cpu_sustained_cycles=2,
+    )
+    # 1ra llamada maintenance -> [], 2da llamada Tenant -> tenant_obj
+    session.execute.side_effect = [MockDbResult([]), MockDbResult([tenant_obj], single=tenant_obj)]
+    redis.hgetall.return_value = {
+        "operational_status": "ONLINE",
+        "consecutive_failures": "0",
+        "consecutive_high_cpu": "1",
+    }
+
+    fake_client = AsyncMock(spec=MikrotikRestClient)
+    fake_client.get.return_value = {"cpu-load": 85, "total-memory": 1000, "free-memory": 500}
+    fake_client.close = AsyncMock()
+    fake_client.ensure_ssl_verified = AsyncMock(return_value="aabbcc")
+
+    with (
+        patch("src.workers.health_monitor_worker._create_client_from_vault", return_value=fake_client),
+        patch("src.workers.health_monitor_worker._publish_alert_and_event", new_callable=AsyncMock) as mock_pub,
+    ):
+        await _evaluate_single_router(
+            session,
+            redis,
+            router_obj,
+            warning_cpu_pct=70,
+            critical_cpu_pct=88,
+            required_high_cpu_cycles=2,
+        )
+        # Se debe persistir cpu_warning_pct=62, cpu_critical_pct=82 y cpu_severity=CRITICAL
+        hset_mapping = redis.hset.call_args.kwargs["mapping"]
+        assert hset_mapping["cpu_warning_pct"] == "62"
+        assert hset_mapping["cpu_critical_pct"] == "82"
+        assert hset_mapping["cpu_severity"] == "CRITICAL"
+        # Con ciclos=2 y previo=1, este ciclo dispara HIGH_CPU con cpu_load_pct=85 y cpu_threshold_pct=82
+        mock_pub.assert_awaited_once()
+        pub_kwargs = mock_pub.call_args.kwargs
+        assert pub_kwargs["cpu_load_pct"] == 85
+        assert pub_kwargs["cpu_threshold_pct"] == 82
+
+    # Verificar extracción directa de umbrales desde Tenant y resolución de política
+    from src.workers.health_monitor_worker import _extract_tenant_cpu_settings, _resolve_router_cpu_policy
+
+    assert _extract_tenant_cpu_settings(tenant_obj) == (70, 88, 2)
+    assert _extract_tenant_cpu_settings(None) == (75, 90, 4)
+    router_obj.cpu_warning_threshold_pct = 95
+    router_obj.cpu_critical_threshold_pct = 85
+    assert _resolve_router_cpu_policy(router_obj, 70, 88, 3) == (70, 85, 3)
 
 
 @pytest.mark.asyncio

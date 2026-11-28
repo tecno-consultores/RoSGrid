@@ -73,13 +73,14 @@ async def _harden_cis_1_3(client: Any, _secrets: CisHardenSecrets) -> None:
     srv_list = await client.get("/ip/service")
     if not isinstance(srv_list, list):
         return
+    restricted_nets = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     for s in srv_list:
-        if s.get("name") in ("winbox", "ssh", "www-ssl"):
+        if not isinstance(s, dict) or s.get("dynamic") in (True, "true", "yes"):
+            continue
+        if s.get("name") in ("winbox", "ssh", "www-ssl", "api-ssl"):
             s_id = s.get(".id", s.get("name"))
-            await client.patch(
-                f"/ip/service/{s_id}",
-                json_data={"address": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"},
-            )
+            field_name = "available-from" if "available-from" in s else "address"
+            await client.patch(f"/ip/service/{s_id}", json_data={field_name: restricted_nets})
 
 
 async def _harden_cis_1_4(client: Any, _secrets: CisHardenSecrets) -> None:
@@ -94,6 +95,15 @@ async def _harden_cis_1_5(client: Any, _secrets: CisHardenSecrets) -> None:
         await client.post("/ip/neighbor/discovery-settings/set", json_data={"discover-interface-list": "none"})
     except Exception:
         await client.post("/ip/neighbor/discovery-settings", json_data={"discover-interface-list": "none"})
+    for endpoint, payload in (
+        ("/tool/mac-server/set", {"allowed-interface-list": "none"}),
+        ("/tool/mac-server/mac-winbox/set", {"allowed-interface-list": "none"}),
+        ("/tool/mac-server/ping/set", {"enabled": "no"}),
+    ):
+        try:
+            await client.post(endpoint, json_data=payload)
+        except Exception:
+            logger.debug("Remediación auxiliar %s omitida en CIS-1.5", endpoint)
 
 
 def _sanitize_ros_script_str(value: str) -> str:
@@ -329,6 +339,10 @@ async def _harden_cis_corp_1(client: Any, _secrets: CisHardenSecrets) -> None:
 async def _harden_cis_corp_2(client: Any, _secrets: CisHardenSecrets) -> None:
     await client.post("/tool/mac-server/set", json_data={"allowed-interface-list": "none"})
     await client.post("/tool/mac-server/mac-winbox/set", json_data={"allowed-interface-list": "none"})
+    try:
+        await client.post("/tool/mac-server/ping/set", json_data={"enabled": "no"})
+    except Exception:
+        logger.debug("Remediación /tool/mac-server/ping/set omitida en CIS-CORP-2")
 
 
 async def _harden_cis_corp_3(client: Any, _secrets: CisHardenSecrets) -> None:
@@ -390,6 +404,66 @@ async def _harden_cis_corp_8(client: Any, secrets_cfg: CisHardenSecrets) -> None
     )
 
 
+async def _harden_cis_1_11(client: Any, _secrets: CisHardenSecrets) -> None:
+    await client.post("/user/settings/set", json_data={"minimum-password-length": "12"})
+
+
+async def _harden_cis_1_13(client: Any, _secrets: CisHardenSecrets) -> None:
+    try:
+        res = await client.get("/system/resource")
+        if isinstance(res, dict):
+            marker = " ".join(str(res.get(k, "")).lower() for k in ("board-name", "platform", "architecture-name"))
+            if "chr" in marker:
+                return
+    except Exception:
+        pass
+    await client.post("/system/routerboard/settings/set", json_data={"protected-routerboot": "enabled"})
+
+
+async def _harden_cis_1_14(client: Any, _secrets: CisHardenSecrets) -> None:
+    for endpoint in ("/ip/smb/set", "/ip/upnp/set"):
+        try:
+            await client.post(endpoint, json_data={"enabled": "no"})
+        except Exception:
+            logger.debug("Remediación opcional %s omitida en CIS-1.14", endpoint)
+
+
+async def _harden_cis_isp_9(client: Any, _secrets: CisHardenSecrets) -> None:
+    await client.post("/ip/cloud/set", json_data={"ddns-enabled": "no"})
+
+
+async def _harden_wifi_collection(client: Any, path: str, patch_payload: dict[str, str]) -> None:
+    try:
+        profiles = await client.get(path)
+        if not isinstance(profiles, list):
+            return
+        for prof in profiles:
+            pid = prof.get(".id") if isinstance(prof, dict) else None
+            if pid:
+                await client.patch(f"{path}/{pid}", json_data=patch_payload)
+    except Exception:
+        logger.debug("Remediación Wi-Fi opcional %s omitida en CIS-CORP-9", path)
+
+
+async def _harden_cis_corp_9(client: Any, _secrets: CisHardenSecrets) -> None:
+    await _harden_wifi_collection(client, "/interface/wifi/security", {"disable-pmkid": "yes", "wps": "disable"})
+    await _harden_wifi_collection(client, "/interface/wireless/security-profiles", {"disable-pmkid": "yes"})
+
+
+async def _harden_cis_corp_10(client: Any, _secrets: CisHardenSecrets) -> None:
+    try:
+        poe_ports = await client.get("/interface/ethernet/poe")
+    except Exception:
+        return
+    if not isinstance(poe_ports, list):
+        return
+    for port in poe_ports:
+        if isinstance(port, dict) and str(port.get("poe-out", "")).strip().lower() == "forced-on":
+            pid = port.get(".id") or port.get("name")
+            if pid:
+                await client.patch(f"/interface/ethernet/poe/{pid}", json_data={"poe-out": "auto-on"})
+
+
 CIS_REMEDIATION_HANDLERS: dict[str, CisRemediatorFn] = {
     "CIS-1.1": _harden_cis_1_1,
     "CIS-1.2": _harden_cis_1_2,
@@ -401,6 +475,9 @@ CIS_REMEDIATION_HANDLERS: dict[str, CisRemediatorFn] = {
     "CIS-1.8": _harden_cis_1_8,
     "CIS-1.9": _harden_cis_1_9,
     "CIS-1.10": _harden_cis_1_10,
+    "CIS-1.11": _harden_cis_1_11,
+    "CIS-1.13": _harden_cis_1_13,
+    "CIS-1.14": _harden_cis_1_14,
     "CIS-2.1": _harden_bgp_md5,
     "CIS-2.2": _harden_cis_2_2,
     "CIS-ISP-1": _harden_cis_isp_1,
@@ -411,6 +488,7 @@ CIS_REMEDIATION_HANDLERS: dict[str, CisRemediatorFn] = {
     "CIS-ISP-6": _harden_cis_isp_6,
     "CIS-ISP-7": _harden_cis_isp_7,
     "CIS-ISP-8": _harden_cis_isp_8,
+    "CIS-ISP-9": _harden_cis_isp_9,
     "CIS-CORP-1": _harden_cis_corp_1,
     "CIS-CORP-2": _harden_cis_corp_2,
     "CIS-CORP-3": _harden_cis_corp_3,
@@ -419,6 +497,8 @@ CIS_REMEDIATION_HANDLERS: dict[str, CisRemediatorFn] = {
     "CIS-CORP-6": _harden_cis_corp_6,
     "CIS-CORP-7": _harden_cis_corp_7,
     "CIS-CORP-8": _harden_cis_corp_8,
+    "CIS-CORP-9": _harden_cis_corp_9,
+    "CIS-CORP-10": _harden_cis_corp_10,
 }
 
 

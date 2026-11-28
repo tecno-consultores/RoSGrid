@@ -685,7 +685,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 | **12** | `rosgrid_change_rate_limit` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita modificación de perfil Simple Queue / PCQ (alias soportado: `rosgrid_change_subscriber_rate_limit`). |
 | **13** | `rosgrid_query_bgp_looking_glass` | Looking Glass BGP (L2) | Consulta de tabla de rutas y prefijos anunciados a peers BGP. |
 | **14** | `rosgrid_check_config_drift` | Cumplimiento (L2) | Detección de desviación de configuración contra la Golden Template. |
-| **15** | `rosgrid_run_cis_audit` | Ciberseguridad (L2) | Auditoría CIS Benchmark en vivo (**28 directivas**: 12 Base, 8 ISP, 8 Corporativas y Security Score 0-100). |
+| **15** | `rosgrid_run_cis_audit` | Ciberseguridad (L2) | Auditoría CIS Benchmark en vivo (**36 directivas**: 16 Base, 10 ISP, 10 Corporativas con `evidence[]` y Security Score 0-100). |
 | **16** | `rosgrid_detect_mass_outage` | NOC / Incidentes (L2) | Correlación de cortes de fibra óptica y caídas masivas en ramas PON/cajas. |
 | **17** | `rosgrid_get_l2_topology` | Topología L2 (L1) | Grafo de vecindad física MNDP/LLDP/CDP y telemetría PoE-Out por puerto. |
 | **18** | `rosgrid_check_fleet_cves` | Seguridad / CVEs (L1) | Cruce de versiones RouterOS v7 de la flota contra el catálogo híbrido MikroTik + NIST NVD v2.0. |
@@ -1229,13 +1229,13 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `GET /api/v1/compliance/cis-catalog`
 
-- **Propósito:** Catálogo canónico indexado de las 28 directivas de endurecimiento CIS Benchmark (12 Base + 8 ISP + 8 Empresa) con trazabilidad normativa y enlaces oficiales.
+- **Propósito:** Catálogo canónico indexado de las 36 directivas de endurecimiento CIS Benchmark (16 Base + 10 ISP + 10 Empresa) con trazabilidad normativa y enlaces oficiales.
 - **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
-- **Respuesta (200 OK):** Lista de 28 directivas con `code`, `title`, `category`, `weight`, `severity`, `enabled`, `profile_target`, `standard_ref`, `standard_url`, `reference_url`, `rationale` y `remediation_cmd`.
+- **Respuesta (200 OK):** Lista de 36 directivas con `code`, `title`, `category`, `weight`, `severity`, `enabled`, `profile_target`, `standard_ref`, `standard_url`, `reference_url`, `rationale` y `remediation_cmd`.
 
 ##### `GET /api/v1/compliance/cis-audit/{router_id}`
 
-- **Propósito:** Auditar las 28 directivas de seguridad para MikroTik RouterOS v7 con recálculo dinámico ponderado únicamente sobre las directivas activas por el operador (soberanía total).
+- **Propósito:** Auditar las 36 directivas de seguridad para MikroTik RouterOS v7 (con `evidence[]` granular por directiva fallida) y recálculo dinámico ponderado únicamente sobre las directivas activas por el operador (soberanía total).
 - **Rol Mínimo:** `SUPPORT_L2` (`SUPPORT_L2`, `SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL` y `AUDITOR` en solo lectura; `NOC_MONITOR` excluido).
 - **Respuesta (200 OK):**
 
@@ -1245,8 +1245,8 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
     "router_name": "Core-CCR2004",
     "security_score": 85,
     "compliance_grade": "B",
-    "total_directives": 28,
-    "passed_directives": 20,
+    "total_directives": 36,
+    "passed_directives": 28,
     "failed_directives": 8,
     "directives": [
       {

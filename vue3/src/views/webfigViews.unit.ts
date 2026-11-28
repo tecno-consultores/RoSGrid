@@ -560,6 +560,36 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await ifaceSelect.trigger('change');
     }
 
+    // Semáforo accesible WCAG 2.1 AA de severidad CPU
+    const badge = wrapper.find('[data-testid="cpu-severity-badge"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toContain('Nominal');
+
+    // Elevar CPU al umbral Elevada (78%) y luego Crítica (92%)
+    telStore.pushTelemetryPoint({
+      timestampEpoch: 1700000008,
+      timestampIso: new Date().toISOString(),
+      cpuLoadPct: 78,
+      freeMemoryPct: 40,
+      rxBps: 1000,
+      txBps: 1000,
+      temperatureC: 44,
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="cpu-severity-badge"]').text()).toContain('Elevada');
+
+    telStore.pushTelemetryPoint({
+      timestampEpoch: 1700000010,
+      timestampIso: new Date().toISOString(),
+      cpuLoadPct: 92,
+      freeMemoryPct: 30,
+      rxBps: 1000,
+      txBps: 1000,
+      temperatureC: 46,
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="cpu-severity-badge"]').text()).toContain('Crítica');
+
     wrapper.unmount();
   });
 

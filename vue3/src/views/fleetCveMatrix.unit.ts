@@ -309,4 +309,50 @@ describe('FleetCveMatrix.vue — Hito 23.5 Matriz de Vulnerabilidades CVE', () =
       'sincronizados automáticamente al ingresar por primera vez en el día',
     );
   });
+
+  it('muestra insignias CVSS v4.0 + attack_vector y despliega panel colapsable de CVEs sin CPE en revisión', async () => {
+    const summaryWithV4: FleetCveSummary = {
+      ...sampleCveSummary,
+      vulnerable_routers: [
+        {
+          ...sampleCveSummary.vulnerable_routers[0],
+          vulnerabilities: [
+            {
+              ...sampleCveSummary.vulnerable_routers[0].vulnerabilities[0],
+              cvss_version: '4.0',
+              attack_vector: 'NETWORK',
+            },
+          ],
+        },
+      ],
+      unanalyzed_cves: [
+        {
+          cve_id: 'CVE-2026-44100',
+          vuln_status: 'Awaiting Analysis',
+          description_es: 'Vulnerabilidad recién publicada pendiente de CPE en NVD.',
+          published_date: '2026-05-01',
+          nvd_url: 'https://nvd.nist.gov/vuln/detail/CVE-2026-44100',
+        },
+      ],
+    };
+    vi.spyOn(http, 'get').mockResolvedValueOnce({
+      data: summaryWithV4,
+      status: 200,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+
+    const wrapper = mount(FleetCveMatrix);
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.text()).toContain('v4.0');
+    expect(wrapper.text()).toContain('NETWORK');
+
+    const unanalyzedPanel = wrapper.find('[data-testid="unanalyzed-cve-panel"]');
+    expect(unanalyzedPanel.exists()).toBe(true);
+    const toggleBtn = unanalyzedPanel.find('button');
+    await toggleBtn.trigger('click');
+    await wrapper.vm.$nextTick();
+    expect(unanalyzedPanel.text()).toContain('CVE-2026-44100');
+  });
 });

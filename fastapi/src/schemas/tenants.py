@@ -36,6 +36,9 @@ TENANT_FEATURE_DEFAULTS: dict[str, Any] = {
     "onboarding_completed": False,
     "hq_latitude": 10.4806,
     "hq_longitude": -66.9036,
+    "cpu_warning_threshold_pct": 75,
+    "cpu_critical_threshold_pct": 90,
+    "cpu_sustained_cycles": 4,
 }
 
 SUPPORTED_LOCALES_PATTERN = r"^(es|en)$"
@@ -112,6 +115,19 @@ class UpdateTenantFeaturesRequest(BaseModel):
     onboarding_completed: bool | None = None
     hq_latitude: float | None = Field(None, ge=-90.0, le=90.0)
     hq_longitude: float | None = Field(None, ge=-180.0, le=180.0)
+    cpu_warning_threshold_pct: int | None = Field(None, ge=30, le=98)
+    cpu_critical_threshold_pct: int | None = Field(None, ge=31, le=99)
+    cpu_sustained_cycles: int | None = Field(None, ge=1, le=20)
+
+    @model_validator(mode="after")
+    def _validate_cpu_thresholds_order(self) -> "UpdateTenantFeaturesRequest":
+        if (
+            self.cpu_warning_threshold_pct is not None
+            and self.cpu_critical_threshold_pct is not None
+            and self.cpu_warning_threshold_pct >= self.cpu_critical_threshold_pct
+        ):
+            raise ValueError("El umbral warning de CPU debe ser estrictamente menor que el umbral crítico.")
+        return self
 
 
 class UpdateTenantRequest(UpdateTenantFeaturesRequest):
@@ -161,6 +177,9 @@ class TenantFeatureFlagsMixin(BaseModel):
     onboarding_completed: bool = False
     hq_latitude: float | None = Field(default=10.4806, ge=-90.0, le=90.0)
     hq_longitude: float | None = Field(default=-66.9036, ge=-180.0, le=180.0)
+    cpu_warning_threshold_pct: int = Field(default=75, ge=30, le=98)
+    cpu_critical_threshold_pct: int = Field(default=90, ge=31, le=99)
+    cpu_sustained_cycles: int = Field(default=4, ge=1, le=20)
 
     @model_validator(mode="before")
     @classmethod

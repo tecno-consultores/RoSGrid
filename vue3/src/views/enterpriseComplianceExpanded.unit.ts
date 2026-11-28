@@ -14,10 +14,10 @@ import type { CisDirectiveResult } from '@/types';
 const T_CORP = 'tenant-test-11x';
 const ROUTER_NAME = 'Core-Border-CCR2116';
 
-function generate28Directives(): CisDirectiveResult[] {
+function buildBaseDirectives(): CisDirectiveResult[] {
   const directives: CisDirectiveResult[] = [];
-  // 12 directivas ALL
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= 14; i++) {
+    const passed = i <= 6;
     directives.push({
       code: `CIS-1.${i}`,
       title: `Directiva Base CIS 1.${i}`,
@@ -25,8 +25,9 @@ function generate28Directives(): CisDirectiveResult[] {
       weight: 10,
       severity: 'HIGH',
       enabled: true,
-      passed: i <= 5,
-      finding: i <= 5 ? 'Configuración óptima' : 'Vulnerabilidad detectada',
+      passed,
+      finding: passed ? 'Configuración óptima' : 'Vulnerabilidad detectada',
+      evidence: passed ? [] : [`evidencia:item-${i}`],
       remediation_cmd: `/ip service set test${i} disabled=yes`,
       profile_target: 'ALL',
       standard_ref: `CIS Benchmark 1.${i}`,
@@ -35,83 +36,90 @@ function generate28Directives(): CisDirectiveResult[] {
       rationale: `Protección base de plano de control 1.${i}`,
     });
   }
-  directives.push({
-    code: 'CIS-2.1',
-    title: 'NTP Seguro',
-    category: 'INTEGRITY',
-    weight: 10,
-    severity: 'MEDIUM',
-    enabled: true,
-    passed: true,
-    finding: 'NTP sincronizado',
-    remediation_cmd: '/system ntp client set enabled=yes',
-    profile_target: 'ALL',
-    standard_ref: 'RFC 5905',
-    standard_url: 'https://datatracker.ietf.org/doc/html/rfc5905',
-    reference_url: 'https://manual.mikrotik.com/docs/ntp',
-    rationale: 'Sincronización horaria criptográfica',
-  });
-  directives.push({
-    code: 'CIS-2.2',
-    title: 'Syslog Centralizado Cifrado',
-    category: 'INTEGRITY',
-    weight: 10,
-    severity: 'MEDIUM',
-    enabled: true,
-    passed: false,
-    finding: 'Syslog remoto no configurado',
-    remediation_cmd: '/system logging action add name=rosgridsyslog target=remote',
-    profile_target: 'ALL',
-    standard_ref: 'CIS 2.2 / RFC 5424',
-    standard_url: 'https://datatracker.ietf.org/doc/html/rfc5424',
-    reference_url: 'https://manual.mikrotik.com/docs/log',
-    rationale: 'Trazabilidad de auditoría WORM',
-  });
-
-  // 8 directivas ISP
-  for (let i = 1; i <= 8; i++) {
-    directives.push({
-      code: `CIS-ISP-${i}`,
-      title: `Directiva ISP ${i}`,
-      category: 'ISP_HARDENING',
+  directives.push(
+    {
+      code: 'CIS-2.1',
+      title: 'NTP Seguro',
+      category: 'INTEGRITY',
       weight: 10,
-      severity: 'CRITICAL',
-      enabled: i <= 4, // 4 activas, 4 inactivas por defecto
-      passed: i <= 2,
-      finding: i <= 2 ? 'Filtro ISP en vigor' : 'Riesgo BGP/Filtro detectado',
-      remediation_cmd: `/ip firewall filter add comment="CIS-ISP-${i}" action=drop`,
-      profile_target: 'ISP',
-      standard_ref: `BCP 38 / RFC 2827 #${i}`,
-      standard_url: 'https://datatracker.ietf.org/doc/html/bcp38',
-      reference_url: `https://manual.mikrotik.com/docs/isp-${i}`,
-      rationale: `Filtrado perimetral anti-spoofing ISP ${i}`,
-    });
-  }
-
-  // 8 directivas CORPORATE
-  for (let i = 1; i <= 8; i++) {
-    directives.push({
-      code: `CIS-CORP-${i}`,
-      title: `Directiva Empresa ${i}`,
-      category: 'DATA_PLANE',
-      weight: 10,
-      severity: 'HIGH',
+      severity: 'MEDIUM',
       enabled: true,
-      passed: i <= 3,
-      finding: i <= 3 ? 'Aislamiento corporativo conforme' : 'Falta segmentación 802.1Q',
-      remediation_cmd: `/interface bridge port set comment="CIS-CORP-${i}"`,
-      profile_target: 'CORPORATE',
-      standard_ref: `NIST SP 800-53 / CIS-CORP-${i}`,
-      standard_url: 'https://csrc.nist.gov/publications/detail/sp/800-53/rev-5/final',
-      reference_url: `https://manual.mikrotik.com/docs/corp-${i}`,
-      rationale: `Aislamiento corporativo y control de acceso ${i}`,
-    });
-  }
-
+      passed: true,
+      finding: 'NTP sincronizado',
+      evidence: [],
+      remediation_cmd: '/system ntp client set enabled=yes',
+      profile_target: 'ALL',
+      standard_ref: 'RFC 5905',
+      standard_url: 'https://datatracker.ietf.org/doc/html/rfc5905',
+      reference_url: 'https://manual.mikrotik.com/docs/ntp',
+      rationale: 'Sincronización horaria criptográfica',
+    },
+    {
+      code: 'CIS-2.2',
+      title: 'Syslog Centralizado Cifrado',
+      category: 'INTEGRITY',
+      weight: 10,
+      severity: 'MEDIUM',
+      enabled: true,
+      passed: false,
+      finding: 'Syslog remoto no configurado',
+      evidence: ['syslog:sin-destino-remoto'],
+      remediation_cmd: '/system logging action add name=rosgridsyslog target=remote',
+      profile_target: 'ALL',
+      standard_ref: 'CIS 2.2 / RFC 5424',
+      standard_url: 'https://datatracker.ietf.org/doc/html/rfc5424',
+      reference_url: 'https://manual.mikrotik.com/docs/log',
+      rationale: 'Trazabilidad de auditoría WORM',
+    },
+  );
   return directives;
 }
 
-describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directivas', () => {
+function buildProfileDirectiveItem(
+  prefix: 'ISP' | 'CORP',
+  profile: 'ISP' | 'CORPORATE',
+  index: number,
+): CisDirectiveResult {
+  const isIsp = prefix === 'ISP';
+  const passed = isIsp ? index <= 2 : index <= 3;
+  const isWifi = !isIsp && index === 9;
+  return {
+    code: `CIS-${prefix}-${index}`,
+    title: `Directiva ${isIsp ? 'ISP' : 'Empresa'} ${index}`,
+    category: isIsp ? 'ISP_HARDENING' : isWifi ? 'WIFI_SECURITY' : 'DATA_PLANE',
+    weight: 10,
+    severity: isIsp ? 'CRITICAL' : 'HIGH',
+    enabled: !isIsp || index <= 6,
+    passed,
+    finding: passed ? 'Configuración conforme' : 'Hallazgo detectado',
+    evidence: passed ? [] : [`${prefix.toLowerCase()}:hallazgo-${index}`],
+    remediation_cmd: `/ip firewall filter add comment="CIS-${prefix}-${index}" action=drop`,
+    profile_target: profile,
+    standard_ref: `Ref CIS-${prefix}-${index}`,
+    standard_url: 'https://datatracker.ietf.org/doc/html/bcp38',
+    reference_url: `https://manual.mikrotik.com/docs/${prefix.toLowerCase()}-${index}`,
+    rationale: `Justificación CIS-${prefix}-${index}`,
+  };
+}
+
+function buildProfileDirectives(
+  prefix: 'ISP' | 'CORP',
+  profile: 'ISP' | 'CORPORATE',
+): CisDirectiveResult[] {
+  return Array.from({ length: 10 }, (_, idx) =>
+    buildProfileDirectiveItem(prefix, profile, idx + 1),
+  );
+}
+
+function generate36Directives(): CisDirectiveResult[] {
+  return [
+    ...buildBaseDirectives(),
+    ...buildProfileDirectives('ISP', 'ISP'),
+    ...buildProfileDirectives('CORP', 'CORPORATE'),
+  ];
+}
+
+describe('EnterpriseComplianceView.vue — CIS Benchmark 36 Directivas y Evidencia Granular', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
@@ -166,10 +174,10 @@ describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directiva
           router_name: ROUTER_NAME,
           security_score: 75,
           compliance_grade: 'B',
-          total_directives: 28,
-          passed_directives: 11,
-          failed_directives: 17,
-          directives: generate28Directives(),
+          total_directives: 36,
+          passed_directives: 12,
+          failed_directives: 24,
+          directives: generate36Directives(),
           audited_at: new Date().toISOString(),
         };
       } else if (url.includes('/compliance/cis-policies')) {
@@ -211,15 +219,20 @@ describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directiva
     } as never);
   });
 
-  it('renderiza las 28 directivas CIS y muestra los badges normativos y enlaces oficiales', async () => {
+  it('renderiza las 36 directivas CIS, evidencias granulares y enlaces oficiales', async () => {
     const wrapper = mount(EnterpriseComplianceView);
     const cisTabBtn = wrapper.find('#tab-btn-cis');
     await cisTabBtn.trigger('click');
 
     await vi.waitFor(() => {
       const rows = wrapper.findAll('.cis-table tbody tr');
-      expect(rows.length).toBe(28);
+      expect(rows.length).toBe(36);
     });
+
+    // Validar renderizado de chips de evidencia granular en directivas fallidas
+    const evidenceChips = wrapper.findAll('.cis-evidence-chip');
+    expect(evidenceChips.length).toBeGreaterThan(0);
+    expect(wrapper.text()).toContain('evidencia:item-7');
 
     // Validar enlaces externos al estándar y manual MikroTik oficial
     const standardLinks = wrapper.findAll('a.cis-standard-link');
@@ -239,22 +252,22 @@ describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directiva
     await cisTabBtn.trigger('click');
 
     await vi.waitFor(() => {
-      expect(wrapper.findAll('.cis-table tbody tr').length).toBe(28);
+      expect(wrapper.findAll('.cis-table tbody tr').length).toBe(36);
     });
 
-    // Filtro ISP (ALL + ISP) = 12 + 8 = 20
+    // Filtro ISP (ALL + ISP) = 16 + 10 = 26
     const filterIspBtn = wrapper.find('#filter-cis-isp');
     expect(filterIspBtn.exists()).toBe(true);
     await filterIspBtn.trigger('click');
     const ispRows = wrapper.findAll('.cis-table tbody tr');
-    expect(ispRows.length).toBe(20);
+    expect(ispRows.length).toBe(26);
 
-    // Filtro Empresa (ALL + CORPORATE) = 12 + 8 = 20
+    // Filtro Empresa (ALL + CORPORATE) = 16 + 10 = 26
     const filterCorpBtn = wrapper.find('#filter-cis-corporate');
     expect(filterCorpBtn.exists()).toBe(true);
     await filterCorpBtn.trigger('click');
     const corpRows = wrapper.findAll('.cis-table tbody tr');
-    expect(corpRows.length).toBe(20);
+    expect(corpRows.length).toBe(26);
 
     // Filtro Inactivas (4 directivas ISP deshabilitadas en mock)
     const filterDisabledBtn = wrapper.find('#filter-cis-disabled');
@@ -263,10 +276,10 @@ describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directiva
     const disabledRows = wrapper.findAll('.cis-table tbody tr');
     expect(disabledRows.length).toBe(4);
 
-    // Volver a Todos (28)
+    // Volver a Todos (36)
     const filterAllBtn = wrapper.find('#filter-cis-all');
     await filterAllBtn.trigger('click');
-    expect(wrapper.findAll('.cis-table tbody tr').length).toBe(28);
+    expect(wrapper.findAll('.cis-table tbody tr').length).toBe(36);
   });
 
   it('permite alternar el switch de activación individual y recalcula el puntaje reactivo', async () => {
@@ -275,7 +288,7 @@ describe('EnterpriseComplianceView.vue — Hito 27.11 CIS Benchmark 28 Directiva
     await cisTabBtn.trigger('click');
 
     await vi.waitFor(() => {
-      expect(wrapper.findAll('.cis-directive-toggle').length).toBe(28);
+      expect(wrapper.findAll('.cis-directive-toggle').length).toBe(36);
     });
 
     const initialScoreText = wrapper.find('.score-number').text();

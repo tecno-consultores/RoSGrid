@@ -6,10 +6,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.redis_layer.zero_metrics_monitor import (
+    ALERT_CPU_RECOVERED,
     ALERT_HIGH_CPU,
     ALERT_ROUTER_DOWN,
     ALERT_ROUTER_UP,
     ALERT_SSL_MISMATCH,
+    CPU_SEV_CRITICAL,
+    CPU_SEV_NORMAL,
+    CPU_SEV_WARNING,
     STATUS_DEGRADED,
     STATUS_OFFLINE,
     STATUS_ONLINE,
@@ -128,13 +132,132 @@ def test_boundary_cpu_load_degraded_transition() -> None:
     assert new_status == STATUS_DEGRADED
     assert alert is None
 
-    # Reducción de CPU a nivel normal (ej. 40%) -> Regresa a ONLINE sin alerta DOWN/UP
+    # Reducción de CPU a nivel normal (ej. 40%) -> Regresa a ONLINE con evento CPU_RECOVERED
     new_status, alert, state = evaluate_router_monitoring_cycle(
         state, is_reachable=True, cpu_load_pct=40, custom_epoch=1070
     )
     assert new_status == STATUS_ONLINE
-    assert alert is None
+    assert alert == ALERT_CPU_RECOVERED
     assert state["consecutive_high_cpu"] == "0"
+    assert state["cpu_severity"] == CPU_SEV_NORMAL
+
+
+def test_configurable_cpu_thresholds_hysteresis_and_severity() -> None:
+    """Verifica umbrales configurables (warning/critical/ciclos), severidad y banda de histéresis -5%."""
+    state = get_default_monitor_state(2000)
+
+    # Umbrales personalizados: warning=60%, critical=80%, ciclos=2 -> piso histéresis = max(60, 75) = 75%
+    status, alert, state = evaluate_router_monitoring_cycle(
+        state,
+        is_reachable=True,
+        cpu_load_pct=65,
+        warning_cpu_pct=60,
+        critical_cpu_pct=80,
+        required_high_cpu_cycles=2,
+        custom_epoch=2010,
+    )
+    assert status == STATUS_ONLINE
+    assert alert is None
+    assert state["cpu_severity"] == CPU_SEV_WARNING
+    assert state["consecutive_high_cpu"] == "0"
+
+    # Ciclo 1 sobre crítico (80%)
+    status, alert, state = evaluate_router_monitoring_cycle(
+        state,
+        is_reachable=True,
+        cpu_load_pct=80,
+        warning_cpu_pct=60,
+        critical_cpu_pct=80,
+        required_high_cpu_cycles=2,
+        custom_epoch=2020,
+    )
+    assert status == STATUS_ONLINE
+    assert alert is None
+    assert state["cpu_severity"] == CPU_SEV_CRITICAL
+    assert state["consecutive_high_cpu"] == "1"
+
+    # Ciclo 2 sobre crítico (82%) -> DEGRADED_HIGH_LOAD + HIGH_CPU
+    status, alert, state = evaluate_router_monitoring_cycle(
+        state,
+        is_reachable=True,
+        cpu_load_pct=82,
+        warning_cpu_pct=60,
+        critical_cpu_pct=80,
+        required_high_cpu_cycles=2,
+        custom_epoch=2030,
+    )
+    assert status == STATUS_DEGRADED
+    assert alert == ALERT_HIGH_CPU
+
+    # Histéresis: baja a 78% (>= 75% recovery floor) -> sigue DEGRADED sin flapping ni CPU_RECOVERED
+    status, alert, state = evaluate_router_monitoring_cycle(
+        state,
+        is_reachable=True,
+        cpu_load_pct=78,
+        warning_cpu_pct=60,
+        critical_cpu_pct=80,
+        required_high_cpu_cycles=2,
+        custom_epoch=2040,
+    )
+    assert status == STATUS_DEGRADED
+    assert alert is None
+
+    # Baja a 74% (< 75% recovery floor) -> regresa a ONLINE y emite CPU_RECOVERED
+    status, alert, state = evaluate_router_monitoring_cycle(
+        state,
+        is_reachable=True,
+        cpu_load_pct=74,
+        warning_cpu_pct=60,
+        critical_cpu_pct=80,
+        required_high_cpu_cycles=2,
+        custom_epoch=2050,
+    )
+    assert status == STATUS_ONLINE
+    assert alert == ALERT_CPU_RECOVERED
+    assert state["cpu_severity"] == CPU_SEV_WARNING
+
+    # Mantenimiento suprime alerta CPU_RECOVERED
+    state_maint = get_default_monitor_state(3000)
+    state_maint["operational_status"] = STATUS_DEGRADED
+    status, alert, _ = evaluate_router_monitoring_cycle(
+        state_maint,
+        is_reachable=True,
+        in_maintenance=True,
+        cpu_load_pct=30,
+        warning_cpu_pct=75,
+        critical_cpu_pct=90,
+        required_high_cpu_cycles=4,
+        custom_epoch=3010,
+    )
+    assert status == STATUS_ONLINE
+    assert alert is None
+
+    # Caso warning > critical - 5 (ej. warning=88, critical=90 -> recovery_floor = 88)
+    state_tight = get_default_monitor_state(4000)
+    state_tight["operational_status"] = STATUS_DEGRADED
+    status, alert, _ = evaluate_router_monitoring_cycle(
+        state_tight,
+        is_reachable=True,
+        cpu_load_pct=88,
+        warning_cpu_pct=88,
+        critical_cpu_pct=90,
+        required_high_cpu_cycles=2,
+        custom_epoch=4010,
+    )
+    assert status == STATUS_DEGRADED
+    assert alert is None
+
+    status, alert, _ = evaluate_router_monitoring_cycle(
+        state_tight,
+        is_reachable=True,
+        cpu_load_pct=87,
+        warning_cpu_pct=88,
+        critical_cpu_pct=90,
+        required_high_cpu_cycles=2,
+        custom_epoch=4020,
+    )
+    assert status == STATUS_ONLINE
+    assert alert == ALERT_CPU_RECOVERED
 
 
 def test_ssl_mismatch_transition() -> None:

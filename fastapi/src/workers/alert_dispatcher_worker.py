@@ -34,6 +34,37 @@ from src.redis_layer.client import get_redis_client
 
 logger = logging.getLogger(__name__)
 
+_EVENT_SUBSCRIPTION_ALIASES: dict[str, frozenset[str]] = {
+    "ROUTER_DOWN": frozenset({"ROUTER_DOWN", "ROUTER_OFFLINE"}),
+    "ROUTER_OFFLINE": frozenset({"ROUTER_DOWN", "ROUTER_OFFLINE"}),
+    "ROUTER_UP": frozenset({"ROUTER_UP", "ROUTER_ONLINE"}),
+    "ROUTER_ONLINE": frozenset({"ROUTER_UP", "ROUTER_ONLINE"}),
+    "HIGH_CPU": frozenset({"HIGH_CPU", "DEGRADED_HIGH_LOAD"}),
+    "DEGRADED_HIGH_LOAD": frozenset({"HIGH_CPU", "DEGRADED_HIGH_LOAD"}),
+    "CPU_RECOVERED": frozenset({"CPU_RECOVERED", "HIGH_CPU", "DEGRADED_HIGH_LOAD"}),
+    "SSL_MISMATCH": frozenset({"SSL_MISMATCH"}),
+}
+
+
+def _is_channel_subscribed_to_event(event_name: str, subscribed_events: list[str] | set[str]) -> bool:
+    """Evalúa coincidencia de suscripción considerando alias homologados de eventos (CC = 3)."""
+    if not event_name or not subscribed_events:
+        return False
+    accepted = _EVENT_SUBSCRIPTION_ALIASES.get(event_name, frozenset({event_name}))
+    return bool(accepted.intersection(subscribed_events))
+
+
+def _format_cpu_detail_line(alert: dict[str, Any], *, html_mode: bool = False) -> str:
+    cpu_val = alert.get("cpu_load_pct")
+    if cpu_val is None:
+        return ""
+    thr_val = alert.get("cpu_threshold_pct")
+    suffix = f" (umbral: {html.escape(str(thr_val))}%)" if thr_val is not None else ""
+    if html_mode:
+        return f"• <b>CPU:</b> {html.escape(str(cpu_val))}%{suffix}\n"
+    plain_suffix = f" (umbral: {thr_val}%)" if thr_val is not None else ""
+    return f"CPU: {cpu_val}%{plain_suffix}"
+
 
 def _decrypt_config(tenant_id: uuid.UUID, ch: NotificationChannel) -> dict[str, Any]:
     aad = f"{tenant_id}:{ch.id}".encode()
@@ -69,11 +100,13 @@ async def _dispatch_telegram(config: dict[str, Any], alert: dict[str, Any]) -> N
         esc_r = html.escape(str(alert.get("router_display_name", "")))
         esc_st = html.escape(str(alert.get("operational_status", "")))
         esc_time = html.escape(str(alert.get("timestamp_iso", "")))
+        cpu_line = _format_cpu_detail_line(alert, html_mode=True)
         text = (
             f"🚨 <b>Alerta RoSGrid</b>\n"
             f"• <b>Evento:</b> <code>{esc_ev}</code>\n"
             f"• <b>Router:</b> {esc_r}\n"
             f"• <b>Estado:</b> {esc_st}\n"
+            f"{cpu_line}"
             f"• <b>Hora:</b> {esc_time}"
         )
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -135,8 +168,11 @@ def _dispatch_smtp_sync(config: dict[str, Any], alert: dict[str, Any]) -> None:
         f"Mensaje: {custom_msg}" if custom_msg else f"Evento: {alert.get('event_name')}",
         f"Router: {alert.get('router_display_name', 'N/A')}",
         f"Estado: {alert.get('operational_status', 'TEST')}",
-        f"Timestamp: {alert.get('timestamp_iso', '')}",
     ]
+    cpu_line = _format_cpu_detail_line(alert, html_mode=False)
+    if cpu_line:
+        body_lines.append(cpu_line)
+    body_lines.append(f"Timestamp: {alert.get('timestamp_iso', '')}")
     msg.set_content("\n".join(body_lines) + "\n")
 
     ssl_ctx = ssl.create_default_context()
@@ -194,8 +230,8 @@ async def _dispatch_webhook(config: dict[str, Any], alert: dict[str, Any], *, ra
 
 
 async def _dispatch_to_channel(tenant_id: uuid.UUID, ch: NotificationChannel, alert: dict[str, Any]) -> None:
-    event_name = alert.get("event_name", "")
-    if event_name not in ch.subscribed_events:
+    event_name = str(alert.get("event_name", ""))
+    if not _is_channel_subscribed_to_event(event_name, ch.subscribed_events):
         return
 
     conf = _decrypt_config(tenant_id, ch)

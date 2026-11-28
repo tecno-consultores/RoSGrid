@@ -1574,7 +1574,7 @@
             :class="{ active: cisFilterProfile === 'ALL' }"
             @click="cisFilterProfile = 'ALL'"
           >
-            📋 {{ t('enterprise.filter_all', 'Todos') }} ({{ cisAudit?.directives?.length || 28 }})
+            📋 {{ t('enterprise.filter_all', 'Todos') }} ({{ cisAudit?.directives?.length || 36 }})
           </button>
           <button
             id="filter-cis-isp"
@@ -1734,7 +1734,23 @@
                     }}
                   </span>
                 </td>
-                <td class="text-subtle text-xs">{{ getDirectiveFinding(d) }}</td>
+                <td class="text-subtle text-xs">
+                  <div>{{ getDirectiveFinding(d) }}</div>
+                  <ul
+                    v-if="d.enabled !== false && !d.passed && d.evidence && d.evidence.length > 0"
+                    class="cis-evidence-list"
+                    :aria-label="t('enterprise.cis_evidence_aria', 'Evidencia técnica del hallazgo')"
+                    data-testid="cis-evidence-list"
+                  >
+                    <li
+                      v-for="(evItem, evIdx) in d.evidence"
+                      :key="evIdx"
+                      class="cis-evidence-chip font-mono"
+                    >
+                      {{ evItem }}
+                    </li>
+                  </ul>
+                </td>
                 <td>
                   <code class="remediation-snippet">{{ d.remediation_cmd }}</code>
                 </td>
@@ -4349,5 +4365,25 @@
     .form-row {
       grid-template-columns: 1fr;
     }
+  }
+
+  .cis-evidence-list {
+    list-style: none;
+    margin: 0.4rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .cis-evidence-chip {
+    display: inline-block;
+    padding: 0.15rem 0.45rem;
+    border-radius: 4px;
+    background: var(--rg-bg-elevated, #1e293b);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: var(--rg-text-primary, #f8fafc);
+    font-size: 0.7rem;
+    line-height: 1.3;
   }
 </style>

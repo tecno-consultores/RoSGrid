@@ -14,7 +14,9 @@ CveSource = Literal["MIKROTIK", "NIST_NVD", "BOTH"]
 class CveItem(BaseModel):
     cve_id: str = Field(..., description="Identificador CVE oficial (ej. CVE-2023-32154)")
     title: str = Field(..., description="Título descriptivo en español")
-    cvss_score: float = Field(..., ge=0.0, le=10.0, description="Puntuación CVSS v3")
+    cvss_score: float = Field(..., ge=0.0, le=10.0, description="Puntuación CVSS (v4.0 / v3.1 / v3.0 / v2.0)")
+    cvss_version: str = Field("3.1", description="Versión de métrica CVSS utilizada (4.0, 3.1, 3.0, 2.0)")
+    attack_vector: str | None = Field(None, description="Vector de ataque CVSS (NETWORK, ADJACENT, LOCAL, PHYSICAL)")
     severity: CveSeverity = Field(..., description="Nivel de severidad según CVSS")
     affected_versions_expr: str = Field(..., description="Expresión de versiones afectadas (ej. >=7.0.0,<7.9.2)")
     fixed_in_version: str = Field(..., description="Versión mínima donde se subsana la vulnerabilidad")
@@ -22,6 +24,14 @@ class CveItem(BaseModel):
     remediation: str = Field(..., description="Recomendación técnica y acciones de mitigación")
     published_date: str = Field(..., description="Fecha de publicación del boletín")
     source: CveSource = Field("BOTH", description="Fuente oficial del boletín: MIKROTIK, NIST_NVD o BOTH")
+
+
+class UnanalyzedCveItem(BaseModel):
+    cve_id: str = Field(..., description="Identificador CVE reciente aún sin rango CPE en NVD")
+    vuln_status: str = Field(..., description="Estado en NIST NVD (ej. Awaiting Analysis, Undergoing Analysis)")
+    published_date: str = Field(..., description="Fecha de publicación del boletín (YYYY-MM-DD)")
+    description_es: str = Field(..., description="Resumen descriptivo del boletín")
+    nvd_url: str = Field(..., description="Enlace oficial al detalle en NIST NVD")
 
 
 class RouterCveEvaluation(BaseModel):
@@ -59,6 +69,10 @@ class FleetCveSummary(BaseModel):
     auto_synced: bool = Field(
         False, description="Indica si se ejecutó una sincronización automática al ingresar por primera vez en el día"
     )
+    unanalyzed_cves: list[UnanalyzedCveItem] = Field(
+        default_factory=list,
+        description="Boletines recientes de RouterOS en revisión por NIST NVD sin configuraciones CPE asignadas",
+    )
 
 
 class CveSyncResponse(BaseModel):
@@ -67,5 +81,6 @@ class CveSyncResponse(BaseModel):
     total_cves: int
     mikrotik_cves_count: int = 0
     nvd_cves_count: int = 0
+    unanalyzed_cves_count: int = 0
     updated_at: datetime
     message: str

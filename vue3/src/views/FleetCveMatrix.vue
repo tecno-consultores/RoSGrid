@@ -21,6 +21,9 @@
   const selectedSeverity = ref<string>('ALL');
   const selectedSource = ref<string>('ALL');
   const expandedCveId = ref<string | null>(null);
+  const isUnanalyzedExpanded = ref(false);
+
+  const unanalyzedCves = computed(() => cveSummary.value?.unanalyzed_cves || []);
 
   const isCacheFresh = computed<boolean>(() => {
     return cveSummary.value?.is_cache_fresh ?? true;
@@ -491,12 +494,30 @@
                 </div>
               </td>
               <td>
-                <span
-                  class="badge-severity"
-                  :class="`badge-severity--${row.cve.severity.toLowerCase()}`"
-                >
-                  {{ row.cve.severity }} ({{ row.cve.cvss_score.toFixed(1) }})
-                </span>
+                <div class="severity-cell-wrap">
+                  <span
+                    class="badge-severity"
+                    :class="`badge-severity--${row.cve.severity.toLowerCase()}`"
+                  >
+                    {{ row.cve.severity }} ({{ row.cve.cvss_score.toFixed(1) }})
+                  </span>
+                  <div class="cvss-meta-badges">
+                    <span
+                      v-if="row.cve.cvss_version"
+                      class="badge-cvss-ver tabular-nums"
+                      :class="{ 'badge-cvss-ver--v4': row.cve.cvss_version === '4.0' }"
+                    >
+                      CVSS v{{ row.cve.cvss_version }}
+                    </span>
+                    <span
+                      v-if="row.cve.attack_vector"
+                      class="badge-attack-vector tabular-nums"
+                      :title="t('cve_matrix.cvss_vector_label', 'Vector de ataque CVSS')"
+                    >
+                      {{ row.cve.attack_vector }}
+                    </span>
+                  </div>
+                </div>
               </td>
               <td class="tabular-nums cell-versions">
                 <code>{{ row.cve.affected_versions_expr }}</code>
@@ -592,6 +613,70 @@
           </template>
         </tbody>
       </table>
+    </section>
+
+    <!-- Panel colapsable de Boletines Recientes en Revisión por NVD (Sin rango CPE asignado) -->
+    <section
+      v-if="unanalyzedCves.length > 0"
+      class="unanalyzed-cve-panel"
+      data-testid="unanalyzed-cve-panel"
+      :aria-label="
+        t(
+          'cve_matrix.unanalyzed_title',
+          'Boletines Recientes en Revisión por NVD (Sin rango CPE asignado)',
+        )
+      "
+    >
+      <button
+        type="button"
+        class="unanalyzed-toggle-btn"
+        :aria-expanded="isUnanalyzedExpanded"
+        data-testid="btn-toggle-unanalyzed"
+        @click="isUnanalyzedExpanded = !isUnanalyzedExpanded"
+      >
+        <div class="unanalyzed-title-group">
+          <span aria-hidden="true">🕒</span>
+          <strong>{{
+            t(
+              'cve_matrix.unanalyzed_title',
+              'Boletines Recientes en Revisión por NVD (Sin rango CPE asignado)',
+            )
+          }}</strong>
+          <span class="badge-count tabular-nums">{{ unanalyzedCves.length }}</span>
+        </div>
+        <span class="unanalyzed-chevron" aria-hidden="true">
+          {{ isUnanalyzedExpanded ? '▲' : '▼' }}
+        </span>
+      </button>
+
+      <div v-if="isUnanalyzedExpanded" class="unanalyzed-body">
+        <p class="unanalyzed-subtitle">
+          {{
+            t(
+              'cve_matrix.unanalyzed_subtitle',
+              'Estos avisos mencionan MikroTik RouterOS en NIST NVD pero aún no tienen rangos CPE oficiales asignados para cruce automático por versión.',
+            )
+          }}
+        </p>
+        <ul class="unanalyzed-list">
+          <li v-for="item in unanalyzedCves" :key="item.cve_id" class="unanalyzed-item">
+            <div class="unanalyzed-item-header">
+              <span class="cve-id-badge tabular-nums">{{ item.cve_id }}</span>
+              <span class="badge-unanalyzed-status">{{ item.vuln_status }}</span>
+              <span class="cve-published tabular-nums">{{ item.published_date }}</span>
+              <a
+                :href="item.nvd_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="cve-nvd-link"
+              >
+                {{ t('cve_matrix.view_nvd', 'Ver Ficha Oficial en NIST NVD') }} ↗
+              </a>
+            </div>
+            <p class="unanalyzed-item-desc">{{ item.description_es }}</p>
+          </li>
+        </ul>
+      </div>
     </section>
   </div>
 </template>
@@ -1215,5 +1300,106 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
     font-family: 'JetBrains Mono', 'Ubuntu Mono', ui-monospace, monospace;
+  }
+
+  .severity-cell-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    align-items: flex-start;
+  }
+
+  .cvss-meta-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .badge-cvss-ver,
+  .badge-attack-vector,
+  .badge-unanalyzed-status {
+    display: inline-block;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    background: var(--rg-bg-elevated, #1e293b);
+    border: 1px solid var(--rg-border-grid, #334155);
+    color: var(--rg-text-secondary, #cbd5e1);
+  }
+
+  .badge-cvss-ver--v4 {
+    border-color: rgba(34, 211, 238, 0.5);
+    color: var(--rg-accent-cyan, #22d3ee);
+  }
+
+  .unanalyzed-cve-panel {
+    background: var(--rg-bg-surface, #111827);
+    border: 1px solid var(--rg-border-grid, #334155);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .unanalyzed-toggle-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.85rem 1.15rem;
+    background: var(--rg-bg-elevated, #1e293b);
+    border: none;
+    color: var(--rg-text-primary, #f8fafc);
+    cursor: pointer;
+    text-align: left;
+    font-size: 0.9rem;
+  }
+
+  .unanalyzed-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .unanalyzed-body {
+    padding: 1rem 1.15rem;
+    border-top: 1px solid var(--rg-border-grid, #334155);
+  }
+
+  .unanalyzed-subtitle {
+    margin: 0 0 0.85rem;
+    font-size: 0.8rem;
+    color: var(--rg-text-secondary, #cbd5e1);
+  }
+
+  .unanalyzed-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .unanalyzed-item {
+    padding: 0.75rem;
+    border-radius: 6px;
+    background: var(--rg-bg-canvas, #0b0f19);
+    border: 1px solid var(--rg-border-grid, #1e293b);
+  }
+
+  .unanalyzed-item-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.4rem;
+  }
+
+  .unanalyzed-item-desc {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--rg-text-secondary, #cbd5e1);
   }
 </style>

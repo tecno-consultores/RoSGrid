@@ -37,8 +37,12 @@ from src.workers.syslog_collector import (
 
 def test_parse_semver_valid():
     assert parse_ros_version("7.16.2") == (7, 16, 2, 3, 0)
+    assert parse_ros_version("7.16.2 (stable)") == (7, 16, 2, 3, 0)
     assert parse_ros_version("v7.15") == (7, 15, 0, 3, 0)
     assert parse_ros_version("7.13rc2") == (7, 13, 0, 2, 2)
+    assert parse_ros_version("7.15:rc1") == (7, 15, 0, 2, 1)
+    assert parse_ros_version("7.15 beta3") == (7, 15, 0, 1, 3)
+    assert parse_ros_version("2021-01-04") is None
     assert parse_ros_version("invalid") is None
     assert parse_ros_version(None) is None
 
@@ -405,6 +409,198 @@ async def test_parse_nvd_response_ros7_and_legacy_filtering():
     assert "CVE-2024-54772" in res_map
     assert res_map["CVE-2024-54772"].source == "BOTH"
     assert res_map["CVE-2024-54772"].fixed_in_version == "7.18.0"
+
+
+def test_nvd_cvss_v40_cpe_prerelease_corrupt_date_and_unanalyzed():
+    """Verifica prioridad CVSS v4.0 + attackVector, CPE parts[6] rc/beta, descarte de fechas y unanalyzed_cves."""
+    from src.schemas.cve import UnanalyzedCveItem
+    from src.services.cve_matcher import (
+        _extract_cpe_version,
+        _extract_nvd_cvss,
+        _extract_unanalyzed_nvd_cves,
+        _has_corrupt_version_bound,
+        _parse_nvd_response,
+    )
+
+    # 1. Prioridad CVSS v4.0 sobre v3.1 + attackVector
+    score, sev, ver, vec = _extract_nvd_cvss(
+        {
+            "cvssMetricV40": [{"cvssData": {"baseScore": 9.3, "baseSeverity": "CRITICAL", "attackVector": "NETWORK"}}],
+            "cvssMetricV31": [{"cvssData": {"baseScore": 7.5, "baseSeverity": "HIGH", "attackVector": "LOCAL"}}],
+        }
+    )
+    assert (score, sev, ver, vec) == (9.3, "CRITICAL", "4.0", "NETWORK")
+
+    # 2. Extracción CPE con parts[6] pre-release (rc/beta/alpha)
+    assert _extract_cpe_version({"criteria": "cpe:2.3:o:mikrotik:routeros:7.15:rc1:*:*:*:*:*:*"}) == (
+        None,
+        False,
+        "7.15rc1",
+        False,
+    )
+    assert _extract_cpe_version({"criteria": "cpe:2.3:o:mikrotik:routeros:7.16.2:-:*:*:*:*:*:*"}) == (
+        None,
+        False,
+        "7.16.2",
+        False,
+    )
+
+    # 3. Descarte de cotas corruptas con fechas (2021-01-04)
+    assert _has_corrupt_version_bound("2021-01-04", None) is True
+    assert _has_corrupt_version_bound(None, "2021-01-04") is True
+    assert _has_corrupt_version_bound(None, "7.18.0") is False
+
+    # 4. Payload NVD con CVSS v4.0, CPE con rc1, cota corrupta y CVE sin CPE (unanalyzed)
+    payload = {
+        "vulnerabilities": [
+            {
+                "cve": {
+                    "id": "CVE-2026-40001",
+                    "descriptions": [{"lang": "en", "value": "RouterOS v7.15rc1 memory flaw"}],
+                    "metrics": {
+                        "cvssMetricV40": [
+                            {"cvssData": {"baseScore": 8.7, "baseSeverity": "HIGH", "attackVector": "NETWORK"}}
+                        ]
+                    },
+                    "configurations": [
+                        {
+                            "nodes": [
+                                {
+                                    "cpeMatch": [
+                                        {
+                                            "criteria": "cpe:2.3:o:mikrotik:routeros:7.15:rc1:*:*:*:*:*:*",
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ],
+                    "published": "2026-04-10T00:00:00.000",
+                }
+            },
+            {
+                "cve": {
+                    "id": "CVE-2026-40002",
+                    "descriptions": [{"lang": "en", "value": "Corrupt date CPE bound in RouterOS"}],
+                    "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 6.5, "baseSeverity": "MEDIUM"}}]},
+                    "configurations": [
+                        {
+                            "nodes": [
+                                {
+                                    "cpeMatch": [
+                                        {
+                                            "criteria": "cpe:2.3:o:mikrotik:routeros:*:*:*:*:*:*:*:*",
+                                            "versionStartIncluding": "2021-01-04",
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ],
+                }
+            },
+            {
+                "cve": {
+                    "id": "CVE-2026-40003",
+                    "vulnStatus": "Awaiting Analysis",
+                    "descriptions": [{"lang": "en", "value": "Pending RouterOS advisory without CPE yet"}],
+                    "metrics": {
+                        "cvssMetricV40": [
+                            {"cvssData": {"baseScore": 7.8, "baseSeverity": "HIGH", "attackVector": "ADJACENT"}}
+                        ]
+                    },
+                    "configurations": [],
+                    "published": "2026-05-01T00:00:00.000",
+                }
+            },
+        ]
+    }
+
+    parsed = _parse_nvd_response(payload, [])
+    by_id = {c.cve_id: c for c in parsed}
+    assert "CVE-2026-40001" in by_id
+    assert by_id["CVE-2026-40001"].cvss_version == "4.0"
+    assert by_id["CVE-2026-40001"].attack_vector == "NETWORK"
+    assert "7.15rc1" in by_id["CVE-2026-40001"].affected_versions_expr
+    assert "CVE-2026-40002" not in by_id
+
+    unanalyzed = _extract_unanalyzed_nvd_cves(payload)
+    assert len(unanalyzed) == 1
+    assert unanalyzed[0].cve_id == "CVE-2026-40003"
+    assert unanalyzed[0].vuln_status == "Awaiting Analysis"
+    assert unanalyzed[0].nvd_url.endswith("/CVE-2026-40003")
+
+    # Propagación en evaluate_fleet_cves
+    summary = evaluate_fleet_cves(
+        [{"id": uuid.uuid4(), "display_name": "R-Clean", "ros_version": "7.26.0 (stable)"}],
+        unanalyzed_cves=[UnanalyzedCveItem(**unanalyzed[0].model_dump())],
+    )
+    assert len(summary.unanalyzed_cves) == 1
+    assert summary.unanalyzed_cves[0].cve_id == "CVE-2026-40003"
+
+    # Fallbacks CVSS v3.0, v2.0 y vacío
+    assert _extract_nvd_cvss(
+        {"cvssMetricV30": [{"cvssData": {"baseScore": 6.8, "baseSeverity": "MEDIUM", "attackVector": "LOCAL"}}]}
+    ) == (6.8, "MEDIUM", "3.0", "LOCAL")
+    assert _extract_nvd_cvss({"cvssMetricV2": [{"cvssData": {"baseScore": 5.0, "accessVector": "NETWORK"}}]}) == (
+        5.0,
+        "MEDIUM",
+        "2.0",
+        "NETWORK",
+    )
+    assert _extract_nvd_cvss({}) == (5.0, "MEDIUM", "3.1", None)
+
+
+@pytest.mark.asyncio
+async def test_unanalyzed_cves_keydb_persistence_and_dual_nvd_sync():
+    """Cubre persistencia y carga KeyDB de unanalyzed_cves y sincronización dual NVD."""
+    from src.schemas.cve import UnanalyzedCveItem
+    from src.services.cve_matcher import (
+        _download_nvd_safe,
+        _persist_unanalyzed_keydb,
+        load_unanalyzed_cves_async,
+    )
+
+    sample_item = UnanalyzedCveItem(
+        cve_id="CVE-2026-50001",
+        vuln_status="Awaiting Analysis",
+        published_date="2026-05-10",
+        description_es="Pendiente de rango CPE en NVD",
+        nvd_url="https://nvd.nist.gov/vuln/detail/CVE-2026-50001",
+    )
+    fake_redis = AsyncMock()
+    fake_redis.get.return_value = json.dumps([sample_item.model_dump()]).encode("utf-8")
+
+    with patch("src.services.cve_matcher.get_redis_client", return_value=fake_redis):
+        await _persist_unanalyzed_keydb([sample_item])
+        fake_redis.set.assert_awaited_once()
+        loaded = await load_unanalyzed_cves_async(force_reload=True)
+        assert len(loaded) == 1
+        assert loaded[0].cve_id == "CVE-2026-50001"
+
+    # Dual sync: CPE query vacío + keywordSearch devuelve 1 CVE sin CPE
+    kw_payload = {
+        "vulnerabilities": [
+            {
+                "cve": {
+                    "id": "CVE-2026-50002",
+                    "vulnStatus": "Undergoing Analysis",
+                    "descriptions": [{"lang": "en", "value": "MikroTik RouterOS awaiting CPE"}],
+                    "configurations": [],
+                    "published": "2026-05-11T00:00:00.000",
+                }
+            }
+        ]
+    }
+    fake_http = AsyncMock()
+    with patch(
+        "src.services.cve_matcher.fetch_nvd_cves",
+        AsyncMock(side_effect=[{"vulnerabilities": []}, kw_payload]),
+    ):
+        _, ok_nvd, unanalyzed = await _download_nvd_safe(fake_http, [])
+        assert ok_nvd is True
+        assert len(unanalyzed) == 1
+        assert unanalyzed[0].cve_id == "CVE-2026-50002"
 
 
 @pytest.mark.asyncio

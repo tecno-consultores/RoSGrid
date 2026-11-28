@@ -842,7 +842,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 401
     And match response == { detail: 'No autenticado (falta token o cookie de sesión)' }
 
-  Scenario: 106. Consulta del catálogo canónico de 28 directivas CIS Benchmark sin sesión devuelve 401
+  Scenario: 106. Consulta del catálogo canónico de 36 directivas CIS Benchmark sin sesión devuelve 401
     Given path '/api/v1/compliance/cis-catalog'
     When method get
     Then status 401
@@ -2068,3 +2068,20 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 422
     And match response.detail[0].type == 'value_error'
     And match response.detail[0].loc contains 'tenant_slug'
+
+  Scenario: 196. Umbrales configurables de CPU por Tenant/Router y catálogo CIS 36 directivas exigen autenticación (401)
+    Given path '/api/v1/tenants/00000000-0000-0000-0000-000000000001/features'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { cpu_warning_threshold_pct: 75, cpu_critical_threshold_pct: 90, cpu_sustained_cycles: 4 }
+    When method patch
+    Then status 401
+
+    Given path '/api/v1/inventory/routers/00000000-0000-0000-0000-000000000001'
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { cpu_warning_threshold_pct: 70, cpu_critical_threshold_pct: 85 }
+    When method put
+    Then status 401
+
+    Given path '/api/v1/compliance/cis-catalog'
+    When method get
+    Then status 401

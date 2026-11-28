@@ -112,6 +112,30 @@ async def get_tenant(
     return TenantResponse.model_validate(tenant)
 
 
+_TENANT_ADMIN_CPU_THRESHOLD_FIELDS: frozenset[str] = frozenset(
+    {
+        "cpu_warning_threshold_pct",
+        "cpu_critical_threshold_pct",
+        "cpu_sustained_cycles",
+    }
+)
+
+
+def _validate_tenant_cpu_thresholds_against_existing(tenant: Tenant, update_data: dict[str, Any]) -> None:
+    """Valida que warning < critical al actualizar parcialmente umbrales de CPU en Tenant (CC = 3)."""
+    if "cpu_warning_threshold_pct" not in update_data and "cpu_critical_threshold_pct" not in update_data:
+        return
+    cur_warn = getattr(tenant, "cpu_warning_threshold_pct", 75)
+    cur_crit = getattr(tenant, "cpu_critical_threshold_pct", 90)
+    eff_warn = int(update_data.get("cpu_warning_threshold_pct", cur_warn if cur_warn is not None else 75))
+    eff_crit = int(update_data.get("cpu_critical_threshold_pct", cur_crit if cur_crit is not None else 90))
+    if eff_warn >= eff_crit:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"El umbral warning de CPU ({eff_warn}%) debe ser estrictamente menor que el crítico ({eff_crit}%).",
+        )
+
+
 def _enforce_feature_flags_dag(tenant: Tenant, update_data: dict[str, Any]) -> None:
     """Enforza el grafo DAG de módulos (Spec 45 §2.1): si ISP está apagado, apaga BGP Looking Glass y SLA Tracker."""
     effective_isp = (
@@ -192,7 +216,14 @@ async def update_tenant_features(
         and not bool(getattr(tenant, "onboarding_completed", False))
         and body.onboarding_completed is True
     )
-    if not is_superadmin and not is_initial_tenant_onboarding:
+    requested_fields = set(body.model_dump(exclude_unset=True).keys())
+    is_tenant_admin_cpu_only = (
+        user_role == SystemRoleEnum.TENANT_ADMIN.value
+        and str(user_tid) == str(tenant_id)
+        and bool(requested_fields)
+        and requested_fields <= _TENANT_ADMIN_CPU_THRESHOLD_FIELDS
+    )
+    if not is_superadmin and not is_initial_tenant_onboarding and not is_tenant_admin_cpu_only:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo los usuarios con rol SUPERADMIN_GLOBAL pueden modificar los módulos y licencias de las empresas.",
@@ -200,11 +231,12 @@ async def update_tenant_features(
 
     before_state = extract_tenant_features(tenant)
 
-    if is_initial_tenant_onboarding:
+    if is_initial_tenant_onboarding and not is_tenant_admin_cpu_only:
         # Durante el wizard inicial, TENANT_ADMIN solo puede marcar onboarding_completed=True
         update_data = {"onboarding_completed": True}
     else:
         update_data = body.model_dump(exclude_unset=True, exclude_none=True)
+        _validate_tenant_cpu_thresholds_against_existing(tenant, update_data)
         _enforce_feature_flags_dag(tenant, update_data)
 
     # Persistencia duradera de onboarding_completed en PostgreSQL (Spec 69) + espejo en KeyDB
@@ -477,6 +509,7 @@ async def update_tenant(
 ) -> TenantResponse:
     tenant = await _load_tenant_or_404(db, tenant_id)
     update_data = body.model_dump(exclude_unset=True)
+    _validate_tenant_cpu_thresholds_against_existing(tenant, update_data)
     _enforce_feature_flags_dag(tenant, update_data)
     before_state = await _apply_tenant_updates(db, tenant, update_data)
     await flush_or_handle_integrity(

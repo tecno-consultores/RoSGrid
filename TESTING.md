@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1`–`M5`/E2E + Endurecimiento Adversarial Tier 5 `G1`–`G37`, Alembic `0001..0020`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`970` BE `95.11%`, `744` FE `95.68%`, `52/52` Playwright+Axe, `197`+`150` API BDD, `134/134` UI BDD `@smoke 16/16`, `29/29` prod-local).
+**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1`–`M5`/E2E + Endurecimiento Adversarial Tier 5 `G1`–`G37` + Evolución `30.46` Alertas CPU `Alembic 0001..0021` / CIS `36` Directivas / CVE CVSS `v4.0`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`978` BE `95.09%`, `765` FE `95.31%`, `82.52%` MSI Stryker, `2/2` PG17 Alembic `0021`/RLS, `17/17` UI BDD `@smoke`, `52/52` Playwright+Axe).
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -357,3 +357,18 @@ make audit
       - [`httpClient.ts`](vue3/src/api/httpClient.ts): `63.11%` $\rightarrow$ **`79.78%`** (`424` killed, `2` timeout, `101` survived, `7` no cov).
       - [`useAuthStore.ts`](vue3/src/stores/useAuthStore.ts): `56.30%` $\rightarrow$ **`77.48%`** (`313` killed, `0` timeout, `87` survived, `4` no cov, `1` runtime error).
       - [`VaultRevealModal.vue`](vue3/src/components/inventory/VaultRevealModal.vue): `50.25%` $\rightarrow$ **`73.60%`** (`145` killed, `0` timeout, `51` survived, `1` no cov).
+
+40. **Evolución Operativa y Ciberseguridad `v1.3.0` (Hito 30.46 — Alertas Configurables de CPU `Alembic 0021`, CIS Benchmark `36` Directivas y Motor CVE CVSS `v4.0`):**
+    - **Bloque 1 — Alertas Configurables de CPU y Homologación Multi-Canal (`0021_cpu_alert_thresholds.py`, `zero_metrics_monitor.py`, `health_monitor_worker.py`, `alert_dispatcher_worker.py`, `fleet_metrics.py`, `tenants.py`, `inventory.py`, `RouterInventoryView.vue`, `RouterLiveDashboardView.vue`, `RgFeatureFlagsGrid.vue`, `NotificationChannelsPanel.vue`):**
+      - Migración Alembic `0021_cpu_alert_thresholds` verificada en vivo contra PostgreSQL 17 (`tenants.{cpu_warning_threshold_pct,cpu_critical_threshold_pct,cpu_sustained_cycles}` NOT NULL y `routers.{cpu_warning_threshold_pct,cpu_critical_threshold_pct}` NULLABLE + `CHECK` constraints).
+      - Histéresis anti-flapping (`max(warning_pct, critical_pct - 5)`), supresión de alertas `HIGH_CPU`/`CPU_RECOVERED` en mantenimiento, alias simétricos de eventos en despachador Telegram/SMTP/Webhook, gauge Prometheus `rosgrid_router_cpu_threshold_percent{level="warning"|"critical"}`, semáforo WCAG 2.1 AA y línea umbral en `<canvas>`.
+    - **Bloque 2 — CIS Benchmark `36` Directivas (`16 Base + 10 ISP + 10 CORP`) y Motor CVE NIST NVD v2.0 con CVSS `v4.0` (`cis_catalog.py`, `cis_probes.py`, `cis_evaluator.py`, `cis_hardening.py`, `cve_matcher.py`, `EnterpriseComplianceView.vue`, `FleetCveMatrix.vue`):**
+      - Sondas `v7.24+` (`available-from`), exclusión `dynamic=true`, triple MAC-Server, SNMP + `/snmp/community`, exención CHR en `CIS-1.13`, 8 nuevas directivas (`CIS-1.11..1.14`, `CIS-ISP-9..10`, `CIS-CORP-9..10`), evidencia granular sanitizada `evidence[]`, auto-fusión de cachés KeyDB `28 -> 36`, 6 remediadores Safe Mode (omitiendo `CIS-1.12`/`CIS-ISP-10` anti-lockout).
+      - Prioridad CVSS `v4.0 -> v3.1 -> v3.0 -> v2.0` + `attack_vector`, parseo resiliente (`7.16.2 (stable)`, CPE `parts[6]` `rc`/`beta`), descarte de cotas de fecha corruptas (`2021-01-04`), sincronización dual NVD persistiendo `unanalyzed_cves` en KeyDB (`rg:system:cve_unanalyzed`) y panel colapsable en UI.
+    - **Métricas Vigentes Certificadas en Docker Efímero (`Rule Zero`):**
+      - **Linters y Tipos:** `ruff check`, `ruff format --check`, `mypy --strict` (`145` archivos), `vue-tsc --noEmit` y `eslint --max-warnings 0` — **`0` errores / `0` advertencias**.
+      - **Backend Unitarias (`pytest --cov=src --cov-fail-under=95`):** **`978 passed, 2 deselected`** (`0` fallos), cobertura **`95.09%`** (`25,878` sentencias / `1,270` sin cubrir).
+      - **Integración Real PostgreSQL 17 + Alembic (`0001..0021`) + RLS (`-m integration`):** **`2/2 passed`**.
+      - **Frontend Unitarias (`vitest run --coverage`):** **`93 suites / 765 passed`** (`0` fallos), cobertura **`95.31%` statements / `95.31%` lines / `82.58%` branches / `63.48%` functions**.
+      - **Mutación Frontend (`Stryker incremental`):** **`EXIT 0` — `82.52%` MSI total / `83.13%` cubierto** (`1,465` killed, `8` timeout, `299` survived, `13` no cov, umbral `break: 80`).
+      - **Karate UI BDD Full-Stack (`qa-ui-smoke` con Chromium CDP e imágenes `local-test`):** **`17/17 passed`** (`0` fallos, incluyendo Escenario `134` de umbrales CPU + semáforo Dashboard + 36 directivas CIS, junto al Escenario API `196`, ambos espejados en `docs/examples/`).

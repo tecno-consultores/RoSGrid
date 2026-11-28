@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-"""Catálogo maestro de 28 directivas CIS Benchmark y resolución de políticas por tenant."""
+"""Catálogo maestro de 36 directivas CIS Benchmark y resolución de políticas por tenant."""
 
 import json
 import logging
@@ -147,6 +147,58 @@ CIS_CATALOG_BASE: list[dict[str, Any]] = [
         "rationale": "Separar físicamente o mediante 802.1Q el plano de control y gestión del tráfico de datos de usuarios previene intercepciones.",
     },
     {
+        "code": "CIS-1.11",
+        "title": "Longitud mínima obligatoria de contraseñas nativas en RouterOS (>= 12 caracteres)",
+        "category": "IDENTITY",
+        "weight": 6,
+        "severity": "MEDIUM",
+        "remediation_cmd": "/user settings set minimum-password-length=12",
+        "profile_target": "ALL",
+        "standard_ref": "CIS Benchmark v3.0 § 1.2 / NIST SP 800-63B",
+        "standard_url": "https://pages.nist.gov/800-63-3/sp800-63b.html",
+        "reference_url": "https://manual.mikrotik.com/docs/getting-started/securing-your-router.md#users-and-passwords",
+        "rationale": "Imponer longitud mínima de 12 caracteres en /user/settings evita contraseñas triviales o susceptibles a ataques de diccionario.",
+    },
+    {
+        "code": "CIS-1.12",
+        "title": "Restricción de IP origen en cuentas /user activas y prohibición de usuarios genéricos",
+        "category": "IDENTITY",
+        "weight": 8,
+        "severity": "HIGH",
+        "remediation_cmd": "/user set [find disabled=no] address=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+        "profile_target": "ALL",
+        "standard_ref": "CIS Benchmark v3.0 § 1.3 / PCI-DSS v4.0 Req 8.2",
+        "standard_url": "https://www.cisecurity.org/cis-benchmarks",
+        "reference_url": "https://manual.mikrotik.com/docs/getting-started/securing-your-router.md#users-and-passwords",
+        "rationale": "Acotar el origen IP por cuenta y erradicar nombres predecibles (user, test, root, mikrotik, routeros, engineer) mitiga el uso lateral de credenciales.",
+    },
+    {
+        "code": "CIS-1.13",
+        "title": "Protección física de arranque RouterBOOT (protected-routerboot=enabled)",
+        "category": "MAINTENANCE",
+        "weight": 8,
+        "severity": "HIGH",
+        "remediation_cmd": "/system routerboard settings set protected-routerboot=enabled",
+        "profile_target": "ALL",
+        "standard_ref": "CIS Benchmark v3.0 § 1.5 / NIST SP 800-193",
+        "standard_url": "https://csrc.nist.gov/publications/detail/sp/800-193/final",
+        "reference_url": "https://manual.mikrotik.com/docs/cli-reference/system/routerboard.md#protected-routerboot",
+        "rationale": "Activar protected-routerboot impide restablecimientos físicos no autorizados mediante el botón reset o carga Etherboot en hardware RouterBOARD (exento en CHR).",
+    },
+    {
+        "code": "CIS-1.14",
+        "title": "Desactivación de servidores SMB (/ip/smb) y UPnP (/ip/upnp)",
+        "category": "CONTROL_PLANE",
+        "weight": 8,
+        "severity": "HIGH",
+        "remediation_cmd": "/ip smb set enabled=no; /ip upnp set enabled=no",
+        "profile_target": "ALL",
+        "standard_ref": "CIS Control 4.8 / OWASP Top 10 A05",
+        "standard_url": "https://www.cisecurity.org/controls",
+        "reference_url": "https://manual.mikrotik.com/docs/getting-started/securing-your-router.md#services-to-disable",
+        "rationale": "SMB y UPnP habilitan compartición de archivos y apertura dinámica de puertos NAT que amplían la superficie de ataque en el plano de control.",
+    },
+    {
         "code": "CIS-2.1",
         "title": "Seguridad y límites BGP (Prefix-Limit, BGP TCP-AO o MD5)",
         "category": "ROUTING_BGP",
@@ -277,6 +329,32 @@ CIS_CATALOG_BASE: list[dict[str, Any]] = [
         "rationale": "Servidores proxy o SOCKS abiertos o mal configurados pueden ser abusados como pasarelas de anonimización o pivotes de ataque.",
     },
     {
+        "code": "CIS-ISP-9",
+        "title": "Desactivación de MikroTik Cloud DDNS público (/ip/cloud)",
+        "category": "CONTROL_PLANE",
+        "weight": 4,
+        "severity": "LOW",
+        "remediation_cmd": "/ip cloud set ddns-enabled=no",
+        "profile_target": "ISP",
+        "standard_ref": "CIS Control 4.8 / NSA Router Hardening Guide",
+        "standard_url": "https://www.cisecurity.org/controls",
+        "reference_url": "https://manual.mikrotik.com/docs/cli-reference/ip/cloud.md",
+        "rationale": "Publicar automáticamente la dirección WAN en Cloud DDNS expone routers de borde mediante nombres DNS derivables del número de serie.",
+    },
+    {
+        "code": "CIS-ISP-10",
+        "title": "Certificado TLS válido asignado en servicios cifrados www-ssl y api-ssl",
+        "category": "CONTROL_PLANE",
+        "weight": 7,
+        "severity": "HIGH",
+        "remediation_cmd": "/ip service set www-ssl,api-ssl certificate=<CERTIFICADO_TLS_VALIDO>",
+        "profile_target": "ISP",
+        "standard_ref": "CIS Benchmark v3.0 § 2.1 / NIST SP 800-52 Rev 2",
+        "standard_url": "https://csrc.nist.gov/publications/detail/sp/800-52/rev-2/final",
+        "reference_url": "https://manual.mikrotik.com/docs/getting-started/securing-your-router.md#ip-service",
+        "rationale": "Ejecutar www-ssl o api-ssl sin certificado asignado ('none') degrada la identidad TLS y facilita ataques Man-in-the-Middle.",
+    },
+    {
         "code": "CIS-CORP-1",
         "title": "Desactivación del Servidor Bandwidth-Test ('btest')",
         "category": "MAINTENANCE",
@@ -380,6 +458,32 @@ CIS_CATALOG_BASE: list[dict[str, Any]] = [
         "reference_url": "https://manual.mikrotik.com/docs/getting-started/configuration-management/backup.md",
         "rationale": "Los respaldos contienen credenciales y llaves de la red; deben cifrarse con AES para prevenir exfiltración de secretos.",
     },
+    {
+        "code": "CIS-CORP-9",
+        "title": "Desactivación de PMKID (disable-pmkid=yes) y WPS en interfaces Wi-Fi / Wireless",
+        "category": "WIFI_SECURITY",
+        "weight": 6,
+        "severity": "MEDIUM",
+        "remediation_cmd": "/interface wifi security set [find] disable-pmkid=yes wps=disable",
+        "profile_target": "CORPORATE",
+        "standard_ref": "NIST SP 800-153 / Wi-Fi Alliance WPA3 Security",
+        "standard_url": "https://csrc.nist.gov/publications/detail/sp/800-153/final",
+        "reference_url": "https://manual.mikrotik.com/docs/networking/wifi.md",
+        "rationale": "Habilitar disable-pmkid y desactivar WPS mitiga la captura offline de hashes PMKID y ataques de fuerza bruta sobre PIN WPS.",
+    },
+    {
+        "code": "CIS-CORP-10",
+        "title": "Prohibición de PoE en modo 'forced-on' sin detección en puertos Ethernet",
+        "category": "MAINTENANCE",
+        "weight": 4,
+        "severity": "LOW",
+        "remediation_cmd": "/interface ethernet poe set [find poe-out=forced-on] poe-out=auto-on",
+        "profile_target": "CORPORATE",
+        "standard_ref": "IEEE 802.3af/at / MikroTik Electrical Safety",
+        "standard_url": "https://standards.ieee.org/ieee/802.3at/4553/",
+        "reference_url": "https://manual.mikrotik.com/docs/cli-reference/interface/ethernet.md",
+        "rationale": "Forzar alimentación PoE sin autodetección puede dañar interfaces de equipos no compatibles conectados físicamente al switch o router.",
+    },
 ]
 
 CIS_DIRECTIVES_DEF: list[dict[str, Any]] = CIS_CATALOG_BASE
@@ -415,13 +519,26 @@ def build_default_cis_rules(profile: str = "CORPORATE") -> list[CisPolicyRule]:
     ]
 
 
+def _merge_missing_catalog_rules(saved_rules: list[CisPolicyRule], profile: str) -> list[CisPolicyRule]:
+    """Fusiona nuevas directivas del catálogo si la caché KeyDB corresponde a una versión previa (>= 20 y < 36)."""
+    if len(saved_rules) < 20 or len(saved_rules) >= len(CIS_CATALOG_BASE):
+        return saved_rules
+    existing_codes = {r.code for r in saved_rules}
+    merged = list(saved_rules)
+    for default_rule in build_default_cis_rules(profile):
+        if default_rule.code not in existing_codes:
+            merged.append(default_rule)
+    return merged
+
+
 def _parse_cached_cis_policies(raw: Any, tenant_id: uuid.UUID) -> CisPoliciesConfigResponse:
     raw_text = raw.decode() if isinstance(raw, bytes) else str(raw)
     data = json.loads(raw_text)
-    saved_rules = [CisPolicyRule(**r) for r in data.get("rules", [])]
+    profile = str(data.get("profile", "CORPORATE"))
+    saved_rules = _merge_missing_catalog_rules([CisPolicyRule(**r) for r in data.get("rules", [])], profile)
     return CisPoliciesConfigResponse(
         tenant_id=tenant_id,
-        profile=data.get("profile", "CORPORATE"),
+        profile=profile,
         updated_at=data.get("updated_at", datetime.now(UTC).isoformat()),
         rules=saved_rules,
     )
@@ -431,7 +548,7 @@ async def get_tenant_cis_policies(
     tenant_id: uuid.UUID,
     redis_factory: Callable[[], Any] | None = None,
 ) -> CisPoliciesConfigResponse:
-    """Recupera la política CIS personalizada del tenant desde KeyDB o genera el baseline de 28 directivas."""
+    """Recupera la política CIS personalizada del tenant desde KeyDB o genera el baseline de 36 directivas."""
     default_rules = build_default_cis_rules("CORPORATE")
     try:
         redis = (redis_factory or get_redis_client)()

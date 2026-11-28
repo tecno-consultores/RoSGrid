@@ -25,7 +25,13 @@ class NotificationChannelCreateRequest(StrictBaseModel):
     is_enabled: bool = True
     config: dict[str, Any] = Field(..., min_length=1)
     subscribed_events: list[str] = Field(
-        default_factory=lambda: ["ROUTER_OFFLINE", "ROUTER_ONLINE", "DEGRADED_HIGH_LOAD", "SSL_MISMATCH"]
+        default_factory=lambda: [
+            "ROUTER_OFFLINE",
+            "ROUTER_ONLINE",
+            "DEGRADED_HIGH_LOAD",
+            "CPU_RECOVERED",
+            "SSL_MISMATCH",
+        ]
     )
 
     @field_validator("config", mode="after")

@@ -437,4 +437,30 @@ describe('NotificationChannelsPanel.vue — Gestión de Canales de Alerta', () =
     await flushPromises();
     expect(wrapper.text()).toContain('Timeout SMTP/Telegram');
   });
+
+  it('soporta evento CPU_RECOVERED y resuelve etiquetas homologadas para alias legacy (HIGH_CPU / ROUTER_DOWN)', async () => {
+    vi.spyOn(http, 'get').mockResolvedValueOnce({
+      data: [
+        {
+          ...mockChannels[0],
+          subscribed_events: ['HIGH_CPU', 'CPU_RECOVERED', 'ROUTER_DOWN', 'ROUTER_UP'],
+        },
+      ],
+      status: 200,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+
+    const wrapper = mount(NotificationChannelsPanel);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('CPU_RECOVERED');
+    expect(wrapper.text()).toContain('HIGH_CPU');
+
+    // Abrir modal de creación y verificar que CPU_RECOVERED aparece como opción seleccionable
+    const createBtn = wrapper
+      .findAll('.btn-tactical')
+      .find((b) => b.text().includes('Nuevo Canal'));
+    await createBtn?.trigger('click');
+    expect(wrapper.text()).toContain('Recuperación de CPU');
+  });
 });

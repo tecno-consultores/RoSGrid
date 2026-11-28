@@ -15,13 +15,22 @@ groups:
           description: "El router {{ $labels.identity }} en el tenant {{ $labels.tenant_id }} lleva más de 2 minutos sin responder a la REST API HTTPS."
 
       - alert: MikrotikHighCpuLoad
-        expr: rosgrid_router_cpu_percent > 85
+        expr: (rosgrid_router_cpu_percent >= ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"}) or (rosgrid_router_cpu_percent >= 85 unless ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"})
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "CPU alta ({{ $value }}%) en {{ $labels.identity }}"
-          description: "El router {{ $labels.identity }} supera el 85% de carga sostenida durante más de 5 minutos."
+          summary: "CPU elevada ({{ $value }}%) en {{ $labels.identity }}"
+          description: "El router {{ $labels.identity }} supera el umbral warning de CPU configurado (fallback 85%) durante más de 5 minutos."
+
+      - alert: MikrotikCriticalCpuLoad
+        expr: (rosgrid_router_cpu_percent >= ignoring(level) rosgrid_router_cpu_threshold_percent{level="critical"}) or (rosgrid_router_cpu_percent >= 90 unless ignoring(level) rosgrid_router_cpu_threshold_percent{level="critical"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CPU crítica ({{ $value }}%) en {{ $labels.identity }}"
+          description: "El router {{ $labels.identity }} supera el umbral crítico de CPU configurado (fallback 90%) durante más de 2 minutos."
 
       - alert: MikrotikCriticalCveDetected
         expr: rosgrid_router_active_cves_count{severity="critical"} > 0

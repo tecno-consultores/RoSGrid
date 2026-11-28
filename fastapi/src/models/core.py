@@ -95,6 +95,15 @@ class Tenant(Base):
     hq_latitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True, default=10.480600)
     hq_longitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True, default=-66.903600)
 
+    # Umbrales configurables de alerta de CPU por Tenant (v1.3.0)
+    cpu_warning_threshold_pct: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=75, server_default=text("75")
+    )
+    cpu_critical_threshold_pct: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=90, server_default=text("90")
+    )
+    cpu_sustained_cycles: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=4, server_default=text("4"))
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
 

@@ -9,7 +9,7 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
   import { http } from '@/api/httpClient';
-  import type { RouterItem, TableColumn } from '@/types';
+  import type { RouterItem, TableColumn, TenantFeatureFlags } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import OsmRouterMap from '@/components/inventory/OsmRouterMap.vue';
   import CsvOnboardingWizardModal from '@/components/inventory/CsvOnboardingWizardModal.vue';
@@ -53,6 +53,15 @@
   const isRolesModalOpen = ref(false);
   const targetRouterForVault = ref<RouterItem | null>(null);
 
+  // Modal de Umbrales CPU (Tenant y Override por Router)
+  const isCpuModalOpen = ref(false);
+  const cpuModalRouter = ref<RouterItem | null>(null);
+  const cpuWarnInput = ref<string>('75');
+  const cpuCritInput = ref<string>('90');
+  const cpuCyclesInput = ref<string>('4');
+  const isSavingCpuThresholds = ref(false);
+  const cpuModalError = ref('');
+
   // Feedback de operaciones
   const actionMessage = ref('');
   const actionError = ref('');
@@ -67,9 +76,25 @@
     return Array.from(rolesSet);
   });
 
+  function matchesOperationalFilter(r: RouterItem, filterValue: string): boolean {
+    if (filterValue === 'ONLINE') {
+      return r.is_reachable && r.ssl_trust_status !== 'FINGERPRINT_MISMATCH';
+    }
+    if (filterValue === 'OFFLINE') {
+      return !r.is_reachable;
+    }
+    if (filterValue === 'DEGRADED_HIGH_LOAD') {
+      return r.operational_status === 'DEGRADED_HIGH_LOAD' || r.cpu_severity === 'CRITICAL';
+    }
+    if (filterValue === 'SSL_MISMATCH') {
+      return r.ssl_trust_status === 'FINGERPRINT_MISMATCH';
+    }
+    return true;
+  }
+
   const filteredRouters = computed<RouterItem[]>(() => {
+    const q = searchFilter.value.trim().toLowerCase();
     return inventoryStore.routers.filter((r) => {
-      const q = searchFilter.value.trim().toLowerCase();
       const matchesSearch =
         !q ||
         r.display_name.toLowerCase().includes(q) ||
@@ -83,16 +108,12 @@
       const matchesAdmin =
         adminStateFilter.value === 'ALL' || r.admin_state === adminStateFilter.value;
 
-      let matchesOperational = true;
-      if (operationalFilter.value === 'ONLINE') {
-        matchesOperational = r.is_reachable && r.ssl_trust_status !== 'FINGERPRINT_MISMATCH';
-      } else if (operationalFilter.value === 'OFFLINE') {
-        matchesOperational = !r.is_reachable;
-      } else if (operationalFilter.value === 'SSL_MISMATCH') {
-        matchesOperational = r.ssl_trust_status === 'FINGERPRINT_MISMATCH';
-      }
-
-      return matchesSearch && matchesRole && matchesAdmin && matchesOperational;
+      return (
+        matchesSearch &&
+        matchesRole &&
+        matchesAdmin &&
+        matchesOperationalFilter(r, operationalFilter.value)
+      );
     });
   });
 
@@ -136,6 +157,21 @@
     { key: 'serial_number', label: t('inventory.col_serial') },
     { key: 'ros_version', label: t('inventory.col_routeros') },
     {
+      key: 'cpu_load_percent',
+      label: t('inventory.col_cpu', 'CPU'),
+      formatter: (row: Record<string, unknown>) => {
+        const r = row as unknown as RouterItem;
+        if (r.cpu_load_percent == null) return '—';
+        const warn = r.effective_cpu_warning_pct ?? authStore.tenantFeatures.cpu_warning_threshold_pct ?? 75;
+        const crit = r.effective_cpu_critical_pct ?? authStore.tenantFeatures.cpu_critical_threshold_pct ?? 90;
+        const sev =
+          r.cpu_severity ||
+          (r.cpu_load_percent >= crit ? 'CRITICAL' : r.cpu_load_percent >= warn ? 'WARNING' : 'NORMAL');
+        const symbol = sev === 'CRITICAL' ? '◆' : sev === 'WARNING' ? '▲' : '●';
+        return `${symbol} ${r.cpu_load_percent}%`;
+      },
+    },
+    {
       key: 'syslog_status',
       label: t('inventory.col_syslog'),
       formatter: (row: Record<string, unknown>) => {
@@ -172,6 +208,88 @@
   function openVaultModal(targetRouter: RouterItem) {
     targetRouterForVault.value = targetRouter;
     isVaultModalOpen.value = true;
+  }
+
+  function openTenantCpuModal() {
+    cpuModalRouter.value = null;
+    cpuWarnInput.value = String(authStore.tenantFeatures.cpu_warning_threshold_pct ?? 75);
+    cpuCritInput.value = String(authStore.tenantFeatures.cpu_critical_threshold_pct ?? 90);
+    cpuCyclesInput.value = String(authStore.tenantFeatures.cpu_sustained_cycles ?? 4);
+    cpuModalError.value = '';
+    isCpuModalOpen.value = true;
+  }
+
+  function openRouterCpuModal(targetRouter: RouterItem) {
+    cpuModalRouter.value = targetRouter;
+    cpuWarnInput.value =
+      targetRouter.cpu_warning_threshold_pct != null
+        ? String(targetRouter.cpu_warning_threshold_pct)
+        : '';
+    cpuCritInput.value =
+      targetRouter.cpu_critical_threshold_pct != null
+        ? String(targetRouter.cpu_critical_threshold_pct)
+        : '';
+    cpuModalError.value = '';
+    isCpuModalOpen.value = true;
+  }
+
+  function parseOptionalInt(raw: unknown): number | null {
+    const clean = String(raw ?? '').trim();
+    return clean ? Number.parseInt(clean, 10) : null;
+  }
+
+  async function saveRouterCpuOverride(target: RouterItem) {
+    const res = await http.put<RouterItem>(`/api/v1/inventory/routers/${target.id}`, {
+      cpu_warning_threshold_pct: parseOptionalInt(cpuWarnInput.value),
+      cpu_critical_threshold_pct: parseOptionalInt(cpuCritInput.value),
+    });
+    if (res.data) {
+      inventoryStore.updateRouter(res.data);
+    }
+    actionMessage.value = t(
+      'inventory.cpu_saved_router',
+      'Umbrales de CPU del equipo actualizados correctamente.',
+    );
+  }
+
+  async function saveTenantCpuThresholds(tenantId: string) {
+    const res = await http.patch<TenantFeatureFlags>(`/api/v1/tenants/${tenantId}/features`, {
+      cpu_warning_threshold_pct: Number.parseInt(String(cpuWarnInput.value ?? ''), 10),
+      cpu_critical_threshold_pct: Number.parseInt(String(cpuCritInput.value ?? ''), 10),
+      cpu_sustained_cycles: Number.parseInt(String(cpuCyclesInput.value ?? ''), 10),
+    });
+    if (res.data) {
+      authStore.updateTenantFeatures(res.data);
+    }
+    await inventoryStore.fetchRouters();
+    actionMessage.value = t(
+      'inventory.cpu_saved_tenant',
+      'Umbrales globales de CPU del Tenant guardados correctamente.',
+    );
+  }
+
+  async function handleSaveCpuThresholds() {
+    cpuModalError.value = '';
+    isSavingCpuThresholds.value = true;
+    try {
+      if (cpuModalRouter.value) {
+        await saveRouterCpuOverride(cpuModalRouter.value);
+      } else if (authStore.user?.tenant_id) {
+        await saveTenantCpuThresholds(authStore.user.tenant_id);
+      }
+      isCpuModalOpen.value = false;
+      setTimeout(() => {
+        actionMessage.value = '';
+      }, 4000);
+    } catch (err: unknown) {
+      const e = err as { detail?: string; message?: string };
+      cpuModalError.value =
+        e.detail ||
+        e.message ||
+        t('inventory.cpu_save_error', 'Error al guardar los umbrales de CPU.');
+    } finally {
+      isSavingCpuThresholds.value = false;
+    }
   }
 
   function focusOnMap(routerId: string) {
@@ -349,6 +467,17 @@
         </button>
 
         <button
+          v-if="isVaultAuthorized"
+          type="button"
+          class="btn-manage-roles"
+          :aria-label="t('inventory.aria_cpu_thresholds', 'Configurar umbrales globales de CPU')"
+          data-testid="btn-tenant-cpu-thresholds"
+          @click="openTenantCpuModal"
+        >
+          {{ t('inventory.btn_cpu_thresholds', '⚙️ Umbrales CPU') }}
+        </button>
+
+        <button
           v-if="canImportCsv"
           type="button"
           class="btn-import-csv"
@@ -471,6 +600,9 @@
         <select id="inv-operational" v-model="operationalFilter" class="filter-select">
           <option value="ALL">{{ t('enums.operational.ALL') }}</option>
           <option value="ONLINE">{{ t('enums.operational.ONLINE') }}</option>
+          <option value="DEGRADED_HIGH_LOAD">
+            {{ t('inventory.cpu_sev_critical', 'CPU Crítica / Degradado') }}
+          </option>
           <option value="OFFLINE">{{ t('enums.operational.OFFLINE') }}</option>
           <option value="SSL_MISMATCH">{{ t('enums.operational.SSL_MISMATCH') }}</option>
         </select>
@@ -543,6 +675,16 @@
                   @click="openVaultModal(row as unknown as RouterItem)"
                 >
                   {{ t('inventory.action_vault') }}
+                </button>
+
+                <button
+                  v-if="isVaultAuthorized"
+                  type="button"
+                  class="btn-row-action btn-row-action--cpu"
+                  :aria-label="`Configurar umbrales CPU de ${(row as unknown as RouterItem).display_name}`"
+                  @click="openRouterCpuModal(row as unknown as RouterItem)"
+                >
+                  {{ t('inventory.action_cpu_override', '⚙️ CPU') }}
                 </button>
 
                 <button
@@ -622,6 +764,96 @@
     />
 
     <ManageNetworkRolesModal :is-open="isRolesModalOpen" @close="isRolesModalOpen = false" />
+
+    <!-- Modal de Umbrales CPU (Tenant global o Override por Router) -->
+    <div
+      v-if="isCpuModalOpen"
+      class="cpu-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cpu-modal-title"
+      @click.self="isCpuModalOpen = false"
+    >
+      <div class="cpu-modal-card">
+        <h2 id="cpu-modal-title" class="cpu-modal-title">
+          {{
+            cpuModalRouter
+              ? `${t('inventory.cpu_modal_router_title', 'Override de Umbrales CPU')} — ${cpuModalRouter.display_name}`
+              : t('inventory.cpu_modal_tenant_title', 'Umbrales Globales de Alerta de CPU (Tenant)')
+          }}
+        </h2>
+        <p v-if="cpuModalRouter" class="cpu-modal-hint">
+          {{
+            t(
+              'inventory.cpu_inherit_hint',
+              'Dejar vacío para heredar el umbral configurado a nivel del Tenant.',
+            )
+          }}
+        </p>
+
+        <div v-if="cpuModalError" class="banner banner--error" role="alert">
+          {{ cpuModalError }}
+        </div>
+
+        <form class="cpu-modal-form" @submit.prevent="handleSaveCpuThresholds">
+          <div class="cpu-modal-row">
+            <label for="inv-cpu-warn" class="filter-label">{{
+              t('inventory.cpu_warning_label', 'Umbral Warning (%)')
+            }}</label>
+            <input
+              id="inv-cpu-warn"
+              v-model="cpuWarnInput"
+              type="number"
+              min="30"
+              max="98"
+              :required="!cpuModalRouter"
+              class="filter-input font-mono"
+              :placeholder="String(authStore.tenantFeatures.cpu_warning_threshold_pct ?? 75)"
+            />
+          </div>
+
+          <div class="cpu-modal-row">
+            <label for="inv-cpu-crit" class="filter-label">{{
+              t('inventory.cpu_critical_label', 'Umbral Crítico (%)')
+            }}</label>
+            <input
+              id="inv-cpu-crit"
+              v-model="cpuCritInput"
+              type="number"
+              min="31"
+              max="99"
+              :required="!cpuModalRouter"
+              class="filter-input font-mono"
+              :placeholder="String(authStore.tenantFeatures.cpu_critical_threshold_pct ?? 90)"
+            />
+          </div>
+
+          <div v-if="!cpuModalRouter" class="cpu-modal-row">
+            <label for="inv-cpu-cycles" class="filter-label">{{
+              t('inventory.cpu_cycles_label', 'Ciclos sostenidos (x30s)')
+            }}</label>
+            <input
+              id="inv-cpu-cycles"
+              v-model="cpuCyclesInput"
+              type="number"
+              min="1"
+              max="20"
+              required
+              class="filter-input font-mono"
+            />
+          </div>
+
+          <div class="cpu-modal-actions">
+            <button type="button" class="btn-manage-roles" @click="isCpuModalOpen = false">
+              {{ t('common.cancel', 'Cancelar') }}
+            </button>
+            <button type="submit" class="btn btn-primary" :disabled="isSavingCpuThresholds">
+              {{ isSavingCpuThresholds ? t('common.saving', 'Guardando...') : t('common.save', 'Guardar') }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1041,5 +1273,58 @@
       opacity: 0.5;
       transform: scale(1.2);
     }
+  }
+
+  .cpu-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.72);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 4000;
+    padding: 16px;
+  }
+
+  .cpu-modal-card {
+    width: min(100%, 460px);
+    background: var(--rg-bg-surface, #111827);
+    border: 1px solid var(--rg-border-grid, #334155);
+    border-radius: 10px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .cpu-modal-title {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--rg-text-primary, #f8fafc);
+  }
+
+  .cpu-modal-hint {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--rg-text-muted, #94a3b8);
+  }
+
+  .cpu-modal-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .cpu-modal-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .cpu-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 6px;
   }
 </style>

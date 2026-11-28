@@ -64,6 +64,7 @@ async def enrich_router_telemetry(redis: Any, tenant_id: uuid.UUID, r_id: uuid.U
             "memory_used_percent": None,
             "syslog_active": syslog_active,
             "syslog_event_count": syslog_count,
+            "cpu_severity": "NORMAL",
         }
     op_status = data.get("operational_status") or data.get("state", "ONLINE")
     if syslog_active and op_status == "OFFLINE":
@@ -77,12 +78,15 @@ async def enrich_router_telemetry(redis: Any, tenant_id: uuid.UUID, r_id: uuid.U
     else:
         ram_val = data.get("ram")
         ram = int(ram_val) if ram_val and ram_val.isdigit() else None
+    raw_sev = str(data.get("cpu_severity") or "NORMAL").upper()
+    cpu_sev = raw_sev if raw_sev in ("NORMAL", "WARNING", "CRITICAL") else "NORMAL"
     return {
         "operational_status": op_status,
         "cpu_load_percent": cpu,
         "memory_used_percent": ram,
         "syslog_active": syslog_active,
         "syslog_event_count": syslog_count,
+        "cpu_severity": cpu_sev,
     }
 
 
@@ -221,10 +225,37 @@ async def resolve_active_maintenance_router_ids(
     return matched_ids
 
 
+def _safe_optional_threshold(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return None
+
+
+def _resolve_cpu_severity(
+    cpu_load: int | None,
+    op_status: str,
+    eff_warn: int,
+    eff_crit: int,
+    raw_severity: Any,
+) -> str:
+    if op_status == "DEGRADED_HIGH_LOAD":
+        return "CRITICAL"
+    if cpu_load is not None:
+        if cpu_load >= eff_crit:
+            return "CRITICAL"
+        if cpu_load >= eff_warn:
+            return "WARNING"
+        return "NORMAL"
+    raw_str = str(raw_severity or "NORMAL").upper()
+    return raw_str if raw_str in ("NORMAL", "WARNING", "CRITICAL") else "NORMAL"
+
+
 def build_router_response(
     r: Router,
     telemetry: dict[str, Any],
     in_active_maintenance_window: bool = False,
+    tenant_cpu_warning_pct: int = 75,
+    tenant_cpu_critical_pct: int = 90,
 ) -> RouterResponse:
     """Construye esquema de respuesta de Router combinando modelo, ventanas activas y métricas en vivo."""
     tag_names = [t.tag_name for t in r.tags] if r.tags else []
@@ -238,6 +269,19 @@ def build_router_response(
     effective_admin_state = r.admin_state
     if in_active_maintenance_window and r.admin_state != RouterAdminStateEnum.RETIRED:
         effective_admin_state = RouterAdminStateEnum.MAINTENANCE
+
+    r_warn = _safe_optional_threshold(getattr(r, "cpu_warning_threshold_pct", None))
+    r_crit = _safe_optional_threshold(getattr(r, "cpu_critical_threshold_pct", None))
+    eff_warn = r_warn if r_warn is not None else int(tenant_cpu_warning_pct)
+    eff_crit = r_crit if r_crit is not None else int(tenant_cpu_critical_pct)
+    cpu_load = telemetry.get("cpu_load_percent")
+    cpu_severity = _resolve_cpu_severity(
+        cpu_load if isinstance(cpu_load, int) else None,
+        operational_status,
+        eff_warn,
+        eff_crit,
+        telemetry.get("cpu_severity"),
+    )
 
     return RouterResponse(
         id=r.id,
@@ -268,10 +312,15 @@ def build_router_response(
         ssl_sha256_fingerprint=r.ssl_sha256_fingerprint,
         ssl_pinned_at=r.ssl_pinned_at,
         operational_status=operational_status,
-        cpu_load_percent=telemetry.get("cpu_load_percent"),
+        cpu_load_percent=cpu_load,
         memory_used_percent=telemetry.get("memory_used_percent"),
         syslog_active=telemetry.get("syslog_active", False),
         syslog_event_count=telemetry.get("syslog_event_count", 0),
+        cpu_warning_threshold_pct=r_warn,
+        cpu_critical_threshold_pct=r_crit,
+        effective_cpu_warning_pct=eff_warn,
+        effective_cpu_critical_pct=eff_crit,
+        cpu_severity=cpu_severity,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )

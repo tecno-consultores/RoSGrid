@@ -656,7 +656,7 @@ async def test_telemetry_multiplexer_cve_matcher_and_ssrf_helpers() -> None:
         assert await _sync_custom_feed_url(fake_http, "https://example.com/nvd.json", {}, []) == []
 
     with patch("src.services.cve_matcher.fetch_nvd_cves", AsyncMock(return_value={"vulnerabilities": []})):
-        _, ok_nvd = await _download_nvd_safe(fake_http, [])
+        _, ok_nvd, _ = await _download_nvd_safe(fake_http, [])
         assert ok_nvd is True
 
     verify_router_host_ssrf("198.51.100.10", resolve_dns=False)

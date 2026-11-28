@@ -22,6 +22,7 @@ from src.services.cve_matcher import (
     evaluate_fleet_cves,
     evaluate_router_cves,
     load_cve_catalog_async,
+    load_unanalyzed_cves_async,
     sync_cve_catalog,
 )
 
@@ -172,6 +173,7 @@ async def get_fleet_cves_summary(
 
     routers_data = [{"id": row[0], "display_name": row[1], "ros_version": row[2]} for row in rows]
     catalog = await load_cve_catalog_async()
+    unanalyzed = await load_unanalyzed_cves_async()
 
     return evaluate_fleet_cves(
         routers_data=routers_data,
@@ -181,6 +183,7 @@ async def get_fleet_cves_summary(
         cache_ttl_seconds=ttl_remaining,
         is_cache_fresh=(cache_raw is not None or auto_synced),
         auto_synced=auto_synced,
+        unanalyzed_cves=unanalyzed,
     )
 
 

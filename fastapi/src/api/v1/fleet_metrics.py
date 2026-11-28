@@ -28,6 +28,8 @@ METRIC_HEADERS: list[str] = [
     "# TYPE rosgrid_router_status gauge\n",
     "# HELP rosgrid_router_cpu_percent Porcentaje de CPU en vivo (0 a 100)\n",
     "# TYPE rosgrid_router_cpu_percent gauge\n",
+    "# HELP rosgrid_router_cpu_threshold_percent Umbral configurado de alerta de CPU (warning/critical)\n",
+    "# TYPE rosgrid_router_cpu_threshold_percent gauge\n",
     "# HELP rosgrid_router_memory_usage_ratio Proporcion de memoria RAM utilizada (0.0 a 1.0)\n",
     "# TYPE rosgrid_router_memory_usage_ratio gauge\n",
     "# HELP rosgrid_router_uptime_seconds Tiempo de actividad continuo del router en segundos\n",
@@ -139,15 +141,26 @@ def _build_router_labels(r: Router) -> dict[str, str]:
     }
 
 
+def _safe_optional_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(float(val))
+    except (ValueError, TypeError):
+        return None
+
+
 async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dict[str, Any]:
     """Recupera la telemetría efímera de hardware desde KeyDB en microsegundos (CC = 2)."""
-    default_data = {
+    default_data: dict[str, Any] = {
         "cpu_percent": 0.0,
         "memory_usage_ratio": 0.0,
         "uptime_seconds": 0,
         "temperature_celsius": 0.0,
         "voltage_volts": 0.0,
         "syslog_critical_events_total": 0,
+        "cpu_warning_pct": None,
+        "cpu_critical_pct": None,
     }
     try:
         redis = get_redis_client()
@@ -163,17 +176,63 @@ async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dic
             "temperature_celsius": _extract_raw_temp(raw),
             "voltage_volts": _extract_raw_voltage(raw),
             "syslog_critical_events_total": _safe_int(raw.get("syslog_critical_events_total")),
+            "cpu_warning_pct": _safe_optional_int(raw.get("cpu_warning_pct")),
+            "cpu_critical_pct": _safe_optional_int(raw.get("cpu_critical_pct")),
         }
     except Exception:
         return default_data
 
 
-def _append_router_metrics(lines: list[str], r: Router, telem: dict[str, Any]) -> None:
+async def _load_tenant_cpu_thresholds(db: AsyncSession, routers: list[Router]) -> dict[Any, tuple[int, int]]:
+    """Carga umbrales CPU por tenant de forma tolerante a mocks en pruebas unitarias (CC = 4)."""
+    tids = {r.tenant_id for r in routers if getattr(r, "tenant_id", None) is not None}
+    if not tids or not isinstance(db, AsyncSession):
+        return {}
+    try:
+        res = await db.execute(
+            select(Tenant.id, Tenant.cpu_warning_threshold_pct, Tenant.cpu_critical_threshold_pct).where(
+                Tenant.id.in_(tids)
+            )
+        )
+        return {
+            row[0]: (
+                _safe_optional_int(row[1]) or 75,
+                _safe_optional_int(row[2]) or 90,
+            )
+            for row in res.all()
+            if len(row) >= 3
+        }
+    except Exception:
+        return {}
+
+
+def _resolve_effective_thresholds_for_metrics(
+    r: Router,
+    telem: dict[str, Any],
+    tenant_thresholds: dict[Any, tuple[int, int]],
+) -> tuple[int, int]:
+    t_warn, t_crit = tenant_thresholds.get(r.tenant_id, (75, 90))
+    r_warn = _safe_optional_int(getattr(r, "cpu_warning_threshold_pct", None))
+    r_crit = _safe_optional_int(getattr(r, "cpu_critical_threshold_pct", None))
+    eff_warn = r_warn if r_warn is not None else (telem.get("cpu_warning_pct") or t_warn)
+    eff_crit = r_crit if r_crit is not None else (telem.get("cpu_critical_pct") or t_crit)
+    return int(eff_warn), int(eff_crit)
+
+
+def _append_router_metrics(
+    lines: list[str],
+    r: Router,
+    telem: dict[str, Any],
+    tenant_thresholds: dict[Any, tuple[int, int]] | None = None,
+) -> None:
     """Genera las líneas OpenMetrics para un router individual (CC = 2)."""
     labels = _build_router_labels(r)
     status_val = 1 if r.is_reachable else 0
     lines.append(_format_metric_line("rosgrid_router_status", labels, status_val))
     lines.append(_format_metric_line("rosgrid_router_cpu_percent", labels, telem["cpu_percent"]))
+    eff_warn, eff_crit = _resolve_effective_thresholds_for_metrics(r, telem, tenant_thresholds or {})
+    lines.append(_format_metric_line("rosgrid_router_cpu_threshold_percent", {**labels, "level": "warning"}, eff_warn))
+    lines.append(_format_metric_line("rosgrid_router_cpu_threshold_percent", {**labels, "level": "critical"}, eff_crit))
     lines.append(_format_metric_line("rosgrid_router_memory_usage_ratio", labels, telem["memory_usage_ratio"]))
     lines.append(_format_metric_line("rosgrid_router_uptime_seconds", labels, telem["uptime_seconds"]))
     lines.append(_format_metric_line("rosgrid_router_temperature_celsius", labels, telem["temperature_celsius"]))
@@ -216,11 +275,12 @@ async def get_prometheus_fleet_metrics(
     )
     result = await db.execute(query)
     routers = list(result.scalars().all())
+    tenant_thresholds = await _load_tenant_cpu_thresholds(db, routers)
 
     lines: list[str] = list(METRIC_HEADERS)
     for r in routers:
         telem = await _get_router_ephemeral_telemetry(r.tenant_id, r.id)
-        _append_router_metrics(lines, r, telem)
+        _append_router_metrics(lines, r, telem, tenant_thresholds)
 
     content = "".join(lines)
     return Response(content=content, media_type="text/plain; version=0.0.4; charset=utf-8")

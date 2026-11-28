@@ -85,7 +85,7 @@ This document details the input parameters, schemas, and governance directives f
   - `router_id` (string UUID, required): Router identifier.
 
 ### `rosgrid_run_cis_audit`
-- **Description:** Executes automated live CIS Benchmark security audit for RouterOS v7, evaluating all **28 critical security directives** (`12 Base + 8 ISP + 8 CORP`, including `CIS-1.6` RouterBOOT protection and `CIS-1.9` IPsec profiles) and computing the Security Score (0-100).
+- **Description:** Executes automated live CIS Benchmark security audit for RouterOS v7, evaluating all **36 critical security directives** (`16 Base + 10 ISP + 10 CORP`, with granular `evidence[]`) and computing the Security Score (0-100).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
 

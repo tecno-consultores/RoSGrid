@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.core.dispatch_security import validate_ros_item_id_value
 from src.core.ssrf import verify_router_host_ssrf as _verify_host_ssrf
@@ -87,6 +87,18 @@ class CreateRouterRequest(StrictBaseModel):
     auto_rotate_credentials: bool = True
     rotation_interval_days: int = Field(default=30, ge=1, le=365)
     connect_and_discover_now: bool = True
+    cpu_warning_threshold_pct: int | None = Field(default=None, ge=30, le=98)
+    cpu_critical_threshold_pct: int | None = Field(default=None, ge=31, le=99)
+
+    @model_validator(mode="after")
+    def _validate_cpu_thresholds_order(self) -> "CreateRouterRequest":
+        if (
+            self.cpu_warning_threshold_pct is not None
+            and self.cpu_critical_threshold_pct is not None
+            and self.cpu_warning_threshold_pct >= self.cpu_critical_threshold_pct
+        ):
+            raise ValueError("El umbral warning de CPU debe ser estrictamente menor que el umbral crítico.")
+        return self
 
     @field_validator("display_name", "network_role", "physical_location", "serial_number", mode="before")
     @classmethod
@@ -132,6 +144,18 @@ class UpdateRouterRequest(StrictBaseModel):
     site_contact_info: str | None = Field(default=None, max_length=255)
     auto_rotate_credentials: bool | None = None
     rotation_interval_days: int | None = Field(default=None, ge=1, le=365)
+    cpu_warning_threshold_pct: int | None = Field(default=None, ge=30, le=98)
+    cpu_critical_threshold_pct: int | None = Field(default=None, ge=31, le=99)
+
+    @model_validator(mode="after")
+    def _validate_cpu_thresholds_order(self) -> "UpdateRouterRequest":
+        if (
+            self.cpu_warning_threshold_pct is not None
+            and self.cpu_critical_threshold_pct is not None
+            and self.cpu_warning_threshold_pct >= self.cpu_critical_threshold_pct
+        ):
+            raise ValueError("El umbral warning de CPU debe ser estrictamente menor que el umbral crítico.")
+        return self
 
     @field_validator("api_base_url")
     @classmethod
@@ -182,6 +206,11 @@ class RouterResponse(BaseModel):
     memory_used_percent: int | None = None
     syslog_active: bool = False
     syslog_event_count: int = 0
+    cpu_warning_threshold_pct: int | None = None
+    cpu_critical_threshold_pct: int | None = None
+    effective_cpu_warning_pct: int = 75
+    effective_cpu_critical_pct: int = 90
+    cpu_severity: str = "NORMAL"
 
     created_at: datetime
     updated_at: datetime

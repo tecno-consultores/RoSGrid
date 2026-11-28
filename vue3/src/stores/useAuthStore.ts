@@ -30,6 +30,9 @@ export const defaultTenantFeatures: TenantFeatureFlags = {
   cve_scanner_enabled: true,
   prometheus_fleet_exporter_enabled: true,
   rogue_dhcp_enabled: true,
+  cpu_warning_threshold_pct: 75,
+  cpu_critical_threshold_pct: 90,
+  cpu_sustained_cycles: 4,
 };
 
 function getSafeLocalStorage(): Storage | null {

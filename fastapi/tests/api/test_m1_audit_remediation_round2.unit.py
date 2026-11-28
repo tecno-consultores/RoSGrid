@@ -1623,12 +1623,12 @@ async def test_iteration4_csv_commit_nan_inf_and_production_422_anti_enumeration
                     assert isinstance(resp_cert.json()["detail"], list)
 
 
-def test_iteration3_all_28_cis_directive_evaluators_fail_closed_on_unreachable_state() -> None:
-    """CH-M1-09-R1: los 28 evaluadores CIS directos fallan de forma cerrada cuando state.unreachable es True."""
+def test_iteration3_all_36_cis_directive_evaluators_fail_closed_on_unreachable_state() -> None:
+    """CH-M1-09-R1: los 36 evaluadores CIS directos fallan de forma cerrada cuando state.unreachable es True."""
     from src.services.compliance.cis_evaluator import CIS_DIRECTIVE_EVALUATORS
     from src.services.compliance.cis_probes import CisRouterTelemetryState
 
-    assert len(CIS_DIRECTIVE_EVALUATORS) == 28
+    assert len(CIS_DIRECTIVE_EVALUATORS) == 36
     all_codes = set(CIS_DIRECTIVE_EVALUATORS.keys())
     unreach = CisRouterTelemetryState.unreachable_state()
 

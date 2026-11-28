@@ -435,7 +435,7 @@ async def get_tenant_cis_policies_helper(tenant_id: uuid.UUID) -> CisPoliciesCon
 @router.get(
     "/cis-catalog",
     response_model=list[CisPolicyRule],
-    summary="Obtener catálogo maestro completo de las 28 directivas CIS con referencias normativas",
+    summary="Obtener catálogo maestro completo de las 36 directivas CIS con referencias normativas",
     dependencies=[
         Depends(require_roles(*_COMPLIANCE_READ_ROLES)),
         Depends(require_action("ENTERPRISE_CIS_DRIFT_COMPLIANCE", allow_read_only=True)),
@@ -443,7 +443,7 @@ async def get_tenant_cis_policies_helper(tenant_id: uuid.UUID) -> CisPoliciesCon
     ],
 )
 async def get_cis_catalog() -> list[CisPolicyRule]:
-    """Devuelve las 28 directivas del catálogo con metadatos normativos y enlaces oficiales."""
+    """Devuelve las 36 directivas del catálogo con metadatos normativos y enlaces oficiales."""
     return _build_default_cis_rules("DATACENTER")
 
 

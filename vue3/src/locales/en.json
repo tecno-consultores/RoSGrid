@@ -391,6 +391,7 @@
     "cis_th_weight": "Weight",
     "cis_th_status": "Status",
     "cis_th_finding": "Technical Finding",
+    "cis_evidence_aria": "Technical finding evidence",
     "cis_th_remediation": "Automatic Remediation",
     "cis_th_action": "Action",
     "sdwan_th_spoke": "Spoke Branch",
@@ -515,7 +516,7 @@
     "preset_isp_title": "Internet Service Provider (ISP / WISP / Carrier)",
     "preset_isp_desc": "Prioritizes Bogon/Martians RAW filtering, WAN DNS blocking, BGP MD5/TCP-AO, CPU CoPP, OSPF Auth, and Management VRF.",
     "preset_dc_title": "Maximum Security (Data Center / Mission Critical)",
-    "preset_dc_desc": "Enables all 28 directives simultaneously for mission-critical compliance audits.",
+    "preset_dc_desc": "Enables all 36 directives simultaneously for mission-critical compliance audits.",
     "policies_th_active": "Active",
     "policies_th_code": "Code",
     "policies_th_title": "Directive & Technical Rationale",
@@ -682,6 +683,22 @@
     "col_serial": "Serial",
     "col_routeros": "RouterOS",
     "col_syslog": "Syslog",
+    "col_cpu": "CPU",
+    "btn_cpu_thresholds": "⚙️ CPU Thresholds",
+    "aria_cpu_thresholds": "Configure global CPU thresholds",
+    "action_cpu_override": "⚙️ CPU",
+    "cpu_modal_tenant_title": "Global CPU Alert Thresholds (Tenant)",
+    "cpu_modal_router_title": "CPU Threshold Override",
+    "cpu_warning_label": "Warning Threshold (%)",
+    "cpu_critical_label": "Critical Threshold (%)",
+    "cpu_cycles_label": "Sustained Cycles (x30s)",
+    "cpu_inherit_hint": "Leave blank to inherit the Tenant default threshold.",
+    "cpu_saved_tenant": "Global Tenant CPU thresholds saved successfully.",
+    "cpu_saved_router": "Router CPU thresholds updated successfully.",
+    "cpu_save_error": "Failed to save CPU thresholds.",
+    "cpu_sev_normal": "Nominal",
+    "cpu_sev_warning": "Elevated CPU",
+    "cpu_sev_critical": "Critical CPU / Degraded",
     "col_ssl_tofu": "SSL TOFU",
     "col_state": "State",
     "col_actions": "Actions",
@@ -936,6 +953,9 @@
     "kpi_tx_traffic": "TX Traffic",
     "kpi_temperature": "Temperature",
     "kpi_multicore": "Multi-Core",
+    "cpu_sev_normal": "Nominal",
+    "cpu_sev_warning": "Elevated",
+    "cpu_sev_critical": "Critical",
     "kpi_system_memory": "System Memory",
     "kpi_download_iface": "Interface download",
     "kpi_upload_iface": "Interface upload",
@@ -3154,6 +3174,7 @@
       "tenant_current": "Current",
       "btn_save": "💾 Save Capabilities",
       "presets_title": "Quick Archetypes:",
+      "cpu_thresholds_title": "Tenant CPU Thresholds:",
       "preset_corp": "🏢 Corporate Mode",
       "preset_isp": "🌐 ISP & WISP Mode",
       "preset_noc": "⚡ Minimal NOC Mode",
@@ -3228,7 +3249,10 @@
     "source_badge_both": "MikroTik + NIST",
     "source_badge_mikrotik": "MikroTik",
     "source_badge_nvd": "NIST NVD",
-    "view_nvd": "View Official NIST NVD Record"
+    "view_nvd": "View Official NIST NVD Record",
+    "cvss_vector_label": "CVSS Attack Vector",
+    "unanalyzed_title": "Recent NVD Bulletins Under Review (No CPE Range Assigned)",
+    "unanalyzed_subtitle": "These advisories mention MikroTik RouterOS on NIST NVD but do not yet have official CPE version ranges assigned for automated matching."
   },
   "audit_logs": {
     "title": "Immutable Audit Logs (WORM)",
@@ -3472,6 +3496,54 @@
       "rationale": "Router backups contain credentials and network secrets; mandatory AES encryption prevents unauthorized exfiltration.",
       "finding_passed": "Automated binary backups are scheduled with AES-256 encryption.",
       "finding_failed": "No scheduled encrypted backup tasks detected."
+    },
+    "CIS_1_11": {
+      "title": "Mandatory minimum password length in RouterOS (/user/settings >= 12 chars)",
+      "rationale": "Enforcing at least 12 characters in /user/settings prevents trivial or dictionary-vulnerable management credentials.",
+      "finding_passed": "Native minimum password length policy configured (>= 12 characters).",
+      "finding_failed": "Minimum password length in /user/settings is below 12 characters."
+    },
+    "CIS_1_12": {
+      "title": "Source IP restriction on active /user accounts and ban on generic usernames",
+      "rationale": "Restricting source address per account and removing predictable names (user, test, root, mikrotik, routeros, engineer) reduces credential abuse.",
+      "finding_passed": "All active /user accounts enforce source IP restrictions without generic names.",
+      "finding_failed": "Active users without IP address restriction or using prohibited generic usernames detected."
+    },
+    "CIS_1_13": {
+      "title": "Physical RouterBOOT boot protection (protected-routerboot=enabled)",
+      "rationale": "Enabling protected-routerboot prevents unauthorized physical resets and Etherboot reloads on RouterBOARD hardware (exempt on CHR).",
+      "finding_passed": "RouterBOOT physical protection enabled (or virtual CHR platform exempt).",
+      "finding_failed": "RouterBOOT physical protection is disabled (protected-routerboot!=enabled)."
+    },
+    "CIS_1_14": {
+      "title": "Disable SMB (/ip/smb) and UPnP (/ip/upnp) services",
+      "rationale": "SMB and UPnP expose file sharing and automatic NAT port mapping that widen the control-plane attack surface.",
+      "finding_passed": "SMB (/ip/smb) and UPnP (/ip/upnp) servers are disabled.",
+      "finding_failed": "SMB or UPnP server is currently enabled on the router."
+    },
+    "CIS_ISP_9": {
+      "title": "Disable public MikroTik Cloud DDNS (/ip/cloud)",
+      "rationale": "Publishing WAN addresses to Cloud DDNS exposes edge routers via predictable DNS names derived from hardware serial numbers.",
+      "finding_passed": "Public MikroTik Cloud DDNS is disabled (/ip/cloud ddns-enabled=no).",
+      "finding_failed": "MikroTik Cloud DDNS is enabled exposing the router WAN address."
+    },
+    "CIS_ISP_10": {
+      "title": "Valid TLS certificate assigned to encrypted www-ssl and api-ssl services",
+      "rationale": "Running www-ssl or api-ssl without an assigned certificate ('none') degrades TLS identity and facilitates Man-in-the-Middle attacks.",
+      "finding_passed": "Valid TLS certificates assigned to active encrypted services (www-ssl/api-ssl).",
+      "finding_failed": "Active www-ssl or api-ssl service has no TLS certificate assigned (certificate=none)."
+    },
+    "CIS_CORP_9": {
+      "title": "Disable PMKID (disable-pmkid=yes) and WPS on Wi-Fi / Wireless interfaces",
+      "rationale": "Enabling disable-pmkid and disabling WPS prevents offline PMKID hash capture and WPS PIN brute-force attacks.",
+      "finding_passed": "Wi-Fi/Wireless profiles hardened (disable-pmkid=yes, WPS disabled) or no Wi-Fi interfaces.",
+      "finding_failed": "Wireless security profiles vulnerable to PMKID capture or with WPS enabled."
+    },
+    "CIS_CORP_10": {
+      "title": "Prohibit PoE 'forced-on' mode without load detection on Ethernet ports",
+      "rationale": "Forcing PoE power without auto-detection can electrically damage non-PoE devices connected to Ethernet ports.",
+      "finding_passed": "No Ethernet ports operating in PoE forced-on mode (or router without PoE).",
+      "finding_failed": "One or more Ethernet ports operate in poe-out=forced-on mode without load detection."
     }
   },
   "template_catalog": {
@@ -3639,6 +3711,7 @@
       "ROUTER_OFFLINE": "Router Offline (Unreachable)",
       "ROUTER_ONLINE": "Router Reconnected (Online)",
       "DEGRADED_HIGH_LOAD": "Critical CPU / Memory Load",
+      "CPU_RECOVERED": "CPU Load Recovered (Normalized)",
       "SSL_MISMATCH": "TLS Certificate Mismatch",
       "CONFIG_DRIFT_DETECTED": "Configuration Drift Detected",
       "ROGUE_DHCP_DETECTED": "Unauthorized DHCP / L2 Attack"

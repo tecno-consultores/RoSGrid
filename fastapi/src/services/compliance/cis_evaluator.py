@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-"""Evaluadores table-driven (CC <= 4) para las 28 directivas CIS Benchmark."""
+"""Evaluadores table-driven (CC <= 4) para las 36 directivas CIS Benchmark."""
 
 from collections.abc import Callable
 
@@ -15,12 +15,16 @@ _CODE_PROBE_GROUPS: dict[str, tuple[str, ...]] = {
     "CIS-1.2": ("users",),
     "CIS-1.3": ("ip_services",),
     "CIS-1.4": ("dns",),
-    "CIS-1.5": ("neighbor",),
+    "CIS-1.5": ("neighbor", "mac_server"),
     "CIS-1.6": ("routerboard",),
     "CIS-1.7": ("fw_filter", "fw_raw"),
     "CIS-1.8": ("fw_filter",),
     "CIS-1.9": ("ipsec",),
     "CIS-1.10": ("vlans",),
+    "CIS-1.11": ("user_settings",),
+    "CIS-1.12": ("users",),
+    "CIS-1.13": ("routerboard_settings",),
+    "CIS-1.14": ("smb_upnp",),
     "CIS-2.1": ("bgp",),
     "CIS-2.2": ("fw_filter",),
     "CIS-ISP-1": ("fw_filter", "fw_raw"),
@@ -31,6 +35,8 @@ _CODE_PROBE_GROUPS: dict[str, tuple[str, ...]] = {
     "CIS-ISP-6": ("ospf",),
     "CIS-ISP-7": ("ip_settings",),
     "CIS-ISP-8": ("proxy_socks",),
+    "CIS-ISP-9": ("ip_cloud",),
+    "CIS-ISP-10": ("ip_services",),
     "CIS-CORP-1": ("bandwidth_server",),
     "CIS-CORP-2": ("mac_server",),
     "CIS-CORP-3": ("ssh",),
@@ -39,6 +45,8 @@ _CODE_PROBE_GROUPS: dict[str, tuple[str, ...]] = {
     "CIS-CORP-6": ("syslog",),
     "CIS-CORP-7": ("romon",),
     "CIS-CORP-8": ("scheduler",),
+    "CIS-CORP-9": ("wifi_security",),
+    "CIS-CORP-10": ("poe",),
 }
 
 
@@ -75,6 +83,34 @@ def _eval_bool(
     return False, fail_msg
 
 
+def _eval_cis_1_5(st: CisRouterTelemetryState, ap: set[str]) -> tuple[bool, str]:
+    mac_ok = "mac_server" not in st.probed_groups or st.mac_server_restricted
+    return _eval_bool(
+        "CIS-1.5",
+        ap,
+        st.neighbor_discovery_restricted and mac_ok,
+        "Neighbor Discovery (MNDP/CDP) y MAC-Server restringidos a interfaces seguras o deshabilitados.",
+        "Neighbor Discovery o MAC-Server activos en interfaces no confinadas.",
+        state=st,
+    )
+
+
+def _eval_cis_1_13(st: CisRouterTelemetryState, ap: set[str]) -> tuple[bool, str]:
+    pass_msg = (
+        "Plataforma virtual CHR detectada: protección física RouterBOOT no aplica (exento)."
+        if st.is_chr_platform
+        else "Protección física RouterBOOT habilitada (protected-routerboot=enabled)."
+    )
+    return _eval_bool(
+        "CIS-1.13",
+        ap,
+        st.protected_routerboot_enabled,
+        pass_msg,
+        "Protección física RouterBOOT deshabilitada (protected-routerboot!=enabled).",
+        state=st,
+    )
+
+
 CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
     "CIS-1.1": _eval_cis_1_1,
     "CIS-1.2": lambda st, ap: _eval_bool(
@@ -89,8 +125,8 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "CIS-1.3",
         ap,
         st.winbox_restricted,
-        "Acceso WinBox/SSH/WebFig restringido a subredes de gestión autorizadas.",
-        "Servicio WinBox/API accesible desde cualquier dirección (0.0.0.0/0).",
+        "Todos los servicios administrativos activos restringidos a subredes de gestión autorizadas.",
+        "Uno o más servicios administrativos (WinBox/SSH/WebFig/API-SSL) accesibles desde 0.0.0.0/0.",
         state=st,
     ),
     "CIS-1.4": lambda st, ap: _eval_bool(
@@ -101,14 +137,7 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "Router configurado como Open DNS Resolver (allow-remote-requests=yes).",
         state=st,
     ),
-    "CIS-1.5": lambda st, ap: _eval_bool(
-        "CIS-1.5",
-        ap,
-        st.neighbor_discovery_restricted,
-        "Neighbor Discovery (MNDP/CDP) restringido a interfaces seguras o deshabilitado.",
-        "Neighbor Discovery activo en interfaces no confinadas.",
-        state=st,
-    ),
+    "CIS-1.5": _eval_cis_1_5,
     "CIS-1.6": lambda st, ap: _eval_bool(
         "CIS-1.6",
         ap,
@@ -147,6 +176,31 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         st.mgmt_vlan_present,
         "Gestión administrativa aislada en VLAN dedicada.",
         "No se detectó interfaz VLAN de administración dedicada (ej. mgmt o vlan99).",
+        state=st,
+    ),
+    "CIS-1.11": lambda st, ap: _eval_bool(
+        "CIS-1.11",
+        ap,
+        st.min_password_length_ok,
+        "Política de longitud mínima de contraseña nativa configurada (>= 12 caracteres).",
+        "Longitud mínima de contraseña en /user/settings inferior a 12 caracteres.",
+        state=st,
+    ),
+    "CIS-1.12": lambda st, ap: _eval_bool(
+        "CIS-1.12",
+        ap,
+        st.users_hardened,
+        "Todas las cuentas /user activas tienen restricción IP y carecen de nombres genéricos.",
+        "Existen usuarios activos sin restricción de dirección IP o con nombres genéricos prohibidos.",
+        state=st,
+    ),
+    "CIS-1.13": _eval_cis_1_13,
+    "CIS-1.14": lambda st, ap: _eval_bool(
+        "CIS-1.14",
+        ap,
+        st.smb_upnp_disabled,
+        "Servidores SMB (/ip/smb) y UPnP (/ip/upnp) deshabilitados.",
+        "Servidor SMB o UPnP habilitado en el router.",
         state=st,
     ),
     "CIS-2.1": lambda st, ap: _eval_bool(
@@ -229,6 +283,22 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "Servidor Proxy Web o SOCKS activo sin autorización.",
         state=st,
     ),
+    "CIS-ISP-9": lambda st, ap: _eval_bool(
+        "CIS-ISP-9",
+        ap,
+        st.cloud_ddns_disabled,
+        "MikroTik Cloud DDNS público deshabilitado (/ip/cloud ddns-enabled=no).",
+        "MikroTik Cloud DDNS habilitado exponiendo la dirección WAN del router.",
+        state=st,
+    ),
+    "CIS-ISP-10": lambda st, ap: _eval_bool(
+        "CIS-ISP-10",
+        ap,
+        st.tls_service_cert_valid,
+        "Certificados TLS válidos asignados a los servicios cifrados activos (www-ssl/api-ssl).",
+        "Servicio www-ssl o api-ssl activo sin certificado TLS asignado (certificate=none).",
+        state=st,
+    ),
     "CIS-CORP-1": lambda st, ap: _eval_bool(
         "CIS-CORP-1",
         ap,
@@ -241,8 +311,8 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "CIS-CORP-2",
         ap,
         st.mac_server_restricted,
-        "MAC-Server y MAC-WinBox restringidos o confinados fuera de puertos de acceso.",
-        "MAC-Server activo en todas las interfaces de conmutación.",
+        "MAC-Server, MAC-WinBox y MAC-Ping restringidos o deshabilitados en puertos de acceso.",
+        "MAC-Server, MAC-WinBox o MAC-Ping activos en interfaces no confinadas.",
         state=st,
     ),
     "CIS-CORP-3": lambda st, ap: _eval_bool(
@@ -265,8 +335,8 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "CIS-CORP-5",
         ap,
         st.snmp_v3_secure,
-        "SNMPv3 USM con cifrado implementado (comunidades públicas v1/v2c erradicadas).",
-        "Comunidades SNMP v1/v2c activas sin cifrado de carga útil.",
+        "SNMP deshabilitado o protegido exclusivamente con SNMPv3 USM sin comunidades por defecto ni escritura.",
+        "SNMP inseguro: trap-version != 3, comunidad por defecto (public/private) o write-access=yes.",
         state=st,
     ),
     "CIS-CORP-6": lambda st, ap: _eval_bool(
@@ -293,6 +363,22 @@ CIS_DIRECTIVE_EVALUATORS: dict[str, CisEvaluatorFn] = {
         "No se detectaron tareas programadas de respaldo cifrado.",
         state=st,
     ),
+    "CIS-CORP-9": lambda st, ap: _eval_bool(
+        "CIS-CORP-9",
+        ap,
+        st.wifi_security_hardened,
+        "Perfiles Wi-Fi/Wireless endurecidos (disable-pmkid=yes, WPS deshabilitado) o sin interfaces Wi-Fi.",
+        "Perfiles inalámbricos vulnerables a captura PMKID o con WPS activo.",
+        state=st,
+    ),
+    "CIS-CORP-10": lambda st, ap: _eval_bool(
+        "CIS-CORP-10",
+        ap,
+        st.poe_safe_mode,
+        "Sin puertos Ethernet en modo PoE forced-on (o equipo sin puertos PoE).",
+        "Uno o más puertos Ethernet operan en modo poe-out=forced-on sin detección de carga.",
+        state=st,
+    ),
 }
 
 
@@ -313,7 +399,7 @@ def evaluate_cis_rules(
     applied_codes: set[str],
     state: CisRouterTelemetryState,
 ) -> tuple[list[CisDirectiveResult], int, int, int, int]:
-    """Evalúa todas las directivas de la política y devuelve resultados y métricas."""
+    """Evalúa todas las directivas de la política y devuelve resultados, evidencias y métricas."""
     results: list[CisDirectiveResult] = []
     earned_weight = 0
     active_weight = 0
@@ -324,6 +410,7 @@ def evaluate_cis_rules(
         if not rule.enabled:
             passed = False
             finding = "Directiva desactivada por política del operador (excluida del cálculo de puntuación)."
+            evidence: list[str] = []
         else:
             active_rules_count += 1
             active_weight += rule.weight
@@ -331,6 +418,9 @@ def evaluate_cis_rules(
             if passed:
                 earned_weight += rule.weight
                 active_passed_count += 1
+                evidence = []
+            else:
+                evidence = list(state.evidence.get(rule.code, []))
 
         results.append(
             CisDirectiveResult(
@@ -348,6 +438,7 @@ def evaluate_cis_rules(
                 standard_url=rule.standard_url,
                 reference_url=rule.reference_url,
                 rationale=rule.rationale,
+                evidence=evidence,
             )
         )
     return results, earned_weight, active_weight, active_passed_count, active_rules_count

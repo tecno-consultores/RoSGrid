@@ -372,4 +372,113 @@ describe('RouterInventoryView.vue — Inventario y Modos Tabla, Mapa y Dividido'
     expect(emptyWrapper.find('.view-mode-toggle').exists()).toBe(true);
     expect(emptyWrapper.find('.btn-primary').exists()).toBe(true);
   });
+
+  it('permite configurar umbrales globales de CPU del Tenant (PATCH) y overrides por Router (PUT)', async () => {
+    const inventoryStore = useInventoryStore();
+    vi.spyOn(inventoryStore, 'fetchRouters').mockResolvedValue();
+    inventoryStore.setRouters([
+      {
+        id: 'r-cpu-1',
+        tenant_id: 't-corp',
+        display_name: 'Core-CPU-01',
+        ip_address: '10.0.0.10',
+        api_port: 443,
+        ros_version: '7.18',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+        cpu_load_percent: 92,
+        cpu_severity: 'CRITICAL',
+        effective_cpu_warning_pct: 75,
+        effective_cpu_critical_pct: 90,
+      },
+    ]);
+
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        cpu_warning_threshold_pct: 70,
+        cpu_critical_threshold_pct: 85,
+        cpu_sustained_cycles: 3,
+      },
+      headers: new Headers(),
+    });
+    const putSpy = vi.spyOn(http, 'put').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        id: 'r-cpu-1',
+        cpu_warning_threshold_pct: 65,
+        cpu_critical_threshold_pct: 80,
+      },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RouterInventoryView, {
+      global: {
+        stubs: {
+          RgDataTable: {
+            name: 'RgDataTable',
+            template: `
+              <div class="rg-datatable-stub">
+                <slot name="actions" :row="rows[0]" />
+              </div>
+            `,
+            props: ['columns', 'rows'],
+          },
+          OsmRouterMap: true,
+          CsvOnboardingWizardModal: true,
+          VaultRevealModal: true,
+          ManageNetworkRolesModal: true,
+        },
+      },
+    });
+
+    // Verificar formateador de columna CPU y filtro DEGRADED_HIGH_LOAD
+    const dt = wrapper.findComponent({ name: 'RgDataTable' });
+    const cols = dt.props('columns') as Array<{
+      key: string;
+      formatter?: (row: Record<string, unknown>) => string;
+    }>;
+    const cpuCol = cols.find((c) => c.key === 'cpu_load_percent');
+    expect(cpuCol?.formatter).toBeDefined();
+    expect(cpuCol!.formatter!({ cpu_load_percent: 92, cpu_severity: 'CRITICAL' })).toContain('92%');
+    expect(cpuCol!.formatter!({ cpu_load_percent: 78, cpu_severity: 'WARNING' })).toContain('78%');
+    expect(cpuCol!.formatter!({ cpu_load_percent: 20, cpu_severity: 'NORMAL' })).toContain('20%');
+
+    await wrapper.find('#inv-operational').setValue('DEGRADED_HIGH_LOAD');
+    await wrapper.find('#inv-operational').setValue('ALL');
+
+    // 1. Abrir modal de umbrales globales Tenant y guardar (PATCH)
+    const tenantBtn = wrapper.find('[data-testid="btn-tenant-cpu-thresholds"]');
+    expect(tenantBtn.exists()).toBe(true);
+    await tenantBtn.trigger('click');
+    await wrapper.find('#inv-cpu-warn').setValue('70');
+    await wrapper.find('#inv-cpu-crit').setValue('85');
+    await wrapper.find('#inv-cpu-cycles').setValue('3');
+    await wrapper.find('.cpu-modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      '/api/v1/tenants/t-corp/features',
+      expect.objectContaining({
+        cpu_warning_threshold_pct: 70,
+        cpu_critical_threshold_pct: 85,
+        cpu_sustained_cycles: 3,
+      }),
+    );
+
+    // 2. Abrir modal de override por router y guardar (PUT)
+    const rowCpuBtn = wrapper.find('.btn-row-action--cpu');
+    expect(rowCpuBtn.exists()).toBe(true);
+    await rowCpuBtn.trigger('click');
+    await wrapper.find('#inv-cpu-warn').setValue('65');
+    await wrapper.find('#inv-cpu-crit').setValue('80');
+    await wrapper.find('.cpu-modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(putSpy).toHaveBeenCalledWith(
+      '/api/v1/inventory/routers/r-cpu-1',
+      expect.objectContaining({
+        cpu_warning_threshold_pct: 65,
+        cpu_critical_threshold_pct: 80,
+      }),
+    );
+  });
 });

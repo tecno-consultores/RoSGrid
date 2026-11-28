@@ -60,7 +60,7 @@ The RoSGrid MCP server exposes 23 tools at `/api/v1/mcp`:
 | `rosgrid_change_rate_limit` | **Maker-Checker** | Submits approval request (`AWAITING_APPROVAL`) to switch subscriber QoS bandwidth profile. |
 | `rosgrid_query_bgp_looking_glass` | Read-Only | Inspect FIB routing table or advertised prefixes to a BGP peer. |
 | `rosgrid_check_config_drift` | Audit | Audit running configuration drift against the approved Golden Baseline. |
-| `rosgrid_run_cis_audit` | Audit | Live CIS Benchmark audit (**28 directives**: `12 Base + 8 ISP + 8 CORP`, Score 0-100). |
+| `rosgrid_run_cis_audit` | Audit | Live CIS Benchmark audit (**36 directives**: `16 Base + 10 ISP + 10 CORP`, `evidence[]`, Score 0-100). |
 | `rosgrid_detect_mass_outage` | Correlation | Detect fiber cuts by grouping offline ONUs by PON port, OLT, or NAP box. |
 | `rosgrid_get_l2_topology` | Topology | Layer 2 physical adjacency graph (ports, MNDP/LLDP neighbors, speed). |
 | `rosgrid_check_fleet_cves` | Security | Proactive evaluation of local CVE advisories affecting running firmware. |
@@ -126,16 +126,16 @@ When international degradation or transit route loss is reported:
 
 ---
 
-### SOP-4: Security Audit, Configuration Drift & Hardening (28 CIS Directives)
+### SOP-4: Security Audit, Configuration Drift & Hardening (36 CIS Directives)
 
 For preventive fleet maintenance:
 
 1. **Step 1: Unauthorized Drift Detection:**
    - Call `rosgrid_check_config_drift(router_id=...)`.
    - If `drift_detected == true`, list differing lines against the corporate Golden Baseline.
-2. **Step 2: CIS Benchmark Evaluation (28 Directives):**
+2. **Step 2: CIS Benchmark Evaluation (36 Directives):**
    - Call `rosgrid_run_cis_audit(router_id=...)`.
-   - Review `security_score` (0-100) and failed directives across the 28 controls (`12 Base + 8 ISP + 8 CORP`, including `CIS-1.6` RouterBOOT protection and `CIS-1.9` IPsec profiles).
+   - Review `security_score` (0-100), granular `evidence[]`, and failed directives across the 36 controls (`16 Base + 10 ISP + 10 CORP`, including `CIS-1.6` firmware, `CIS-1.9` IPsec, `CIS-1.11`–`CIS-1.14`, `CIS-ISP-9`/`10`, and `CIS-CORP-9`/`10`).
 3. **Step 3: Safe Remediation Proposal:**
    - **NEVER attempt direct remediation.** Submit a request via `rosgrid_propose_network_change` detailing path, method, payload, and technical justification.
 

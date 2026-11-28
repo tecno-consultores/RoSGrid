@@ -388,7 +388,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_run_cis_audit",
-        "description": "Ejecuta auditoría de seguridad CIS Benchmark para RouterOS v7 evaluando las 28 directivas del catálogo (12 Base, 8 ISP y 8 Corporativas) en vivo y calculando el Security Score (0-100).",
+        "description": "Ejecuta auditoría de seguridad CIS Benchmark para RouterOS v7 evaluando las 36 directivas del catálogo (16 Base, 10 ISP y 10 Corporativas) en vivo con evidencia granular y calculando el Security Score (0-100).",
         "inputSchema": {
             "type": "object",
             "properties": {

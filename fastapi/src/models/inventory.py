@@ -103,6 +103,8 @@ class Router(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_discovery_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_connection_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cpu_warning_threshold_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    cpu_critical_threshold_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

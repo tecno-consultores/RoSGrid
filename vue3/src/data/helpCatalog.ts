@@ -485,13 +485,13 @@ export const CONTEXTUAL_HELP_CATALOG: Record<string, ContextualHelpEntry> = {
   },
   enterprise: {
     routeKey: 'enterprise',
-    title: 'Cumplimiento CIS Benchmark (28 Directivas), Config Drift y CAPsMAN Wi-Fi v7',
+    title: 'Cumplimiento CIS Benchmark (36 Directivas), Config Drift y CAPsMAN Wi-Fi v7',
     moduleBadge: 'CIBERSEGURIDAD & WI-FI V7 • FLOTA',
     summary:
-      'Auditoría interactiva de 28 directivas CIS (ISP + Corporativo) con auto-remediación Safe Mode 60s, detección de Config Drift, Rogue DHCP, SLA y consola CAPsMAN Wi-Fi v7.',
+      'Auditoría interactiva de 36 directivas CIS (16 Base + 10 ISP + 10 Corporativo) con evidencia granular, auto-remediación Safe Mode 60s, detección de Config Drift, Rogue DHCP, SLA y consola CAPsMAN Wi-Fi v7.',
     keyActions: [
       {
-        title: 'Auditar y Auto-Remediar 28 Directivas CIS Benchmark',
+        title: 'Auditar y Auto-Remediar 36 Directivas CIS Benchmark',
         description:
           'Filtra por perfil (ISP, Empresa, Todos), activa/desactiva reglas y ejecuta Auto-Remediar bajo Safe Mode de 60s.',
       },
@@ -1328,13 +1328,13 @@ const HELP_TRANSLATIONS_EN: Record<string, HelpEntryTranslation> = {
     ],
   },
   enterprise: {
-    title: 'CIS Benchmark (28 Directives), Config Drift & CAPsMAN Wi-Fi v7',
+    title: 'CIS Benchmark (36 Directives), Config Drift & CAPsMAN Wi-Fi v7',
     moduleBadge: 'CYBERSECURITY & WI-FI V7 • FLEET',
     summary:
-      'Interactive audit across 28 CIS directives (ISP + Corporate) with 60s Safe Mode auto-remediation, Config Drift, Rogue DHCP, SLA, and CAPsMAN Wi-Fi v7.',
+      'Interactive audit across 36 CIS directives (16 Base + 10 ISP + 10 Corporate) with granular evidence, 60s Safe Mode auto-remediation, Config Drift, Rogue DHCP, SLA, and CAPsMAN Wi-Fi v7.',
     keyActions: [
       {
-        title: 'Audit & Auto-Remediate 28 CIS Directives',
+        title: 'Audit & Auto-Remediate 36 CIS Directives',
         description:
           'Filter by profile (ISP, Enterprise, All), toggle rules, and execute Auto-Remediate under 60s Safe Mode.',
       },

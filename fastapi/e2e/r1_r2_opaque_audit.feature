@@ -512,7 +512,7 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
     And header Cookie = noc.cookieHeader
     When method get
     Then status 200
-    And match response == '#[28]'
+    And match response == '#[36]'
 
   @tier1 @f4 @qa_bdd_safe
   Scenario: T1-F4-03 User.feature_flags_override DENY revokes AUDIT_LOGS_QUERY for AUDITOR
@@ -676,14 +676,14 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
   # --- F6: Config Drift Auto-Revert & CIS-ISP-6 Key Hardening (5) ---
 
   @tier1 @f6 @qa_bdd_safe
-  Scenario: T1-F6-01 GET /compliance/cis-catalog returns exact 28 directives
+  Scenario: T1-F6-01 GET /compliance/cis-catalog returns exact 36 directives
     * def tenant = call read('r1_r2_helpers.feature@create_tenant')
     * def adm = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'TENANT_ADMIN' }
     Given path '/api/v1/compliance/cis-catalog'
     And header Cookie = adm.cookieHeader
     When method get
     Then status 200
-    And match response == '#[28]'
+    And match response == '#[36]'
     * def codes = karate.map(response, function(x){ return x.code })
     * match codes contains 'CIS-1.1'
     * match codes contains 'CIS-2.2'
@@ -1203,7 +1203,7 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
     And header Cookie = adm.cookieHeader
     When method get
     Then status 200
-    And match response == '#[28]'
+    And match response == '#[36]'
 
     Given path '/api/v1/wifi/capsman/' + rtr.routerId + '/overview'
     And header Cookie = adm.cookieHeader

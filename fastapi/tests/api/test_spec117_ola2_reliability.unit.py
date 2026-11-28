@@ -449,8 +449,8 @@ async def test_workers_pool_release_two_phase_vault_poller_backup_runner_beacon_
         ),
         patch.object(health_monitor_worker, "_check_router_in_maintenance", AsyncMock(return_value=False)),
     ):
-        r_loaded, in_m, snap = await health_monitor_worker._load_router_eval_context(rid, tid, r_eval)
-        assert r_loaded is r_eval and in_m is False and snap["is_reachable"] is False
+        r_loaded, in_m, snap, cpu_cfg = await health_monitor_worker._load_router_eval_context(rid, tid, r_eval)
+        assert r_loaded is r_eval and in_m is False and snap["is_reachable"] is False and cpu_cfg == (75, 90, 4)
         await health_monitor_worker._persist_router_eval_delta(rid, tid, {"is_reachable": True})
         w_session.commit.assert_awaited_once()
 

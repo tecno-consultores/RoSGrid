@@ -194,6 +194,7 @@ class CisDirectiveResult(BaseModel):
     standard_url: str = ""
     reference_url: str = ""
     rationale: str = ""
+    evidence: list[str] = Field(default_factory=list)
 
 
 class CisAuditResponse(BaseModel):

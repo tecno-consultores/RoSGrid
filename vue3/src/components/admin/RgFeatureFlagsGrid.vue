@@ -405,6 +405,21 @@
 
     emit('update:modelValue', current);
   }
+
+  function updateNumericFlag(
+    key: 'cpu_warning_threshold_pct' | 'cpu_critical_threshold_pct' | 'cpu_sustained_cycles',
+    rawValue: string,
+    min: number,
+    max: number,
+  ): void {
+    const parsed = Number.parseInt(rawValue, 10);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(min, Math.min(max, parsed));
+    emit('update:modelValue', {
+      ...props.modelValue,
+      [key]: clamped,
+    });
+  }
 </script>
 
 <template>
@@ -457,6 +472,71 @@
           >
             {{ t('tenants_mgmt.feature_flags_grid.preset_contingency') }}
           </button>
+        </div>
+      </div>
+      <!-- Umbrales Configurables de Alertas de CPU del Tenant -->
+      <div class="cpu-thresholds-row">
+        <span class="presets-title">{{
+          t('tenants_mgmt.feature_flags_grid.cpu_thresholds_title', 'Umbrales CPU del Tenant:')
+        }}</span>
+        <div class="cpu-thresholds-inputs">
+          <label class="cpu-field-label" for="tenant-cpu-warn">
+            <span>{{ t('inventory.cpu_warning_label', 'Warning (%)') }}</span>
+            <input
+              id="tenant-cpu-warn"
+              type="number"
+              min="30"
+              max="98"
+              class="cpu-num-input font-mono"
+              :value="props.modelValue.cpu_warning_threshold_pct ?? 75"
+              @input="
+                updateNumericFlag(
+                  'cpu_warning_threshold_pct',
+                  ($event.target as HTMLInputElement).value,
+                  30,
+                  98,
+                )
+              "
+            />
+          </label>
+          <label class="cpu-field-label" for="tenant-cpu-crit">
+            <span>{{ t('inventory.cpu_critical_label', 'Crítico (%)') }}</span>
+            <input
+              id="tenant-cpu-crit"
+              type="number"
+              min="31"
+              max="99"
+              class="cpu-num-input font-mono"
+              :value="props.modelValue.cpu_critical_threshold_pct ?? 90"
+              @input="
+                updateNumericFlag(
+                  'cpu_critical_threshold_pct',
+                  ($event.target as HTMLInputElement).value,
+                  31,
+                  99,
+                )
+              "
+            />
+          </label>
+          <label class="cpu-field-label" for="tenant-cpu-cycles">
+            <span>{{ t('inventory.cpu_cycles_label', 'Ciclos (x30s)') }}</span>
+            <input
+              id="tenant-cpu-cycles"
+              type="number"
+              min="1"
+              max="20"
+              class="cpu-num-input font-mono"
+              :value="props.modelValue.cpu_sustained_cycles ?? 4"
+              @input="
+                updateNumericFlag(
+                  'cpu_sustained_cycles',
+                  ($event.target as HTMLInputElement).value,
+                  1,
+                  20,
+                )
+              "
+            />
+          </label>
         </div>
       </div>
     </div>
@@ -697,6 +777,40 @@
     padding-top: 10px;
     border-top: 1px solid rgba(255, 255, 255, 0.05);
     flex-wrap: wrap;
+  }
+
+  .cpu-thresholds-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    flex-wrap: wrap;
+  }
+
+  .cpu-thresholds-inputs {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .cpu-field-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--rg-text-secondary, #cbd5e1);
+  }
+
+  .cpu-num-input {
+    width: 64px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: var(--rg-bg-canvas, #0b0f19);
+    border: 1px solid var(--rg-border-grid, #334155);
+    color: var(--rg-text-primary, #f8fafc);
+    font-size: 12px;
   }
 
   .presets-title {

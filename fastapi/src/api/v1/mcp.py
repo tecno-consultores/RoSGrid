@@ -40,7 +40,7 @@ from src.redis_layer.client import get_redis_client
 from src.schemas.diagnostics_360 import Endpoint360Request
 from src.schemas.mcp import McpJsonRpcRequest, McpJsonRpcResponse
 from src.schemas.topology_l2 import L2TopologyResponse
-from src.services.cve_matcher import evaluate_fleet_cves, evaluate_router_cves
+from src.services.cve_matcher import evaluate_fleet_cves, evaluate_router_cves, load_unanalyzed_cves_async
 from src.services.mcp_tools.approvals import (
     create_mcp_approval_request,
     handle_change_rate_limit,
@@ -489,7 +489,8 @@ async def _handle_check_fleet_cves(
         fleet_stmt = fleet_stmt.where(Router.id.in_(perm_sub))
     routers = list((await db.execute(fleet_stmt)).scalars().all())
     routers_data = [{"id": r.id, "display_name": r.display_name, "ros_version": r.ros_version} for r in routers]
-    return evaluate_fleet_cves(routers_data).model_dump(mode="json")
+    unanalyzed = await load_unanalyzed_cves_async()
+    return evaluate_fleet_cves(routers_data, unanalyzed_cves=unanalyzed).model_dump(mode="json")
 
 
 async def _handle_get_recent_syslog(

@@ -263,7 +263,7 @@ graph TD
 | | `ai_mcp_integration_enabled` | `true` | Exposición del endpoint MCP protegido (`/api/v1/mcp`) para agentes IA. |
 | | `nightly_backups_enabled` | `true` | Ejecución del worker de respaldos automáticos nocturnos `.rsc` y binarios. |
 | | `outbound_webhooks_enabled` | `true` | Despacho de webhooks firmados HMAC-SHA256 ante eventos críticos de red. |
-| | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik (28 directivas). |
+| | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik (36 directivas con evidencia granular). |
 | | `rogue_dhcp_enabled` | `true` | Inspección de DHCP Snooping en bridges L2 y detección/aislamiento de servidores DHCP intrusos. |
 | **Telemetría & CVEs** | `syslog_collector_enabled` | `true` | Receptor BSD RFC 3164 en UDP `5514` y RingBuffer en vivo por router en KeyDB. |
 | | `cve_scanner_enabled` | `true` | Matriz de vulnerabilidades RouterOS v7 (`/api/v1/inventory/cves`) con fuentes MikroTik + NIST NVD v2.0. |

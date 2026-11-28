@@ -244,7 +244,7 @@ async def test_audit_router_cis_benchmark_score_and_auto_hardening(
         audit_res = await run_cis_audit(router_id=router_id, db=db, claims=sample_claims)
         assert audit_res.router_name == "Core-Switch-01"
         assert audit_res.security_score >= 0
-        assert len(audit_res.directives) == 28
+        assert len(audit_res.directives) == 36
 
     # Auto-Hardening
     mock_audit_entry = MagicMock()
@@ -272,7 +272,7 @@ async def test_audit_router_cis_benchmark_score_and_auto_hardening(
             router_id=router_id, payload=full_payload, request=mock_request, db=db, claims=sample_claims
         )
         assert full_res.new_security_score == 100
-        assert full_res.applied_directives_count == 18
+        assert full_res.applied_directives_count == 23
 
 
 # ============================================================================

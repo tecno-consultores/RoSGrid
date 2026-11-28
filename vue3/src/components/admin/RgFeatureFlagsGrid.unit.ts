@@ -7,6 +7,8 @@ import RgFeatureFlagsGrid from './RgFeatureFlagsGrid.vue';
 import { defaultTenantFeatures } from '@/stores/useAuthStore';
 import { useI18n } from '@/composables/useI18n';
 
+const UPDATE_MODEL_EVENT = 'update:modelValue';
+
 describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arquetipos', () => {
   const { setLocale } = useI18n();
 
@@ -63,7 +65,7 @@ describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arq
     const btnCorp = wrapper.findAll('.btn-preset')[0];
     await btnCorp.trigger('click');
 
-    const emitted = wrapper.emitted('update:modelValue');
+    const emitted = wrapper.emitted(UPDATE_MODEL_EVENT);
     expect(emitted).toBeTruthy();
     const updated = emitted![0][0] as typeof defaultTenantFeatures;
     expect(updated.cis_audit_enabled).toBe(true);
@@ -97,7 +99,7 @@ describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arq
     expect(btnContingency.exists()).toBe(true);
     await btnContingency.trigger('click');
 
-    const emitted = wrapper.emitted('update:modelValue');
+    const emitted = wrapper.emitted(UPDATE_MODEL_EVENT);
     expect(emitted).toBeTruthy();
     const updated = emitted![0][0] as typeof defaultTenantFeatures;
     expect(updated.syslog_collector_enabled).toBe(false);
@@ -206,5 +208,34 @@ describe('RgFeatureFlagsGrid.vue — Cuadrícula Táctica de Feature Flags y Arq
     expect(wrapper.text()).toContain('Corporate Mode');
     expect(wrapper.text()).toContain('Save Capabilities');
     expect(wrapper.text()).not.toContain('tenants_mgmt.feature_flags_grid.');
+  });
+
+  it('permite ajustar umbrales numéricos de CPU del Tenant (warning, crítico y ciclos)', async () => {
+    const wrapper = mount(RgFeatureFlagsGrid, {
+      props: {
+        modelValue: {
+          ...defaultTenantFeatures,
+          cpu_warning_threshold_pct: 75,
+          cpu_critical_threshold_pct: 90,
+          cpu_sustained_cycles: 4,
+        },
+      },
+      global: {
+        stubs: {
+          'router-link': true,
+        },
+      },
+    });
+
+    await wrapper.find('#tenant-cpu-warn').setValue('68');
+    await wrapper.find('#tenant-cpu-crit').setValue('86');
+    await wrapper.find('#tenant-cpu-cycles').setValue('3');
+
+    const emitted = wrapper.emitted(UPDATE_MODEL_EVENT);
+    expect(emitted).toBeTruthy();
+    expect(emitted!.length).toBe(3);
+    expect((emitted![0][0] as typeof defaultTenantFeatures).cpu_warning_threshold_pct).toBe(68);
+    expect((emitted![1][0] as typeof defaultTenantFeatures).cpu_critical_threshold_pct).toBe(86);
+    expect((emitted![2][0] as typeof defaultTenantFeatures).cpu_sustained_cycles).toBe(3);
   });
 });

@@ -15,6 +15,7 @@
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
   import {
     useTelemetryRingBuffer,
@@ -27,6 +28,7 @@
   const ringBuffer = useTelemetryRingBuffer();
   const webFigStore = useWebFigStore();
   const inventoryStore = useInventoryStore();
+  const authStore = useAuthStore();
   const themeStore = useThemeAndLayoutStore();
 
   const cpuCanvasRef = ref<HTMLCanvasElement | null>(null);
@@ -113,6 +115,53 @@
     }
   }
 
+  const activeRouterSnapshot = computed<RouterItem | null>(() => getActiveRouterSnapshot());
+  const effectiveCpuWarningPct = computed<number>(
+    () =>
+      activeRouterSnapshot.value?.effective_cpu_warning_pct ??
+      activeRouterSnapshot.value?.cpu_warning_threshold_pct ??
+      authStore.tenantFeatures.cpu_warning_threshold_pct ??
+      75,
+  );
+  const effectiveCpuCriticalPct = computed<number>(
+    () =>
+      activeRouterSnapshot.value?.effective_cpu_critical_pct ??
+      activeRouterSnapshot.value?.cpu_critical_threshold_pct ??
+      authStore.tenantFeatures.cpu_critical_threshold_pct ??
+      90,
+  );
+  const currentCpuLoadPct = computed<number>(() =>
+    Math.round(ringBuffer.latestPoint.value?.cpuLoadPct ?? 0),
+  );
+  const cpuSeverityLevel = computed<'NORMAL' | 'WARNING' | 'CRITICAL'>(() => {
+    if (currentCpuLoadPct.value >= effectiveCpuCriticalPct.value) return 'CRITICAL';
+    if (currentCpuLoadPct.value >= effectiveCpuWarningPct.value) return 'WARNING';
+    return 'NORMAL';
+  });
+
+  function drawCpuThresholdLine(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    criticalPct: number,
+  ): void {
+    const clamped = Math.max(1, Math.min(99, criticalPct));
+    const y = Math.round(height - (clamped / 100) * height);
+    if (typeof ctx.save === 'function') ctx.save();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    ctx.fillStyle = '#EF4444';
+    ctx.font = '10px monospace';
+    ctx.fillText(`Crit ${clamped}%`, Math.max(6, width - 62), Math.max(12, y - 4));
+    if (typeof ctx.restore === 'function') ctx.restore();
+  }
+
   function drawCanvasCharts() {
     const pts = ringBuffer.windowPoints.value;
     const windowKey = currentWindow.value;
@@ -135,6 +184,7 @@
           windowCapacity,
           windowKey,
         );
+        drawCpuThresholdLine(ctx, canvas.width, canvas.height, effectiveCpuCriticalPct.value);
       }
     }
 
@@ -653,12 +703,46 @@
 
     <!-- Resumen de Tarjetas Métricas Rápidas -->
     <section class="kpi-grid font-tabular" aria-label="Métricas del sistema">
-      <div class="kpi-card">
-        <span class="kpi-title">{{ t('webfig.kpi_cpu_load') }}</span>
-        <div class="kpi-value text-cyan">
-          {{ Math.round(ringBuffer.latestPoint.value?.cpuLoadPct ?? 0) }}%
+      <div
+        class="kpi-card"
+        :class="{
+          'kpi-card--cpu-warning': cpuSeverityLevel === 'WARNING',
+          'kpi-card--cpu-critical': cpuSeverityLevel === 'CRITICAL',
+        }"
+        data-testid="kpi-cpu-card"
+      >
+        <div class="kpi-header-row">
+          <span class="kpi-title">{{ t('webfig.kpi_cpu_load') }}</span>
+          <span
+            class="cpu-sev-badge"
+            :class="`cpu-sev-badge--${cpuSeverityLevel.toLowerCase()}`"
+            data-testid="cpu-severity-badge"
+          >
+            {{
+              cpuSeverityLevel === 'CRITICAL'
+                ? `◆ ${t('webfig.cpu_sev_critical', 'Crítica')}`
+                : cpuSeverityLevel === 'WARNING'
+                  ? `▲ ${t('webfig.cpu_sev_warning', 'Elevada')}`
+                  : `● ${t('webfig.cpu_sev_normal', 'Nominal')}`
+            }}
+          </span>
         </div>
-        <span class="kpi-sub">{{ t('webfig.kpi_multicore') }}</span>
+        <div
+          class="kpi-value"
+          :class="
+            cpuSeverityLevel === 'CRITICAL'
+              ? 'text-danger'
+              : cpuSeverityLevel === 'WARNING'
+                ? 'text-amber'
+                : 'text-cyan'
+          "
+        >
+          {{ currentCpuLoadPct }}%
+        </div>
+        <span class="kpi-sub">
+          {{ t('webfig.kpi_multicore') }} · Warn {{ effectiveCpuWarningPct }}% / Crit
+          {{ effectiveCpuCriticalPct }}%
+        </span>
       </div>
 
       <div class="kpi-card">
@@ -1153,5 +1237,50 @@
     background: rgba(239, 68, 68, 0.14);
     border: 1px solid var(--status-offline, #ef4444);
     color: var(--status-offline, #ef4444);
+  }
+
+  .kpi-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .kpi-card--cpu-warning {
+    border-color: rgba(245, 158, 11, 0.55);
+  }
+
+  .kpi-card--cpu-critical {
+    border-color: rgba(239, 68, 68, 0.7);
+  }
+
+  .cpu-sev-badge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.02em;
+  }
+
+  .cpu-sev-badge--normal {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #10b981;
+  }
+
+  .cpu-sev-badge--warning {
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    color: #f59e0b;
+  }
+
+  .cpu-sev-badge--critical {
+    background: rgba(239, 68, 68, 0.18);
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: #ef4444;
+  }
+
+  .text-danger {
+    color: #ef4444;
   }
 </style>

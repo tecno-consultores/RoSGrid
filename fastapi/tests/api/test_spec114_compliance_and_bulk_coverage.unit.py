@@ -386,7 +386,7 @@ async def test_run_cis_audit_all_28_directives_pass_fail_and_exceptions() -> Non
         rules=[*all_rules, custom_rule, disabled_rule],
     )
 
-    # 2. Caso ALL PASS (las 28 directivas pasan por sondeo en vivo)
+    # 2. Caso ALL PASS (las 36 directivas pasan por sondeo en vivo)
     async def _get_all_passing(endpoint: str) -> Any:
         mapping: dict[str, Any] = {
             "/ip/service": [
@@ -395,11 +395,13 @@ async def test_run_cis_audit_all_28_directives_pass_fail_and_exceptions() -> Non
                 {"name": "www", "disabled": "true"},
                 {"name": "api", "disabled": "true"},
                 {"name": "winbox", "disabled": "false", "address": "10.0.0.0/8", "vrf": "mgmt-vrf"},
+                {"name": "api-ssl", "disabled": "false", "address": "10.0.0.0/8", "certificate": "rosgrid-tls"},
             ],
             "/user": [
                 {"name": "admin", "disabled": "true"},
-                {"name": "secadmin", "disabled": "false", "group": "full"},
+                {"name": "secadmin", "disabled": "false", "group": "full", "address": "10.0.0.0/8"},
             ],
+            "/user/settings": {"minimum-password-length": "12", "minimum-categories": "3"},
             "/ip/dns": {"allow-remote-requests": "no"},
             "/ip/neighbor/discovery-settings": {"discover-interface-list": "lan"},
             "/ip/firewall/filter": [
@@ -419,18 +421,31 @@ async def test_run_cis_audit_all_28_directives_pass_fail_and_exceptions() -> Non
             "/routing/bgp/connection": [{"tcp-md5-key": "yes"}],
             "/tool/bandwidth-server": {"enabled": "no"},
             "/tool/mac-server": {"allowed-interface-list": "none"},
+            "/tool/mac-server/mac-winbox": {"allowed-interface-list": "none"},
+            "/tool/mac-server/ping": {"enabled": "no"},
             "/ip/ssh": {"strong-crypto": "yes"},
             "/interface/bridge": [{"dhcp-snooping": "yes"}],
-            "/snmp": {"trap-version": "3"},
+            "/snmp": {"enabled": "true", "trap-version": "3"},
+            "/snmp/community": [{"name": "noc-v3-priv", "write-access": "no", "addresses": "10.0.0.0/8"}],
             "/system/logging": [{"action": "rosgridsyslog", "topics": "account,info"}],
             "/tool/romon": {"enabled": "no"},
             "/system/scheduler": [{"name": "nightly-backup", "on-event": "encryption=aes-sha256"}],
             "/ip/settings": {"send-redirects": "no"},
             "/ip/proxy": {"enabled": "no"},
             "/ip/socks": {"enabled": "no"},
+            "/ip/smb": {"enabled": "no"},
+            "/ip/upnp": {"enabled": "no"},
+            "/ip/cloud": {"ddns-enabled": "no", "update-time": "no"},
             "/routing/ospf/interface-template": [{"auth": "sha256"}],
             "/ip/ipsec/profile": [{"enc-algorithm": "aes-256", "hash-algorithm": "sha256"}],
-            "/system/routerboard": {"current-firmware": "7.16", "upgrade-firmware": "7.16"},
+            "/system/routerboard": {
+                "routerboard": "true",
+                "current-firmware": "7.16",
+                "upgrade-firmware": "7.16",
+                "protected-routerboot": "enabled",
+            },
+            "/interface/wifi/security": [{"name": "corp-sec", "wps": "disable", "disable-pmkid": "yes"}],
+            "/interface/ethernet/poe": [{"name": "ether5", "poe-out": "auto-on"}],
         }
         return mapping.get(endpoint, [])
 
@@ -444,17 +459,19 @@ async def test_run_cis_audit_all_28_directives_pass_fail_and_exceptions() -> Non
         patch("src.api.v1.compliance.get_router_and_client", AsyncMock(return_value=(r_obj, pass_client))),
     ):
         audit_pass = await run_cis_audit(r_obj.id, db=db, claims=claims)
-    assert audit_pass.passed_directives == 28
+    assert audit_pass.passed_directives == 36
     assert audit_pass.security_score >= 95
 
-    # 3. Caso ALL FAIL (las 28 directivas fallan por configuración insegura en vivo)
+    # 3. Caso ALL FAIL (las 36 directivas fallan por configuración insegura en vivo)
     async def _get_all_failing(endpoint: str) -> Any:
         mapping: dict[str, Any] = {
             "/ip/service": [
                 {"name": "telnet", "disabled": "false"},
                 {"name": "winbox", "disabled": "false", "address": "0.0.0.0/0", "vrf": "main"},
+                {"name": "www-ssl", "disabled": "false", "address": "0.0.0.0/0", "certificate": "none"},
             ],
-            "/user": [{"name": "admin", "disabled": "false"}],
+            "/user": [{"name": "admin", "disabled": "false", "address": ""}],
+            "/user/settings": {"minimum-password-length": "0", "minimum-categories": "0"},
             "/ip/dns": {"allow-remote-requests": "yes"},
             "/ip/neighbor/discovery-settings": {"discover-interface-list": "all"},
             "/ip/firewall/filter": [{"comment": "allow all", "action": "accept", "chain": "forward"}],
@@ -463,18 +480,31 @@ async def test_run_cis_audit_all_28_directives_pass_fail_and_exceptions() -> Non
             "/routing/bgp/connection": [{"tcp-md5-key": "no"}],
             "/tool/bandwidth-server": {"enabled": "yes"},
             "/tool/mac-server": {"allowed-interface-list": "all"},
+            "/tool/mac-server/mac-winbox": {"allowed-interface-list": "all"},
+            "/tool/mac-server/ping": {"enabled": "yes"},
             "/ip/ssh": {"strong-crypto": "no"},
             "/interface/bridge": [{"dhcp-snooping": "no"}],
-            "/snmp": {"trap-version": "2"},
+            "/snmp": {"enabled": "true", "trap-version": "2"},
+            "/snmp/community": [{"name": "public", "write-access": "yes", "addresses": "0.0.0.0/0"}],
             "/system/logging": [{"action": "memory", "topics": "info"}],
             "/tool/romon": {"enabled": "yes"},
             "/system/scheduler": [],
             "/ip/settings": {"send-redirects": "yes"},
             "/ip/proxy": {"enabled": "yes"},
             "/ip/socks": {"enabled": "yes"},
+            "/ip/smb": {"enabled": "yes"},
+            "/ip/upnp": {"enabled": "yes"},
+            "/ip/cloud": {"ddns-enabled": "yes", "update-time": "yes"},
             "/routing/ospf/interface-template": [{"auth": "none"}],
             "/ip/ipsec/profile": [{"enc-algorithm": "3des", "hash-algorithm": "md5"}],
-            "/system/routerboard": {"current-firmware": "7.14", "upgrade-firmware": "7.16"},
+            "/system/routerboard": {
+                "routerboard": "true",
+                "current-firmware": "7.14",
+                "upgrade-firmware": "7.16",
+                "protected-routerboot": "disabled",
+            },
+            "/interface/wifi/security": [{"name": "open-sec", "wps": "push-button", "disable-pmkid": "no"}],
+            "/interface/ethernet/poe": [{"name": "ether5", "poe-out": "forced-on"}],
         }
         return mapping.get(endpoint, [])
 
@@ -533,7 +563,7 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
         )
     assert exc404.value.status_code == 404
 
-    # Política DATACENTER con las 28 directivas habilitadas
+    # Política DATACENTER con las 36 directivas habilitadas (34 auto-remediables + 2 manuales CIS-1.12/CIS-ISP-10)
     datacenter_policy = CisPoliciesConfigResponse(
         tenant_id=tid,
         profile="DATACENTER",
@@ -544,12 +574,13 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
     async def _run_coro(client: Any, menu: str, action: str, coro_fn: Any, **kw: Any) -> Any:
         return await coro_fn()
 
-    # 2. Éxito en todas las 28 remediaciones de _apply_cis (incluyendo fallbacks de CIS-1.4 y CIS-1.5)
+    # 2. Éxito en todas las 34 remediaciones de _apply_cis (CIS-1.12 y CIS-ISP-10 omitidas intencionalmente)
     async def _harden_get(endpoint: str) -> Any:
         if endpoint == "/ip/service":
             return [
                 {".id": "*1", "name": "telnet", "disabled": "false"},
                 {".id": "*2", "name": "winbox", "disabled": "false"},
+                {".id": "*3", "name": "ssh", "disabled": "false"},
             ]
         if endpoint == "/user":
             return [
@@ -564,6 +595,14 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
             return [{".id": "*o1"}]
         if endpoint == "/interface/bridge":
             return [{".id": "*br1"}]
+        if endpoint == "/snmp/community":
+            return [{".id": "*c1", "name": "public", "write-access": "yes"}]
+        if endpoint == "/system/routerboard":
+            return {"routerboard": "true"}
+        if endpoint == "/interface/wifi/security":
+            return [{".id": "*w1", "name": "corp"}]
+        if endpoint == "/interface/ethernet/poe":
+            return [{".id": "*p1", "name": "ether5", "poe-out": "forced-on"}]
         return []
 
     async def _harden_post(endpoint: str, json_data: Any = None, **kw: Any) -> Any:
@@ -593,7 +632,7 @@ async def test_auto_harden_router_all_28_directives_success_and_error_branches()
             claims=claims,
         )
     assert res_ok.new_security_score == 100
-    assert res_ok.applied_directives_count == 28
+    assert res_ok.applied_directives_count == 34
     mock_audit.assert_awaited_once()
 
     # 3. Excepción en cada remediación individual dentro de _apply_cis (cubre todos los except Exception as e:)

@@ -20,9 +20,13 @@ from src.mikrotik.client import MikrotikRestClient
 from src.mikrotik.discovery import discover_hardware, inspect_router_syslog_config
 from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
+from src.models.core import Tenant
 from src.models.inventory import MaintenanceWindow, Router, RouterAdminStateEnum, RouterTag, SSLTrustStatusEnum
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.zero_metrics_monitor import (
+    ALERT_CPU_RECOVERED,
+    ALERT_HIGH_CPU,
+    CPU_SEV_NORMAL,
     evaluate_router_monitoring_cycle,
     write_monitoring_state_pipeline,
 )
@@ -130,15 +134,22 @@ async def _publish_alert_and_event(
     router_name: str,
     alert_name: str,
     new_status: str,
+    *,
+    cpu_load_pct: int | None = None,
+    cpu_threshold_pct: int | None = None,
 ) -> None:
     now_iso = datetime.now(UTC).isoformat()
-    payload = {
+    payload: dict[str, Any] = {
         "event_name": alert_name,
         "router_id": str(router_id),
         "router_display_name": router_name,
         "operational_status": new_status,
         "timestamp_iso": now_iso,
     }
+    if cpu_load_pct is not None:
+        payload["cpu_load_pct"] = cpu_load_pct
+    if cpu_threshold_pct is not None:
+        payload["cpu_threshold_pct"] = cpu_threshold_pct
     await redis.publish(f"rg:pubsub:alerts:{tenant_id}", json.dumps(payload))
     await redis.publish(
         f"rg:pubsub:events:{tenant_id}",
@@ -224,15 +235,38 @@ def _compute_router_delta(r: Router, before: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _resolve_router_cpu_policy(
+    r: Router,
+    tenant_warn: int = 75,
+    tenant_crit: int = 90,
+    tenant_cycles: int = 4,
+) -> tuple[int, int, int]:
+    """Resuelve umbrales efectivos de CPU combinando overrides del router con la política del tenant."""
+    r_warn = getattr(r, "cpu_warning_threshold_pct", None)
+    r_crit = getattr(r, "cpu_critical_threshold_pct", None)
+    eff_warn = int(r_warn) if isinstance(r_warn, int) and not isinstance(r_warn, bool) else int(tenant_warn)
+    eff_crit = int(r_crit) if isinstance(r_crit, int) and not isinstance(r_crit, bool) else int(tenant_crit)
+    if eff_warn >= eff_crit:
+        eff_warn = max(30, min(tenant_warn, eff_crit - 1))
+    cycles = max(1, min(20, int(tenant_cycles)))
+    return eff_warn, eff_crit, cycles
+
+
 async def _evaluate_single_router(
     session: Any,
     redis: Any,
     r: Router,
     *,
     in_maintenance: bool | None = None,
+    warning_cpu_pct: int = 75,
+    critical_cpu_pct: int = 90,
+    required_high_cpu_cycles: int = 4,
 ) -> None:
     in_maint = (
         in_maintenance if in_maintenance is not None else await _check_router_in_maintenance(session, r.tenant_id, r.id)
+    )
+    eff_warn, eff_crit, eff_cycles = _resolve_router_cpu_policy(
+        r, warning_cpu_pct, critical_cpu_pct, required_high_cpu_cycles
     )
     state_key = f"rg:{r.tenant_id}:mon_state:{r.id}"
     cur_state = await redis.hgetall(state_key)
@@ -270,7 +304,14 @@ async def _evaluate_single_router(
         free_memory_pct=free_pct,
         is_ssl_mismatch=is_ssl_mismatch,
         in_maintenance=in_maint,
+        warning_cpu_pct=eff_warn,
+        critical_cpu_pct=eff_crit,
+        required_high_cpu_cycles=eff_cycles,
     )
+    if router_telemetry_state is not None:
+        router_telemetry_state["cpu_warning_pct"] = str(eff_warn)
+        router_telemetry_state["cpu_critical_pct"] = str(eff_crit)
+        router_telemetry_state["cpu_severity"] = updated_state.get("cpu_severity", CPU_SEV_NORMAL)
 
     await write_monitoring_state_pipeline(
         redis,
@@ -285,14 +326,36 @@ async def _evaluate_single_router(
         r.last_connection_error = None
 
     if alert and (not in_maint or is_ssl_mismatch):
-        await _publish_alert_and_event(redis, r.tenant_id, r.id, r.display_name, alert, new_status)
+        is_cpu_alert = alert in (ALERT_HIGH_CPU, ALERT_CPU_RECOVERED)
+        await _publish_alert_and_event(
+            redis,
+            r.tenant_id,
+            r.id,
+            r.display_name,
+            alert,
+            new_status,
+            cpu_load_pct=cpu if is_cpu_alert else None,
+            cpu_threshold_pct=eff_crit if is_cpu_alert else None,
+        )
+
+
+def _extract_tenant_cpu_settings(tenant_obj: Any) -> tuple[int, int, int]:
+    if not isinstance(tenant_obj, Tenant):
+        return 75, 90, 4
+    w = getattr(tenant_obj, "cpu_warning_threshold_pct", None)
+    c = getattr(tenant_obj, "cpu_critical_threshold_pct", None)
+    cy = getattr(tenant_obj, "cpu_sustained_cycles", None)
+    warn = int(w) if isinstance(w, int) and not isinstance(w, bool) else 75
+    crit = int(c) if isinstance(c, int) and not isinstance(c, bool) else 90
+    cycles = int(cy) if isinstance(cy, int) and not isinstance(cy, bool) else 4
+    return warn, crit, cycles
 
 
 async def _load_router_eval_context(
     r_id: uuid.UUID,
     t_id: uuid.UUID,
     fallback_r: Router,
-) -> tuple[Router, bool, dict[str, Any]]:
+) -> tuple[Router, bool, dict[str, Any], tuple[int, int, int]]:
     from src.db.session import set_tenant_context
 
     async with async_session_maker() as r_session:
@@ -300,12 +363,14 @@ async def _load_router_eval_context(
             await set_tenant_context(r_session, t_id, is_superadmin=False)
         reload_stmt = select(Router).options(selectinload(Router.vault)).where(Router.id == r_id)
         reloaded = (await r_session.execute(reload_stmt)).scalar_one_or_none()
-        r_target = reloaded if reloaded is not None else fallback_r
+        r_target = reloaded if isinstance(reloaded, Router) else fallback_r
+        tenant_res = (await r_session.execute(select(Tenant).where(Tenant.id == t_id))).scalar_one_or_none()
+        cpu_policy = _extract_tenant_cpu_settings(tenant_res)
         in_maint = await _check_router_in_maintenance(r_session, t_id, r_id)
         snapshot = _snapshot_router_sync_fields(r_target)
         if isinstance(r_session, AsyncSession):
             r_session.expunge_all()
-        return r_target, in_maint, snapshot
+        return r_target, in_maint, snapshot, cpu_policy
 
 
 async def _persist_router_eval_delta(
@@ -353,8 +418,18 @@ async def run_health_monitor_cycle() -> None:
     async def _eval_with_sem(r_id: uuid.UUID, t_id: uuid.UUID, fallback_r: Router) -> None:
         async with sem:
             try:
-                r_target, in_maint, before_snapshot = await _load_router_eval_context(r_id, t_id, fallback_r)
-                await _evaluate_single_router(None, redis, r_target, in_maintenance=in_maint)
+                r_target, in_maint, before_snapshot, (t_warn, t_crit, t_cycles) = await _load_router_eval_context(
+                    r_id, t_id, fallback_r
+                )
+                await _evaluate_single_router(
+                    None,
+                    redis,
+                    r_target,
+                    in_maintenance=in_maint,
+                    warning_cpu_pct=t_warn,
+                    critical_cpu_pct=t_crit,
+                    required_high_cpu_cycles=t_cycles,
+                )
                 delta = _compute_router_delta(r_target, before_snapshot)
                 await _persist_router_eval_delta(r_id, t_id, delta)
             except Exception as exc:

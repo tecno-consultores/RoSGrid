@@ -389,3 +389,112 @@ async def test_tenant_admin_can_complete_initial_onboarding_once(
         assert res_second.status_code == 403
     finally:
         app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_tenant_admin_cpu_thresholds_rbac_and_validation(
+    async_client: AsyncClient,
+    fake_redis: FakeAsyncRedis,
+) -> None:
+    """Certifica que TENANT_ADMIN puede ajustar los umbrales globales de CPU de su propio Tenant (200),
+    sigue bloqueado (403) si mezcla licencias o apunta a otro Tenant, y recibe 422 si warning >= critical."""
+    tenant_id = uuid.uuid4()
+    t = Tenant()
+    t.id = tenant_id
+    t.slug = "noc-cpu"
+    t.name = "NOC CPU Telecom"
+    t.status = TenantStatusEnum.ACTIVE
+    t.onboarding_completed = True
+    t.cpu_warning_threshold_pct = 75
+    t.cpu_critical_threshold_pct = 90
+    t.cpu_sustained_cycles = 4
+
+    db = MockDbSession(tenants=[t])
+    app.dependency_overrides[get_db_session] = lambda: db
+
+    try:
+        tadmin_id = str(uuid.uuid4())
+        tadmin_sess = "sess-cpu-tadmin-01"
+        await fake_redis.hset(
+            f"rg:{tenant_id}:sess:{tadmin_sess}",
+            mapping={
+                "session_id": tadmin_sess,
+                "user_id": tadmin_id,
+                "username": "admin_cpu",
+                "role": SystemRoleEnum.TENANT_ADMIN.value,
+            },
+        )
+        token_tadmin = create_jwt_access_token(
+            tadmin_id,
+            str(tenant_id),
+            "noc-cpu",
+            tadmin_sess,
+            SystemRoleEnum.TENANT_ADMIN.value,
+            True,
+        )
+
+        # 1. TENANT_ADMIN actualiza solo umbrales CPU propios -> 200 OK
+        res_ok = await async_client.patch(
+            f"/api/v1/tenants/{tenant_id}/features",
+            json={
+                "cpu_warning_threshold_pct": 68,
+                "cpu_critical_threshold_pct": 85,
+                "cpu_sustained_cycles": 3,
+            },
+            headers={
+                "Authorization": f"Bearer {token_tadmin}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+        )
+        assert res_ok.status_code == 200, res_ok.text
+        body_ok = res_ok.json()
+        assert body_ok["cpu_warning_threshold_pct"] == 68
+        assert body_ok["cpu_critical_threshold_pct"] == 85
+        assert body_ok["cpu_sustained_cycles"] == 3
+
+        # 2. Validación warning >= critical en el mismo payload -> 422
+        res_422_same = await async_client.patch(
+            f"/api/v1/tenants/{tenant_id}/features",
+            json={"cpu_warning_threshold_pct": 90, "cpu_critical_threshold_pct": 85},
+            headers={
+                "Authorization": f"Bearer {token_tadmin}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+        )
+        assert res_422_same.status_code == 422
+
+        # 3. Validación cruzada contra el valor existente en BD (warning=86 >= critical actual=85) -> 422
+        res_422_cross = await async_client.patch(
+            f"/api/v1/tenants/{tenant_id}/features",
+            json={"cpu_warning_threshold_pct": 86},
+            headers={
+                "Authorization": f"Bearer {token_tadmin}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+        )
+        assert res_422_cross.status_code == 422
+
+        # 4. Mezclar umbral CPU con flag de licencia como TENANT_ADMIN -> 403 Forbidden
+        res_403_mix = await async_client.patch(
+            f"/api/v1/tenants/{tenant_id}/features",
+            json={"cpu_warning_threshold_pct": 70, "bgp_looking_glass_enabled": True},
+            headers={
+                "Authorization": f"Bearer {token_tadmin}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+        )
+        assert res_403_mix.status_code == 403
+
+        # 5. Intentar cambiar umbrales CPU de otro tenant -> 403 Forbidden
+        other_tid = uuid.uuid4()
+        res_403_other = await async_client.patch(
+            f"/api/v1/tenants/{other_tid}/features",
+            json={"cpu_warning_threshold_pct": 70},
+            headers={
+                "Authorization": f"Bearer {token_tadmin}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+        )
+        assert res_403_other.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)

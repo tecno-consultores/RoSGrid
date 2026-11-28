@@ -264,7 +264,7 @@ ACTIONS_METADATA: list[dict[str, Any]] = [
         "key": "ENTERPRISE_CIS_DRIFT_COMPLIANCE",
         "label": "Auditoría CIS Benchmark y Config Drift",
         "category": "Módulos Corporativos & Seguridad",
-        "description": "Evaluación de las 28 directivas CIS RouterOS v7, auto-hardening y reversión de desviaciones.",
+        "description": "Evaluación de las 36 directivas CIS RouterOS v7, auto-hardening y reversión de desviaciones.",
     },
     {
         "key": "ENTERPRISE_SDWAN_SLA_ROGUEDHCP",
