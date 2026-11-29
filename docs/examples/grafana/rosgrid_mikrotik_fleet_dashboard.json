@@ -266,9 +266,31 @@
           "legendFormat": "{{identity}} ({{model}})",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "rosgrid_router_cpu_threshold_percent{level=\"warning\", tenant_id=~\"$tenant_id\", identity=~\"$router\"}",
+          "legendFormat": "{{identity}} — Umbral Warning",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "rosgrid_router_cpu_threshold_percent{level=\"critical\", tenant_id=~\"$tenant_id\", identity=~\"$router\"}",
+          "legendFormat": "{{identity}} — Umbral Crítico",
+          "range": true,
+          "refId": "C"
         }
       ],
-      "title": "Uso de CPU en Vivo (%)",
+      "title": "Uso de CPU en Vivo y Umbrales (%)",
       "type": "timeseries"
     },
     {

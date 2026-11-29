@@ -21,9 +21,10 @@
 
 3. **Mitigación Anti-CSWSH (*Cross-Site WebSocket Hijacking*) y Validación de Origen:**
 
-   - Antes de ejecutar `await ws.accept()`, la función `_verify_ws_origin(ws)` comprueba que la cabecera HTTP `Origin` provenga de un dominio autorizado en `settings.ALLOWED_ORIGINS`.
+   - Antes de ejecutar `await ws.accept()`, la función `_verify_ws_origin(ws)` comprueba que la cabecera HTTP `Origin` provenga de un dominio autorizado en `settings.cors_origins_list`.
    - Si la cabecera `Origin` es nula o no autorizada en modo de producción (`ROSGRID_ENV=production`), el servidor cierra inmediatamente la conexión con el código de aplicación **`4403` ("Forbidden Origin")**, abortando el apretón de manos antes de consumir recursos de multiplexación o publicar estados de telemetría.
    - En Nginx, el bloque `/ws/` garantiza el reenvío de `X-Forwarded-For` y `X-Forwarded-Proto` para auditar la procedencia de la conexión.
+   - **Keepalive y Timeout STIG:** El canal `/ws/v1/tenant/events` emite tramas keepalive cada `30s` y valida periódicamente `typ == "access"` e idle timeout STIG en el bucle activo.
 
 
 ## **2. Canal WebSocket 1: Telemetría Efímera Estilo WinBox (/ws/v1/routers/\{router\_id\}/live-telemetry)**
@@ -180,37 +181,37 @@
 
 ## **3. Canal WebSocket 2: Eventos Globales, Wallboard NOC y *Kill-Switch* (/ws/v1/tenant/events)**
 
-Este canal permanece abierto en todas las sesiones autenticadas (y especialmente en los televisores/pantallas con el rol **NOC\_MONITOR**):
+Este canal permanece abierto en todas las sesiones autenticadas (y especialmente en los televisores/pantallas con el rol **NOC\_MONITOR**), suscrito a `rg:pubsub:events:{tenant_id}` con envelope canónico `{"type": "<EVENT_TYPE>", "tenant_id": "uuid", "router_id": "uuid|null", "payload": {}, "timestamp": "iso8601"}` y keepalive ping cada `30s`:
 
 
 - **Tipos de Eventos Transmitidos en Tiempo Real:**
 
   1. ROUTER\_STATE\_CHANGED: Cuando un MikroTik pasa de ONLINE a OFFLINE, DEGRADED\_HIGH\_LOAD, MAINTENANCE o SSL\_MISMATCH (actualiza al instante el color del pin en el mapa **OpenStreetMap** y las tarjetas del Wallboard NOC con sonido/alerta visual).
 
-  2. APPROVAL\_REQUEST\_CREATED / APPROVAL\_REQUEST\_RESOLVED: Actualiza en vivo el contador de la campana de **Maker-Checker** para Supervisores y Soporte N3.
+  2. APPROVAL\_REQUEST\_CREATED / MAKER\_CHECKER\_REQUESTED / APPROVAL\_REQUEST\_RESOLVED: Actualiza en vivo el contador de la campana de **Maker-Checker** para Supervisores y Soporte N3.
 
   3. BULK\_JOB\_PROGRESS: Actualiza la barra de progreso de las Acciones Masivas y Upgrades de RouterOS.
 
-  4. SESSION\_KILLED: Fuerza el cierre inmediato de la sesión revocada en el navegador del técnico expulsado.
+  4. SESSION\_KILLED: Fuerza el cierre inmediato de la sesión revocada en el navegador del técnico expulsado (`4401`).
 
 
 
 
 ## **4. Workers Asíncronos en Segundo Plano (fastapi/src/workers/)**
 
-El proceso rosgrid-worker ejecuta 4 tareas periódicas desacopladas (CC \<= 5 por función):
+El proceso rosgrid-worker ejecuta los workers asíncronos registrados en `runner.py` (con reseteo de fallos tras 300s sanos y latido dual):
 
 ### **4.1 Worker 1: Monitor de Salud *Zero-Storage* (health\_monitor\_worker.py — Cada 30s)**
 
-- Obtiene los routers con admin\_state == 'PRODUCTION'.
+- Obtiene los routers con admin\_state == 'PRODUCTION' en tenants `ACTIVE`.
 
 - Verifica si el router tiene una ventana activa en maintenance\_windows.
 
 - Realiza un ping ligero por REST API (GET /rest/system/resource) con timeout de 5 segundos.
 
-- Actualiza únicamente el Hash de 200 bytes rg:\{tenant\_id\}:mon\_state:\{router\_id\} en Redis.
+- Actualiza únicamente el Hash de 200 bytes rg:\{tenant\_id\}:router:\{router\_id\}:state (y compatibilidad `mon_state`) en KeyDB.
 
-- Si detecta una transición de estado (consecutive\_failures == 3 -\> OFFLINE, recuperación a ONLINE, consecutive\_high\_cpu == 4 -\> DEGRADED\_HIGH\_LOAD, o SSL\_MISMATCH) y **no** está en ventana de mantenimiento, encola la alerta para despacho inmediato.
+- Evalúa umbrales configurables de CPU por router o tenant (`cpu_warning_threshold_pct` default `75%`, `cpu_critical_threshold_pct` default `90%`, `cpu_sustained_cycles` default `4` — Alembic `0021`) y detecta transiciones de estado (`OFFLINE` tras `3` fallos consecutivos, `ONLINE`, `DEGRADED_HIGH_LOAD`, `CRITICAL_CPU` o `SSL_MISMATCH`), encolando alertas cuando no hay ventana de mantenimiento activa.
 
 ### **4.2 Worker 2: Despachador Multi-Canal de Alertas (alert\_dispatcher\_worker.py)**
 

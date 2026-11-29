@@ -104,7 +104,7 @@ This document details the input parameters, schemas, and governance directives f
 - **Description:** Reads recent Syslog events from the volatile KeyDB RingBuffer (up to 500 events per router in RAM).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
-  - `limit` (integer, optional, range 1-200, default `50`): Number of recent entries to return.
+  - `limit` (integer, optional, range 1-500, default `50`): Number of recent entries to return.
 
 ---
 

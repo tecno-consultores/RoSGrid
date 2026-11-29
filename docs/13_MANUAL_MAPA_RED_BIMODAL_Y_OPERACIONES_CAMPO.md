@@ -55,11 +55,12 @@ En redes de dispersión óptica, cada caja representa un punto de empalme y divi
 * **Capacidad de Puertos:** 8, 16 o 24 puertos de splitter (usualmente conectores SC/APC).
 * **Ratio del Splitter:** 1:8, 1:16, o cascadas desbalanceadas (1:2 + 1:8).
 * **Potencia de Entrada (Input Power dBm):** Nivel óptico medido en el conector de entrada que alimenta el splitter (ej. `-14.80 dBm`).
-* **Tipo de Anclaje:**
-  * `POLE`: Poste de hormigón o madera (con número de poste).
-  * `FAÇADE`: Fachada o muro exterior de edificio.
-  * `UNDERGROUND`: Cámara o arqueta subterránea.
-  * `INDOOR_ODF`: Repartidor o armario interior.
+* **Tipo de Anclaje / Instalación (`installation_type`):**
+  * `POLE` / `POSTE`: Poste de hormigón o madera (con número de poste).
+  * `FACADE` / `FACHADA`: Fachada o muro exterior de edificio.
+  * `UNDERGROUND` / `CAMARA_SUBTERRANEA` / `MANHOLE`: Cámara o arqueta subterránea.
+  * `PEDESTAL`: Pedestal o gabinete de distribución en superficie.
+  * `INDOOR`: Repartidor o armario interior (ODF).
 
 ### 2.2. Visualización e Interacción en el Mapa Cartográfico
 * **Marcador Cartográfico:** Icono táctico con badge de ocupación de puertos: `ocupados / capacidad` (ej. `6/16`).
@@ -164,7 +165,7 @@ Para que el mapa de red y el Wallboard NOC reflejen permanentemente el estado re
 ### 7.1. Sondeo Pasivo Escalonado de Fondo (*Staggered Session Poller*)
 * El contenedor en segundo plano `rosgrid-worker` ejecuta un bucle periódico cada 3 minutos consultando las tablas nativas de sesiones de los routers (`/ip/dhcp-server/lease` en empresas y `/ppp/active` en ISPs).
 * **Escalonamiento Temporal (*Inter-Router Jitter*):** El worker no consulta a todos los routers al mismo tiempo. Distribuye las consultas a lo largo del intervalo de 3 minutos, espaciando cada router por varios segundos (jitter dinámico de 2 a 5s).
-* **Cero Pings en la Red:** La comprobación se basa exclusivamente en las tablas que el kernel de RouterOS mantiene en memoria. No se emite tráfico ICMP hacia los clientes.
+* **Verificación Híbrida de Tablas e ICMP (`ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED`):** La comprobación primaria consulta las tablas nativas que el kernel de RouterOS mantiene en memoria (`/ip/dhcp-server/lease` y `/ppp/active`). Adicionalmente, cuando `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED=true` (predeterminado en `.env.example`), `subscriber_status_poller.py` ejecuta una sonda ICMP ligera (`/rest/ping` `count=1`, `interval=200ms`) para detectar ONUs apagadas antes de que expire su lease DHCP o sesiones PPPoE fantasma. Si la política de red exige **cero tráfico ICMP** hacia abonados, basta configurar `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED=false`.
 
 ### 7.2. Filtro Delta de Base de Datos (*Zero-Write DB Optimization*)
 * RoSGrid compara el estado actual del dispositivo con el registrado previamente.

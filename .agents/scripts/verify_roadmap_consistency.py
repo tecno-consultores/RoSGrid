@@ -169,7 +169,7 @@ def validate_roadmap_consistency(roadmap_path: Path) -> list[str]:
             sections.setdefault(k, v)
 
     if not table_hitos:
-        return []
+        return ["ROADMAP.md no contiene filas válidas en la tabla de resumen de hitos (tabla vacía)."]
 
     errors: list[str] = []
 
@@ -236,7 +236,10 @@ def validate_roadmap_consistency(roadmap_path: Path) -> list[str]:
 def validate_active_task(active_task_path: Path) -> list[str]:
     """Valida la estructura, límite <= 40 líneas y coherencia de .agents/ACTIVE_TASK.md."""
     if not active_task_path.is_file():
-        return []
+        return [
+            "Archivo obligatorio no encontrado: .agents/ACTIVE_TASK.md "
+            "(requerido para trazabilidad operativa 11X)."
+        ]
 
     content = active_task_path.read_text(encoding="utf-8")
     lines = content.splitlines()
@@ -300,13 +303,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Valida consistencia de ROADMAP.md y .agents/ACTIVE_TASK.md."
     )
+    parser.add_argument("target_root", nargs="?", type=Path, default=None)
+    parser.add_argument("--workspace", type=Path, default=None)
     parser.add_argument("--exit-skipped-code", type=int, default=0)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    repo_root = Path(__file__).resolve().parent.parent.parent
+    target = args.workspace if args.workspace is not None else args.target_root
+    repo_root = (
+        target.resolve()
+        if target is not None
+        else Path(__file__).resolve().parent.parent.parent
+    )
 
     print("══════════════════════════════════════════════════════════════════════")
     print("   📋 [QA 11X] Auditoría de Consistencia de ROADMAP y ACTIVE_TASK     ")
@@ -315,23 +325,15 @@ def main(argv: list[str] | None = None) -> int:
     roadmap_path = repo_root / "ROADMAP.md"
     active_task_path = repo_root / ".agents" / "ACTIVE_TASK.md"
 
-    if not roadmap_path.is_file() and not active_task_path.is_file():
-        print("⚠️ SKIPPED [Governance Sync]: Sin ROADMAP.md ni ACTIVE_TASK.md en el workspace.")
-        return int(args.exit_skipped_code)
-
     roadmap_errors: list[str] = []
     if roadmap_path.is_file():
         print(f"\n🔍 Auditando consistencia en {roadmap_path.relative_to(repo_root)}...")
         roadmap_errors = validate_roadmap_consistency(roadmap_path)
     else:
-        print("\nℹ️ No se detectó ROADMAP.md; omitiendo comprobación de hoja de ruta.")
+        roadmap_errors = ["Archivo obligatorio no encontrado: ROADMAP.md"]
 
-    active_task_errors: list[str] = []
-    if active_task_path.is_file():
-        print(f"🔍 Auditando estado, presupuesto y casillas en {active_task_path.relative_to(repo_root)}...")
-        active_task_errors = validate_active_task(active_task_path)
-    else:
-        print("ℹ️ No se detectó .agents/ACTIVE_TASK.md; omitiendo comprobación de tarea activa.")
+    print("🔍 Auditando estado, presupuesto y casillas en .agents/ACTIVE_TASK.md...")
+    active_task_errors = validate_active_task(active_task_path)
 
     all_errors = roadmap_errors + active_task_errors
 

@@ -961,7 +961,7 @@ async def test_vault_rotation_worker_full_success_post_patch_revert_cycle_and_lo
 
     # 3. _rotate_single_vault full success path: swaps current->previous, writes audit, clears pending/failures
     cli_ok = AsyncMock()
-    cli_ok.password = "OldVaultSecret#1"
+    cli_ok.password = "OldVaultSecret#1"  # qa-secret-fixture-ok
     cli_ok.patch = AsyncMock(return_value={})
     cli_ok.close = AsyncMock()
     sess_ok = AsyncMock()
@@ -983,7 +983,7 @@ async def test_vault_rotation_worker_full_success_post_patch_revert_cycle_and_lo
 
     # 4. Post-PATCH commit failure triggers _revert_router_password and sets FAILED with backoff
     cli_fail_commit = AsyncMock()
-    cli_fail_commit.password = "OldVaultSecret#1"
+    cli_fail_commit.password = "OldVaultSecret#1"  # qa-secret-fixture-ok
     cli_fail_commit.patch = AsyncMock(return_value={})
     cli_fail_commit.close = AsyncMock()
     sess_fail = AsyncMock()

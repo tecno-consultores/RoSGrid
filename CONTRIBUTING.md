@@ -114,3 +114,4 @@ Antes de enviar un PR, consulta los manuales oficiales para asegurar coherencia 
 - [docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./docs/05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR y grafos de arquitectura.
 - [docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./docs/06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Catálogo exhaustivo de endpoints REST y WebSockets.
 - [docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Protocolo MCP y agentes de IA autónomos.
+- [docs/specs/118_cpu_alerts_cis36_cve4_y_remediacion_integral.md](./docs/specs/118_cpu_alerts_cis36_cve4_y_remediacion_integral.md) — Especificación vigente de alertas CPU, 36 directivas CIS, CVSS v4.0 y remediación integral `v1.3.0`.

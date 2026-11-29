@@ -86,11 +86,11 @@ When interacting with RouterOS v7 telemetry or Syslog:
 ---
 
 
-## 6. Autonomous & Mandatory Documentation Sync
+## 5. Autonomous & Mandatory Documentation Sync
 
 Whenever code is added, updated, or refactored, update all corresponding documentation files simultaneously:
 
-1. **`docs/` & `docs/specs/`:** Update affected operational manuals (`docs/01` through `docs/12`, `MANUAL_*.md`) and domain specifications (`docs/specs/`).
+1. **`docs/` & `docs/specs/`:** Update affected operational manuals (`docs/01` through `docs/13`, `MANUAL_*.md`) and domain specifications (`docs/specs/`).
 2. **`CHANGELOG.md` (Concise Release-Level Format):** Document user-facing changes under `## [Unreleased]` (`Added`, `Fixed`, `Changed`) in concise 1–2 line bullets. Never create duplicate version headers or dump verbose internal sub-milestone logs into `CHANGELOG.md`.
 3. **`ROADMAP.md`, `TESTING.md` & `README.md`:** Sync milestone checkpoints, test counts, and root documentation.
 4. **Canonical Location Invariant for `ACTIVE_TASK.md`:** The agent task diary MUST reside strictly at `.agents/ACTIVE_TASK.md` (never in the repository root), stay `<= 40` lines, and include `- **Estado:** IN_PROGRESS (XX%)` or `COMPLETED (100%)` / `CERTIFIED_CLEAN`.
@@ -98,7 +98,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
 ---
 
 
-## 7. Multi-Layer Testing, Anti-Mock Blindness & Blast-Radius Governance
+## 6. Multi-Layer Testing, Anti-Mock Blindness & Blast-Radius Governance
 
 1. **ORM vs PostgreSQL Schema & JSONB Serialization Invariant:**
    - **Zero Schema Drift & Mandatory Alembic Migration:** Any new model, table, constraint, or column type change in `src/models/*.py` requires an immediate versioned migration in `fastapi/migrations/versions/`, verified via `.agents/scripts/verify_alembic_orm_parity.py` and `\d <table>` in real PostgreSQL (`rosgrid_db_local`).
@@ -116,7 +116,7 @@ Whenever code is added, updated, or refactored, update all corresponding documen
 ---
 
 
-## 8. Security-by-Design, Zero-Trust MCP & OWASP / STIG Guidelines
+## 7. Security-by-Design, Zero-Trust MCP & OWASP / STIG Guidelines
 
 1. **Multi-Tenant Isolation & Row Level Security (RLS):**
    - Every tenant table MUST include `tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE` with `ENABLE ROW LEVEL SECURITY;` and `FORCE ROW LEVEL SECURITY;` (`USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`), accessed via `get_tenant_db_session`.
@@ -135,8 +135,8 @@ Whenever code is added, updated, or refactored, update all corresponding documen
    - Tenant feature flags (`PATCH`/`PUT /features`, restricted to `SUPERADMIN_GLOBAL`) enforce DAG cascade locks, 1-click Contingency mode, and a Blast Radius confirmation shield.
    - Permissions resolve deterministically across 4 tiers: `Tenant Flag` $\rightarrow$ `User Override (users.feature_flags_override)` $\rightarrow$ `Role Policy Matrix (30×11)` $\rightarrow$ `Router Permissions (10 Flags)`.
    - **RBAC UI Visibility Parity (Zero 403 Dead-Ends — Spec 64):** `useAuthStore.ts` resolves `currentRole.value || user.value?.role` and hides restricted views/tabs (`v-if="canUseUserFeature(...)"`), while backend `_READ_ROLES` tuples maintain 100% parity with `POLICY_MATRIX`.
-   - **Opt-In Telemetry Beacon & Dual Prometheus:** `ROSGRID_TELEMETRY_BEACON_ENABLED` defaults to `False` (`Opt-In`), is Zero-PII (`HMAC-SHA256`), fail-silent in air-gapped networks, and disabled during `pytest`/`qa` runs. Maintain `GET /metrics` for FastAPI platform telemetry and `GET /api/v1/metrics/fleet` for the 8 MikroTik fleet OpenMetrics gauges/counters served from KeyDB RAM.
+   - **Opt-In Telemetry Beacon & Dual Prometheus:** `ROSGRID_TELEMETRY_BEACON_ENABLED` defaults to `False` (`Opt-In`), is Zero-PII (`HMAC-SHA256`), fail-silent in air-gapped networks, and disabled during `pytest`/`qa` runs. Maintain `GET /metrics` for FastAPI platform telemetry and `GET /api/v1/metrics/fleet` for the 9 MikroTik fleet OpenMetrics gauges/counters served from KeyDB RAM.
 7. **DISA ASD STIG V6R5 & OWASP Developer Guide v4.2.0 Compliance (Spec 68):**
-   - Enforce lockout after 3 failed login attempts (`15m`), 15-character minimum password complexity without reuse, constant-time Argon2id dummy verification (`verify_dummy_password`), role-based idle timeouts (`10m` privileged / `15m` operator), WORM session lifecycle auditing with `sanitize_log_string()` and `Clear-Site-Data`, OWASP OSHP headers, `ConfigDict(extra="forbid")` on all request schemas, and live evaluation of all **28 CIS Benchmark directives** in `run_cis_audit`.
+   - Enforce lockout after 3 failed login attempts (`15m`), 15-character minimum password complexity without reuse, constant-time Argon2id dummy verification (`verify_dummy_password`), role-based idle timeouts (`10m` privileged / `15m` operator), WORM session lifecycle auditing with `sanitize_log_string()` and `Clear-Site-Data`, OWASP OSHP headers, `ConfigDict(extra="forbid")` on all request schemas, and live evaluation of all **36 CIS Benchmark directives** in `run_cis_audit`.
 
 ---

@@ -20,6 +20,7 @@ _FORBIDDEN_PUSH_RE = re.compile(
 _GOVERNANCE_SCRIPTS: tuple[str, ...] = (
     ".agents/scripts/verify_docs_invariants.py",
     ".agents/scripts/verify_roadmap_consistency.py",
+    ".agents/scripts/verify_rosgrid_docs_invariants.py",
 )
 _GIT_GATE_DOCS: tuple[str, ...] = (
     "AGENTS.md",
@@ -34,23 +35,24 @@ def _is_upstream_repo(root: Path) -> bool:
     ).is_file()
 
 
-def _run_doc_validators(root: Path, errors: list[str]) -> None:
+def _run_doc_validators(
+    root: Path, errors: list[str], exit_skipped_code: int = 0
+) -> None:
     for rel_script in _GOVERNANCE_SCRIPTS:
         script_path = root / rel_script
         if not script_path.is_file():
             continue
+        cmd = [sys.executable, str(script_path), "--workspace", str(root)]
+        if not rel_script.endswith("verify_docs_invariants.py"):
+            cmd.extend(["--exit-skipped-code", str(exit_skipped_code)])
         res = subprocess.run(
-            [sys.executable, str(script_path)],
+            cmd,
             cwd=root,
             capture_output=True,
             text=True,
             check=False,
         )
-        is_roadmap_skipped = (
-            rel_script.endswith("verify_roadmap_consistency.py")
-            and res.returncode == 20
-        )
-        if res.returncode != 0 and not is_roadmap_skipped:
+        if res.returncode != 0:
             errors.append(
                 (res.stdout + res.stderr).strip() or f"Fallo en {rel_script}"
             )
@@ -71,10 +73,10 @@ def _check_git_gate_doc(root: Path, rel_doc: str, errors: list[str]) -> None:
             )
 
 
-def run_lint_docs(root: Path) -> list[str]:
+def run_lint_docs(root: Path, exit_skipped_code: int = 0) -> list[str]:
     """Ejecuta todos los validadores de lint-docs y retorna errores."""
     errors: list[str] = []
-    _run_doc_validators(root, errors)
+    _run_doc_validators(root, errors, exit_skipped_code=exit_skipped_code)
     if _is_upstream_repo(root):
         gate_rule = root / ".agents" / "rules" / "git_closure_gate.md"
         if not gate_rule.is_file() or "QA-GIT-GATE-01" not in gate_rule.read_text(
@@ -93,8 +95,12 @@ def run_lint_docs(root: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compuerta lint-docs QA 11X.")
     parser.add_argument("--workspace", default=".", help="Raíz del repositorio.")
+    parser.add_argument("--exit-skipped-code", type=int, default=0)
     args = parser.parse_args(argv)
-    errors = run_lint_docs(Path(args.workspace).resolve())
+    errors = run_lint_docs(
+        Path(args.workspace).resolve(),
+        exit_skipped_code=int(args.exit_skipped_code),
+    )
     for err in errors:
         print(f"❌ [lint-docs] {err}", file=sys.stderr)
     if errors:

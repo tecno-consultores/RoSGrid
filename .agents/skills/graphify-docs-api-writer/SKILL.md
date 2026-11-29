@@ -27,7 +27,7 @@ This skill governs the authoring and continuous maintenance of all technical man
 ## 2. Canonical Manuals Catalog in `docs/`
 
 1. **`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md` & `docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md`:**
-   - Master PDF-ready guides with Mermaid diagrams covering installation, Multi-Tenant governance (19 Feature Flags, 30 granular user flags, 10 router flags), 11 RBAC roles, 2FA Vault, MCP, and daily WebFig v7 NOC operations.
+   - Master PDF-ready guides with Mermaid diagrams covering installation, Multi-Tenant governance (27 Tenant Features, 30 granular user flags, 10 router flags), 11 RBAC roles, 2FA Vault, MCP, and daily WebFig v7 NOC operations.
 2. **`docs/01_GUIA_DESPLIEGUE_Y_ENTORNO.md`:**
    - Hardware/network requirements, `.env` secret generation with `openssl` (including `ROSGRID_MCP_ENABLED`, `ROSGRID_MCP_RATE_LIMIT_PER_MIN`, and opt-in `ROSGRID_TELEMETRY_BEACON_ENABLED=false`), default **Multi-Threaded KeyDB** vs optional **DragonflyDB**, deployment via `docker-compose.yml` and `docker-compose.prod.yml`, auto-migration with `pg_advisory_lock`, and `./scripts/build.sh` usage for official releases.
 3. **`docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md`:**
@@ -43,9 +43,9 @@ This skill governs the authoring and continuous maintenance of all technical man
 8. **`docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`:**
    - Integration manual for AI agents (**Hermes Agent**, **Claude Desktop / Claude Code**, **Cursor**) with `POST /api/v1/mcp`:
      * **Zero-Trust Security:** Exclusive to `SERVICE_ACCOUNT` with mandatory non-empty `allowed_cidr_list`, KeyDB rate-limiting (`30 req/min`), and *Split-Credential* isolation.
-     * **23 Semantic MCP Tools:** 17 read/diagnostic/grounding tools (including `rosgrid_get_platform_diagnostics`) and **6 Level-3 mutation tools** (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit`, `rosgrid_execute_poe_aware_upgrade`), all strictly governed by **Maker-Checker (`AWAITING_APPROVAL` + 60s Safe Mode)**, plus **28 live CIS Benchmark directives** in `rosgrid_run_cis_audit`.
-9. **`docs/08` to `docs/12` & Guides (`docs/INSTALL.md`, `docs/FAQ.md`, `docs/RESOURCES.md`):**
-   - Local production validation pipeline (`08`), UAT master plan (`09`), Python 3.15 (`10`) and Node 26 (`11`) reports, and L2 topology / ephemeral Syslog UDP `5514` / dual Prometheus observability (`12`).
+     * **23 Semantic MCP Tools:** 17 read/diagnostic/grounding tools (including `rosgrid_get_platform_diagnostics`) and **6 Level-3 mutation tools** (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit`, `rosgrid_execute_poe_aware_upgrade`), all strictly governed by **Maker-Checker (`AWAITING_APPROVAL` + 60s Safe Mode)**, plus **36 live CIS Benchmark directives** in `rosgrid_run_cis_audit`.
+9. **`docs/08` to `docs/13` & Guides (`docs/INSTALL.md`, `docs/FAQ.md`, `docs/RESOURCES.md`):**
+   - Local production validation pipeline (`08`), UAT master plan (`09`), Python 3.15 (`10`) and Node 26 (`11`) reports, L2 topology / ephemeral Syslog UDP `5514` / dual Prometheus observability (`12`), and bimodal network map & field operations (`13`).
 
 ---
 

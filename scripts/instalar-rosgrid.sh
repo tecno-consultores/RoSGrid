@@ -16,21 +16,7 @@ fi
 
 # Si el script se ejecuta dentro de un clon local del repositorio, nos posicionamos en la raíz
 if [[ -f "${REPO_ROOT}/.env.example" && -f "${REPO_ROOT}/docker-compose.prod.yml" ]]; then
-    cd "${REPO_ROOT}"
-fi
-
-# 1. Validación estricta de permisos de usuario (Regla corporativa 11X)
-if [[ "$EUID" -eq 0 ]]; then
-    echo -e "\e[31m[ERROR] Este script NUNCA debe ejecutarse como root.\e[0m"
-    echo "Ejecútalo con tu usuario habitual que pertenezca al grupo 'docker'."
-    exit 1
-fi
-
-# Validar pertenencia al grupo docker
-if ! groups | grep -qw docker; then
-    echo -e "\e[31m[ERROR] Tu usuario actual no forma parte del grupo 'docker'.\e[0m"
-    echo "Agrega tu usuario con: sudo usermod -aG docker \$USER y reinicia sesión."
-    exit 1
+    cd "${REPO_ROOT}" || exit 1
 fi
 
 # Función para leer entrada interactiva compatible con tuberías (curl ... | bash)
@@ -95,6 +81,21 @@ read_env_var() {
         printf '%s' "$default_val"
     fi
 }
+
+main() {
+# 1. Validación estricta de permisos de usuario (Regla corporativa 11X)
+if [[ "$EUID" -eq 0 ]]; then
+    echo -e "\e[31m[ERROR] Este script NUNCA debe ejecutarse como root.\e[0m"
+    echo "Ejecútalo con tu usuario habitual que pertenezca al grupo 'docker'."
+    exit 1
+fi
+
+# Validar pertenencia al grupo docker
+if ! groups | grep -qw docker; then
+    echo -e "\e[31m[ERROR] Tu usuario actual no forma parte del grupo 'docker'.\e[0m"
+    echo "Agrega tu usuario con: sudo usermod -aG docker \$USER y reinicia sesión."
+    exit 1
+fi
 
 clear 2>/dev/null || true
 echo "=============================================================================="
@@ -168,7 +169,7 @@ if [[ "$IS_REMOTE" == "true" ]]; then
         fi
     fi
 
-    cd "$INSTALL_DIR"
+    cd "$INSTALL_DIR" || exit 1
 
     echo "Descargando manifiestos de despliegue desde GitHub ($RAW_BASE_URL)..."
     curl -fsSL "${RAW_BASE_URL}/.env.example" -o .env.example
@@ -385,3 +386,8 @@ if [[ -n "$SKILL_DIR" ]]; then
 fi
 echo "=============================================================================="
 exit 0
+}
+
+if [[ "${ROSGRID_INSTALLER_LIB_ONLY:-0}" != "1" ]]; then
+    main "$@"
+fi

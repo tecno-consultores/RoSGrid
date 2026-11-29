@@ -23,29 +23,35 @@ _DOL = "$"
 _SQ = "'"
 _DQ = '"'
 
-_SECRET_RE = re.compile(
+_HARDCODED_TOKEN_RE = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"
     r"|(?:npm|ghp|gho|ghu|ghs)_[A-Za-z0-9]{30,}"
     r"|github_pat_[A-Za-z0-9_]{30,}"
     r"|glpat-[A-Za-z0-9_-]{20,}"
     r"|xox[baprs]-[A-Za-z0-9_-]{12,}"
-    r"|AKIA[0-9A-Z]{16}"
-    r"|(?:password|passwd|secret|api_key|token)\s*[=:]\s*"
-    + f"[{_SQ}{_DQ}]?[A-Za-z0-9_/-]{{16,}}[{_SQ}{_DQ}]?",
+    r"|AKIA[0-9A-Z]{16}",
+    re.I,
+)
+_ASSIGNED_SECRET_RE = re.compile(
+    r"(?:password|passwd|secret|api_key|token)\s*[=:]\s*"
+    + f"[{_SQ}{_DQ}]?([^\\s{_SQ}{_DQ}#]{{16,}})[{_SQ}{_DQ}]?",
     re.I,
 )
 _IGNORE_SECRET_RE = re.compile(
-    re.escape(_DOL + "{{")
+    r"^(?:"
+    + re.escape(_DOL + "{{")
     + r"|"
     + re.escape(_DOL + "{")
-    + r"|placeholder|example|dummy|TU_TOKEN|changeme",
+    + r"|<[^>]+>|(?:placeholder|example|dummy|tu_token|changeme)(?:[_-][a-z0-9_.-]+)?)$",
     re.I,
 )
 _USES_RE = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*([^\s#]+)")
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_DOCKER_DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+_DOCKER_RUN_RE = re.compile(r"\bdocker\s+run\b")
 _CI_ESCAPE_RE = re.compile(re.escape(_DOL + _DOL) + r"[({][A-Za-z_]")
 _MAKE_PWD_RE = re.compile(re.escape(_DOL) + r"(?:\(PWD\)|\{PWD\})")
-_IGNORED_MAKE_DIRS = CANONICAL_IGNORED_DIRS | {"tests", "test", "__tests__"}
+_IGNORED_MAKE_DIRS = CANONICAL_IGNORED_DIRS | {"tests", "test", "__tests__", "docs"}
 
 
 class _UniqueKeySafeLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -101,7 +107,14 @@ def _check_uses(src_path: Path, src_txt: str, errors: list[str]) -> None:
         if not match:
             continue
         target = match.group(1).strip(_DQ + _SQ)
-        if target.startswith(("./", "../", "docker://")):
+        if target.startswith(("./", "../")):
+            continue
+        if target.startswith("docker://"):
+            if not _DOCKER_DIGEST_RE.search(target):
+                errors.append(
+                    f"{src_path}:{line_no}: [SEC-CI-ACTION-REF] uses: {target!r} "
+                    "(docker://) debe fijarse con digest @sha256:<64 hex>"
+                )
             continue
         at_idx = target.rfind("@")
         ref = target[at_idx + 1 :] if at_idx > 0 else ""
@@ -123,8 +136,14 @@ def _check_ci_escape(src_path: Path, src_txt: str, errors: list[str]) -> None:
 
 def _check_plaintext_secrets(src_path: Path, src_txt: str, errors: list[str]) -> None:
     for line_no, line in enumerate(src_txt.splitlines(), 1):
-        if _SECRET_RE.search(line) and not _IGNORE_SECRET_RE.search(line):
-            errors.append(f"{src_path}:{line_no}: posible secreto en texto plano")
+        if _HARDCODED_TOKEN_RE.search(line):
+            errors.append(f"{src_path}:{line_no}: posible secreto o llave privada en texto plano")
+            continue
+        for m in _ASSIGNED_SECRET_RE.finditer(line):
+            val = m.group(1)
+            if not _IGNORE_SECRET_RE.match(val):
+                errors.append(f"{src_path}:{line_no}: posible secreto en texto plano")
+                break
 
 
 def _load_yaml_doc(path: Path, txt: str, errors: list[str]) -> dict[str, Any] | None:
@@ -197,37 +216,42 @@ def _validate_actions(root: Path, errors: list[str]) -> int:
     return len(files)
 
 
-def _validate_sub_makefiles(root: Path, errors: list[str]) -> None:
-    sub_makefiles = sorted(
+def _validate_makefiles(root: Path, errors: list[str]) -> None:
+    makefiles = sorted(
         path
         for pat in ("Makefile", "Makefile.example")
         for path in root.rglob(pat)
-        if len(path.relative_to(root).parts) >= 2
+        if len(path.relative_to(root).parts) >= 1
         and not any(part in _IGNORED_MAKE_DIRS for part in path.relative_to(root).parts)
     )
-    for mf in sub_makefiles:
+    for mf in makefiles:
         rel = mf.relative_to(root)
         lines = mf.read_text(encoding="utf-8").splitlines()
         for line_no, line in _iter_active_lines(lines, "qa-make-curdir-ok"):
             if _MAKE_PWD_RE.search(line.replace(_DOL + _DOL, "__DBL__")):
                 errors.append(
-                    f"{rel}:{line_no}: [QA-MAKE-CURDIR-01] sub-Makefile usa "
+                    f"{rel}:{line_no}: [QA-MAKE-CURDIR-01] Makefile usa "
                     f"{_DOL}(PWD)/{_DOL}{{PWD}}; use {_DOL}(CURDIR)"
+                )
+            if _DOCKER_RUN_RE.search(line) and "--rm" not in line:
+                errors.append(
+                    f"{rel}:{line_no}: [QA-RULE-ZERO] docker run sin --rm en Makefile"
                 )
 
 
 def lint_workflows_workspace(root: Path) -> tuple[int, list[str], int, int]:
-    """Ejecuta las validaciones de workflows, actions y sub-Makefiles."""
+    """Ejecuta las validaciones de workflows, actions y Makefiles (raíz + sub-Makefiles)."""
     errors: list[str] = []
     wf_count = _validate_workflows(root, errors)
     act_count = _validate_actions(root, errors)
-    _validate_sub_makefiles(root, errors)
+    _validate_makefiles(root, errors)
     return (1 if errors else 0), errors, wf_count, act_count
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lint estático de workflows QA 11X.")
     parser.add_argument("--workspace", default=".", help="Raíz del repositorio.")
+    parser.add_argument("--exit-skipped-code", type=int, default=0)
     args = parser.parse_args(argv)
     ws = Path(args.workspace).resolve()
     rc, errors, wf_count, act_count = lint_workflows_workspace(ws)
@@ -235,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ [lint-workflows] {err}", file=sys.stderr)
     if rc == 0:
         print(
-            f"✅ [lint-workflows] {wf_count} workflows y {act_count} actions "
+            f"✅ [lint-workflows] {wf_count} workflows, {act_count} actions y Makefiles "
             "validados sin hallazgos"
         )
     return rc

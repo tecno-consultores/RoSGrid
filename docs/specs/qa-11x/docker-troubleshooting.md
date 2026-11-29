@@ -10,7 +10,7 @@ Este documento centraliza los fallos más comunes al operar los orquestadores Do
 Errores como `no space left on device` o `could not find an available, non-overlapping IPv4 address pool`.
 
 **¿Por qué sucede?**
-Imágenes huérfanas, redes de pruebas previas sin limpiar o cachés acumulados en volúmenes (`fastapi_uv_cache`, `vue3_pnpm_store_cache`).
+Imágenes huérfanas, redes de pruebas previas sin limpiar o cachés acumulados en volúmenes (`uv-cache`, `pnpm-store`, `rosgrid_uv_cache_dev`, `rosgrid_pnpm_store_dev`).
 
 **Solución (sin `sudo`):**
 ```bash

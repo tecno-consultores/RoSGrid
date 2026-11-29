@@ -49,6 +49,10 @@ _JS_COMMENT_OR_STR_RE = re.compile(
     r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"
     r"|(/\*[\s\S]*?\*/|//[^\n]*|<!--[\s\S]*?-->)"
 )
+_MOUNT_CALL_GENERIC_RE = re.compile(
+    r"\b(?:mount|shallowMount|render|createElement|h)\s*\("
+)
+_ASSERTION_CALL_RE = re.compile(r"\b(?:expect|assert)\s*\(")
 
 
 _IGNORED_DIRS = CANONICAL_IGNORED_DIRS
@@ -152,12 +156,44 @@ def _candidate_unit_names(name: str) -> set[str]:
     return candidates
 
 
-def _has_direct_unit(uf: str, name: str, unit_basenames: set[str]) -> bool:
+def _get_cleaned_unit(unit_f: str, cleaned_cache: dict[str, str]) -> str | None:
+    cleaned = cleaned_cache.get(unit_f)
+    if cleaned is None:
+        raw = _read_unit_safe(unit_f)
+        if raw is None:
+            return None
+        cleaned = _strip_js_comments(raw)
+        cleaned_cache[unit_f] = cleaned
+    return cleaned
+
+
+def _has_mount_and_assertion(cleaned: str) -> bool:
+    return bool(
+        _MOUNT_CALL_GENERIC_RE.search(cleaned) and _ASSERTION_CALL_RE.search(cleaned)
+    )
+
+
+def _has_direct_unit(
+    uf: str,
+    name: str,
+    unit_files: list[str],
+    cleaned_cache: dict[str, str],
+) -> bool:
     uf_stem = _strip_compound_suffix(uf)
+    candidate_names = _candidate_unit_names(name)
+    matched_units: list[str] = []
     for sfx in _UNIT_SUFFIXES:
-        if os.path.exists(f"{uf_stem}{sfx}"):
+        cand = f"{uf_stem}{sfx}"
+        if os.path.exists(cand):
+            matched_units.append(cand)
+    for unit_f in unit_files:
+        if os.path.basename(unit_f) in candidate_names and unit_f not in matched_units:
+            matched_units.append(unit_f)
+    for unit_f in matched_units:
+        cleaned = _get_cleaned_unit(unit_f, cleaned_cache)
+        if cleaned is not None and _has_mount_and_assertion(cleaned):
             return True
-    return bool(_candidate_unit_names(name) & unit_basenames)
+    return False
 
 
 def _strip_js_comments(content: str) -> str:
@@ -206,14 +242,12 @@ def _is_referenced_in_units(
 ) -> bool:
     patterns = _build_usage_patterns(base, name)
     for unit_f in unit_files:
-        cleaned = cleaned_cache.get(unit_f)
+        cleaned = _get_cleaned_unit(unit_f, cleaned_cache)
         if cleaned is None:
-            raw = _read_unit_safe(unit_f)
-            if raw is None:
-                continue
-            cleaned = _strip_js_comments(raw)
-            cleaned_cache[unit_f] = cleaned
-        if _matches_any_pattern(cleaned, patterns):
+            continue
+        if _matches_any_pattern(cleaned, patterns) and _has_mount_and_assertion(
+            cleaned
+        ):
             return True
     return False
 
@@ -225,12 +259,11 @@ def _find_orphan_components(
     cleaned_cache: dict[str, str] | None = None,
 ) -> list[str]:
     cache = cleaned_cache if cleaned_cache is not None else {}
-    unit_basenames = {os.path.basename(u) for u in unit_files}
     orphans: list[str] = []
     for uf in ui_files:
         base = os.path.basename(uf)
         name = _strip_compound_suffix(base)
-        if _has_direct_unit(uf, name, unit_basenames) or _is_referenced_in_units(
+        if _has_direct_unit(uf, name, unit_files, cache) or _is_referenced_in_units(
             base, name, unit_files, cache
         ):
             continue
@@ -241,13 +274,14 @@ def _find_orphan_components(
 def _report_orphans(orphans: list[str], ui_count: int, unit_count: int) -> int:
     print(
         f"❌ Se detectaron {len(orphans)} componente(s) UI huérfano(s) "
-        f"sin pruebas unitarias ({ui_count} componentes / {unit_count} suites):"
+        f"sin pruebas unitarias reales (mount/shallowMount + aserción) "
+        f"({ui_count} componentes / {unit_count} suites):"
     )
     for orphan in orphans:
         print(f"   - {orphan}")
     print(
         "Directiva Incumplida: Invariante de Cero Componentes UI Huérfanos "
-        "(.agents/rules/mandatory_qa_pyramid_and_doc_sync.md)"
+        "(.agents/rules/domain_rosgrid_rules.md)"
     )
     return 1
 

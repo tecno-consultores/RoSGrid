@@ -15,7 +15,15 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
-    // TOOL BOUNDARY ESTRICTO: Vitest solo ejecuta archivos unitarios.
+    pool: 'forks',
+    maxWorkers: 2,
+    poolOptions: {
+      forks: {
+        maxForks: 2,
+        minForks: 1,
+      },
+    },
+    // FRONTERA ESTRICTA (TOOL BOUNDARY): Vitest solo ejecuta pruebas unitarias rápidas.
     include: ['src/**/*.unit.{ts,tsx}', 'src/**/*.spec.{ts,tsx}'],
     coverage: {
       provider: 'v8',
@@ -33,6 +41,7 @@ export default defineConfig({
         'playwright-report/**',
         'lhci-reports/**',
         '.stryker-tmp/**',
+        'scripts/**',
         'e2e/**',
         'test/**',
         '**/*.d.ts',

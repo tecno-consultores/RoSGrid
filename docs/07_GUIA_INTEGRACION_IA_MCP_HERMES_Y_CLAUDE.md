@@ -54,7 +54,7 @@ flowchart TB
    - `rosgrid_reconnect_pppoe_client` resuelve dinámicamente el `.id` activo de `pppoe_username` en `/ppp/active` al instante de aprobar.
    - `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber` y `rosgrid_change_rate_limit` ejecutan aprovisionamiento técnico idempotente (`Idempotency-Key`) sobre `AISLADOS_TECNICO` y `Simple Queues`.
    - `rosgrid_execute_poe_aware_upgrade` ejecuta por etapas DAG PoE-aware con *Safety Stop* automático.
-6. **Trazabilidad Forense WORM:** Toda invocación a `tools/call` queda sellada criptográficamente en `audit_logs` con `action_category = "MCP_AI_TOOL_CALL"`.
+6. **Trazabilidad Forense WORM:** Toda invocación a `tools/call` queda sellada criptográficamente en `audit_logs` con `event_category = "MCP_AI_TOOL_CALL"` (y `event_action` con el nombre de la herramienta).
 
 ### 1.2 ¿De Dónde Sale el Token Bearer y Cómo se Genera?
 
@@ -390,7 +390,7 @@ Devuelve el catálogo de las 23 herramientas semánticas con sus esquemas JSON d
 ### Herramienta 18: `rosgrid_check_fleet_cves`
 
 - **Nivel de Riesgo:** Auditoría de Seguridad.
-- **Descripción:** Evalúa la flota o un router específico contra la base de datos de firmas CVE conocidas de MikroTik RouterOS v7. Retorna vulnerabilidades activas, puntuación CVSS máxima y versión target recomendada.
+- **Descripción:** Evalúa la flota o un router específico contra la base de datos de firmas CVE conocidas de MikroTik RouterOS v7 (con soporte **CVSS v4.0 / v3.1 / v3.0 / v2.0**, `cvss_version`, `attack_vector` y `unanalyzed_cves`). Retorna vulnerabilidades activas, puntuación CVSS máxima y versión target recomendada.
 - **Argumentos:**
   - `router_id` (UUID opcional): Si se omite, evalúa el inventario completo del tenant.
 
@@ -402,7 +402,7 @@ Devuelve el catálogo de las 23 herramientas semánticas con sus esquemas JSON d
 - **Descripción:** Consulta el RingBuffer circular en memoria KeyDB (últimos 500 eventos) para un router MikroTik receptor de Syslog BSD. Permite al agente identificar caídas de interfaces (`link down`), errores OSPF o inicios de sesión en tiempo real.
 - **Argumentos:**
   - `router_id` (UUID requerido).
-  - `limit` (entero opcional, entre 1 y 200, por defecto 50).
+  - `limit` (entero opcional, entre `1` y `500`, por defecto `50`).
 
 ---
 
@@ -459,18 +459,25 @@ Devuelve el catálogo de las 23 herramientas semánticas con sus esquemas JSON d
 
 ### 4.1 Configuración para Hermes Agent
 
-En el archivo de manifiesto del agente Hermes (`hermes_agent_config.yaml`):
+En el archivo de manifiesto oficial del agente Hermes (`.agents/skills/rosgrid-noc-operator/configs/hermes_agent.yaml`):
 
 ```yaml
+version: "1.0"
+agent:
+  name: "rosgrid-noc-operator"
+  description: "Operador NOC Autónomo para MikroTik RouterOS v7 con RoSGrid"
+  system_prompt_ref: "../SKILL.md"
+
 mcp_servers:
   rosgrid:
-    url: "https://rosgrid.mi-empresa.com/api/v1/mcp"
-    transport: "http"
+    transport: "streamable_http"
+    url: "https://rosgrid.tu-empresa.com/api/v1/mcp"
     headers:
-      Authorization: "Bearer eyJhbGciOiJIUzI1NiIsIn..."
+      Authorization: "Bearer <TU_TOKEN_MCP_AQUI>"
       Content-Type: "application/json"
-    timeout_seconds: 15
-    rate_limit_per_minute: 30
+    timeout_seconds: 30
+    rate_limit:
+      requests_per_minute: 25
 ```
 
 ### 4.2 Configuración para Claude Desktop / Claude Code (`claude_desktop_config.json`)

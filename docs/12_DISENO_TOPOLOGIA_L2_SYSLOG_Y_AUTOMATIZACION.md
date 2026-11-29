@@ -117,6 +117,8 @@ El catálogo se empaqueta directamente en la imagen de producción (`fastapi/src
     "cve_id": "CVE-2023-32154",
     "title": "Desbordamiento de búfer en IPv6 Router Advertisement",
     "cvss_score": 9.8,
+    "cvss_version": "4.0",
+    "attack_vector": "NETWORK",
     "severity": "CRITICAL",
     "affected_versions_expr": ">=7.0,<7.9.1",
     "fixed_in_version": "7.9.2",
@@ -126,7 +128,7 @@ El catálogo se empaqueta directamente en la imagen de producción (`fastapi/src
 ]
 ```
 
-El cálculo del cruce se realiza en memoria sin sobrecargar la base de datos ni consultar APIs externas.
+El cálculo del cruce se realiza en memoria sin sobrecargar la base de datos y expone por separado los registros pendientes de puntuación en `unanalyzed_cves` (`cvss_version` / `attack_vector`).
 
 ---
 
@@ -270,15 +272,16 @@ flowchart LR
    * `http_request_duration_seconds_bucket{handler, method, le}`: Histograma de latencias HTTP (P50, P95, P99).
    * `http_requests_inprogress{handler, method}`: Peticiones en vuelo concurrentes.
    * `process_resident_memory_bytes` / `process_cpu_seconds_total`: Salud del proceso Python/FastAPI.
-2. **Endpoint 2 — Flota de Routers MikroTik (`GET /api/v1/metrics/fleet`):**
+2. **Endpoint 2 — Flota de Routers MikroTik (`GET /api/v1/metrics/fleet` — 9 Métricas OpenMetrics):**
    * `rosgrid_router_status{tenant_id, router_id, identity, model, ros_version}`: Estado de alcanzabilidad (`1` = `ONLINE`, `0` = `OFFLINE`).
    * `rosgrid_router_cpu_percent{tenant_id, router_id, identity, model, ros_version}`: Uso actual de CPU del router (`0` a `100%`) obtenido de `/rest/system/resource`.
+   * `rosgrid_router_cpu_threshold_percent{tenant_id, router_id, identity, model, ros_version, level="warning|critical"}`: Umbral configurado efectivo de alerta de CPU por router o tenant.
    * `rosgrid_router_memory_usage_ratio{tenant_id, router_id, identity, model, ros_version}`: Proporción de memoria RAM utilizada (`0.0` a `1.0`).
    * `rosgrid_router_uptime_seconds{tenant_id, router_id, identity, model, ros_version}`: Tiempo de actividad continuo en segundos (convertido desde formato RouterOS v7 `1w2d3h4m5s`).
    * `rosgrid_router_temperature_celsius{tenant_id, router_id, identity, model, ros_version}`: Temperatura de CPU o placa en °C desde `/rest/system/health`.
    * `rosgrid_router_voltage_volts{tenant_id, router_id, identity, model, ros_version}`: Voltaje DC de alimentación en voltios desde `/rest/system/health`.
-   * `rosgrid_router_active_cves_count{tenant_id, router_id, identity, model, severity="critical|high"}`: Número de vulnerabilidades CVE detectadas según la versión de RouterOS instalada.
-   * `rosgrid_router_syslog_critical_events_total{tenant_id, router_id, identity, model}`: Total acumulado de eventos críticos Syslog detectados en el RingBuffer.
+   * `rosgrid_router_active_cves_count{tenant_id, router_id, identity, model, ros_version, severity="critical|high"}`: Número de vulnerabilidades CVE detectadas según la versión de RouterOS instalada.
+   * `rosgrid_router_syslog_critical_events_total{tenant_id, router_id, identity, model, ros_version}`: Total acumulado de eventos críticos Syslog detectados en el hash `rg:{tid}:router:{id}:syslog_stats` (TTL 86400s).
    * *(Plantilla de Grafana y Manifiestos)*: Tablero oficial JSON en [`docs/examples/grafana/rosgrid_mikrotik_fleet_dashboard.json`](examples/grafana/rosgrid_mikrotik_fleet_dashboard.json) y reglas de alerta en [`docs/examples/prometheus/rosgrid-alerts.rules.yml`](examples/prometheus/rosgrid-alerts.rules.yml).
 
 ### 7.3. Configuración de `prometheus.yml` y Consultas PromQL para Grafana
@@ -352,7 +355,7 @@ El Hito 23.5 traslada toda la arquitectura de datos efímera a componentes táct
 1. **`FleetCveMatrix.vue` (`/inventory/cves`):**
    * 4 Tarjetas KPI con tipografía numérica alineada (`tabular-nums`) para auditoría inmediata.
    * Filtro reactivo por severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) y búsqueda textual en vivo.
-   * Detalle expandible con descripción de vulnerabilidad en español, vector CVSS v3 y versiones recomendadas.
+   * Detalle expandible con descripción de vulnerabilidad en español, vector **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version`, `attack_vector`), sección de `unanalyzed_cves` y versiones recomendadas.
    * Conexión directa al sincronizador NVD (`POST /api/v1/inventory/cves/sync`) y botón de remediación que enlaza con las operaciones masivas.
 
 2. **`L2TopologyView.vue` (`/topology/l2`):**

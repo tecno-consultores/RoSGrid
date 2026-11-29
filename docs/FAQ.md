@@ -96,7 +96,7 @@ Para evitar la necesidad obligatoria de crear usuarios mediante terminal CLI en 
 1. En la pantalla de login, los técnicos pueden usar el enlace *"Solicitar acceso de operador"*.
 2. El registro crea la cuenta en estado `PENDING_APPROVAL` con acceso bloqueado (`HTTP 403 Forbidden`).
 3. El Superadmin recibe la solicitud en la pestaña *Solicitudes Pendientes* de la vista de usuarios, donde puede evaluar la solicitud, asignarle su rol definitivo (`SUPPORT_L1`, `SUPPORT_L2`, etc.) y aprobarla o rechazarla con un clic.
-4. El Superadmin puede deshabilitar el registro público en cualquier momento mediante el switch táctil en la barra superior (gobernado por la llave `rosgrid:registration_enabled` en KeyDB).
+4. El Superadmin puede deshabilitar el registro público en cualquier momento mediante el switch táctil en la barra superior (gobernado por la llave `rg:config:public_registration_enabled` en KeyDB).
 
 ---
 
@@ -149,7 +149,7 @@ El Superadmin simplemente desactiva el switch **"Módulo ISP & Operaciones de Ca
 
 RoSGrid implementa una sincronización híbrida dual:
 1. Descarga los boletines oficiales de MikroTik Security (`rss.xml`) para identificar parches y correcciones publicadas por el fabricante.
-2. Consulta el conector oficial de **NIST NVD REST API v2.0** para enriquecer cada vulnerabilidad con vectores de métrica CVSS v3.1/v2, rangos CPE auditados y descripciones en español.
+2. Consulta el conector oficial de **NIST NVD REST API v2.0** para enriquecer cada vulnerabilidad con vectores de métrica **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version`, `attack_vector`), listado separado de `unanalyzed_cves`, rangos CPE auditados y descripciones en español.
 3. El motor de compatibilidad descarta automáticamente vulnerabilidades obsoletas pertenecientes en exclusiva a RouterOS v2–v6, evitando falsas alarmas sobre flotas RouterOS v7.
 4. En la interfaz (`/inventory/cves`), los operadores pueden filtrar por origen (`Todas las Fuentes`, `Solo MikroTik`, `Solo NIST NVD`).
 

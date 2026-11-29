@@ -10,9 +10,9 @@ Este manual detalla los requerimientos de infraestructura, la configuración de 
 
 | Escenario de Uso | Routers Gestionados | CPU Mínima | Memoria RAM | Almacenamiento | Motor en Memoria Recomendado |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Laboratorio / PoC** | 1 a 15 routers | 2 vCPU | 4 GB | 20 GB SSD | KeyDB Multi-Hilo (`512 MB`) |
-| **Operador ISP Mediano** | 16 a 150 routers | 4 vCPU | 8 GB | 60 GB NVMe | KeyDB Multi-Hilo (`1 GB`) |
-| **Gran Flota ISP / Telco** | 151 a 500+ routers | 8+ vCPU | 16 GB+ | 150 GB NVMe | DragonflyDB (`2 GB+`, `--proactor_threads=4`) |
+| **Laboratorio / Flota Pequeña** | 1 a 100 routers | 2 vCPU | 4 GB | 30 GB SSD | **KeyDB Multi-Hilo** (`--maxmemory 384mb` / límite `512m`, `--server-threads 2`) |
+| **Operador ISP Mediano** | 101 a 300 routers | 4 vCPU | 8 GB | 60 GB NVMe | **KeyDB Multi-Hilo** (`384 MB`–`1 GB`, `--server-threads 2`) |
+| **Gran Flota ISP / Telco** | > 300 a 2,000+ routers | 8+ vCPU | 16 GB+ | 120+ GB NVMe | **DragonflyDB** (`2 GB+`, `--proactor_threads=4`, Perfil Opcional) |
 
 ### 1.2 Requisitos de Red y Firewall
 
@@ -20,7 +20,7 @@ Este manual detalla los requerimientos de infraestructura, la configuración de 
 - **Acceso a Routers MikroTik:** La red interna de RoSGrid o el host de despliegue debe tener visibilidad IP bidireccional hacia el puerto HTTPS/REST (predeterminado `443` o el puerto personalizado configurado en `api_port` para `/ip/service/www-ssl`) de cada router.
 - **Puertos Expuestos:**
   - `8085/TCP` (`ROSGRID_WEB_PORT=8085`): Interfaz Web y punto de entrada unificado Nginx (`rosgrid-ui`, escuchando internamente en `:8080` sin privilegios `non-root`).
-  - `5514/UDP` (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
+  - `5514/UDP` (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp`, puerto único no privilegiado): Receptor Syslog BSD RFC 3164 de `rosgrid-worker` para eventos en tiempo real desde la flota MikroTik.
   - Las bases de datos PostgreSQL (`5432`) y KeyDB (`6379`) permanecen estrictamente aisladas en la red interna `rosgrid_internal_net` sin mapeo de puertos hacia el host.
 
 ```mermaid
@@ -57,7 +57,7 @@ chmod 600 .env
 | :--- | :--- | :--- | :--- |
 | `ROSGRID_ENV` | String | `production` | Entorno de ejecución (`production`, `qa_test`, `development`). En `production`, Swagger y OpenAPI se ocultan permanentemente. |
 | `ROSGRID_WEB_PORT` | Entero | `8085` | Puerto TCP expuesto en el host donde escucha el proxy inverso Nginx de RoSGrid (mapeado hacia `:8080` interno). |
-| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (puerto único no privilegiado `${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
+| `ROSGRID_SYSLOG_PORT` | Entero | `5514` | Puerto UDP del colector Syslog BSD en `rosgrid-worker` (mapeo `${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp`). |
 | `ROSGRID_INSTALL_DIR` | String | `/opt/rosgrid` | Directorio de destino en el host para instalación remota o standalone desatendida vía curl (`scripts/instalar-rosgrid.sh`). |
 | `POSTGRES_HOST` | String | `rosgrid_db` | Hostname o dirección IP del servidor PostgreSQL 17 (permite conectar clústeres externos o DB administrada). |
 | `POSTGRES_PORT` | Entero | `5432` | Puerto de conexión al servicio PostgreSQL. |
@@ -76,7 +76,8 @@ chmod 600 .env
 | `ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS` | Entero | `600` | Tiempo máximo de inactividad para roles administrativos antes de invalidar la sesión (`10m`, STIG `V-222390`). |
 | `ROSGRID_USER_IDLE_TIMEOUT_SECONDS` | Entero | `900` | Tiempo máximo de inactividad para operadores y técnicos antes de invalidar la sesión (`15m`, STIG `V-222389`). |
 | `ROSGRID_PASSWORD_HISTORY_GENERATIONS` | Entero | `5` | Número de contraseñas históricas impedidas para reutilización (STIG `V-222545`). |
-| `ROSGRID_FORWARDED_ALLOW_IPS` | String | `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | CIDRs de proxies inversos de confianza para resolución de IP cliente (`X-Forwarded-For`). |
+| `ROSGRID_FORWARDED_ALLOW_IPS` | String | `127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | CIDRs IPv4/IPv6 de proxies inversos de confianza para resolución de IP cliente (`X-Forwarded-For`). |
+| `ROSGRID_TRUSTED_PROXIES` | JSON Array | `'["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"]'` | Lista JSON de proxies confiables (envuelta en comillas simples en `.env`) usada por `audit.py` y `security_headers.py`. |
 | `ROSGRID_MIKROTIK_TIMEOUT_SECONDS` | Entero | `10` | Tiempo límite en segundos para llamadas HTTP a la REST API de MikroTik. |
 | `ROSGRID_MIKROTIK_FETCH_VERIFY_TLS` | Booleano | `true` | Exige verificación TLS estricta en descargas `/tool/fetch` hacia repositorios externos/RouterOS (Spec 117). |
 | `ROSGRID_SAFEMODE_ROLLBACK_SECONDS` | Entero | `60` | Tiempo de gracia del *Dead Man's Switch* en MikroTik antes de abortar cambios sin confirmar. |
@@ -96,6 +97,9 @@ chmod 600 .env
 | `ROSGRID_GITHUB_RELEASES_API_URL` | String | `https://api.github.com/repos/tecno-consultores/RoSGrid/releases/latest` | Endpoint oficial de GitHub Releases consultado por `VersionCheckWorker`. |
 | `ROSGRID_VERSION_CHECK_INTERVAL_SECONDS` | Entero | `21600` | Intervalo en segundos entre comprobaciones automáticas de nueva versión (por defecto cada 6 horas). |
 | `ROSGRID_OUTBOUND_ALLOWED_CIDRS` | String | `""` | Lista opcional de CIDRs RFC1918 separados por comas autorizados para colectores SIEM/Webhooks en LAN privada (ej. `10.10.0.0/24`). |
+| `ROSGRID_CVE_PRIMARY_SOURCE` | String | `https://mikrotik.com/supportsec` | Portal oficial primario de boletines de seguridad MikroTik. |
+| `ROSGRID_CVE_RSS_SOURCE` | String | `https://cdn.mikrotik.com/web-assets/supportsec/rss.xml` | Feed RSS oficial de boletines MikroTik Security Advisories. |
+| `ROSGRID_CVE_NVD_SEARCH_SOURCE` | String | `'https://nvd.nist.gov/vuln/search?keyword=mikrotik&resultType=records'` | URL de búsqueda en NIST NVD (envuelta en comillas simples en `.env` por contener `&`). |
 | `ROSGRID_CVE_NVD_API_URL` | String | `https://services.nvd.nist.gov/rest/json/cves/2.0` | URL base del conector oficial NIST NVD REST API v2.0 (Spec 71 / Hito 29.1). |
 | `ROSGRID_CVE_NVD_API_KEY` | String | `None` | API Key opcional de NIST NVD para elevar el rate limit de 5 req/30s a 50 req/30s. |
 | `ROSGRID_CVE_NVD_SYNC_ENABLED` | Booleano | `true` | Conmutador global para activar/desactivar la ingesta cruzada desde NIST NVD v2.0. |
@@ -145,7 +149,7 @@ flowchart TD
 RoSGrid utiliza **KeyDB Multi-Hilo** por defecto en lugar de Redis estándar monohilo. Esto permite procesar ráfagas concurrentes de telemetría provenientes de cientos de routers sin bloquear la cola de peticiones HTTP:
 
 - **Hilos asignados:** `--server-threads 2`
-- **Políticas de memoria:** `--maxmemory 512mb --maxmemory-policy volatile-lru`
+- **Políticas de memoria:** `--maxmemory 384mb --maxmemory-policy volatile-lru` (75% del límite `mem_limit: 512m` en Compose, con contraseña inyectada vía `/tmp/keydb.conf` en `tmpfs` `0400`).
 - **Persistencia en disco:** Deshabilitada (`--appendonly no --save ""`) para garantizar cero latencia I/O en telemetría volátil.
 
 ### 3.2 Activación del Perfil de Alto Rendimiento con DragonflyDB
@@ -158,20 +162,27 @@ En `docker-compose.yml` o `docker-compose.prod.yml`, comenta el servicio `rosgri
   rosgrid-redis:
     image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
     container_name: rosgrid_redis
-    hostname: rosgrid-redis
-    restart: unless-stopped
+    hostname: rosgrid_redis
+    restart: "${restart:-unless-stopped}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "${TZDATA:-America/Caracas}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
     ulimits:
       memlock: -1
-    command: >
-      dragonfly
-      --proactor_threads=4
-      --maxmemory=2gb
-      --requirepass=${REDIS_PASSWORD}
-      --alsologtostderr
+    command:
+      - dragonfly
+      - --proactor_threads=4
+      - --maxmemory=2gb
+      - --requirepass=${REDIS_PASSWORD}
+      - --alsologtostderr
     volumes:
       - rosgrid_redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -403,7 +414,7 @@ RoSGrid utiliza una estrategia dual según la naturaleza del respaldo:
    - **Aislamiento Multi-Tenant:** Cada registro incluye Datos Asociados Autenticados (AAD) vinculados al inquilino (`f"{tenant_id}:{router_id}"`), garantizando que ninguna consulta o tenant rival pueda descifrarlo fuera de su contexto.
    - **Retención y Auditoría:** Administrado por la política `ROSGRID_BACKUP_RETENTION_DAYS` (predeterminado 30 días) y registrado en la bitácora WORM.
 2. **Instantáneas Binarias Nativas RouterOS (`.backup`):**
-   - **Ubicación:** Volumen persistente Docker montado en `/var/lib/rosgrid/backups/` (`rosgrid_backups_storage` en producción o `rosgrid_backups_local` en pruebas locales).
+   - **Ubicación:** Directorio configurable vía `ROSGRID_BACKUPS_DIR` (predeterminado `/var/lib/rosgrid/backups/`, con validación estricta de confinamiento `os.path.realpath` en `backups.py`; el volumen Docker huérfano `rosgrid_backups_storage` fue retirado en `v1.3.0`).
    - **Formato:** Archivos de volcado binario nativo generados directamente por `/system/backup/save` en RouterOS v7.
 
 #### Propuesta y Arquitectura para Almacenamiento en AWS S3 / S3-Compatible

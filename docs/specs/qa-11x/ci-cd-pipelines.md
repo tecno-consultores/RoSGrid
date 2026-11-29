@@ -11,21 +11,23 @@ Este documento describe la arquitectura real de Integración Continua de **RoSGr
 
 ## 2. Workflows Reales Vigentes en `.github/workflows/`
 
-RoSGrid divide la validación automatizada en tres pipelines dedicados (con acciones fijadas por SHA inmutable):
+RoSGrid divide la validación automatizada en cuatro pipelines dedicados (con acciones fijadas por SHA inmutable):
 
 1. **[`.github/workflows/00-iac-audit.yml`](../../../.github/workflows/00-iac-audit.yml):**
    - Ejecuta `./scripts/verificar-secretos.sh` (detección preventiva de credenciales).
    - Ejecuta `./scripts/auditar-infra.sh` (`Trivy` IaC + vulnerabilidades FS en `uv.lock` y `pnpm-lock.yaml`, exigiendo `0 HIGH/CRITICAL`).
 2. **[`.github/workflows/01-backend-qa.yml`](../../../.github/workflows/01-backend-qa.yml):**
-   - Lint y tipado (`ruff check`, `ruff format --check`, `mypy --strict`, `bandit`, `radon`).
-   - Pruebas unitarias aisladas (`pytest -m "not integration" --cov=src --cov-fail-under=95`).
-   - Integración real contra PostgreSQL 17.2 + KeyDB + Alembic (`pytest -m integration`).
+   - Lint y tipado (`ruff check`, `ruff format --check`, `mypy --strict`, `bandit`, `radon`) + `lint_test_antipatterns.py`.
+   - Pruebas unitarias aisladas (`pytest -m "not integration" --cov=src --cov-fail-under=95`) y build+smoke real de `fastapi/Dockerfile`.
+   - Integración real contra PostgreSQL 17.2 + `eqalpha/keydb` + Alembic (`pytest -m integration`).
    - Escenarios BDD Karate API (`fastapi/test/api_test.feature` contra `http://api:8000`).
    - Regeneración efímera de grafos AST Graphify y compuerta `.agents/scripts/certify_task_completion.sh`.
 3. **[`.github/workflows/02-frontend-qa.yml`](../../../.github/workflows/02-frontend-qa.yml):**
-   - Auditoría de dependencias (`pnpm audit --prod`), `vue-tsc --noEmit`, `eslint --max-warnings 0` y `prettier --check`.
+   - Auditoría de dependencias (`pnpm audit --prod`), `vue-tsc --noEmit`, `pnpm lint` completo (`eslint --max-warnings 0`) y `prettier --check`.
    - Pruebas unitarias Vitest (`>= 95%` lines/statements, `>= 78%` branches, `>= 55%` functions) y verificación de `0` componentes `.vue` huérfanos.
-   - Compilación de producción, pruebas E2E + `@axe-core/playwright` (`0` violaciones WCAG 2.1 AA) y Lighthouse CI (`lighthouserc.cjs`, atacando `http://ui-prod:8080`).
+   - Compilación y smoke real de `vue3/Dockerfile` (`nginx -t`, no-root, cabeceras únicas), pruebas E2E + `@axe-core/playwright` (`0` violaciones WCAG 2.1 AA) y Lighthouse CI (`lighthouserc.cjs`, atacando `http://ui-prod:8080`).
+4. **[`.github/workflows/03-e2e-real.yml`](../../../.github/workflows/03-e2e-real.yml):**
+   - Integración E2E full-stack real (Karate API, Karate UI `@smoke`, Playwright real sobre stack completo con `rosgrid-worker` + `webhook_smtp_sink.py`), suite BATS + ShellCheck (`make qa-bats`) y escaneo `trivy image`.
 
 ---
 

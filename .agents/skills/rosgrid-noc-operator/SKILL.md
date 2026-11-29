@@ -194,9 +194,9 @@ Official MikroTik documentation sources for autonomous grounding:
 Before proposing complex configuration changes or diagnosing protocol discrepancies:
 
 1. **Step 1: Search Official Index:**
-   - Call `rosgrid_search_mikrotik_docs(query="...", ask="...", goal="...")` with the specific command menu.
+   - Call `rosgrid_search_mikrotik_docs(query="...")` with the specific command menu (optionally passing `category="..."` and `max_results=5`).
 2. **Step 2: Inspect Official Syntax & Arguments:**
-   - Call `rosgrid_get_mikrotik_doc_topic(doc_path_or_url="...", ask="...", goal="...")` to read exact parameter names, data types, and default values.
+   - Call `rosgrid_get_mikrotik_doc_topic(doc_path_or_url="...")` to read exact parameter names, data types, and default values (optionally passing `max_characters=8000`).
 3. **Step 3: Formulate Mutation with Zero Hallucinations:**
    - Formulate the payload for `rosgrid_propose_network_change` using the verified properties, referencing the official manual URL in the change justification.
 

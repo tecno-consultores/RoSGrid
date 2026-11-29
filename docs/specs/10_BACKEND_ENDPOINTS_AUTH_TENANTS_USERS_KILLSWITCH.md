@@ -39,7 +39,7 @@
   - 423 Locked: `{"detail": "Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intenta en 15 minutos."}`
 
 - **Protección contra Asignación Masiva (*Mass Assignment*):**
-  - Todos los modelos de entrada (`LoginStep1Request`, `RegisterOperatorRequest`, `UserCreate`, `UserUpdate`, etc.) implementan `model_config = ConfigDict(extra="forbid")`, rechazando cualquier atributo adicional enviado por el cliente (como `role`, `is_superuser`, etc.).
+  - Todos los modelos de entrada (`LoginStep1Request`, `RegisterUserRequest`, `CreateUserRequest`, `UpdateUserRequest`, `CreateRouterRequest`, etc.) implementan `model_config = ConfigDict(extra="forbid")`, rechazando cualquier atributo adicional enviado por el cliente (como `role`, `is_superuser`, etc.).
 
 - **Auditoría Forense Inmutable WORM de Autenticación:**
   - Todos los intentos fallidos de inicio de sesión (`LOGIN_FAILED_USER_NOT_FOUND`, `LOGIN_FAILED_INVALID_PASSWORD`, `LOGIN_FAILED_ACCOUNT_LOCKED`, `LOGIN_FAILED_USER_INACTIVE`, `2FA_VERIFICATION_FAILED`) se registran atómicamente en `audit_logs` con su hash encadenado SHA-256, IP y User-Agent del actor.
@@ -51,16 +51,16 @@
 
 ### **1.1B POST /api/v1/auth/register — Auto-Registro Web de Operadores (Maker-Checker)**
 
-- **Acceso:** Público (sujeto al switch global en KeyDB `rosgrid:registration_enabled`). Si está deshabilitado responde HTTP 403 Forbidden.
-- **Request Body (RegisterOperatorRequest):**
+- **Acceso:** Público (sujeto al flag en KeyDB `rg:config:public_registration_enabled` y `rg:{tenant_id}:config:public_registration_enabled`). Si está deshabilitado responde HTTP 403 Forbidden.
+- **Request Body (`RegisterUserRequest`):**
 
 ```json
 {
+  "tenant_slug": "isp-norte",
   "full_name": "Ing. Roberto Díaz",
   "username": "rdiaz",
   "email": "rdiaz@isp.net",
-  "password": "PasswordSeguro2026!",
-  "tenant_id": "01928a00-1111-7000-8000-000000000001"
+  "password": "PasswordSeguro2026!"
 }
 ```
 
@@ -122,19 +122,21 @@
 
 ### **1.5 GET /api/v1/auth/me — Perfil y Permisos de la Sesión Actual**
 
-- **Acceso:** Cualquier usuario autenticado con sesión viva en Redis.
+- **Acceso:** Cualquier usuario autenticado con sesión viva en KeyDB (`typ == "access"`). Si la petición incluye `X-RoSGrid-Passive-Poll: 1`, valida expiración STIG sin renovar `last_activity_at`.
+- **Respuesta (`UserProfileResponse`):** Incluye `id`, `username`, `email`, `full_name`, `role`, `tenant_id`, `tenant_slug`, `tenant_name`, `has_all_routers_access`, `totp_enabled`, `feature_flags_override`, `assigned_router_ids`, `features` (**27 claves exactas de `TENANT_FEATURE_DEFAULTS`** incluyendo `cpu_warning_threshold_pct`, `cpu_critical_threshold_pct`, `cpu_sustained_cycles`), `last_login_at` y `last_login_ip`.
 - **Nota de Compatibilidad Karate Labs:** Además de `/api/v1/auth/me`, el backend expondrá el alias `/users/me` que devuelve HTTP 401 `{"detail": "Not authenticated"}` cuando se invoca sin sesión (para cumplir exactamente el escenario base de `api_test.feature`).
 
 ## **2. Router de Administración de Empresas — Multi-Tenant (/api/v1/tenants)**
 
-- **Rol Requerido:** Exclusivamente `SUPERADMIN_GLOBAL` (cualquier otro rol recibe 403 Forbidden).
+- **Rol Requerido:** `SUPERADMIN_GLOBAL` para creación, listado global y licenciamiento de los 19 módulos booleanos (`TENANT_ADMIN` puede consultar su propio tenant y actualizar sus parámetros self-service en `/tenants/{tenant_id}/features`: `cpu_warning_threshold_pct`, `cpu_critical_threshold_pct`, `cpu_sustained_cycles`, `hq_latitude`, `hq_longitude`, `default_locale` y `onboarding_completed`).
 - **Cabeceras Requeridas en Mutaciones:** `X-CSRF-Token` e `Idempotency-Key`.
 
 | **Método** | **Ruta** | **Descripción** | **Código Éxito** |
 | :--- | :--- | :--- | :---: |
 | GET | `/api/v1/tenants` | Lista paginada de organizaciones (Tenants), estado, cuotas y conteo de routers/usuarios | 200 OK |
 | POST | `/api/v1/tenants` | Crea un nuevo Tenant + su primer usuario `TENANT_ADMIN` inicial en una sola transacción | 201 Created |
-| PATCH | `/api/v1/tenants/{tenant_id}` | Modifica estado (ACTIVE, SUSPENDED, MAINTENANCE), cuotas o default_safemode_seconds | 200 OK |
+| PATCH | `/api/v1/tenants/{tenant_id}` | Modifica estado (ACTIVE, SUSPENDED, MAINTENANCE), cuotas o default_safemode_seconds (`15..300`) | 200 OK |
+| GET/PATCH/PUT | `/api/v1/tenants/{tenant_id}/features` | Consulta o actualiza las 27 claves de `TENANT_FEATURE_DEFAULTS` (módulos exclusivos `SUPERADMIN_GLOBAL`; CPU/HQ/locale self-service `TENANT_ADMIN`) | 200 OK |
 
 ## **3. Router de Usuarios y Asignación de Equipos (/api/v1/users)**
 
@@ -225,9 +227,9 @@ Reemplaza o sincroniza de forma atómica los equipos MikroTik que ese técnico t
 ### **3.7 Switch Global de Auto-Registro: POST y GET /api/v1/users/registration-***
 
 - **GET /api/v1/users/registration-status:**
-  - Retorna `{"registration_enabled": true}` leyendo la llave `rosgrid:registration_enabled` en KeyDB (por defecto `True`).
+  - Retorna `{"registration_enabled": true}` leyendo la llave `rg:config:public_registration_enabled` (o por tenant `rg:{tenant_id}:config:public_registration_enabled`) en KeyDB (por defecto `True`).
 - **POST /api/v1/users/registration-toggle:**
-  - **Roles Permitidos:** `SUPERADMIN_GLOBAL`.
+  - **Roles Permitidos:** `SUPERADMIN_GLOBAL` y `TENANT_ADMIN`.
   - Alterna el estado en KeyDB y audita el evento `REGISTRATION_SWITCH_TOGGLED`.
   - Retorna el nuevo estado booleano.
 
@@ -302,13 +304,18 @@ Permite al **Administrador de Tenant** y al **Supervisor** auditar en tiempo rea
 
 - **Roles Permitidos:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`.
 - **Cabeceras Requeridas:** `X-CSRF-Token`, `Idempotency-Key`.
-- **Query / Body Opcional:** `{"reason": "Fin de turno / Intervención no autorizada en router de borde"}`.
+- **Query Param Opcional:** `?reason=<texto>` (`max_length=255`, persistido en KeyDB y `audit_logs`).
 - **Proceso:**
-  1. Elimina el Hash de sesión y su familia de Refresh Token en Redis.
-  2. Publica el evento `SESSION_KILLED` en `rg:pubsub:events:{tenant_id}` cerrando en el acto cualquier WebSocket abierto por esa sesión.
+  1. Elimina el Hash de sesión y su familia de Refresh Token en KeyDB.
+  2. Publica el evento `SESSION_KILLED` en `rg:pubsub:events:{tenant_id}` bajo el envelope canónico (`{"type": "SESSION_KILLED", "tenant_id": "...", "router_id": null, "payload": {...}, "timestamp": "..."}`) cerrando en el acto cualquier WebSocket abierto por esa sesión (`4401`).
   3. Registra `SESSION_KILLED_BY_ADMIN` en `audit_logs`.
 - **Respuesta:** 200 OK (`{"status": "terminated", "session_id": "..."}`).
 
 ### **4.3 DELETE /api/v1/sessions/user/{user_id}/all — Ejecutar *Kill-Switch* Total + Bloqueo Opcional de Usuario**
 
-- Revoca simultáneamente todas las sesiones activas de ese usuario en todos sus dispositivos y opcionalmente marca `is_locked = True` en PostgreSQL.
+- Revoca simultáneamente todas las sesiones activas de ese usuario (con `?reason=...` opcional e impidiendo que `TENANT_ADMIN` revoque sesiones de `SUPERADMIN_GLOBAL`) y opcionalmente marca `is_locked = True` en PostgreSQL.
+
+### **4.4 POST /api/v1/sessions/heartbeat — Keepalive Exclusivo de Wallboard NOC (`NOC_MONITOR`)**
+
+- **Roles Permitidos:** Exclusivamente `NOC_MONITOR` (cualquier otro rol recibe `403 Forbidden`).
+- **Propósito:** Renueva `last_activity_at` para mantener activa 24/7 la sesión de pantallas Wallboard en `/noc-wallboard` sin exentar a operadores interactivos del idle timeout STIG (`600s`/`900s`).

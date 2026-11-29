@@ -148,6 +148,7 @@ class FakeAsyncRedis:
         self.zsets: dict[str, dict[str, float]] = {}
         self.lists: dict[str, list[str]] = {}
         self.expirations: dict[str, float] = {}
+        self.closed: bool = False
 
     def _purge_if_expired(self, name: str) -> None:
         exp = self.expirations.get(name)
@@ -447,10 +448,7 @@ class FakeAsyncRedis:
         return FakePipeline(self)
 
     async def aclose(self) -> None:
-        self.strings.clear()
-        self.hashes.clear()
-        self.sets.clear()
-        self.zsets.clear()
+        self.closed = True
 
 
 @pytest.fixture(autouse=True)

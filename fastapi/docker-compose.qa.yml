@@ -155,7 +155,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
-    mem_limit: 1536m
+    mem_limit: 3584m
     cpus: 1.5
     depends_on:
       uv-cache-init:

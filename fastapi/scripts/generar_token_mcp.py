@@ -9,21 +9,28 @@ registrando la sesión activa en KeyDB sin requerir interacción web ni códigos
 
 import argparse
 import asyncio
+import ipaddress
 import json
+import os
 import secrets
 import sys
 import time
 import uuid
+from pathlib import Path
 
 import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.core.config import settings
-from src.core.crypto import hash_password
-from src.db.session import set_tenant_context
-from src.models.core import SystemRoleEnum, Tenant, User
-from src.redis_layer.client import get_redis_client
+_APP_ROOT = Path(__file__).resolve().parents[1]
+if str(_APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_APP_ROOT))
+
+from src.core.config import settings  # noqa: E402
+from src.core.crypto import hash_password  # noqa: E402
+from src.db.session import set_tenant_context  # noqa: E402
+from src.models.core import SystemRoleEnum, Tenant, User  # noqa: E402
+from src.redis_layer.client import close_redis_client, get_redis_client  # noqa: E402
 
 DEFAULT_MCP_CIDRS: list[str] = [
     "127.0.0.1/32",
@@ -41,7 +48,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--username", help="Nombre de usuario del Service Account (ej: mcp-agent)", required=True)
     parser.add_argument("--tenant-slug", help="Slug de la organización (opcional)", default=None)
     parser.add_argument(
-        "--expiry-days", help="Días de validez del token (default: 90 días, max: 365)", type=int, default=90
+        "--expiry-days",
+        help="Días de validez del token (default: 90 días, max: 365)",
+        type=int,
+        default=90,
     )
     parser.add_argument(
         "--allowed-cidrs",
@@ -56,15 +66,31 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _parse_and_validate_cidrs(allowed_cidrs: str | None) -> list[str]:
+    if allowed_cidrs is None:
+        return list(DEFAULT_MCP_CIDRS)
+    raw_items = [c.strip() for c in allowed_cidrs.split(",") if c.strip()]
+    if not raw_items:
+        print("[ERROR] --allowed-cidrs no puede estar vacío.", file=sys.stderr)
+        sys.exit(1)
+    validated: list[str] = []
+    for item in raw_items:
+        try:
+            validated.append(str(ipaddress.ip_network(item, strict=False)))
+        except ValueError as exc:
+            print(f"[ERROR] CIDR inválido '{item}': {exc}", file=sys.stderr)
+            sys.exit(1)
+    return validated
+
+
 async def _resolve_or_provision_service_account(
     session: AsyncSession,
     username: str,
     tenant_slug: str | None,
     allowed_cidrs: str | None,
 ) -> tuple[User, Tenant]:
-    cidrs_list = (
-        [c.strip() for c in allowed_cidrs.split(",") if c.strip()] if allowed_cidrs else list(DEFAULT_MCP_CIDRS)
-    )
+    clean_tenant_slug = tenant_slug.strip().lower() if tenant_slug and tenant_slug.strip() else None
+    cidrs_list = _parse_and_validate_cidrs(allowed_cidrs)
 
     stmt = select(User).where(User.username == username)
     user_res = await session.execute(stmt)
@@ -72,17 +98,16 @@ async def _resolve_or_provision_service_account(
     if isinstance(raw_rows, (list, tuple)):
         matched_users = list(raw_rows)
         if len(matched_users) > 1:
-            if not tenant_slug:
+            if not clean_tenant_slug:
                 print(
-                    f"[ERROR] Existen múltiples usuarios '{username}' en distintas organizaciones; especifique --tenant-slug.",
+                    f"[ERROR] Existen múltiples usuarios '{username}' en distintas organizaciones; "
+                    "especifique --tenant-slug.",
                     file=sys.stderr,
                 )
                 sys.exit(1)
-            t_obj = (
-                await session.execute(select(Tenant).where(Tenant.slug == tenant_slug.strip().lower()))
-            ).scalar_one_or_none()
+            t_obj = (await session.execute(select(Tenant).where(Tenant.slug == clean_tenant_slug))).scalar_one_or_none()
             if not t_obj:
-                print(f"[ERROR] Organización '{tenant_slug}' no encontrada.", file=sys.stderr)
+                print(f"[ERROR] Organización '{clean_tenant_slug}' no encontrada.", file=sys.stderr)
                 sys.exit(1)
             user = next((u for u in matched_users if u.tenant_id == t_obj.id), None)
         else:
@@ -95,8 +120,11 @@ async def _resolve_or_provision_service_account(
         if not tenant:
             print(f"[ERROR] Organización asociada a '{username}' no encontrada.", file=sys.stderr)
             sys.exit(1)
-        if tenant_slug and tenant.slug != tenant_slug:
-            print(f"[ERROR] El usuario pertenece al tenant '{tenant.slug}', no a '{tenant_slug}'.", file=sys.stderr)
+        if clean_tenant_slug and tenant.slug != clean_tenant_slug:
+            print(
+                f"[ERROR] El usuario pertenece al tenant '{tenant.slug}', no a '{clean_tenant_slug}'.",
+                file=sys.stderr,
+            )
             sys.exit(1)
 
         if user.role != SystemRoleEnum.SERVICE_ACCOUNT:
@@ -134,14 +162,17 @@ async def _resolve_or_provision_service_account(
                 await session.refresh(svc_user)
             user = svc_user
     else:
-        if tenant_slug:
-            tenant = (await session.execute(select(Tenant).where(Tenant.slug == tenant_slug))).scalar_one_or_none()
+        if clean_tenant_slug:
+            tenant = (
+                await session.execute(select(Tenant).where(Tenant.slug == clean_tenant_slug))
+            ).scalar_one_or_none()
         else:
             tenant = (await session.execute(select(Tenant).limit(1))).scalar_one_or_none()
 
         if not tenant:
             print(
-                f"[ERROR] No se encontró la organización '{tenant_slug or 'principal'}' para aprovisionar '{username}'.",
+                f"[ERROR] No se encontró la organización '{clean_tenant_slug or 'principal'}' "
+                f"para aprovisionar '{username}'.",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -179,13 +210,13 @@ async def _resolve_or_provision_service_account(
     return user, tenant
 
 
-async def generate_mcp_token(
+async def _generate_mcp_token_details(
     session: AsyncSession,
     username: str,
     tenant_slug: str | None,
     expiry_days: int,
     allowed_cidrs: str | None = None,
-) -> tuple[str, str, str, str]:
+) -> tuple[str, str, str, str, str]:
     user, tenant = await _resolve_or_provision_service_account(
         session=session,
         username=username,
@@ -254,7 +285,24 @@ async def generate_mcp_token(
         "exp": now + ttl_seconds,
     }
     token = jwt.encode(payload, settings.ROSGRID_JWT_SECRET_KEY, algorithm="HS256")
-    return token, tenant.slug, user.role.value, session_id
+    return token, tenant.slug, user.role.value, session_id, user.username
+
+
+async def generate_mcp_token(
+    session: AsyncSession,
+    username: str,
+    tenant_slug: str | None,
+    expiry_days: int,
+    allowed_cidrs: str | None = None,
+) -> tuple[str, str, str, str]:
+    token, tslug, role, session_id, _real_username = await _generate_mcp_token_details(
+        session=session,
+        username=username,
+        tenant_slug=tenant_slug,
+        expiry_days=expiry_days,
+        allowed_cidrs=allowed_cidrs,
+    )
+    return token, tslug, role, session_id
 
 
 async def main() -> None:
@@ -268,7 +316,7 @@ async def main() -> None:
     try:
         async with session_factory() as session:
             await set_tenant_context(session, None, is_superadmin=True)
-            token, tslug, role, sid = await generate_mcp_token(
+            token, tslug, role, sid, real_username = await _generate_mcp_token_details(
                 session=session,
                 username=args.username,
                 tenant_slug=args.tenant_slug,
@@ -280,10 +328,11 @@ async def main() -> None:
                 print(token)
                 return
 
+            web_port = os.getenv("ROSGRID_WEB_PORT", os.getenv("ROSGRID_HTTP_PORT", "8085"))
             print("==============================================================================")
             print("      🤖 Token de Servicio MCP Generado Exitosamente para Agente IA          ")
             print("==============================================================================")
-            print(f"  • Usuario (SERVICE_ACCOUNT): {args.username}")
+            print(f"  • Usuario (SERVICE_ACCOUNT): {real_username}")
             print(f"  • Organización (Tenant):     {tslug}")
             print(f"  • Rol Validado:              {role}")
             print(f"  • ID de Sesión en KeyDB:     {sid}")
@@ -293,15 +342,19 @@ async def main() -> None:
             print(f"Authorization: Bearer {token}")
             print("------------------------------------------------------------------------------")
             print("Ejemplo de configuración en Claude Desktop (claude_desktop_config.json):")
-            print('  "rosgrid": {')
+            print('  "rosgrid-noc": {')
             print('    "command": "npx",')
-            print('    "args": ["-y", "@modelcontextprotocol/server-fetch", "http://localhost:8000/api/v1/mcp"],')
-            print('    "env": {')
-            print(f'      "AUTHORIZATION": "Bearer {token}"')
-            print("    }")
+            print('    "args": [')
+            print('      "-y",')
+            print('      "mcp-remote",')
+            print(f'      "http://localhost:{web_port}/api/v1/mcp",')
+            print('      "--header",')
+            print(f'      "Authorization: Bearer {token}"')
+            print("    ]")
             print("  }")
             print("==============================================================================")
     finally:
+        await close_redis_client()
         await engine.dispose()
 
 

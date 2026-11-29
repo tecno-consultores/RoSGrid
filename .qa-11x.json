@@ -9,7 +9,7 @@
   ],
   "governanceDocs": {
     ".agents/boundaries.json": "enabled",
-    "architecture/calm.json": "enabled",
+    "architecture/rosgrid.calm.json": "enabled",
     "docs/adr/0001-record-architecture-decisions.md": "enabled",
     ".github/CODEOWNERS": "enabled"
   },

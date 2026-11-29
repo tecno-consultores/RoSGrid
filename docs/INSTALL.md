@@ -8,13 +8,14 @@ Este documento detalla los requisitos técnicos y el procedimiento paso a paso p
 
 ### 1.1 Requisitos del Servidor Anfitrión (Host Docker)
 
-| Recurso | Estándar con **KeyDB** (Hasta 300 Routers) | Alta Escala con **DragonflyDB** (300 a 2,000+ Routers) |
-| :--- | :--- | :--- |
-| **Sistema Operativo** | Linux 64-bit (Ubuntu 24.04 / 26.04 LTS, Debian 12+) | Ubuntu Server 24.04 / 26.04 LTS (Kernel `>= 6.2` con soporte `io_uring`) |
-| **CPU** | 2 a 4 vCPU (`x86_64` / `amd64`) | 8+ vCPU (`x86_64` / `amd64`) |
-| **Memoria RAM** | **4 GB a 8 GB RAM** (KeyDB consume ~35 MB en reposo) | **16 GB+ RAM** (DragonflyDB pre-reserva memoria por cada hilo de CPU) |
-| **Almacenamiento** | 20 GB SSD (NVMe recomendado) | 80 GB+ NVMe (para retención de backups `.rsc` y bitácora WORM con índice `BRIN`) |
-| **Motor de Contenedores** | Docker Engine `>= 24.0` + Docker Compose `v2.20+` | Docker Engine `>= 26.0` + Docker Compose `v2.27+` |
+| Escenario de Uso | Routers Gestionados | CPU Mínima | Memoria RAM | Almacenamiento | Motor en Memoria Recomendado |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Laboratorio / Flota Pequeña** | 1 a 100 routers | 2 vCPU | 4 GB RAM | 30 GB SSD | **KeyDB Multi-Hilo** (`--maxmemory 384mb` / límite `512m`, `--server-threads 2`, Predeterminado) |
+| **Operador ISP Mediano** | 101 a 300 routers | 4 vCPU | 8 GB RAM | 60 GB NVMe | **KeyDB Multi-Hilo** (`384 MB`–`1 GB`, `--server-threads 2`, Predeterminado) |
+| **Gran Flota ISP / Telco** | > 300 a 2,000+ routers | 8+ vCPU | 16 GB+ RAM | 120+ GB NVMe | **DragonflyDB** (`2 GB+`, `--proactor_threads=4`, Perfil Opcional) |
+
+- **Sistema Operativo:** Linux 64-bit (Ubuntu 24.04 / 26.04 LTS, Debian 12+; para DragonflyDB recomendado Kernel `>= 6.2` con soporte `io_uring`).
+- **Motor de Contenedores:** Docker Engine `>= 24.0` + Docker Compose `v2.20+` (`>= 26.0` / `v2.27+` recomendado para DragonflyDB).
 
 ### 1.2 Requisitos en los Equipos MikroTik y Puertos de Red
 
@@ -22,7 +23,7 @@ Este documento detalla los requisitos técnicos y el procedimiento paso a paso p
 - **Conectividad de Red:** El contenedor `rosgrid-api` y `rosgrid-worker` deben alcanzar la IP de gestión de cada MikroTik por el puerto **TCP `443`** (o el puerto personalizado asignado a `/ip/service/www-ssl`).
 - **Puertos Expuestos en el Servidor RoSGrid:**
   - **`8085/TCP`** (`ROSGRID_WEB_PORT=8085` mapeado hacia `:8080` interno de Nginx non-root): Acceso a la Consola Web y `/api/v1/mcp`.
-  - **`5514/UDP`** (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`, puerto único no privilegiado): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
+  - **`5514/UDP`** (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp`, puerto único no privilegiado): Recepción de eventos Syslog BSD RFC 3164 en vivo desde la flota MikroTik.
 - **Reloj Sincronizado (NTP):** Tanto el servidor host de RoSGrid como los operadores deben tener la hora sincronizada vía NTP para la validación de códigos **2FA TOTP (RFC 6238)**.
 
 ---
@@ -195,7 +196,7 @@ Para superar la limitación mono-hilo de Redis tradicional en el bus `Pub/Sub` d
 
 ### ¿Cuándo y cómo cambiar al Perfil de Alto Rendimiento con DragonflyDB?
 
-**Recomendación oficial:** Utiliza **KeyDB** a menos que tu entorno opere una flota masiva (**más de 300 a 500 routers MikroTik con decenas de operadores y pantallas NOC conectadas simultáneamente a gráficas en vivo**) sobre un servidor dedicado con **16 GB+ de RAM**.
+**Recomendación oficial:** Utiliza **KeyDB** para entornos de 1 a 300 routers, y considera activar **DragonflyDB** solo cuando operes una flota masiva (**más de 300 a 2,000+ routers MikroTik con decenas de operadores y pantallas NOC conectadas simultáneamente a gráficas en vivo**) sobre un servidor dedicado con **16 GB+ de RAM**.
 
 Si tu operación requiere el motor *Shared-Nothing* sobre `io_uring` de **DragonflyDB**, reemplaza el bloque del servicio `rosgrid-redis` en tu `docker-compose.prod.yml` por el siguiente perfil (no requiere ningún cambio en el código de FastAPI):
 
@@ -203,19 +204,29 @@ Si tu operación requiere el motor *Shared-Nothing* sobre `io_uring` de **Dragon
   rosgrid-redis:
     image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2
     container_name: rosgrid_redis
-    restart: unless-stopped
+    hostname: rosgrid_redis
+    restart: "${restart:-unless-stopped}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: "${TZDATA:-America/Caracas}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
     ulimits:
       memlock: -1
-    command: >
-      dragonfly
-      --proactor_threads=4
-      --maxmemory=2gb
-      --requirepass=${REDIS_PASSWORD}
-      --alsologtostderr
+    command:
+      - dragonfly
+      - --proactor_threads=4
+      - --maxmemory=2gb
+      - --requirepass=${REDIS_PASSWORD}
+      - --alsologtostderr
+    volumes:
+      - rosgrid_redis_data:/data
     networks:
       - rosgrid_internal_net
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5

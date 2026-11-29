@@ -11,18 +11,25 @@ import argparse
 import asyncio
 import getpass
 import hashlib
+import os
 import secrets
 import sys
 import uuid
+from pathlib import Path
 
 import pyotp
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.core.config import settings
-from src.core.crypto import encrypt_aes_gcm, hash_password, validate_stig_password_complexity
-from src.db.session import set_tenant_context
-from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
+_APP_ROOT = Path(__file__).resolve().parents[1]
+if str(_APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_APP_ROOT))
+
+from src.core.audit import write_audit_log  # noqa: E402
+from src.core.config import settings  # noqa: E402
+from src.core.crypto import encrypt_aes_gcm, hash_password, validate_stig_password_complexity  # noqa: E402
+from src.db.session import set_tenant_context  # noqa: E402
+from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -34,6 +41,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--username", help="Nombre de usuario del Super Administrador", default=None)
     parser.add_argument("--email", help="Correo electrónico corporativo del Super Administrador", default=None)
     parser.add_argument("--password", help="Contraseña segura (mínimo 15 caracteres)", default=None)
+    parser.add_argument(
+        "--password-stdin",
+        help="Leer la contraseña segura desde stdin (mínimo 15 caracteres, evita exponerla en argv)",
+        action="store_true",
+    )
     parser.add_argument("--full-name", help="Nombre completo del Super Administrador", default=None)
     parser.add_argument("--check-only", help="Solo verificar si el sistema ya está inicializado", action="store_true")
     return parser.parse_args()
@@ -98,6 +110,24 @@ async def create_superadmin(
         has_all_routers_access=True,
     )
     session.add(admin_user)
+    await session.flush()
+    await write_audit_log(
+        session=session,
+        tenant_id=tenant.id,
+        actor_user_id=admin_user.id,
+        actor_username=admin_user.username,
+        actor_role=SystemRoleEnum.SUPERADMIN_GLOBAL,
+        actor_ip="127.0.0.1",
+        actor_user_agent="RoSGrid-CLI/crear_admin",
+        event_category="AUTHENTICATION",
+        event_action="SUPERADMIN_CREATED",
+        status_code=201,
+        after_state={
+            "tenant_slug": tenant.slug,
+            "username": admin_user.username,
+            "role": SystemRoleEnum.SUPERADMIN_GLOBAL.value,
+        },
+    )
     await session.commit()
     await session.refresh(tenant)
     await session.refresh(admin_user)
@@ -131,33 +161,67 @@ async def main() -> None:
             print("          🛡️ Asistente de Inicialización de Super Administrador RoSGrid        ")
             print("==============================================================================")
 
-            tenant_name = args.tenant_name or input("Nombre de la Organización Principal [Empresa Principal]: ").strip()
+            is_tty = sys.stdin.isatty()
+            tenant_name = args.tenant_name or (
+                input("Nombre de la Organización Principal [Empresa Principal]: ").strip() if is_tty else ""
+            )
             tenant_name = tenant_name or "Empresa Principal"
 
-            tenant_slug = args.tenant_slug or input("Slug único de la Organización [master]: ").strip().lower()
-            tenant_slug = tenant_slug or "master"
+            tenant_slug = args.tenant_slug or (
+                input("Slug único de la Organización [master]: ").strip().lower() if is_tty else ""
+            )
+            tenant_slug = (tenant_slug or "master").strip().lower()
 
-            username = args.username or input("Nombre de usuario del Super Administrador [superadmin]: ").strip()
+            username = args.username or (
+                input("Nombre de usuario del Super Administrador [superadmin]: ").strip() if is_tty else ""
+            )
             username = username or "superadmin"
 
-            email = args.email or input("Correo electrónico del Super Administrador [admin@rosgrid.local]: ").strip()
+            email = args.email or (
+                input("Correo electrónico del Super Administrador [admin@rosgrid.local]: ").strip() if is_tty else ""
+            )
             email = email or "admin@rosgrid.local"
 
-            full_name = (
-                args.full_name or input("Nombre completo del Super Administrador [Super Administrador]: ").strip()
+            full_name = args.full_name or (
+                input("Nombre completo del Super Administrador [Super Administrador]: ").strip() if is_tty else ""
             )
             full_name = full_name or "Super Administrador"
 
-            password = args.password
-            while True:
-                if password:
-                    ok_pwd, pwd_err = validate_stig_password_complexity(password)
-                    if ok_pwd:
-                        break
-                    print(f"[ERROR] {pwd_err}")
-                password = getpass.getpass(
-                    "Contraseña del Super Administrador (mínimo 15 caracteres, mayús/minús/número/símbolo): "
-                )
+            env_password = os.getenv("ROSGRID_ADMIN_PASSWORD")
+            non_interactive = bool(
+                args.password_stdin or args.password is not None or env_password is not None or not is_tty
+            )
+
+            if args.password_stdin:
+                password = sys.stdin.readline().rstrip("\r\n")
+            elif args.password is not None:
+                password = str(args.password)
+            elif env_password is not None:
+                password = env_password
+            else:
+                password = None
+
+            if non_interactive:
+                if not password:
+                    print(
+                        "[ERROR] Se requiere contraseña válida vía --password-stdin, ROSGRID_ADMIN_PASSWORD o --password en modo no interactivo.",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                ok_pwd, pwd_err = validate_stig_password_complexity(password)
+                if not ok_pwd:
+                    print(f"[ERROR] {pwd_err}", file=sys.stderr)
+                    sys.exit(1)
+            else:
+                while True:
+                    if password:
+                        ok_pwd, pwd_err = validate_stig_password_complexity(password)
+                        if ok_pwd:
+                            break
+                        print(f"[ERROR] {pwd_err}")
+                    password = getpass.getpass(
+                        "Contraseña del Super Administrador (mínimo 15 caracteres, mayús/minús/número/símbolo): "
+                    )
 
             print("\nAprovisionando organización y Super Administrador...")
             tenant, user, totp_secret, backup_codes = await create_superadmin(

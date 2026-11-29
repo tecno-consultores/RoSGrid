@@ -5,7 +5,11 @@
   "type": "module",
   "author": "Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)",
   "license": "GPL-3.0-only",
-  "description": "Plantilla de referencia Frontend RoSGrid (Vue 3 + TypeScript + Node 26 + pnpm + QA 11X)",
+  "description": "Consola Web Centralizada Multi-Tenant para Flotas MikroTik RouterOS v7+ (Vue 3 + TS + Pinia)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sinfallas/rosgrid.git"
+  },
   "packageManager": "pnpm@9.15.4",
   "engines": {
     "node": ">=26.0.0",
@@ -20,7 +24,7 @@
     "lint": "eslint . --ext .vue,.js,.ts --max-warnings 0",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "mutate": "stryker run",
+    "mutate": "sh -c 'if ! command -v ps >/dev/null 2>&1; then mkdir -p /tmp/qa-bin && cp ./scripts/qa-ps-shim.sh /tmp/qa-bin/ps && chmod +x /tmp/qa-bin/ps && PATH=\"/tmp/qa-bin:$PATH\"; fi; exec stryker run \"$@\"' --",
     "audit:deps": "pnpm audit --prod",
     "test:e2e": "playwright test",
     "test:perf": "lhci autorun --config=./lighthouserc.cjs"

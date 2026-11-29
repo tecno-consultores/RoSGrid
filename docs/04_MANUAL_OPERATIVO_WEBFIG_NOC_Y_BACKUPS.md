@@ -199,7 +199,7 @@ flowchart TD
 
     subgraph "Backend Pub/Sub (KeyDB)"
         AlertQueue["Worker de Alertas"]
-        KeyDBPubSub["Canal rg:tenant_id:events"]
+        KeyDBPubSub["Canal rg:pubsub:events:{tenant_id}"]
     end
 
     subgraph "NOC Wallboard (Pantalla Gigante)"
@@ -239,8 +239,8 @@ flowchart TD
 
 ### 9.2 Matriz de Vulnerabilidades CVE de Flota (`FleetCveMatrix.vue` en `/inventory/cves`)
 
-- **Evaluación Local Zero-Leak:** Cruce proactivo del catálogo oficial embebido contra las versiones RouterOS instaladas en la flota sin enviar telemetría a la nube externa.
-- **Tarjetas KPI y Filtro de Severidad:** Muestra el recuento de routers evaluados, vulnerables y críticos, junto con la versión de firmware recomendada. Permite filtrar por severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`).
+- **Evaluación Local Zero-Leak + NIST NVD v2.0:** Cruce proactivo del catálogo dual (MikroTik Security + NIST NVD v2.0 con **CVSS v4.0 / v3.1 / v3.0 / v2.0**, `cvss_version`, `attack_vector` y sección separada de `unanalyzed_cves`) contra las versiones RouterOS instaladas en la flota.
+- **Tarjetas KPI y Filtro de Severidad:** Muestra el recuento de routers evaluados, vulnerables y críticos, junto con la versión de firmware recomendada. Permite filtrar por severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) y origen (`all`, `mikrotik`, `nist_nvd`).
 - **Remediación en 1 Clic:** Botón directo `[ 🚀 Actualizar Flota Afectada ]` que preconfigura el asistente de operaciones masivas.
 
 ### 9.3 Asistente de Actualización Masiva PoE-Aware (`BulkOperationsAndUpdatesView.vue` en `/bulk-ops`)
@@ -248,15 +248,16 @@ flowchart TD
 - **Conmutador PoE-Aware:** Reordena la cola de actualización invirtiendo el DAG de dependencias eléctricas para actualizar primero los dispositivos alimentados (PD) antes que los conmutadores alimentadores (PSE), previniendo apagones accidentales durante el flasheo de firmware.
 - **Circuito Safety Stop:** Monitorea la tasa de fallos post-reinicio y congela automáticamente el lote si se supera el umbral configurado (1%, 2% o 5%), emitiendo alertas inmediatas al NOC.
 
-### 9.4 Catálogo de Plantillas Golden Configs y Enrolamiento Syslog Masivo
+### 9.4 Catálogo de Plantillas Golden Configs (17 Plantillas) y Enrolamiento Syslog Masivo
 
-El asistente de operaciones masivas (`/bulk-ops`) incorpora un catálogo de plantillas de configuración estandarizadas (*Golden Configs*) gobernadas por el motor de **Safe Mode (60s)**:
+El asistente de operaciones masivas (`/bulk-ops`) incorpora un catálogo de **17 plantillas predefinidas estandarizadas (*Golden Configs*)** gobernadas por el motor de **Safe Mode (60s)**:
 
-- **Presets Nativos Disponibles:**
+- **Presets Nativos Destacados (17 en total):**
   1. `CLIENTE_NTP`: Sincronización horaria contra servidores NTP primarios y de respaldo.
   2. `DNS_CORPORATIVO_RESILIENTE`: Servidores DNS locales y de contingencia con caché dimensionada.
   3. `SNMP_V2C_MONITOREO_NOC`: Comunidad SNMP v2c protegida por lista blanca de direcciones IP.
   4. `SYSLOG_CENTRALIZADO_ROSGRID`: Enrolamiento de telemetría Syslog hacia el receptor centralizado de RoSGrid en UDP 5514.
+  *(Además de `ISP_BGP_RPKI_STRICT_VALIDATION`, `ISP_CGNAT_DETERMINISTIC_OVERLOAD`, `ISP_IPV6_DUAL_STACK_PD`, `COPP_CONTROL_PLANE_PROTECTION`, `BCP38_ANTI_SPOOFING_FILTER`, `TCP_MSS_CLAMPING_OPTIMIZER`, `ENTERPRISE_BRIDGE_VLAN_TRUNK_ACCESS`, `QOS_CAKE_SMART_QUEUE`, `SDWAN_WIREGUARD_SITE_TO_SITE`, `NIGHTLY_ENCRYPTED_BACKUP_SFTP`, `ACTUALIZACION_ROUTEROS_Y_FIRMWARE`, `SEGURIDAD_L2_DHCP_SNOOPING_Y_OPTION82` y `HUSO_HORARIO_SISTEMA`).*
 - **Parametrización Dinámica de Syslog:**
   - `rosgrid_server_ip`: Dirección IP alcanzable del servidor RoSGrid (ingresada dinámicamente por el operador).
   - `rosgrid_syslog_port`: Puerto del receptor en KeyDB (por defecto `5514`).

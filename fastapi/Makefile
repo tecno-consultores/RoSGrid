@@ -22,7 +22,7 @@ qa-unit:
 	@echo "🧪 Ejecutando Pruebas Unitarias Aisladas y Cobertura Innegociable >= 95% (Pytest)..."
 	@docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" run --rm -T -u "$(QA_UID):$(QA_GID)" -e HOME=/tmp -e COVERAGE_FILE=/tmp/.coverage -e PYTHONPATH=/app/src $(SERVICE_NAME) bash -c "\
 		uv sync --frozen --all-extras -q && \
-		uv run --frozen pytest -o cache_dir=/tmp/pytest-cache -m 'not integration' --cov=src --cov-fail-under=95 --cov-report=term-missing --cov-report=html:/tmp/htmlcov"
+		uv run --frozen pytest -o cache_dir=/tmp/pytest-cache -o addopts='--strict-markers --import-mode=importlib' -m 'not integration' --cov=src --cov-fail-under=95 --cov-report=term-missing"
 
 qa-integration:
 	@echo "🗄️ Ejecutando Pruebas de Integración Real PostgreSQL 17 / Alembic / RLS..."

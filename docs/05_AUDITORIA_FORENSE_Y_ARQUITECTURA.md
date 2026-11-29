@@ -140,8 +140,8 @@ flowchart TB
         AuditView[ImmutableAuditLogsView.vue]
         HttpService[httpClient.ts / Fetch Interceptor]
         
-        RouterLayout --> Tabs
-        Tabs --> RingBuffer --> CanvasView
+        Tabs --> RouterLayout
+        RouterLayout --> RingBuffer --> CanvasView
         Tabs --> DiffView
         Tabs --> ApprovalsView
         Tabs --> AuditView

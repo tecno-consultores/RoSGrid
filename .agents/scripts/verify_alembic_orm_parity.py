@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-"""Auditoría para prevenir modelos ORM huérfanos sin migración de base de datos.
+"""Auditoría para prevenir deriva entre modelos ORM SQLAlchemy y migraciones Alembic.
 
-Inspecciona modelos SQLAlchemy en src/models/ (o models/), valida que todas las
-tablas declaradas con __tablename__ existan tras aplicar cronológicamente las
-migraciones Alembic (upgrade) y que los revision IDs no superen VARCHAR(32).
+Inspecciona modelos SQLAlchemy en src/models/ (o models/), valida:
+1. Que los revision IDs no superen VARCHAR(32) en PostgreSQL.
+2. Que no existan errores de sintaxis en modelos ORM ni en migraciones Alembic.
+3. Que todas las tablas declaradas con __tablename__ existan tras aplicar cronológicamente
+   las migraciones Alembic (upgrade).
+4. Que ninguna columna eliminada con op.drop_column() / ALTER TABLE ... DROP COLUMN
+   permanezca declarada en los modelos ORM (Spec 94: verify_dropped_columns_not_in_orm).
+5. Que todas las columnas declaradas con mapped_column() / Column() en el ORM existan
+   en las migraciones acumuladas (create_table / add_column / alter_column / op.execute).
 """
 
 from __future__ import annotations
@@ -37,8 +43,32 @@ _SQL_RENAME_RE = re.compile(
     rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_QUALIFIED_TABLE}\s+RENAME\s+TO\s+{_QUALIFIED_TABLE}",
     re.IGNORECASE,
 )
+_SQL_ADD_COL_RE = re.compile(
+    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_QUALIFIED_TABLE}\s+"
+    rf"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?({_IDENT_PART})",
+    re.IGNORECASE,
+)
+_SQL_DROP_COL_RE = re.compile(
+    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_QUALIFIED_TABLE}\s+"
+    rf"DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?({_IDENT_PART})",
+    re.IGNORECASE,
+)
+_SQL_RENAME_COL_RE = re.compile(
+    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_QUALIFIED_TABLE}\s+"
+    rf"RENAME\s+COLUMN\s+({_IDENT_PART})\s+TO\s+({_IDENT_PART})",
+    re.IGNORECASE,
+)
 _SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 _SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+
+
+@dataclass(frozen=True)
+class _MigrationOp:
+    kind: str
+    table: str
+    arg1: str = ""
+    arg2: str = ""
+    columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,7 +76,7 @@ class _MigrationInfo:
     path: Path
     revision: str | None
     down_revisions: tuple[str, ...]
-    ops: tuple[tuple[str, ...], ...]
+    ops: tuple[_MigrationOp, ...]
 
 
 def _resolve_backend_dir(repo_root: Path | None = None) -> Path:
@@ -117,38 +147,6 @@ def _read_text_safe(path: Path) -> str | None:
         return None
 
 
-def _extract_class_tables(cls_node: ast.ClassDef) -> set[str]:
-    tables: set[str] = set()
-    for stmt in cls_node.body:
-        expr = _extract_assigned_expr(stmt, "__tablename__")
-        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-            tables.add(expr.value)
-    return tables
-
-
-def _extract_tables_from_ast(content: str, file_path: Path | None = None) -> set[str]:
-    try:
-        tree = ast.parse(content)
-    except SyntaxError as exc:
-        label = str(file_path) if file_path is not None else "<orm>"
-        raise ValueError(f"Error de sintaxis en modelo ORM '{label}': {exc}") from exc
-    tables: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef):
-            tables.update(_extract_class_tables(node))
-    return tables
-
-
-def get_orm_tables(model_files: list[Path]) -> set[str]:
-    """Extrae nombres de tablas a partir de __tablename__ en los modelos ORM."""
-    tables: set[str] = set()
-    for py_file in model_files:
-        content = _read_text_safe(py_file)
-        if content is not None:
-            tables.update(_extract_tables_from_ast(content, py_file))
-    return tables
-
-
 def _extract_assigned_expr(stmt: ast.stmt, name: str) -> ast.expr | None:
     if isinstance(stmt, ast.Assign):
         if any(isinstance(t, ast.Name) and t.id == name for t in stmt.targets):
@@ -157,6 +155,120 @@ def _extract_assigned_expr(stmt: ast.stmt, name: str) -> ast.expr | None:
         if isinstance(stmt.target, ast.Name) and stmt.target.id == name:
             return stmt.value
     return None
+
+
+def _const_str(expr: ast.expr | None) -> str | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    return None
+
+
+def _call_func_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _extract_sa_column_name(expr: ast.expr) -> str | None:
+    """Extrae el nombre de columna de una llamada sa.Column('name', ...) o Column('name', ...)."""
+    if not isinstance(expr, ast.Call):
+        return None
+    if _call_func_name(expr) != "Column":
+        return None
+    if expr.args:
+        first = _const_str(expr.args[0])
+        if first:
+            return first
+    for kw in expr.keywords:
+        if kw.arg == "name":
+            kw_val = _const_str(kw.value)
+            if kw_val:
+                return kw_val
+    return None
+
+
+def _extract_orm_column_from_stmt(stmt: ast.stmt) -> str | None:
+    """Extrae nombre de columna SQLAlchemy de mapped_column(...) o Column(...)."""
+    attr_name: str | None = None
+    rhs: ast.expr | None = None
+    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+        attr_name = stmt.target.id
+        rhs = stmt.value
+    elif (
+        isinstance(stmt, ast.Assign)
+        and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0], ast.Name)
+    ):
+        attr_name = stmt.targets[0].id
+        rhs = stmt.value
+    if not attr_name or not isinstance(rhs, ast.Call):
+        return None
+    func_name = _call_func_name(rhs)
+    if func_name not in ("mapped_column", "Column"):
+        return None
+    if rhs.args:
+        explicit = _const_str(rhs.args[0])
+        if explicit:
+            return explicit
+    for kw in rhs.keywords:
+        if kw.arg == "name":
+            explicit = _const_str(kw.value)
+            if explicit:
+                return explicit
+    return attr_name
+
+
+def _extract_class_table_and_columns(
+    cls_node: ast.ClassDef,
+) -> tuple[str | None, set[str]]:
+    table_name: str | None = None
+    cols: set[str] = set()
+    for stmt in cls_node.body:
+        expr = _extract_assigned_expr(stmt, "__tablename__")
+        tval = _const_str(expr)
+        if tval is not None:
+            table_name = tval
+            continue
+        col_name = _extract_orm_column_from_stmt(stmt)
+        if col_name:
+            cols.add(col_name)
+    return table_name, cols
+
+
+def _extract_table_columns_from_ast(
+    content: str, file_path: Path | None = None
+) -> dict[str, set[str]]:
+    try:
+        tree = ast.parse(content)
+    except SyntaxError as exc:
+        label = str(file_path) if file_path is not None else "<orm>"
+        raise ValueError(f"Error de sintaxis en modelo ORM '{label}': {exc}") from exc
+    result: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            tname, cols = _extract_class_table_and_columns(node)
+            if tname:
+                result.setdefault(tname, set()).update(cols)
+    return result
+
+
+def get_orm_table_columns(model_files: list[Path]) -> dict[str, set[str]]:
+    """Extrae mapa {tabla: {columnas}} desde los modelos ORM."""
+    all_tables: dict[str, set[str]] = {}
+    for py_file in model_files:
+        content = _read_text_safe(py_file)
+        if content is not None:
+            parsed = _extract_table_columns_from_ast(content, py_file)
+            for tname, cols in parsed.items():
+                all_tables.setdefault(tname, set()).update(cols)
+    return all_tables
+
+
+def get_orm_tables(model_files: list[Path]) -> set[str]:
+    """Extrae nombres de tablas a partir de __tablename__ en los modelos ORM."""
+    return set(get_orm_table_columns(model_files).keys())
 
 
 def _expr_to_str_tuple(expr: ast.expr | None) -> tuple[str, ...]:
@@ -190,18 +302,21 @@ def _iter_calls_in_order(node: ast.AST) -> Iterator[ast.Call]:
         yield from _iter_calls_in_order(child)
 
 
-def _const_str(expr: ast.expr) -> str | None:
-    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-        return expr.value
-    return None
-
-
 def _call_str_arg(call: ast.Call, pos: int, kw_name: str) -> str | None:
     if len(call.args) > pos:
         return _const_str(call.args[pos])
     for kw in call.keywords:
         if kw.arg == kw_name:
             return _const_str(kw.value)
+    return None
+
+
+def _call_expr_arg(call: ast.Call, pos: int, kw_name: str) -> ast.expr | None:
+    if len(call.args) > pos:
+        return call.args[pos]
+    for kw in call.keywords:
+        if kw.arg == kw_name:
+            return kw.value
     return None
 
 
@@ -226,25 +341,53 @@ def _unquote_ident(raw: str) -> str:
     return raw.strip().strip('"').strip("`")
 
 
-def _extract_sql_ops(sql: str) -> list[tuple[str, ...]]:
+def _extract_sql_ops(sql: str) -> list[_MigrationOp]:
     without_block = _SQL_BLOCK_COMMENT_RE.sub(" ", sql)
     cleaned = _SQL_LINE_COMMENT_RE.sub("", without_block)
-    positioned: list[tuple[int, tuple[str, ...]]] = []
+    positioned: list[tuple[int, _MigrationOp]] = []
     for match in _SQL_DDL_RE.finditer(cleaned):
         action = match.group(1).lower()
         table_name = _unquote_ident(match.group(2))
         if table_name:
-            positioned.append((match.start(), (action, table_name)))
+            kind = "create_table" if action == "create" else "drop_table"
+            positioned.append((match.start(), _MigrationOp(kind=kind, table=table_name)))
     for match in _SQL_RENAME_RE.finditer(cleaned):
         old_name = _unquote_ident(match.group(1))
         new_name = _unquote_ident(match.group(2))
         if old_name and new_name:
-            positioned.append((match.start(), ("rename", old_name, new_name)))
+            positioned.append(
+                (match.start(), _MigrationOp(kind="rename_table", table=old_name, arg1=new_name))
+            )
+    for match in _SQL_ADD_COL_RE.finditer(cleaned):
+        table_name = _unquote_ident(match.group(1))
+        col_name = _unquote_ident(match.group(2))
+        if table_name and col_name:
+            positioned.append(
+                (match.start(), _MigrationOp(kind="add_column", table=table_name, arg1=col_name))
+            )
+    for match in _SQL_DROP_COL_RE.finditer(cleaned):
+        table_name = _unquote_ident(match.group(1))
+        col_name = _unquote_ident(match.group(2))
+        if table_name and col_name:
+            positioned.append(
+                (match.start(), _MigrationOp(kind="drop_column", table=table_name, arg1=col_name))
+            )
+    for match in _SQL_RENAME_COL_RE.finditer(cleaned):
+        table_name = _unquote_ident(match.group(1))
+        old_col = _unquote_ident(match.group(2))
+        new_col = _unquote_ident(match.group(3))
+        if table_name and old_col and new_col:
+            positioned.append(
+                (
+                    match.start(),
+                    _MigrationOp(kind="rename_column", table=table_name, arg1=old_col, arg2=new_col),
+                )
+            )
     positioned.sort(key=lambda item: item[0])
     return [op for _, op in positioned]
 
 
-def _extract_execute_ops(call: ast.Call) -> list[tuple[str, ...]]:
+def _extract_execute_ops(call: ast.Call) -> list[_MigrationOp]:
     arg: ast.expr | None = call.args[0] if call.args else None
     if arg is None:
         arg = next(
@@ -266,26 +409,54 @@ def _op_method_name(call: ast.Call) -> str | None:
     return None
 
 
-def _extract_op_call(call: ast.Call) -> list[tuple[str, ...]]:
+def _extract_op_call(call: ast.Call) -> list[_MigrationOp]:
     method = _op_method_name(call)
-    if method in ("create_table", "drop_table"):
+    if method == "create_table":
         tbl = _call_str_arg(call, 0, "table_name")
-        action = "create" if method == "create_table" else "drop"
-        return [(action, tbl)] if tbl else []
+        if not tbl:
+            return []
+        cols: list[str] = []
+        for arg in call.args[1:]:
+            cname = _extract_sa_column_name(arg)
+            if cname:
+                cols.append(cname)
+        return [_MigrationOp(kind="create_table", table=tbl, columns=tuple(cols))]
+    if method == "drop_table":
+        tbl = _call_str_arg(call, 0, "table_name")
+        return [_MigrationOp(kind="drop_table", table=tbl)] if tbl else []
     if method == "rename_table":
         old = _call_str_arg(call, 0, "old_table_name")
         new = _call_str_arg(call, 1, "new_table_name")
-        return [("rename", old, new)] if old and new else []
+        return [_MigrationOp(kind="rename_table", table=old, arg1=new)] if old and new else []
+    if method == "add_column":
+        tbl = _call_str_arg(call, 0, "table_name")
+        col_expr = _call_expr_arg(call, 1, "column")
+        cname = _extract_sa_column_name(col_expr) if col_expr is not None else None
+        return [_MigrationOp(kind="add_column", table=tbl, arg1=cname)] if tbl and cname else []
+    if method == "drop_column":
+        tbl = _call_str_arg(call, 0, "table_name")
+        cname = _call_str_arg(call, 1, "column_name")
+        return [_MigrationOp(kind="drop_column", table=tbl, arg1=cname)] if tbl and cname else []
+    if method == "alter_column":
+        tbl = _call_str_arg(call, 0, "table_name")
+        old_col = _call_str_arg(call, 1, "column_name")
+        new_col = next(
+            (_const_str(kw.value) for kw in call.keywords if kw.arg == "new_column_name"),
+            None,
+        )
+        if tbl and old_col and new_col:
+            return [_MigrationOp(kind="rename_column", table=tbl, arg1=old_col, arg2=new_col)]
+        return []
     if method == "execute":
         return _extract_execute_ops(call)
     return []
 
 
-def _extract_upgrade_ops(module: ast.Module) -> tuple[tuple[str, ...], ...]:
+def _extract_upgrade_ops(module: ast.Module) -> tuple[_MigrationOp, ...]:
     upgrade_node = _find_upgrade_node(module)
     if upgrade_node is None:
         return ()
-    ops: list[tuple[str, ...]] = []
+    ops: list[_MigrationOp] = []
     for call in _iter_calls_in_order(upgrade_node):
         ops.extend(_extract_op_call(call))
     return tuple(ops)
@@ -311,10 +482,10 @@ def _parse_migration_file(mig_file: Path) -> _MigrationInfo | None:
         return None
     try:
         module = ast.parse(content, filename=str(mig_file))
-    except SyntaxError:
-        rev_match = _REV_RE.search(content)
-        rev = rev_match.group(1) if rev_match else None
-        return _MigrationInfo(path=mig_file, revision=rev, down_revisions=(), ops=())
+    except SyntaxError as exc:
+        raise ValueError(
+            f"Error de sintaxis en migración Alembic '{mig_file.name}': {exc}"
+        ) from exc
     revision, down_revisions = _extract_revision_meta(module)
     ops = _extract_upgrade_ops(module)
     return _MigrationInfo(
@@ -370,33 +541,85 @@ def _order_migrations(records: list[_MigrationInfo]) -> list[_MigrationInfo]:
     return [records[i] for i in ordered_indices]
 
 
-def _apply_migration_ops(tables: set[str], ops: tuple[tuple[str, ...], ...]) -> None:
+def _apply_migration_ops(
+    table_columns: dict[str, set[str]],
+    dropped_columns: set[tuple[str, str]],
+    ops: tuple[_MigrationOp, ...],
+) -> None:
     for op in ops:
-        kind = op[0]
-        if kind == "create":
-            tables.add(op[1])
-        elif kind == "drop":
-            tables.discard(op[1])
-        elif kind == "rename":
-            tables.discard(op[1])
-            tables.add(op[2])
+        if op.kind == "create_table":
+            cols = table_columns.setdefault(op.table, set())
+            cols.update(op.columns)
+            for col in op.columns:
+                dropped_columns.discard((op.table, col))
+        elif op.kind == "drop_table":
+            table_columns.pop(op.table, None)
+            for t, c in list(dropped_columns):
+                if t == op.table:
+                    dropped_columns.discard((t, c))
+        elif op.kind == "rename_table":
+            old_cols = table_columns.pop(op.table, set())
+            table_columns.setdefault(op.arg1, set()).update(old_cols)
+            for t, c in list(dropped_columns):
+                if t == op.table:
+                    dropped_columns.discard((t, c))
+                    dropped_columns.add((op.arg1, c))
+        elif op.kind == "add_column":
+            table_columns.setdefault(op.table, set()).add(op.arg1)
+            dropped_columns.discard((op.table, op.arg1))
+        elif op.kind == "drop_column":
+            if op.table in table_columns:
+                table_columns[op.table].discard(op.arg1)
+            dropped_columns.add((op.table, op.arg1))
+        elif op.kind == "rename_column":
+            cols = table_columns.setdefault(op.table, set())
+            cols.discard(op.arg1)
+            cols.add(op.arg2)
+            if (op.table, op.arg1) in dropped_columns:
+                dropped_columns.discard((op.table, op.arg1))
+                dropped_columns.add((op.table, op.arg2))
 
 
-def get_migrated_tables(migrations_dir: Path | None) -> set[str]:
-    """Extrae tablas activas tras aplicar cronológicamente upgrade()."""
+def _compute_migrated_schema(
+    migrations_dir: Path | None,
+) -> tuple[dict[str, set[str]], set[tuple[str, str]]]:
     if not migrations_dir or not migrations_dir.is_dir():
-        return set()
-
+        return {}, set()
     records: list[_MigrationInfo] = []
     for mig_file in _iter_migration_files(migrations_dir):
         parsed = _parse_migration_file(mig_file)
         if parsed is not None:
             records.append(parsed)
-
-    migrated: set[str] = set()
+    table_columns: dict[str, set[str]] = {}
+    dropped_columns: set[tuple[str, str]] = set()
     for rec in _order_migrations(records):
-        _apply_migration_ops(migrated, rec.ops)
-    return migrated
+        _apply_migration_ops(table_columns, dropped_columns, rec.ops)
+    return table_columns, dropped_columns
+
+
+def get_migrated_tables(migrations_dir: Path | None) -> set[str]:
+    """Extrae tablas activas tras aplicar cronológicamente upgrade()."""
+    table_columns, _ = _compute_migrated_schema(migrations_dir)
+    return set(table_columns.keys())
+
+
+def verify_dropped_columns_not_in_orm(
+    target_root: Path | None = None,
+) -> list[tuple[str, str]]:
+    """Detecta columnas eliminadas en Alembic que siguen declaradas como mapped_column/Column en el ORM (Spec 94)."""
+    root = REPO_ROOT if target_root is None else target_root
+    backend_dir = _resolve_backend_dir(root)
+    migrations_dir = _resolve_migrations_dir(backend_dir, root)
+    model_files = _resolve_model_files(backend_dir)
+    if not model_files or not migrations_dir:
+        return []
+    orm_schema = get_orm_table_columns(model_files)
+    _, dropped_columns = _compute_migrated_schema(migrations_dir)
+    violations: list[tuple[str, str]] = []
+    for table_name, col_name in sorted(dropped_columns):
+        if col_name in orm_schema.get(table_name, set()):
+            violations.append((table_name, col_name))
+    return violations
 
 
 def _extract_revision_id(mig_file: Path) -> str | None:
@@ -405,9 +628,10 @@ def _extract_revision_id(mig_file: Path) -> str | None:
         return None
     try:
         module = ast.parse(content, filename=str(mig_file))
-    except SyntaxError:
-        match = _REV_RE.search(content)
-        return match.group(1) if match else None
+    except SyntaxError as exc:
+        raise ValueError(
+            f"Error de sintaxis en migración Alembic '{mig_file.name}': {exc}"
+        ) from exc
     revision, _ = _extract_revision_meta(module)
     if revision is not None:
         return revision
@@ -451,18 +675,52 @@ def _report_missing_tables(missing: set[str]) -> int:
     return 1
 
 
-def _validate_orm_migrations(
-    orm_tables: set[str], migrations_dir: Path | None
+def _report_column_mismatches(
+    dropped_violations: list[tuple[str, str]],
+    missing_columns: list[tuple[str, str]],
 ) -> int:
-    migrated_tables = get_migrated_tables(migrations_dir)
-    missing = orm_tables - migrated_tables
-    if missing:
-        return _report_missing_tables(missing)
+    if dropped_violations:
+        print("❌ ERROR [Spec 94]: Columnas eliminadas en Alembic siguen declaradas en el ORM:")
+        for table, col in dropped_violations:
+            print(f"   - {table}.{col} fue eliminada con drop_column / DROP COLUMN y sigue en ORM.")
+    if missing_columns:
+        print("❌ ERROR [Spec 94]: Columnas declaradas en el ORM sin migración Alembic:")
+        for table, col in sorted(missing_columns):
+            print(f"   - {table}.{col} declarada en ORM pero ausente en create_table/add_column.")
+    print("💡 Solución: Genera o corrige la migración Alembic correspondiente.")
+    return 1
 
+
+def _validate_orm_migrations(
+    orm_schema: dict[str, set[str]],
+    migrations_dir: Path | None,
+    root: Path,
+) -> int:
+    migrated_columns, dropped_columns = _compute_migrated_schema(migrations_dir)
+    orm_tables = set(orm_schema.keys())
+    missing_tables = orm_tables - set(migrated_columns.keys())
+    if missing_tables:
+        return _report_missing_tables(missing_tables)
+
+    dropped_violations = sorted(
+        (t, c) for t, c in dropped_columns if c in orm_schema.get(t, set())
+    )
+    missing_columns: list[tuple[str, str]] = []
+    for table_name, orm_cols in sorted(orm_schema.items()):
+        mig_cols = migrated_columns.get(table_name, set())
+        for col in sorted(orm_cols - mig_cols):
+            if (table_name, col) not in dropped_columns:
+                missing_columns.append((table_name, col))
+
+    if dropped_violations or missing_columns:
+        return _report_column_mismatches(dropped_violations, missing_columns)
+
+    _ = root
+    total_cols = sum(len(c) for c in orm_schema.values())
     tables_str = ", ".join(sorted(orm_tables))
     print(
-        f"✔ [ORM Parity] {len(orm_tables)} tablas ORM ({tables_str}) "
-        "sincronizadas (revisions <= 32 chars)."
+        f"✔ [ORM Parity] {len(orm_tables)} tablas ORM ({total_cols} columnas) "
+        f"[{tables_str}] sincronizadas con Alembic (revisions <= 32 chars)."
     )
     return 0
 
@@ -471,17 +729,18 @@ def _run_orm_vs_migrations(
     model_files: list[Path],
     migrations_dir: Path | None,
     exit_skipped_code: int,
+    root: Path,
 ) -> int:
     try:
-        orm_tables = get_orm_tables(model_files)
+        orm_schema = get_orm_table_columns(model_files)
     except ValueError as exc:
         print(f"❌ ERROR: {exc}")
         return 1
-    if not orm_tables:
+    if not orm_schema:
         print("⚠️ SKIPPED [ORM Parity]: 0 modelos con __tablename__ detectados.")
         return exit_skipped_code
     try:
-        return _validate_orm_migrations(orm_tables, migrations_dir)
+        return _validate_orm_migrations(orm_schema, migrations_dir, root)
     except ValueError as exc:
         print(f"❌ ERROR: {exc}")
         return 1
@@ -492,7 +751,11 @@ def main(target_root: Path | None = None, exit_skipped_code: int = 0) -> int:
     backend_dir = _resolve_backend_dir(root)
     migrations_dir = _resolve_migrations_dir(backend_dir, root)
 
-    rev_violations = verify_revision_id_lengths(migrations_dir)
+    try:
+        rev_violations = verify_revision_id_lengths(migrations_dir)
+    except ValueError as exc:
+        print(f"❌ ERROR: {exc}")
+        return 1
     if rev_violations:
         return _report_revision_violations(rev_violations)
 
@@ -501,7 +764,7 @@ def main(target_root: Path | None = None, exit_skipped_code: int = 0) -> int:
         print("⚠️ SKIPPED [ORM Parity]: 0 archivos de modelos ORM detectados.")
         return exit_skipped_code
 
-    return _run_orm_vs_migrations(model_files, migrations_dir, exit_skipped_code)
+    return _run_orm_vs_migrations(model_files, migrations_dir, exit_skipped_code, root)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

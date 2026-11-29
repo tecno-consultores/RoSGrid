@@ -95,7 +95,7 @@ flowchart TB
 
 ### 2. Bóveda de Credenciales AES-256-GCM, Rotación Automática y Pinning SSL (TOFU)
 
-- **Cifrado Autenticado con AAD:** Las credenciales de la REST API de cada MikroTik se almacenan cifradas con `AES-256-GCM` vinculadas criptográficamente al `tenant_id` y `router_id`.
+- **Cifrado Autenticado con AAD:** Las credenciales de la REST API de cada MikroTik se almacenan cifradas con `AES-256-GCM` vinculadas criptográficamente mediante `AAD = f"{tenant_id}:{router_id}"`.
 - **Rotación Automática de Contraseñas API:** RoSGrid puede rotar periódicamente (o bajo demanda) la contraseña del usuario API dentro del MikroTik por llaves aleatorias de 32 caracteres, conservando la clave inmediatamente anterior como respaldo transaccional.
 - **Consulta Protegida con *Step-Up Auth* (30 Segundos):** Solo los 2 perfiles más altos (`SUPERADMIN_GLOBAL` y `TENANT_ADMIN`) pueden revelar una clave de la bóveda tras validar su código 2FA TOTP en vivo, dejando traza inmutable en auditoría y autodestruyendo la clave en memoria a los 30 segundos.
 - **Certificados SSL Autofirmados con TOFU (*Trust On First Use*):** Acepta certificados autofirmados de RouterOS v7 capturando su huella SHA-256 en la primera conexión y bloqueando cualquier cambio no autorizado de certificado (*MitM protection*).
@@ -118,7 +118,7 @@ flowchart TB
 - **Safe Mode vía *Dead Man's Switch* (`/system/scheduler`):** Antes de aplicar un cambio delicado de red o firewall, RoSGrid inyecta un scheduler temporal de reversión a 60 segundos en el propio MikroTik. Si el cambio deja incomunicado al router, el MikroTik revierte el cambio por sí solo y recupera la conexión automáticamente.
 - **Flujo de Aprobación (*Maker-Checker*):** Las 7 categorías de acciones críticas ejecutadas por niveles operativos intermedios se interceptan hacia una bandeja de aprobación para que un Supervisor o Soporte N3 las autorice revisando el Diff previo (con segregación estricta de funciones `maker != checker`).
 - **Backups Nocturnos Deduplicados y Comparador Diff Estilo Git (`.rsc`):** Retención de 30 días con deduplicación por hash SHA-256 y visor lado a lado estilo Git para auditar qué líneas exactas cambiaron en un router entre dos fechas o frente al estado en vivo (`LIVE`).
-- **Operaciones Masivas y Plantillas (*Golden Configs*):** Catálogo de plantillas predefinidas (`CLIENTE_NTP`, `DNS_CORPORATIVO_RESILIENTE`, `SNMP_V2C_MONITOREO_NOC`, `SYSLOG_CENTRALIZADO_ROSGRID`) con parametrización dinámica de variables (IP de servidor RoSGrid, puertos, comunidades), previsualización de comandos REST/CLI y ejecución por lotes protegida por *Safe Mode (60s)*.
+- **Operaciones Masivas y Plantillas (*Golden Configs*):** Catálogo de **17 plantillas predefinidas** (`CLIENTE_NTP`, `DNS_CORPORATIVO_RESILIENTE`, `SNMP_V2C_MONITOREO_NOC`, `SYSLOG_CENTRALIZADO_ROSGRID`, `ISP_BGP_RPKI_STRICT_VALIDATION`, etc.) con parametrización dinámica de variables, previsualización de comandos REST/CLI y ejecución por lotes protegida por *Safe Mode (60s)*.
 - **Mapa Interactivo OpenStreetMap (Leaflet) y Wallboard NOC:** Georreferenciación 100% gratuita sin API Keys, ventanas de mantenimiento programadas y alertas *Zero-Storage* hacia **Telegram, Correo SMTP, Webhooks HMAC-SHA256 y Pantalla NOC**.
 
 ### 5. Servidor MCP Protegido para Agentes de IA (`Hermes Agent`, `Claude Desktop / Code`)
@@ -142,11 +142,11 @@ Una sola instalación de RoSGrid se adapta instantáneamente a las necesidades d
 - **Modo Redes Corporativas / Enterprise (Banca, Retail, Universidades, Hospitales):**
   - **Detección de Desviación de Configuración (*Config Drift*):** Comparación continua contra la Plantilla Maestra (*Golden Baseline*) con visor Git Diff y reversión en 1-clic (*Auto-Revert*) bajo Safe Mode.
   - **Orquestador SD-WAN WireGuard Hub & Spoke:** Despliegue automático de túneles WireGuard inter-sucursal con enrutamiento dinámico OSPF y failover multi-WAN recursivo en $< 1\text{s}$.
-  - **Auditoría de Seguridad CIS Benchmark:** Evaluación en vivo de las 28 directivas críticas de RouterOS (`12 Base + 8 ISP + 8 CORP`), cálculo de Security Score (0 a 100) y botón de auto-endurecimiento (*Auto-Hardening*).
+  - **Auditoría de Seguridad CIS Benchmark:** Evaluación en vivo de las **36 directivas críticas** de RouterOS (`16 Base [CIS-1.x/2.x] + 10 ISP + 10 CORP`, distribución por perfil `13 ALL / 12 ISP / 11 CORPORATE`), cálculo de Security Score (0 a 100) y auto-endurecimiento anti-lockout (*Auto-Hardening*, excluyendo `CIS-1.12`/`CIS-ISP-10` y protegiendo BGP MD5).
   - **Detección de Rogue DHCP & Seguridad LAN:** Detección de servidores DHCP no autorizados mediante DHCP Snooping en switches/bridges y aislamiento de puertos comprometidos.
   - **Monitor de Cumplimiento de SLA:** Sondas continuas hacia gateways de carriers con generación de reportes mensuales de disponibilidad y latencia P95/P99 para reclamos contractuales.
   - **Gestión Centralizada WiFi (CAPsMAN / WiFiWave2):** Perfiles de radio para SSIDs Corporativo (WPA3-Enterprise 802.1X), Invitados (aislado) y dispositivos IoT.
-  - **Matriz de Vulnerabilidades CVE con NIST NVD v2.0 (Spec 71):** Sincronización oficial dual (MikroTik Security Advisories + NIST NVD REST API v2.0), vectores CVSS v3.1/v2, rangos CPE y filtro por origen (`#cve-source-filter`).
+  - **Matriz de Vulnerabilidades CVE con NIST NVD v2.0 (Spec 71 / Spec 118):** Sincronización oficial dual (MikroTik Security Advisories + NIST NVD REST API v2.0), métricas **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version`, `attack_vector`, `unanalyzed_cves`), rangos CPE y filtro por origen (`#cve-source-filter`).
   - **Paquete de Soporte 1-Click Zero-Leak & Conector SIEM del ISP (Spec 72):** Descarga de soporte `.zip`/`.tar.gz` con sanitización criptográfica irreversible de credenciales (`[REDACTED]`), y reenvío directo a Graylog (GELF), Grafana Loki y Syslog con cálculo de latencia de red.
 
 ---
@@ -199,8 +199,7 @@ rosgrid/
 ├── docker-compose.yml              # Orquestador de entorno local / laboratorio EVE-NG (con KeyDB)
 ├── docker-compose.prod.yml         # Orquestador de producción (Imágenes oficiales en Docker Hub)
 ├── docker-compose.prod.local.yml   # Orquestador de validación productiva local (puertos 127.0.0.1)
-├── docker-compose.e2e.yml          # Orquestador full-stack Karate UI + Chromium CDP + Mock HTTPS RouterOS v7
-├── docker-compose.qa.yml           # Orquestador raíz unificado QA 11X (Postgres 17 + KeyDB + qa-backend/frontend; ZAP/Pumba en fastapi/docker-compose.qa.yml)
+├── docker-compose.e2e.yml          # Orquestador full-stack Karate UI + Playwright Real + Chromium CDP + Mock HTTPS RouterOS v7 + webhook-smtp-sink
 ├── .env.example                    # Plantilla de variables de entorno
 ├── lefthook.yml                    # Barrera de seguridad Pre-Commit, Commit-Msg y Pre-Push
 ├── commitlint.config.js            # Convenciones estrictas de mensajes de commit
@@ -223,7 +222,7 @@ rosgrid/
 │   ├── INSTALL.md                  # Guía paso a paso de instalación, KeyDB vs DragonflyDB y MikroTik
 │   ├── FAQ.md                      # Preguntas frecuentes técnicas y operativas
 │   ├── RESOURCES.md                # Catálogo de recursos, imágenes Docker y RFCs
-│   ├── specs/                      # Enciclopedia de 118 especificaciones arquitectónicas (00–117) + Blueprints QA 11X
+│   ├── specs/                      # Enciclopedia de 119 especificaciones arquitectónicas (00–118) + Blueprints QA 11X
 │   └── examples/                   # Plantillas de referencia y blueprints canónicos (FastAPI y Vue 3)
 ├── fastapi/                        # Ecosistema Backend (FastAPI + SQLAlchemy 2.0 + KeyDB + QA 11X)
 └── vue3/                           # Ecosistema Frontend (Vue 3 + TypeScript + Pinia + Leaflet + QA 11X)
@@ -235,7 +234,7 @@ Para una referencia exhaustiva de operación, seguridad y despliegue, consulta l
 
 | Manual | Descripción Técnica |
 | :--- | :--- |
-| **[`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md`](./docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md)** | **Manual Maestro de Administrador e Instalador (PDF-Ready + Mermaid):** Requisitos, despliegue Turnkey/Docker, `.env`, preparación MikroTik v7, gobierno Multi-Tenant (19 Feature Flags), 11 roles RBAC, Bóveda 2FA, MCP y mantenimiento. |
+| **[`docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md`](./docs/MANUAL_ADMINISTRADOR_E_INSTALADOR.md)** | **Manual Maestro de Administrador e Instalador (PDF-Ready + Mermaid):** Requisitos, despliegue Turnkey/Docker, `.env`, preparación MikroTik v7, gobierno Multi-Tenant (27 claves `TENANT_FEATURE_DEFAULTS`, 19 módulos licenciables), 11 roles RBAC, Bóveda 2FA, MCP y 9 métricas Prometheus. |
 | **[`docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md`](./docs/MANUAL_USUARIO_Y_OPERADOR_NOC.md)** | **Manual Maestro de Usuario y Operador NOC (PDF-Ready + Mermaid):** Guía paso a paso de todas las pantallas WebFig v7 (Bridge, WireGuard, IP/DHCP/Pools/DNS, IPv6, Firewall, Routing, PPPoE), Safe Mode 60s, Maker-Checker, IPAM, Mapa Bimodal, Ventanas de Mantenimiento y Auditoría WORM. |
 | **[`docs/01_GUIA_DESPLIEGUE_Y_ENTORNO.md`](./docs/01_GUIA_DESPLIEGUE_Y_ENTORNO.md)** | Variables `.env`, entropía criptográfica, arquitectura **KeyDB Multi-Hilo por defecto** vs. perfil **DragonflyDB**, Compose y `./scripts/build.sh`. |
 | **[`docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md`](./docs/02_PREPARACION_MIKROTIK_ROUTEROS_V7.md)** | Comandos CLI RouterOS v7.13+, política obligatoria `rest-api`, certificados TLS para Pinning TOFU (`SHA-256`), `/ip/service/www-ssl` y Safe Mode. |

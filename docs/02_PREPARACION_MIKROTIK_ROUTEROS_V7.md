@@ -35,7 +35,7 @@ sequenceDiagram
     participant Vault as Base de Datos (routers table)
     participant Alert as Alerta de Seguridad (Telegram / NOC)
 
-    App->>MT: Conexión Inicial HTTPS TLS v1.2 / 1.3
+    App->>MT: Conexión Inicial HTTPS (TLS >= 1.2)
     MT-->>App: Presenta Certificado X.509 autofirmado
     App->>App: Calcula Fingerprint SHA-256 del certificado
     App->>Vault: Consulta fingerprint almacenado en BD

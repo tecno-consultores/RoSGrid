@@ -5,16 +5,15 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
-  // TOOL BOUNDARY ESTRICTO: Playwright solo ejecuta archivos explícitamente marcados como E2E.
+  // FRONTERA ESTRICTA (TOOL BOUNDARY): Playwright solo ejecuta archivos .e2e.ts
   testMatch: '**/*.e2e.ts',
+  testIgnore: ['**/real_stack_workflows.e2e.ts'],
   fullyParallel: true,
-  // En CI, prohibimos test.only() para evitar que un desarrollador se salte la suite
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : 2,
   reporter: [['html', { open: 'never' }], ['list']],
   use: {
-    // Apunta al servidor Nginx non-root (:8080) que levantó docker-compose
     baseURL: process.env.UI_BASE_URL || 'http://ui-prod:8080',
     trace: 'retain-on-failure',
     video: 'retain-on-failure',

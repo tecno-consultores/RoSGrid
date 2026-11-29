@@ -42,7 +42,6 @@ docker run --rm --restart=no \
   -v "${OUT_DIR}:/out" \
   "${TRIVY_IMAGE}" fs \
   --config /workspace/.trivy.yaml \
-  --skip-dirs docs,scripts,.agents,.github,fastapi/mutants,vue3/node_modules,vue3/dist,fastapi/.venv,.git \
   --format cyclonedx \
   --output /out/rosgrid-sbom.cdx.json \
   /workspace
@@ -54,6 +53,8 @@ PYPI_COUNT=$(docker run --rm --restart=no --network none --security-opt=no-new-p
 import json, sys
 with open("/out/rosgrid-sbom.cdx.json", encoding="utf-8") as fh:
     bom = json.load(fh)
+if bom.get("bomFormat") != "CycloneDX" or not bom.get("specVersion"):
+    sys.exit(1)
 comps = bom.get("components", [])
 pypi = sum(1 for c in comps if "pkg:pypi/" in c.get("purl", ""))
 npm = sum(1 for c in comps if "pkg:npm/" in c.get("purl", ""))

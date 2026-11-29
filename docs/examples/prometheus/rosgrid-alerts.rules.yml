@@ -15,13 +15,13 @@ groups:
           description: "El router {{ $labels.identity }} en el tenant {{ $labels.tenant_id }} lleva más de 2 minutos sin responder a la REST API HTTPS."
 
       - alert: MikrotikHighCpuLoad
-        expr: (rosgrid_router_cpu_percent >= ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"}) or (rosgrid_router_cpu_percent >= 85 unless ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"})
+        expr: (rosgrid_router_cpu_percent >= ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"}) or (rosgrid_router_cpu_percent >= 75 unless ignoring(level) rosgrid_router_cpu_threshold_percent{level="warning"})
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "CPU elevada ({{ $value }}%) en {{ $labels.identity }}"
-          description: "El router {{ $labels.identity }} supera el umbral warning de CPU configurado (fallback 85%) durante más de 5 minutos."
+          description: "El router {{ $labels.identity }} supera el umbral warning de CPU configurado (fallback 75%) durante más de 5 minutos."
 
       - alert: MikrotikCriticalCpuLoad
         expr: (rosgrid_router_cpu_percent >= ignoring(level) rosgrid_router_cpu_threshold_percent{level="critical"}) or (rosgrid_router_cpu_percent >= 90 unless ignoring(level) rosgrid_router_cpu_threshold_percent{level="critical"})

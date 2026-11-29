@@ -1199,6 +1199,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emite el reporte estructurado en formato JSON.",
     )
+    parser.add_argument(
+        "--exit-skipped-code",
+        type=int,
+        default=0,
+        help="Código de salida cuando no hay directorios auditables.",
+    )
     return parser
 
 
@@ -1210,7 +1216,7 @@ def _resolve_cli_paths(
     return [d for d in AUTO_DETECT_DIRS if (root / d).is_dir()], True
 
 
-def _emit_skipped_report(as_json: bool) -> int:
+def _emit_skipped_report(as_json: bool, exit_skipped_code: int = 0) -> int:
     if as_json:
         print(
             json.dumps(
@@ -1229,7 +1235,7 @@ def _emit_skipped_report(as_json: bool) -> int:
             "⚠️ [SKIPPED] [lint-antipatterns] Sin directorios auditables "
             "detectados en workspace."
         )
-    return 0
+    return exit_skipped_code
 
 
 def _emit_json_report(
@@ -1271,7 +1277,10 @@ def main(argv: list[str] | None = None, base_dir: Path | None = None) -> int:
     root = (base_dir or Path.cwd()).resolve()
     target_paths, auto_mode = _resolve_cli_paths(args.paths, root)
     if auto_mode and not target_paths:
-        return _emit_skipped_report(bool(args.json))
+        return _emit_skipped_report(
+            bool(args.json),
+            exit_skipped_code=int(args.exit_skipped_code),
+        )
     violations, missing, scanned = audit_paths(target_paths, base_dir=root)
     if args.json:
         _emit_json_report(violations, missing, scanned)

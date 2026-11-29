@@ -8,7 +8,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-cd "${REPO_ROOT}"
+cd "${REPO_ROOT}" || exit 1
 
 # Configuración y Parámetros por Defecto
 KEEP_ALIVE=false
@@ -16,7 +16,9 @@ SKIP_BUILD=false
 RUN_AUDIT=false
 CLEAN_WIZARD=false
 UI_PORT="${ROSGRID_WEB_PORT:-${ROSGRID_HTTP_PORT:-8085}}"
+SYSLOG_HOST_PORT="${ROSGRID_SYSLOG_PORT:-5514}"
 COMPOSE_FILE="docker-compose.prod.local.yml"
+VERIFICACIONES_OK=0
 
 # Mostrar Ayuda de Uso
 mostrar_ayuda() {
@@ -40,13 +42,15 @@ Opciones disponibles:
   -d, --down, --stop   Apaga y desmantela el entorno local de pruebas (contenedores, redes y volúmenes).
   -p, --port PUERTO    Especifica el puerto del host para acceder al Frontend Nginx
                        (Predeterminado: 8085 o variable ROSGRID_WEB_PORT / ROSGRID_HTTP_PORT).
+  --syslog-port PUERTO Especifica el puerto UDP para el receptor Syslog
+                       (Predeterminado: 5514 o variable ROSGRID_SYSLOG_PORT).
 
 Fases del Pipeline de Validación:
   [1/6] Auditoría y Preparación de Imágenes de Producción (Trivy / Docker build)
   [2/6] Despliegue en Aislamiento Sintético con docker-compose.prod.local.yml
   [3/6] Estabilización y Verificación de Healthchecks (PostgreSQL, KeyDB, FastAPI, Worker)
   [4/6] Pruebas Sintéticas HTTP, Hardening y Proxy Nginx (/health, /metrics, proxy, 404 docs, 401 unauth)
-  [5/6] Aprovisionamiento E2E, Token MCP, Invocación JSON-RPC y Suite Front-Back (76 Verificaciones)
+  [5/6] Aprovisionamiento E2E, Token MCP, Invocación JSON-RPC y Suite Front-Back
   [6/6] Inspección de Logs (API y Worker), Aislamiento de Red y Cierre Limpio
 
 Ejemplos:
@@ -97,6 +101,14 @@ while [ $# -gt 0 ]; do
             UI_PORT="$2"
             shift 2
             ;;
+        --syslog-port)
+            if [ -z "${2:-}" ]; then
+                echo -e "\e[31m[ERROR] Debe especificar un número de puerto UDP tras $1.\e[0m" >&2
+                exit 1
+            fi
+            SYSLOG_HOST_PORT="$2"
+            shift 2
+            ;;
         *)
             echo -e "\e[31m[ERROR] Opción desconocida: $1\e[0m" >&2
             mostrar_ayuda
@@ -115,8 +127,11 @@ done
 
 export ROSGRID_WEB_PORT="$UI_PORT"
 export ROSGRID_HTTP_PORT="$UI_PORT"
+export ROSGRID_SYSLOG_PORT="$SYSLOG_HOST_PORT"
 export ROSGRID_ENV="${ROSGRID_ENV:-production}"
 export ROSGRID_MCP_ENABLED="${ROSGRID_MCP_ENABLED:-true}"
+export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-$(openssl rand -hex 24)}"
+export REDIS_PASSWORD="${REDIS_PASSWORD:-$(openssl rand -hex 24)}"
 export ROSGRID_MASTER_VAULT_KEY="${ROSGRID_MASTER_VAULT_KEY:-$(openssl rand -base64 32)}"
 export ROSGRID_JWT_SECRET_KEY="${ROSGRID_JWT_SECRET_KEY:-$(openssl rand -hex 32)}"
 export ROSGRID_CSRF_HMAC_SECRET="${ROSGRID_CSRF_HMAC_SECRET:-$(openssl rand -hex 32)}"
@@ -127,6 +142,7 @@ echo "      🚀 Pipeline de Pruebas Locales de Producción RoSGrid (QA 11X)    
 echo "=============================================================================="
 echo "  • Puerto Frontend UI:   http://127.0.0.1:${UI_PORT}"
 echo "  • Endpoint API Backend: http://127.0.0.1:8000"
+echo "  • Receptor Syslog UDP:  ${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${SYSLOG_HOST_PORT}/udp"
 echo "  • Recompilar Imágenes:  $([ "$SKIP_BUILD" = true ] && echo "NO (usando caché local)" || echo "SÍ")"
 echo "  • Auditoría Trivy IaC:  $([ "$RUN_AUDIT" = true ] && echo "SÍ (auditar-infra.sh)" || echo "Omitida")"
 echo "  • Modo Keep-Alive:      $([ "$KEEP_ALIVE" = true ] && echo "ACTIVO (no se apagará al terminar)" || echo "DESACTIVADO (desmantelamiento automático)")"
@@ -198,10 +214,12 @@ echo -e "\n[4/6] Ejecutando pruebas sintéticas de endpoints de producción..."
 # Prueba 0: Smoke Test de Arranque Estricto de Producción (--no-dev)
 echo "Ejecutando Smoke Test de arranque estricto (--no-dev) dentro del contenedor de producción..."
 docker exec rosgrid_api_local python3 /app/scripts/test_production_boot_smoke.py
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 1: Endpoint de Salud
 curl -fsS http://127.0.0.1:8000/health > /dev/null
 echo "✔ Endpoint /health respondiendo HTTP 200 (healthy)."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 2: Instrumentación de Métricas Prometheus (autenticada con Bearer Token)
 METRICS_UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/metrics)
@@ -211,12 +229,14 @@ if [ "$METRICS_UNAUTH_CODE" -ne 401 ]; then
 fi
 curl -fsS -H "Authorization: Bearer ${ROSGRID_PROMETHEUS_SCRAPE_TOKEN}" http://127.0.0.1:8000/metrics | grep -q "http_request"
 echo "✔ Endpoint /metrics rechaza acceso sin token (401) y exporta métricas Prometheus con Bearer (200)."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 3: Consulta de Estado Bootstrap inicial (debe ser false)
 BOOTSTRAP_STATUS=$(curl -fsS http://127.0.0.1:8000/api/v1/auth/bootstrap-status)
 echo "Estado inicial de bootstrap: $BOOTSTRAP_STATUS"
 echo "$BOOTSTRAP_STATUS" | grep -q '"is_bootstrapped":false'
 echo "✔ Endpoint /api/v1/auth/bootstrap-status reporta correctamente que el sistema requiere inicio."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 4: Esperar healthcheck de rosgrid_ui_local y validar Nginx Frontend + Cabeceras
 UI_ATTEMPT=0
@@ -238,17 +258,20 @@ UI_HEADERS=$(curl -sI "http://127.0.0.1:${UI_PORT}/")
 echo "$UI_HEADERS" | grep -iq "x-frame-options: DENY"
 echo "$UI_HEADERS" | grep -iq "x-content-type-options: nosniff"
 echo "✔ Servidor Nginx (UI) entregando bundle compilado y cabeceras de seguridad en puerto ${UI_PORT}."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 5: Proxy Inverso Nginx hacia FastAPI (/api/...)
 PROXY_BOOTSTRAP=$(curl -fsS "http://127.0.0.1:${UI_PORT}/api/v1/auth/bootstrap-status")
 echo "$PROXY_BOOTSTRAP" | grep -q '"is_bootstrapped":false'
 echo "✔ Proxy inverso Nginx (http://127.0.0.1:${UI_PORT}/api/...) enrutando correctamente a FastAPI."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Prueba 6: Ocultamiento Estricto de Documentación en Producción (Hardening Trivy)
 DOCS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/docs)
 OPENAPI_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/openapi.json)
 if [ "$DOCS_CODE" -eq 404 ] && [ "$OPENAPI_CODE" -eq 404 ]; then
     echo "✔ Hardening verificado: Swagger (/docs: HTTP $DOCS_CODE) y OpenAPI (/openapi.json: HTTP $OPENAPI_CODE) devuelven 404."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 else
     echo -e "\e[31m[ERROR] Swagger/OpenAPI accesible en producción (Docs: HTTP $DOCS_CODE, OpenAPI: HTTP $OPENAPI_CODE).\e[0m" >&2
     exit 1
@@ -258,13 +281,13 @@ fi
 UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/v1/auth/me)
 if [ "$UNAUTH_CODE" -eq 401 ]; then
     echo "✔ Comportamiento Fail-Closed verificado: Petición sin credenciales a /api/v1/auth/me rechazada con HTTP 401."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 else
     echo -e "\e[31m[ERROR] /api/v1/auth/me no devolvió HTTP 401 sin autenticación (recibido: HTTP $UNAUTH_CODE).\e[0m" >&2
     exit 1
 fi
 
 # Prueba 8: Contrato de Enlace de Red del Receptor Syslog UDP (no aislado a 127.0.0.1 por defecto)
-SYSLOG_HOST_PORT="${ROSGRID_SYSLOG_PORT:-5514}"
 SYSLOG_BIND_LINE=$(docker port rosgrid_worker_local "${SYSLOG_HOST_PORT}/udp" 2>/dev/null | head -n 1 || true)
 if [ -z "$SYSLOG_BIND_LINE" ]; then
     echo -e "\e[31m[ERROR] El contenedor rosgrid_worker_local no publica el puerto ${SYSLOG_HOST_PORT}/udp.\e[0m" >&2
@@ -275,6 +298,7 @@ if [ "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}" != "127.0.0.1" ] && [[ "$SYSLOG_BIND_L
     exit 1
 fi
 echo "✔ Receptor Syslog UDP publicado correctamente en el host (${SYSLOG_BIND_LINE} -> ${SYSLOG_HOST_PORT}/udp)."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 # Fase 5: Aprovisionamiento E2E, Token Bearer MCP y Validación de Contratos
 if [ "$CLEAN_WIZARD" = true ]; then
@@ -284,19 +308,20 @@ if [ "$CLEAN_WIZARD" = true ]; then
 else
     echo -e "\n[5/6] Probando aprovisionamiento del Super Administrador, Servidor MCP y Contratos Front-Back..."
     LOCAL_ADMIN_PASS="${ROSGRID_LOCAL_ADMIN_PASS:-$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)Aa1!}"
-    docker exec rosgrid_api_local python3 /app/scripts/crear_admin.py \
+    docker exec -e ROSGRID_ADMIN_PASSWORD="${LOCAL_ADMIN_PASS}" rosgrid_api_local python3 /app/scripts/crear_admin.py \
         --tenant-name "ISP Validación Local" \
         --tenant-slug "isp-local" \
         --username "admin_local" \
         --email "admin@isp-local.test" \
-        --password "${LOCAL_ADMIN_PASS}" \
         --full-name "Administrador de Pruebas"
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
     # Verificar transición de bootstrap-status a true
     BOOTSTRAP_STATUS_AFTER=$(curl -fsS http://127.0.0.1:8000/api/v1/auth/bootstrap-status)
     echo "Estado posterior de bootstrap: $BOOTSTRAP_STATUS_AFTER"
     echo "$BOOTSTRAP_STATUS_AFTER" | grep -q '"is_bootstrapped":true'
     echo "✔ Verificado que el sistema transiciona a 'is_bootstrapped: true' tras ejecutar crear_admin.py."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
     # Prueba de Generación y Validación de Token Bearer MCP (SERVICE_ACCOUNT Zero-Trust)
     echo "Probando generación de Token MCP con generar_token_mcp.py..."
@@ -310,6 +335,7 @@ else
         exit 1
     fi
     echo "✔ Token Bearer MCP generado exitosamente (longitud: ${#TOKEN_MCP} caracteres)."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
     # Verificar aislamiento Zero-Trust: el token SERVICE_ACCOUNT (mcp_only) debe ser rechazado (403) fuera de /api/v1/mcp
     ME_HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${TOKEN_MCP}" http://127.0.0.1:8000/api/v1/auth/me)
@@ -318,6 +344,7 @@ else
         exit 1
     fi
     echo "✔ Verificado aislamiento Zero-Trust: Token MCP rechazado con HTTP 403 fuera de /api/v1/mcp."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
     # Invocación Real del Servidor MCP JSON-RPC 2.0 (POST /api/v1/mcp)
     echo "Probando invocación al Servidor MCP (POST /api/v1/mcp) con protocolo JSON-RPC 2.0..."
@@ -330,11 +357,20 @@ else
     echo "Respuesta MCP JSON-RPC 2.0: ${MCP_RESPONSE:0:120}..."
     grep -q '"tools"' <<< "$MCP_RESPONSE"
     echo "✔ Endpoint MCP (/api/v1/mcp) respondió JSON-RPC 2.0 con catálogo de Tools semánticas correctamente."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
-    # Ejecución de la Suite de Contratos Front-Back (76 verificaciones en validar_comunicacion_front_back.py)
-    echo "Ejecutando suite automatizada de contratos Front-Back (76 verificaciones en validar_comunicacion_front_back.py)..."
-    docker exec -e ROSGRID_ADMIN_PASSWORD="${LOCAL_ADMIN_PASS}" rosgrid_api_local python3 /app/scripts/validar_comunicacion_front_back.py
-    echo "✔ Suite de integración Front-Back superada al 100% (76 verificaciones validadas)."
+    # Ejecución de la Suite de Contratos Front-Back (validar_comunicacion_front_back.py)
+    echo "Ejecutando suite automatizada de contratos Front-Back (validar_comunicacion_front_back.py)..."
+    FB_OUTPUT=$(docker exec -e ROSGRID_ADMIN_PASSWORD="${LOCAL_ADMIN_PASS}" rosgrid_api_local python3 /app/scripts/validar_comunicacion_front_back.py)
+    printf '%s\n' "$FB_OUTPUT"
+    FB_PASSED=$(printf '%s\n' "$FB_OUTPUT" | sed -nE 's/.*Resultados:[[:space:]]*([0-9]+)[[:space:]]+Pruebas Pasadas.*/\1/p' | tail -n 1 || true)
+    if [ -n "${FB_PASSED}" ] && [ "${FB_PASSED}" -gt 0 ] 2>/dev/null; then
+        VERIFICACIONES_OK=$((VERIFICACIONES_OK + FB_PASSED))
+        echo "✔ Suite de integración Front-Back superada al 100% (${FB_PASSED} verificaciones validadas)."
+    else
+        VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
+        echo "✔ Suite de integración Front-Back superada al 100%."
+    fi
 
     # Prueba E2E Real de Ingesta Syslog UDP desde IP no-loopback -> Worker -> KeyDB RingBuffer
     echo "Probando ingesta real de Syslog UDP (IP no-loopback:${SYSLOG_HOST_PORT} -> rosgrid_worker_local -> KeyDB)..."
@@ -347,7 +383,7 @@ else
         exit 1
     fi
     SYSLOG_PROBE_TOKEN="rosgrid_e2e_syslog_probe_$(date +%s)"
-    SYSLOG_PROBE_IDS=$(docker exec rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -At -c "
+    SYSLOG_PROBE_IDS=$(docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -At -c "
         WITH t AS (SELECT id FROM tenants WHERE slug = 'isp-local' LIMIT 1),
         ins AS (
             INSERT INTO routers (
@@ -370,10 +406,16 @@ else
         echo -e "\e[31m[ERROR] Falló el registro del router efímero para la sonda Syslog UDP.\e[0m" >&2
         exit 1
     fi
+    # Capturar timestamp previo al restart para evitar race condition de --since 15s
+    if date -u +%N 2>/dev/null | grep -Eq '^[0-9]+$'; then
+        SYSLOG_RESTART_TS="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+    else
+        SYSLOG_RESTART_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
     # Reiniciar únicamente rosgrid-worker para refrescar de inmediato el mapa Syslog (evita esperar 60s)
     docker compose -f "$COMPOSE_FILE" restart rosgrid-worker >/dev/null
     SYSLOG_WAIT=0
-    until docker logs --since 15s rosgrid_worker_local 2>&1 | grep -q "Colector Syslog escuchando en UDP"; do
+    until docker logs --since "${SYSLOG_RESTART_TS}" rosgrid_worker_local 2>&1 | grep -q "Colector Syslog escuchando en UDP"; do
         SYSLOG_WAIT=$((SYSLOG_WAIT + 1))
         if [ "$SYSLOG_WAIT" -ge 20 ]; then
             echo -e "\e[31m[ERROR] Tiempo de espera agotado tras reiniciar rosgrid-worker para la sonda Syslog UDP.\e[0m" >&2
@@ -385,19 +427,20 @@ else
     SYSLOG_RING_KEY="rg:${SYSLOG_PROBE_TID}:router:${SYSLOG_PROBE_RID}:syslog:ring"
     SYSLOG_FOUND=false
     for _ in 1 2 3 4 5 6; do
-        if docker exec -e "REDISCLI_AUTH=${REDIS_PASSWORD:-cambiar_en_entorno_local}" rosgrid_redis_local keydb-cli LRANGE "$SYSLOG_RING_KEY" 0 5 2>/dev/null | grep -q "$SYSLOG_PROBE_TOKEN"; then
+        if docker exec -e "REDISCLI_AUTH=${REDIS_PASSWORD}" rosgrid_redis_local keydb-cli LRANGE "$SYSLOG_RING_KEY" 0 5 2>/dev/null | grep -q "$SYSLOG_PROBE_TOKEN"; then
             SYSLOG_FOUND=true
             break
         fi
         sleep 0.5
     done
     # Limpiar router efímero de sonda para dejar el inventario intacto
-    docker exec rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -q -c "DELETE FROM routers WHERE id = '${SYSLOG_PROBE_RID}';"
+    docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" rosgrid_db_local psql -U "${POSTGRES_USER:-rosgrid_user}" -d "${POSTGRES_DB:-rosgrid}" -q -c "DELETE FROM routers WHERE id = '${SYSLOG_PROBE_RID}';"
     if [ "$SYSLOG_FOUND" != true ]; then
         echo -e "\e[31m[ERROR] La sonda Syslog UDP enviada a ${SYSLOG_PROBE_IP}:${SYSLOG_HOST_PORT} no llegó al RingBuffer de KeyDB (${SYSLOG_RING_KEY}).\e[0m" >&2
         exit 1
     fi
     echo "✔ Ingesta Syslog UDP extremo a extremo verificada (${SYSLOG_PROBE_IP}:${SYSLOG_HOST_PORT} -> rosgrid_worker_local -> KeyDB syslog:ring)."
+    VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
     # Inspección de logs de API y Worker en busca de excepciones no controladas
     echo "Comprobando ausencia de errores críticos y tracebacks en logs de API y Worker..."
@@ -406,6 +449,7 @@ else
         exit 1
     else
         echo "✔ Logs de rosgrid_api_local limpios sin tracebacks de runtime."
+        VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
     fi
 
     if docker logs rosgrid_worker_local 2>&1 | grep -iE "(Traceback \(most recent call last\)|CRITICAL|Unhandled exception)" | grep -v "test_"; then
@@ -413,19 +457,23 @@ else
         exit 1
     else
         echo "✔ Logs de rosgrid_worker_local limpios sin tracebacks de runtime."
+        VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
     fi
 fi
 
 # Fase 6: Desmantelamiento o Modo Interactivo
 echo -e "\n[6/6] Finalización del Pipeline..."
 
-# Verificación de Aislamiento de Red Interna (Puertos 5432 y 6379 no expuestos al host)
-echo "Verificando aislamiento de red interna (puertos 5432 y 6379 no expuestos al host)..."
-if timeout 1 bash -c '</dev/tcp/127.0.0.1/5432' 2>/dev/null || timeout 1 bash -c '</dev/tcp/127.0.0.1/6379' 2>/dev/null; then
-    echo -e "\e[31m[ERROR] Brecha de seguridad detectada: Puerto de base de datos o KeyDB accesible directamente en el host.\e[0m" >&2
+# Verificación de Aislamiento de Red Interna (sin puertos publicados en host para DB/KeyDB)
+echo "Verificando aislamiento de red interna (sin puertos publicados en el host para PostgreSQL/KeyDB)..."
+DB_PUBLISHED_PORTS=$(docker port rosgrid_db_local 2>/dev/null || true)
+REDIS_PUBLISHED_PORTS=$(docker port rosgrid_redis_local 2>/dev/null || true)
+if [ -n "$DB_PUBLISHED_PORTS" ] || [ -n "$REDIS_PUBLISHED_PORTS" ]; then
+    echo -e "\e[31m[ERROR] Brecha de seguridad detectada: Puerto de base de datos o KeyDB publicado en el host (DB: '${DB_PUBLISHED_PORTS}', KeyDB: '${REDIS_PUBLISHED_PORTS}').\e[0m" >&2
     exit 1
 fi
-echo "✔ Aislamiento de red verificado: Puertos de PostgreSQL y KeyDB protegidos en red interna Docker."
+echo "✔ Aislamiento de red verificado: PostgreSQL y KeyDB sin puertos publicados fuera de la red interna Docker."
+VERIFICACIONES_OK=$((VERIFICACIONES_OK + 1))
 
 if [ "$CLEAN_WIZARD" = true ]; then
     trap - EXIT
@@ -446,7 +494,7 @@ elif [ "$KEEP_ALIVE" = true ]; then
     # Desactivar trampa para evitar desmontaje automático al salir
     trap - EXIT
     echo "=============================================================================="
-    echo -e "\e[32m  🎉 ¡Todas las pruebas locales de producción fueron superadas al 100%!  \e[0m"
+    echo -e "\e[32m  🎉 ¡Todas las pruebas locales de producción fueron superadas al 100% (${VERIFICACIONES_OK} verificaciones)!  \e[0m"
     echo "=============================================================================="
     echo "El stack permanece ACTIVO (--keep-alive) para tu inspección interactiva:"
     echo "  • Interfaz Web (NOC):    http://localhost:${UI_PORT}"
@@ -466,7 +514,7 @@ else
     trap - EXIT
     docker compose -f "$COMPOSE_FILE" down -v
     echo "=============================================================================="
-    echo -e "\e[32m  🎉 ¡Todas las pruebas locales de producción fueron superadas al 100%!  \e[0m"
+    echo -e "\e[32m  🎉 ¡Todas las pruebas locales de producción fueron superadas al 100% (${VERIFICACIONES_OK} verificaciones)!  \e[0m"
     echo "=============================================================================="
     echo "Las imágenes locales 'sinfallas/rosgrid-backend:local-test' y"
     echo "'sinfallas/rosgrid-frontend:local-test' están certificadas para producción."

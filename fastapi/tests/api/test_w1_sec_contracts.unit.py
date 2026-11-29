@@ -335,7 +335,7 @@ async def test_auth_contracts_features_hmac_recovery_rate_limit_and_safemode(
             default_safemode_seconds=14,
             admin_username="admin1",
             admin_email="a@acme.test",
-            admin_password="StigValidPassword#2026!",
+            admin_password="StigValidPassword#2026!",  # qa-secret-fixture-ok
         )
     with pytest.raises(ValidationError):
         UpdateTenantRequest(default_safemode_seconds=10)
@@ -924,10 +924,9 @@ async def test_users_reset2fa_change_password_approve_mcp_flags_and_reassign_ten
         await users_api._verify_self_2fa_reset(AsyncMock(), tid, uid, u_self, None)
     assert exc_400_self.value.status_code == 400
 
+    req_wrong_2fa = users_api.Reset2FARequest(current_password="WrongPassword123!")  # qa-secret-fixture-ok
     with pytest.raises(HTTPException) as exc_401_self:
-        await users_api._verify_self_2fa_reset(
-            AsyncMock(), tid, uid, u_self, users_api.Reset2FARequest(current_password="WrongPassword123!")
-        )
+        await users_api._verify_self_2fa_reset(AsyncMock(), tid, uid, u_self, req_wrong_2fa)
     assert exc_401_self.value.status_code == 401
     assert (exc_401_self.value.headers or {}).get("X-Auth-Error-Code") == "STEP_UP_2FA_INVALID"
 
@@ -971,7 +970,7 @@ async def test_users_reset2fa_change_password_approve_mcp_flags_and_reassign_ten
     # 3. change_password guards & history enforcement + admin reset
     with pytest.raises(HTTPException) as exc_cp_403:
         await users_api.change_password(
-            ChangePasswordRequest(user_id=admin_id, new_password="NewStigValidPwd#2026!"),
+            ChangePasswordRequest(user_id=admin_id, new_password="NewStigValidPwd#2026!"),  # qa-secret-fixture-ok
             req_dummy,
             claims={"sub": str(uid), "tid": str(tid), "rol": SystemRoleEnum.SUPPORT_L1.value},
             db=AsyncMock(),
@@ -982,7 +981,10 @@ async def test_users_reset2fa_change_password_approve_mcp_flags_and_reassign_ten
     db_cp_reuse.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=u_self)))
     with pytest.raises(HTTPException) as exc_cp_reuse:
         await users_api.change_password(
-            ChangePasswordRequest(current_password="ValidStigPwd#2026!", new_password="ValidStigPwd#2026!"),
+            ChangePasswordRequest(
+                current_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
+                new_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
+            ),
             req_dummy,
             claims={"sub": str(uid), "tid": str(tid), "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value},
             db=db_cp_reuse,
@@ -1015,7 +1017,7 @@ async def test_users_reset2fa_change_password_approve_mcp_flags_and_reassign_ten
     ):
         mp.setattr(users_api, "_USER_MGMT_CHECKER", AsyncMock(return_value={}))
         res_cp = await users_api.change_password(
-            ChangePasswordRequest(user_id=uid, new_password="BrandNewStigPwd#2026!"),
+            ChangePasswordRequest(user_id=uid, new_password="BrandNewStigPwd#2026!"),  # qa-secret-fixture-ok
             req_dummy,
             claims={
                 "sub": str(admin_id),
@@ -1428,7 +1430,7 @@ async def test_auth_2fa_refresh_logout_session_closing_switch_tenant_and_registe
                 username="new_reg_u",
                 email="new_reg@acme.io",
                 full_name="New Registered",
-                password="ValidStigRegPwd#2026!",
+                password="ValidStigRegPwd#2026!",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_u,
@@ -1829,7 +1831,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 username="op_reg",
                 email="op@edge.io",
                 full_name="Op Reg",
-                password="ValidStigRegPwd#2026!",
+                password="ValidStigRegPwd#2026!",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_empty,
@@ -1847,7 +1849,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 username="op_reg",
                 email="op@edge.io",
                 full_name="Op Reg",
-                password="ValidStigRegPwd#2026!",
+                password="ValidStigRegPwd#2026!",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_susp,
@@ -1869,7 +1871,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 username="op_reg",
                 email="op@edge.io",
                 full_name="Op Reg",
-                password="ValidStigRegPwd#2026!",
+                password="ValidStigRegPwd#2026!",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_quota,
@@ -1892,7 +1894,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 username="op_reg",
                 email="op@edge.io",
                 full_name="Op Reg",
-                password="ValidStigRegPwd#2026!",
+                password="ValidStigRegPwd#2026!",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_dup,
@@ -1914,7 +1916,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 username="op_reg",
                 email="op@edge.io",
                 full_name="Op Reg",
-                password="alllowercaseweakpwd",
+                password="alllowercaseweakpwd",  # qa-secret-fixture-ok
             ),
             request=req_https,
             db=db_reg_weak,
@@ -1933,7 +1935,7 @@ async def test_auth_uncovered_branches_cross_origin_tenant_lookup_and_2fa_guards
                 tenant_slug="boot-co",
                 admin_username="rootadm",
                 admin_email="root@boot.io",
-                admin_password="alllowercaseweakpwd",
+                admin_password="alllowercaseweakpwd",  # qa-secret-fixture-ok
                 admin_full_name="Root Admin",
             ),
             db=db_boot_weak,
@@ -2035,7 +2037,7 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
                 username="xuser",
                 email="x@q.io",
                 full_name="X User",
-                temporary_password="ValidStigPwd#2026!",
+                temporary_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
                 role=SystemRoleEnum.SUPPORT_L1,
                 tenant_id=other_tid,
             ),
@@ -2053,7 +2055,7 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
                 username="xuser",
                 email="x@q.io",
                 full_name="X User",
-                temporary_password="ValidStigPwd#2026!",
+                temporary_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
                 role=SystemRoleEnum.SUPPORT_L1,
                 tenant_id=other_tid,
             ),
@@ -2071,7 +2073,7 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
                 username="weak_cu",
                 email="weak@q.io",
                 full_name="Weak User",
-                temporary_password="alllowercaseweakpwd",
+                temporary_password="alllowercaseweakpwd",  # qa-secret-fixture-ok
                 role=SystemRoleEnum.SUPPORT_L1,
             ),
             request=req_dummy,
@@ -2226,7 +2228,7 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
         mp.setattr(users_api, "_USER_MGMT_CHECKER", AsyncMock(return_value={}))
         with pytest.raises(HTTPException) as exc_cp404:
             await users_api.change_password(
-                ChangePasswordRequest(user_id=uid, new_password="NewValidStigPwd#2026!"),
+                ChangePasswordRequest(user_id=uid, new_password="NewValidStigPwd#2026!"),  # qa-secret-fixture-ok
                 req_dummy,
                 claims=ta_claims,
                 db=db_nf,
@@ -2235,7 +2237,7 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
 
         with pytest.raises(HTTPException) as exc_cpsa:
             await users_api.change_password(
-                ChangePasswordRequest(user_id=uid, new_password="NewValidStigPwd#2026!"),
+                ChangePasswordRequest(user_id=uid, new_password="NewValidStigPwd#2026!"),  # qa-secret-fixture-ok
                 req_dummy,
                 claims=ta_claims,
                 db=db_sa_target,
@@ -2244,7 +2246,10 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
 
     with pytest.raises(HTTPException) as exc_self_lck:
         await users_api.change_password(
-            ChangePasswordRequest(current_password="ValidStigPwd#2026!", new_password="NewValidStigPwd#2026!"),
+            ChangePasswordRequest(
+                current_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
+                new_password="NewValidStigPwd#2026!",  # qa-secret-fixture-ok
+            ),
             req_dummy,
             claims={"sub": str(uid), "tid": str(tid), "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value},
             db=db_sa_target,
@@ -2255,7 +2260,10 @@ async def test_users_uncovered_branches_quotas_filters_perms_history_and_reassig
     u_sa.is_locked = False
     with pytest.raises(HTTPException) as exc_weak_cp:
         await users_api.change_password(
-            ChangePasswordRequest(current_password="ValidStigPwd#2026!", new_password="alllowercaseweakpwd"),
+            ChangePasswordRequest(
+                current_password="ValidStigPwd#2026!",  # qa-secret-fixture-ok
+                new_password="alllowercaseweakpwd",  # qa-secret-fixture-ok
+            ),
             req_dummy,
             claims={"sub": str(uid), "tid": str(tid), "rol": SystemRoleEnum.SUPERADMIN_GLOBAL.value},
             db=db_sa_target,

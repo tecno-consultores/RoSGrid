@@ -153,9 +153,9 @@ sequenceDiagram
     participant UI_User as SPA Vue 3 Navegador Usuario
 
     Admin->>UI_Admin: Clic en "Revocar Sesión" (Kill-Switch)
-    UI_Admin->>API: DELETE /api/v1/sessions/{session_id}
+    UI_Admin->>API: DELETE /api/v1/sessions/{session_id}?reason=...
     API->>KeyDB: HDEL rg:{tenant_id}:sess:{session_id} (Revocación inmediata)
-    API->>KeyDB: PUBLISH rg:{tenant_id}:events {"event": "SESSION_KILLED", "session_id": "..."}
+    API->>KeyDB: PUBLISH rg:pubsub:events:{tenant_id} {"type": "SESSION_KILLED", "tenant_id": "...", "payload": {"session_id": "..."}, "timestamp": "..."}
     KeyDB->>WS_User: Despacho de trama SESSION_KILLED
     WS_User->>UI_User: Intercepta evento SESSION_KILLED
     UI_User->>UI_User: authStore.logout() -> Destruye tokens en memoria Pinia
@@ -196,7 +196,7 @@ sequenceDiagram
     API-->>Login: 403 Forbidden (Tu cuenta está pendiente de aprobación...)
 
     Note over Admin: Autorización por el Administrador (Maker-Checker)
-    Admin->>API: GET /api/v1/users?status=PENDING
+    Admin->>API: GET /api/v1/users?pending_only=true
     API-->>Admin: Lista de operadores en espera
     Admin->>API: PUT /api/v1/users/{id}/approve (asignar Rol RBAC y routers)
     API->>DB: Actualizar is_active = TRUE y rol seleccionado
@@ -233,13 +233,13 @@ En la barra de navegación superior (`RgResponsiveShell.vue`), cada operador aut
 
 ---
 
-## 7. Gobernanza Modular y Panel de Feature Flags por Tenant
+## 7. Gobernanza Modular y Panel de Feature Flags por Tenant (`27` Claves `TENANT_FEATURE_DEFAULTS`)
 
-Para permitir que cada empresa u organización active únicamente las capacidades requeridas según su modelo de negocio (ej. ISP de fibra/inalámbrico vs. Empresa Corporativa con flota SD-WAN), RoSGrid implementa una matriz de **19 Feature Flags booleanos granulares** (más los parámetros operativos `mass_outage_threshold`, `default_locale` y las coordenadas de sede `hq_latitude` / `hq_longitude`) gestionados de forma centralizada por el `SUPERADMIN_GLOBAL`.
+Para permitir que cada empresa u organización active únicamente las capacidades requeridas según su modelo de negocio (ej. ISP de fibra/inalámbrico vs. Empresa Corporativa con flota SD-WAN), RoSGrid implementa un catálogo de **27 claves exactas en `TENANT_FEATURE_DEFAULTS`**: **19 Feature Flags booleanos granulares** licenciados exclusivamente por `SUPERADMIN_GLOBAL`, más **8 parámetros operativos y umbrales** (`mass_outage_threshold`, `default_locale`, `onboarding_completed`, `hq_latitude`, `hq_longitude` y los **3 umbrales de alertas CPU** `cpu_warning_threshold_pct`, `cpu_critical_threshold_pct`, `cpu_sustained_cycles` ajustables en modo self-service por `TENANT_ADMIN` para su propia empresa).
 
 ```mermaid
 graph TD
-    SuperAdmin[Superadmin Global] -->|PATCH /api/v1/tenants/:id/features| API[FastAPI Backend]
+    SuperAdmin[Superadmin Global / Tenant Admin CPU-HQ] -->|PATCH /api/v1/tenants/:id/features| API[FastAPI Backend]
     API -->|1. Actualiza PostgreSQL| DB[(tenants table)]
     API -->|2. Invalida L2 Cache| KeyDB[(KeyDB rg:tenant_id:features)]
     
@@ -249,7 +249,7 @@ graph TD
     Check -->|No| Block[HTTP 403 FEATURE_MODULE_DISABLED]
 ```
 
-### 7.1 Catálogo de Feature Flags Modulares
+### 7.1 Catálogo de Feature Flags y Parámetros (`TENANT_FEATURE_DEFAULTS` — 27 Claves)
 
 | Categoría | Nombre del Flag | Valor por Defecto | Propósito y Módulos Afectados |
 | :--- | :--- | :--- | :--- |
@@ -266,14 +266,19 @@ graph TD
 | | `cis_audit_enabled` | `true` | Escaneo y cálculo de score de cumplimiento de endurecimiento CIS MikroTik (36 directivas con evidencia granular). |
 | | `rogue_dhcp_enabled` | `true` | Inspección de DHCP Snooping en bridges L2 y detección/aislamiento de servidores DHCP intrusos. |
 | **Telemetría & CVEs** | `syslog_collector_enabled` | `true` | Receptor BSD RFC 3164 en UDP `5514` y RingBuffer en vivo por router en KeyDB. |
-| | `cve_scanner_enabled` | `true` | Matriz de vulnerabilidades RouterOS v7 (`/api/v1/inventory/cves`) con fuentes MikroTik + NIST NVD v2.0. |
-| | `prometheus_fleet_exporter_enabled` | `true` | Exportador OpenMetrics de flota MikroTik en `GET /api/v1/metrics/fleet`. |
+| | `cve_scanner_enabled` | `true` | Matriz de vulnerabilidades RouterOS v7 (`/api/v1/inventory/cves`) con fuentes MikroTik + NIST NVD v2.0 (CVSS v4.0/v3.1/v3.0/v2.0). |
+| | `prometheus_fleet_exporter_enabled` | `true` | Exportador OpenMetrics de flota MikroTik en `GET /api/v1/metrics/fleet` (9 métricas). |
 | **Suite Corporativa** | `config_drift_monitoring_enabled` | `false` | Detección de desviaciones contra la plantilla maestra (*Golden Baseline*). |
 | | `sdwan_orchestrator_enabled` | `false` | Orquestación de topologías Hub & Spoke con túneles WireGuard y OSPF. |
 | | `capsman_wifi_enabled` | `false` | Gestión centralizada de controladoras WiFi MikroTik CAPsMAN / WiFiWave2. |
 | | `sla_tracker_enabled` | `false` | Monitor de cumplimiento de acuerdos de nivel de servicio (SLA) de enlaces. |
-| **Parámetros de Tenant** | `mass_outage_threshold` | `10` | Cantidad mínima de abonados caídos simultáneamente para declarar corte masivo. |
+| **Parámetros y Umbrales CPU (`TENANT_ADMIN` Self-Service)** | `mass_outage_threshold` | `10` | Cantidad mínima de abonados caídos simultáneamente para declarar corte masivo. |
 | | `default_locale` | `"es"` | Idioma base del tenant (`es` / `en`). |
+| | `onboarding_completed` | `false` | Bandera de finalización del asistente inicial del tenant (Spec 69). |
+| | `hq_latitude` / `hq_longitude` | `10.4806` / `-66.9036` | Coordenadas GPS de sede principal usadas como centro fallback en mapas Leaflet. |
+| | `cpu_warning_threshold_pct` | `75` | Umbral porcentual de advertencia sostenida de CPU (`30..98`, estrictamente `< critical`). |
+| | `cpu_critical_threshold_pct` | `90` | Umbral porcentual crítico de alerta de CPU (`31..99`, configurable por tenant o router). |
+| | `cpu_sustained_cycles` | `4` | Ciclos consecutivos de sondeo (`health_monitor_worker`) requeridos antes de disparar alerta CPU. |
 
 ### 7.2 Operación desde la Consola Web
 
@@ -304,7 +309,7 @@ flowchart TD
     end
 
     subgraph "Capa de Aplicación: FastAPI Hardened Core"
-        WSVerify["_verify_ws_origin(): Check Origin Header vs ALLOWED_ORIGINS"]
+        WSVerify["_verify_ws_origin(): Check Origin Header vs settings.cors_origins_list"]
         PydanticExtra["Pydantic v2: ConfigDict(extra='forbid')<br>Anti-Mass Assignment"]
         Err422Handler["Global RequestValidationError Handler<br>Sanitización 422 en Producción"]
         SSRFVerify["is_safe_webhook_url(): Anti-SSRF DNS Check<br>Bloquea RFC 1918, Loopback, Link-Local, Multicast"]
@@ -332,7 +337,7 @@ flowchart TD
 ### 8.2 Protección Anti-CSWSH (*Cross-Site WebSocket Hijacking*)
 
 - Dado que los navegadores adjuntan cookies automáticamente en el apretón de manos WebSocket sin importar el origen de la página que hace la petición, RoSGrid implementa verificación de origen obligatoria (`_verify_ws_origin`) en `fastapi/src/api/v1/websockets.py`.
-- Si la cabecera HTTP `Origin` no coincide con los dominios permitidos en `settings.ALLOWED_ORIGINS` o falta en entorno productivo, el servidor rechaza y cierra la conexión inmediatamente con código **`4403` ("Forbidden Origin")** antes de ejecutar `ws.accept()`.
+- Si la cabecera HTTP `Origin` no coincide con los dominios permitidos en `settings.cors_origins_list` o falta en entorno productivo, el servidor rechaza y cierra la conexión inmediatamente con código **`4403` ("Forbidden Origin")** antes de ejecutar `ws.accept()`.
 
 ### 8.3 Sanitización de Respuestas de Error 422 en Producción
 
@@ -370,7 +375,7 @@ flowchart TD
 
 ### 8.10 Aislamiento Multi-Tenant en Llaves de Idempotencia
 
-- El middleware de idempotencia (`IdempotencyMiddleware`) decodifica el token de sesión (`rg_at` o Bearer) y construye llaves canónicas en KeyDB con el esquema `rg:{tenant_id}:{user_id}:idemp:{idempotency_key}`.
+- El middleware de idempotencia (`IdempotencyMiddleware`) decodifica el token de sesión (`rg_at` o Bearer) y construye llaves canónicas en KeyDB con el esquema `rg:{tenant_id}:idemp:{user_id}:{idempotency_key}` (con lock atómico `{redis_key}:lock` liberado vía Lua).
 - Este aislamiento por empresa y usuario garantiza que la generación o repetición fortuita de un UUIDv7 entre dos inquilinos diferentes jamás provoque colisiones ni interferencias operativas.
 
 ---
@@ -392,7 +397,7 @@ sequenceDiagram
     UI->>API: POST /api/v1/auth/switch-tenant {"target_tenant_id": "uuid"}
     Note over API: Valida rol == SUPERADMIN_GLOBAL<br>Valida target_tenant exists & is_active
     API->>KeyDB: Re-keying atómico de sesión con nuevo tenant_id
-    API->>DB: Registro WORM HMAC-SHA256 (SUPERADMIN_TENANT_SWITCHED)
+    API->>DB: Registro WORM SHA-256 (SUPERADMIN_TENANT_SWITCHED)
     API-->>UI: 200 OK {access_token, tenant_id, tenant_slug, tenant_name}
     UI->>UI: Actualiza authStore y despacha recarga reactiva de stores
 ```
@@ -453,7 +458,7 @@ Un pie de página fijo (`position: fixed` o elemento estático al fondo del flex
 
 ### 12.1 Conector Oficial a la API REST v2.0 de NIST NVD con Filtrado Determinista RouterOS v7
 La matriz de vulnerabilidades (`/inventory/cves`) combina los boletines oficiales de **MikroTik Security Advisories (`rss.xml`)** con el endpoint oficial **NIST NVD REST API v2.0 (`https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=mikrotik`)**:
-- **Enriquecimiento Oficial:** Extrae descripciones en español (`lang == "es"`), métricas CVSS v3.1/v3.0/v2 y cotas CPE (`versionStartIncluding`, `versionEndExcluding`).
+- **Enriquecimiento Oficial:** Extrae descripciones en español (`lang == "es"`), métricas **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version`, `attack_vector`), registros pendientes (`unanalyzed_cves`) y cotas CPE (`versionStartIncluding`, `versionEndExcluding`, `versionEndIncluding`).
 - **Filtro Estricto RouterOS v7:** Descarta automáticamente vulnerabilidades históricas exclusivas de RouterOS v2–v6 (como `CVE-2018-14847`, `CVE-2023-30800` o `CVE-2024-27686`) para evitar falsas alarmas sobre flotas RouterOS v7.
 
 ### 12.2 Paquete de Diagnóstico 1-Click Sanitizado y Conector SIEM Propio del ISP

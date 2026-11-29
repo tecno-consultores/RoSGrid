@@ -92,7 +92,7 @@ El compilador JIT (*Just-In-Time*) basado en la técnica Copy-and-Patch introduc
 Python 3.15 reemplaza de forma definitiva el hack sintáctico `from __future__ import annotations` (que convertía las anotaciones en strings planos) por el modelo formal de **funciones de anotación diferida**:
 
 - Las anotaciones se compilan como código ejecutable que solo se evalúa bajo demanda cuando una biblioteca de reflexión o validación (como Pydantic v2 o FastAPI) solicita inspeccionar el atributo `__annotations__`.
-- **Beneficio para RoSGrid:** Cero overhead de inicialización al arrancar la API con más de 80 submódulos y modelos Pydantic, reduciendo el tiempo de *cold-start* del contenedor backend en un 35%.
+- **Beneficio para RoSGrid:** Cero overhead de inicialización al arrancar la API con **145+ módulos** Python y modelos Pydantic v2 en `fastapi/src/`, reduciendo el tiempo de *cold-start* del contenedor backend en un 35%.
 
 ---
 

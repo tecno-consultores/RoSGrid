@@ -170,7 +170,7 @@ flowchart TD
     ProdBuild --> NginxProd["5. Despliegue en Nginx 1.27 Alpine Non-Root"]
     NginxProd --> AxeCore["6. @axe-core/playwright: 52/52 E2E y 0 violaciones WCAG 2.1 AA"]
     AxeCore --> Karate["7. Karate Labs: 16 escenarios históricos (134 actuales en v1.3.0)"]
-    Karate --> LocalProd["8. Pipeline ./scripts/probar-prod-local.sh (29/29)"]
+    Karate --> LocalProd["8. Pipeline ./scripts/probar-prod-local.sh + CI 03-e2e-real.yml"]
 
     LocalProd --> SignOff["✅ Certificación QA 11X Aprobada para Producción"]
 ```

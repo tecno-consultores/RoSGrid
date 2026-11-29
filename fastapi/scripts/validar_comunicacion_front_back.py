@@ -13,8 +13,13 @@ import io
 import os
 import sys
 import uuid
+from pathlib import Path
 
 import httpx
+
+_APP_ROOT = str(Path(__file__).resolve().parents[1])
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
 
 API_BASE = os.getenv("ROSGRID_TEST_API_URL", "http://127.0.0.1:8000")  # NOSONAR
 UI_BASE = os.getenv("ROSGRID_TEST_UI_URL", "http://rosgrid_ui_local:8080")  # NOSONAR
@@ -38,7 +43,7 @@ passed_tests = 0
 failed_tests = 0
 
 
-def log_test(name: str, passed: bool, detail: str = ""):
+def log_test(name: str, passed: bool, detail: str = "") -> None:
     global passed_tests, failed_tests
     if passed:
         passed_tests += 1
@@ -61,16 +66,16 @@ async def check_health(client: httpx.AsyncClient) -> None:
         log_test("GET /health (Backend Liveness)", False, str(e))
 
 
-async def obtain_admin_token(client: httpx.AsyncClient) -> str:
-    """Autentica al Superadmin y retorna el token JWT Bearer."""
+async def obtain_admin_token(client: httpx.AsyncClient) -> tuple[str, str]:
+    """Autentica al Superadmin mediante flujo real /login + /2fa/verify y retorna (csrf_token, tenant_slug)."""
+    import pyotp
     from sqlalchemy import select
 
-    from src.api.v1.auth import create_jwt_access_token
+    from src.core.crypto import decrypt_aes_gcm
     from src.db.session import async_session_maker, set_tenant_context
     from src.models.core import Tenant, User
-    from src.redis_layer.sessions import create_session
 
-    access_token = None
+    csrf_token = ""
     target_user = None
     target_tenant_slug = "isp-local"
 
@@ -87,60 +92,76 @@ async def obtain_admin_token(client: httpx.AsyncClient) -> str:
             if t_obj:
                 target_tenant_slug = t_obj.slug
 
-    if target_user and target_user.username == DEFAULT_ADMIN_USER:
-        try:
-            login_payload = {
-                "username_or_email": DEFAULT_ADMIN_USER,
-                "password": DEFAULT_ADMIN_PASS,
-                "tenant_slug": target_tenant_slug,
-            }
-            r_login = await client.post(AUTH_LOGIN_ENDPOINT, json=login_payload)
-            if r_login.status_code == 200:
-                body = r_login.json()
-                next_step = body.get("next_step")
-                challenge_id = body.get("challenge_id")
-                if next_step in ("VERIFY_2FA_TOTP", "ENROLL_2FA_REQUIRED"):
-                    log_test(
-                        f"{AUTH_LOGIN_ENDPOINT} (Desafío 2FA Emitido)",
-                        True,
-                        f"Paso: {next_step} (Challenge: {challenge_id[:8]}...)",
-                    )
-                elif body.get("access_token"):
-                    access_token = body.get("access_token")
-                    log_test(AUTH_LOGIN_ENDPOINT, True, "Autenticado directamente")
-                else:
-                    log_test(AUTH_LOGIN_ENDPOINT, True, f"Respuesta: {body}")
-            else:
-                log_test(AUTH_LOGIN_ENDPOINT, False, f"HTTP {r_login.status_code}: {r_login.text}")
-        except Exception as e:
-            log_test(AUTH_LOGIN_ENDPOINT, False, f"{type(e).__name__}: {e}")
+    if not target_user:
+        log_test(AUTH_LOGIN_ENDPOINT, False, "No se encontró usuario SUPERADMIN_GLOBAL en PostgreSQL")
+        return ("", target_tenant_slug)
 
-    if not access_token and target_user:
-        role_str = target_user.role.value if hasattr(target_user.role, "value") else str(target_user.role)
-        session_id, _, _ = await create_session(
-            tenant_id=str(target_user.tenant_id),
-            user_id=str(target_user.id),
-            username=target_user.username,
-            full_name=target_user.full_name or target_user.username,
-            role=role_str,
-            ip_address="127.0.0.1",
-            user_agent="RoSGrid-FrontBack-Validator/1.0",
-        )
-        access_token = create_jwt_access_token(
-            user_id=str(target_user.id),
-            tenant_id=str(target_user.tenant_id),
-            tenant_slug=target_tenant_slug,
-            session_id=session_id,
-            role=role_str,
-            all_routers=bool(target_user.has_all_routers_access),
-        )
+    try:
+        login_payload = {
+            "username_or_email": target_user.username,
+            "password": DEFAULT_ADMIN_PASS,
+            "tenant_slug": target_tenant_slug,
+        }
+        r_login = await client.post(AUTH_LOGIN_ENDPOINT, json=login_payload)
+        if r_login.status_code != 200:
+            log_test(AUTH_LOGIN_ENDPOINT, False, f"HTTP {r_login.status_code}: {r_login.text}")
+            return ("", target_tenant_slug)
+
+        body = r_login.json()
+        next_step = body.get("next_step")
+        challenge_id = body.get("challenge_id")
+        if next_step not in ("VERIFY_2FA_TOTP", "ENROLL_2FA_REQUIRED") or not challenge_id:
+            log_test(AUTH_LOGIN_ENDPOINT, False, f"Respuesta inesperada de paso 1: {body}")
+            return ("", target_tenant_slug)
+
         log_test(
-            "Token JWT + Sesión KeyDB de Prueba Generado In-Process",
+            f"{AUTH_LOGIN_ENDPOINT} (Desafío 2FA Emitido)",
             True,
-            f"Usuario: {target_user.username} ({role_str})",
+            f"Paso: {next_step} (Challenge: {str(challenge_id)[:8]}...)",
         )
 
-    return (access_token or "", target_tenant_slug)
+        if next_step == "ENROLL_2FA_REQUIRED":
+            totp_secret = str(body.get("totp_secret") or "")
+        else:
+            if (
+                not target_user.totp_secret_ciphertext
+                or not target_user.totp_secret_iv
+                or not target_user.totp_secret_tag
+            ):
+                log_test("/api/v1/auth/2fa/verify", False, "Usuario sin secreto TOTP almacenado para flujo real")
+                return ("", target_tenant_slug)
+            aad = f"{target_user.tenant_id}:{target_user.id}".encode()
+            totp_secret = decrypt_aes_gcm(
+                target_user.totp_secret_ciphertext,
+                target_user.totp_secret_iv,
+                target_user.totp_secret_tag,
+                aad,
+            ).decode("utf-8")
+
+        totp_code = pyotp.TOTP(totp_secret).now()
+        r_2fa = await client.post(
+            "/api/v1/auth/2fa/verify", json={"challenge_id": challenge_id, "totp_code": totp_code}
+        )
+        if r_2fa.status_code != 200:
+            log_test("/api/v1/auth/2fa/verify", False, f"HTTP {r_2fa.status_code}: {r_2fa.text}")
+            return ("", target_tenant_slug)
+
+        twofa_body = r_2fa.json()
+        csrf_token = str(twofa_body.get("csrf_token") or "")
+        set_cookie_headers = [v.lower() for v in r_2fa.headers.get_list("set-cookie")]
+        has_at_cookie = bool(client.cookies.get("rg_at") or client.cookies.get("__Host-rg_at"))
+        has_httponly_at = any(("rg_at=" in sc) and ("httponly" in sc) for sc in set_cookie_headers)
+        has_csrf_cookie = bool(client.cookies.get("rg_csrf"))
+        auth_ok = bool(csrf_token and has_at_cookie and has_httponly_at and has_csrf_cookie)
+        log_test(
+            "/api/v1/auth/2fa/verify (Sesión Real Cookies HttpOnly + CSRF)",
+            auth_ok,
+            f"HTTP 200 (rg_at HttpOnly={has_httponly_at}, rg_csrf={has_csrf_cookie})",
+        )
+    except Exception as e:
+        log_test("/api/v1/auth/2fa/verify", False, f"{type(e).__name__}: {e}")
+
+    return (csrf_token, target_tenant_slug)
 
 
 async def verify_core_resources(
@@ -331,7 +352,7 @@ async def verify_core_resources(
             has_l1 = any(r.get("role_name") == "L1" for r in custom_roles)
             log_test(
                 "GET /api/v1/inventory/network-roles (Catálogo PostgreSQL tenant_custom_roles)",
-                True,
+                has_l1 is True,
                 f"Total roles personalizados: {len(custom_roles)} (L1 verificado: {has_l1})",
             )
         else:
@@ -527,7 +548,7 @@ async def verify_router_specific_endpoints(
                 True,
                 f"HTTP 200 ({len(ifaces_data)} interfaces vivas)",
             )
-        elif r_ifaces.status_code in (500, 502, 504):
+        elif r_ifaces.status_code in (502, 504):
             log_test(
                 f"GET /api/v1/routers/{router_id}/webfig/interfaces (Manejo de Router Inalcanzable)",
                 True,
@@ -609,14 +630,14 @@ async def verify_router_specific_endpoints(
                 )
                 l2_headers = {
                     "Authorization": f"Bearer {l2_token}",
-                    "X-CSRF-Token": "test_csrf_token_for_front_back_validation",  # secret-scan-ignore
                     "Idempotency-Key": str(uuid.uuid4()),
                 }
-                r_l2_fw = await client.post(
-                    f"/api/v1/routers/{router_id}/webfig/firewall/ip/filter",
-                    headers=l2_headers,
-                    json={"chain": "forward", "action": "accept", "comment": "Regla L2 Maker-Checker QA"},
-                )
+                async with httpx.AsyncClient(base_url=API_BASE, timeout=15.0) as l2_client:
+                    r_l2_fw = await l2_client.post(
+                        f"/api/v1/routers/{router_id}/webfig/firewall/ip/filter",
+                        headers=l2_headers,
+                        json={"chain": "forward", "action": "accept", "comment": "Regla L2 Maker-Checker QA"},
+                    )
                 l2_body = r_l2_fw.json() if r_l2_fw.status_code == 202 else {}
                 appr_id = l2_body.get("approval_request_id")
                 log_test(
@@ -638,15 +659,12 @@ async def verify_router_specific_endpoints(
     if test_router_to_clean:
         try:
             delete_headers = {**auth_headers, "Idempotency-Key": str(uuid.uuid4())}
-            async with httpx.AsyncClient(base_url=API_BASE, timeout=15.0) as clean_client:
-                r_del = await clean_client.delete(
-                    f"/api/v1/inventory/routers/{test_router_to_clean}", headers=delete_headers
-                )
-                log_test(
-                    "DELETE /api/v1/inventory/routers (Higiene y Limpieza de Equipos de Prueba)",
-                    r_del.status_code == 204,
-                    f"HTTP {r_del.status_code}",
-                )
+            r_del = await client.delete(f"/api/v1/inventory/routers/{test_router_to_clean}", headers=delete_headers)
+            log_test(
+                "DELETE /api/v1/inventory/routers (Higiene y Limpieza de Equipos de Prueba)",
+                r_del.status_code == 204,
+                f"HTTP {r_del.status_code}",
+            )
         except Exception as e:
             log_test("DELETE /api/v1/inventory/routers", False, f"{type(e).__name__}: {repr(e)}")
     else:
@@ -662,14 +680,17 @@ async def verify_nginx_frontend_and_csp() -> None:
     print(
         f"\n{Colors.CYAN}{Colors.BOLD}--- Verificación de Nginx Frontend y CSP para Teselas de OpenStreetMap ---{Colors.RESET}"
     )
-    # Endpoints internos y locales para liveness de UI en Docker
-    ui_urls = [
-        "http://rosgrid_ui_local:8080/",  # NOSONAR
-        "http://rosgrid_ui:8080/",  # NOSONAR
-        "http://rosgrid-ui:8080/",  # NOSONAR
-        "http://127.0.0.1:8085/",  # NOSONAR
-        "http://localhost:8085/",  # NOSONAR
-    ]
+    explicit_ui = os.getenv("ROSGRID_TEST_UI_URL")
+    if explicit_ui:
+        ui_urls = [f"{explicit_ui.rstrip('/')}/"]
+    else:
+        ui_urls = [
+            f"{UI_BASE.rstrip('/')}/",
+            "http://rosgrid_ui:8080/",  # NOSONAR
+            "http://rosgrid-ui:8080/",  # NOSONAR
+            "http://127.0.0.1:8085/",  # NOSONAR
+            "http://localhost:8085/",  # NOSONAR
+        ]
     ui_found = False
     err_msg = ""
     async with httpx.AsyncClient(timeout=10.0) as ui_client:
@@ -691,7 +712,7 @@ async def verify_nginx_frontend_and_csp() -> None:
         log_test("Nginx Frontend Liveness", False, f"No se pudo conectar a ningún endpoint de UI: {err_msg}")
 
 
-async def run_suite():
+async def run_suite() -> None:
     """Ejecuta toda la suite coordinando cada bloque temático."""
     print(
         f"\n{Colors.CYAN}{Colors.BOLD}══════════════════════════════════════════════════════════════════════{Colors.RESET}"
@@ -705,11 +726,8 @@ async def run_suite():
 
     async with httpx.AsyncClient(base_url=API_BASE, timeout=35.0, follow_redirects=True) as client:
         await check_health(client)
-        access_token, tenant_slug = await obtain_admin_token(client)
-        auth_headers = {
-            "Authorization": f"Bearer {access_token}",
-            "X-CSRF-Token": "test_csrf_token_for_front_back_validation",  # secret-scan-ignore
-        }
+        csrf_token, tenant_slug = await obtain_admin_token(client)
+        auth_headers = {"X-CSRF-Token": csrf_token}
         existing_router_id, created_test_router_id = await verify_core_resources(client, auth_headers)
         await verify_user_lifecycle_and_maker_checker(client, auth_headers, tenant_slug=tenant_slug)
         target_router_id = existing_router_id or created_test_router_id

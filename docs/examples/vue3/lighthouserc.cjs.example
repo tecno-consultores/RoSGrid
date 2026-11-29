@@ -4,7 +4,6 @@
 module.exports = {
   ci: {
     collect: {
-      // Apunta al contenedor Nginx non-root (:8080) donde se sirve la UI compilada
       url: ['http://ui-prod:8080/', 'http://ui-prod:8080/login'],
       numberOfRuns: 3,
       settings: {

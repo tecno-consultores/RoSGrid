@@ -14,4 +14,4 @@ mcp_servers:
       Content-Type: "application/json"
     timeout_seconds: 30
     rate_limit:
-      requests_per_minute: 25
+      requests_per_minute: 30

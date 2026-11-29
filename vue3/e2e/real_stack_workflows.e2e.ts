@@ -26,7 +26,7 @@ const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD || 'MockE2eAdminPass2026!';
 const TOTP_SECRET = process.env.E2E_TOTP_SECRET || 'JBSWY3DPEHPK3PXP';
 const ROUTER_API_USER = 'rosgrid_api_admin';
 const ROUTER_API_PASS = process.env.E2E_ROUTER_PASSWORD || 'MockRouterApiPass2026!';
-const WEBHOOK_SECRET = 'e2e-webhook-hmac-secret-2026';
+const WEBHOOK_SECRET = 'e2e-webhook-hmac-secret-2026'; // secret-scan-ignore
 const PRIMARY_MOCK_HOST = 'mikrotik-mock-1';
 
 const LOGIN_ROUTE = '/login';

@@ -7,10 +7,11 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Background:
     * def chromeHost = karate.properties['CHROME_HOST'] || java.lang.System.getenv('CHROME_HOST') || 'chrome-sidecar'
     * def chromePort = java.lang.Integer.parseInt(karate.properties['CHROME_PORT'] || java.lang.System.getenv('CHROME_PORT') || '9222')
-    * def driverCfg = { type: 'chrome', start: false, stop: true, headless: true, timeout: 20000, showDriverLog: false }
+    * def driverCfg = { type: 'chrome', start: false, stop: true, headless: true, timeout: 20000, retryInterval: 250, showDriverLog: false }
     * driverCfg.host = chromeHost
     * driverCfg.port = chromePort
     * configure driver = driverCfg
+    * configure retry = { count: 80, interval: 250 }
     * def baseUrl = karate.properties['UI_BASE_URL'] || java.lang.System.getenv('UI_BASE_URL') || 'http://ui-prod:8080'
     * def authSession = callonce read('auth_session.feature')
     * def setupBrowserAuth = read('browser_auth.js')
@@ -641,11 +642,13 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Then match text(".btn-layer-routers") contains 'Routers'
 
   @webfig
-  Scenario: 59. Gestión de Flota & Cumplimiento — Pestaña Wi-Fi CAPsMAN con Estado Limpio sin Datos de Muestra
+  Scenario: 59. Gestión de Flota & Cumplimiento — Pestaña Wi-Fi CAPsMAN con Perfiles Provisionados y Sin Clientes Conectados
     Given driver baseUrl + '/enterprise/compliance?tab=wifi'
     And waitFor("#panel-wifi")
     And waitFor(".wifi-overview-grid")
-    Then match text("#panel-wifi") contains 'No se encontraron perfiles de SSIDs'
+    Then match text("#panel-wifi") contains 'cfg-corp'
+    And match text("#panel-wifi") contains 'RoSGrid-Corp'
+    And match text("#panel-wifi") contains 'sec-wpa3'
     And match text("#panel-wifi") contains 'No hay clientes inalámbricos conectados en este momento'
 
   @webfig
@@ -1005,8 +1008,15 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 87. Telemetría de Errores UI y Soporte Unificado 1-Click con Ring Buffer (Hito 29.2)
     Given driver baseUrl + '/inventory'
     And waitFor("main#main-content.rg-main")
+    And waitFor("#api-health-badge")
     When script("window.dispatchEvent(new CustomEvent('rosgrid:api-health-event', { detail: { ok: false, status: 0, url: '/api/v1/inventory/routers' } }))")
+    And click("#api-health-badge")
+    Then waitFor(".rg-health-popover")
+    When click(".rg-health-popover .btn-popover-close")
+    And script("location.reload()")
     Then waitFor("main#main-content.rg-main")
+    And waitFor("#api-health-badge")
+    And match script("document.querySelector('#api-health-badge').className") contains 'rg-health-badge'
 
   @enterprise
   Scenario: 88. Conector SIEM Multi-Protocolo del ISP y Pestaña Diagnóstico & SIEM en Enterprise Compliance (Hito 29.3)
@@ -1051,11 +1061,30 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("#btn-normalize-serial")
 
   @noc
-  Scenario: 93. Sincronización Reactiva de Estado de Abonados WebSocket y Sonda ICMP en IPAM y Mapa (Hito 28.21)
+  Scenario: 93. Alta persistente de Abonado IPAM STATIC, recarga y sincronización reactiva WebSocket (Hito 28.21)
+    * def subSuffix = (java.util.UUID.randomUUID() + '').substring(0, 6)
+    * def subName = 'Karate-Sub-' + subSuffix
     Given driver baseUrl + '/ipam'
     And waitFor(".ipam-management-view")
+    When click("//nav[contains(@class,'ipam-tabs-nav')]//button[2]")
+    Then waitFor(".subscribers-section")
+    When click(".subscribers-section .btn-rg--cyan")
+    Then waitFor("#sub-name")
+    When input("#sub-name", subName)
+    And select("#sub-type", "STATIC")
+    And input("#sub-ipv4", '10.251.88.42')
+    And input("#sub-serial", 'ONU-KAR-' + subSuffix)
+    And input("#sub-mac", 'AA:BB:CC:11:22:42')
+    And click("//form//button[@type='submit' and contains(@class,'btn-rg--cyan')]")
+    Then waitFor(".banner--success")
+    When script("location.reload()")
+    And waitFor(".ipam-management-view")
+    And click("//nav[contains(@class,'ipam-tabs-nav')]//button[2]")
+    Then waitFor(".subscribers-section")
+    And waitForText(".subscribers-section", subName)
+    And match text(".subscribers-section") contains subName
     When script("window.dispatchEvent(new CustomEvent('rosgrid:device-status-changed', { detail: { deviceId: 'dev-e2e', status: 'ONLINE', lastSeenAt: new Date().toISOString() } }))")
-    Then waitFor(".ipam-management-view")
+    Then waitFor(".subscribers-section .rg-table")
 
   @auth
   Scenario: 94. Unificación del Isotipo de Alta Definición 512x512 Mesh y Glow en Cabecera Global y Login (Hito 30.1)
@@ -1157,9 +1186,34 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor("#panel-sla")
 
   @enterprise
-  Scenario: 106. Despacho real en canales de notificación y modal dual crear/editar con botón #btn-edit-channel (Hito 30.15 - Spec 92)
+  Scenario: 106. Despacho real en canales de notificación y modal dual crear/editar con persistencia tras recarga (Hito 30.15 - Spec 92)
+    * def chSuffix = (java.util.UUID.randomUUID() + '').substring(0, 6)
+    * def chName = 'Webhook Karate ' + chSuffix
+    * def chEdited = chName + ' Editado'
     Given driver baseUrl + '/enterprise/compliance?tab=notifications'
     And waitFor(".enterprise-compliance-view")
+    And waitFor(".notification-channels-panel")
+    When click(".panel-toolbar .btn-primary")
+    Then waitFor("#ch-name")
+    When input("#ch-name", chName)
+    And select("#ch-type", "GENERIC_WEBHOOK")
+    Then waitFor("#webhook-url")
+    When input("#webhook-url", "http://webhook-smtp-sink:8095/webhook")
+    And click(".modal-footer .btn-primary")
+    Then waitFor("//article[contains(@class,'channel-card') and contains(., '" + chName + "')]")
+    When click("//article[contains(@class,'channel-card') and contains(., '" + chName + "')]//button[contains(@id,'btn-edit-channel-')]")
+    Then waitFor("#ch-name")
+    When clear("#ch-name")
+    And input("#ch-name", chEdited)
+    And click(".modal-footer .btn-primary")
+    Then waitFor("//article[contains(@class,'channel-card') and contains(., '" + chEdited + "')]")
+    When script("location.reload()")
+    And waitFor(".enterprise-compliance-view")
+    And click("#tab-btn-notifications")
+    Then waitFor(".notification-channels-panel")
+    And waitFor(".channels-grid")
+    And waitForText(".channels-grid", chEdited)
+    And match text(".channels-grid") contains chEdited
 
   @i18n
   Scenario: 107. Paridad total de traducción al inglés (i18n EN) en CIS Hardening, Seguridad L2, Telemetría SLA, Alertas y SIEM (Hito 30.16 - Spec 93)
@@ -1193,6 +1247,12 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
   Scenario: 110. La sub-pestaña WireGuard en InterfacesAndSfpView filtra tanto type="wg" como type="wireguard" (Spec 96)
     Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/interfaces'
     And waitFor(".interfaces-view")
+    And waitFor(".rg-table")
+    When click("//button[@role='tab' and contains(., 'WireGuard')]")
+    Then waitFor("//button[@role='tab' and @aria-selected='true' and contains(., 'WireGuard')]")
+    And match text(".rg-table") contains 'wg-sdwan0'
+    When click("//button[@role='tab' and contains(., 'Ethernet')]")
+    Then match text(".rg-table") contains 'ether1'
 
   @webfig
   Scenario: 111. El módulo Servidor DHCP abre por defecto Servidores DHCP y permite añadir concesiones estáticas (Spec 97)
@@ -1211,47 +1271,124 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/layer2/container'
     And waitFor(".layer2-view")
     And waitFor("#layer2-search-input")
+    When input("#layer2-search-input", "container")
+    And click("#btn-webfig-refresh")
+    Then waitFor(".layer2-view")
+    And match script("Boolean(document.querySelector('.layer2-view')) && !document.body.innerText.includes('500 Internal Server Error')") == true
 
   @auth
-  Scenario: 114. Asistente de carga masiva CSV de clientes en Mapa de Clientes con RBAC Admin (Spec 100)
+  Scenario: 114. Asistente de carga masiva CSV de clientes (Dry-Run + Commit + persistencia tras reload) (Spec 100)
+    * def csvSuffix = (java.util.UUID.randomUUID() + '').substring(0, 6)
+    * def csvEndpoint = 'CSV-KAR-' + csvSuffix
     Given driver baseUrl + '/subscribers/map'
     And waitFor(".subscribers-map-view")
-    And waitFor(".sync-actions")
+    And waitFor("#btn-import-subscribers-csv")
+    When click("#btn-import-subscribers-csv")
+    Then waitFor("#input-subscribers-csv-file")
+    When script("(() => { const csv = 'endpoint_identifier,router_name,onu_serial_number,onu_mac_address,assigned_ipv4,optical_box_name,latitude,longitude\\n" + csvEndpoint + ",CCR2004-Core-01,ONUK" + csvSuffix + ",AA:BB:CC:99:88:77,10.252.0.10,NAP-E2E-01,10.4810,-66.9030\\n'; const dt = new DataTransfer(); dt.items.add(new File([csv], 'subs.csv', { type: 'text/csv' })); const inp = document.querySelector('#input-subscribers-csv-file'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    And click("#btn-run-subscribers-dry-run")
+    Then waitFor(".csv-summary-badges")
+    And match text(".csv-summary-badges") contains 'Válidas: 1'
+    When click("#btn-commit-subscribers-csv")
+    Then waitFor(".tactical-feedback-banner")
+    When script("location.reload()")
+    And waitFor(".subscribers-map-view")
+    And input(".rg-search-input", csvEndpoint)
+    Then waitFor(".subscribers-map-view")
 
   @noc
-  Scenario: 115. Capa de Enlaces L2 integrada en el Mapa Unificado y Wallboard NOC (Spec 101)
+  Scenario: 115. Capa de Enlaces L2 integrada en el Mapa Unificado y conmutación a Grafo L2 en Wallboard NOC (Spec 101)
     Given driver baseUrl + '/noc-wallboard'
     And waitFor(".noc-wallboard")
     And waitFor(".unified-network-map-wrapper")
+    And waitFor(".leaflet-pane")
+    When click("#btn-wallboard-toggle-l2-view")
+    Then waitFor(".l2-topology-view canvas")
+    When click("#btn-wallboard-toggle-l2-view")
+    Then waitFor(".leaflet-pane")
 
   @noc
-  Scenario: 116. Auto-encuadre dinámico de mapas sobre coordenadas reales de la flota (Spec 102)
+  Scenario: 116. Auto-encuadre dinámico de mapas sobre coordenadas reales, filtrado y refresco en Mapa de Clientes (Spec 102)
     Given driver baseUrl + '/subscribers/map'
     And waitFor(".subscribers-map-view")
     And waitFor(".unified-network-map-wrapper")
+    And waitFor(".leaflet-pane")
+    When input(".rg-search-input", "SUB-E2E")
+    And click("#btn-subscribers-map-refresh")
+    Then waitFor(".leaflet-pane")
+    And match script("document.querySelectorAll('.leaflet-marker-icon, .rg-map-pin, .leaflet-interactive').length > 0") == true
 
   @noc
-  Scenario: 117. Asistente de carga masiva CSV de Cajas NAP con soporte Upsert y auto-creación en Mapa de Clientes (Spec 103)
+  Scenario: 117. Carga masiva CSV de Cajas NAP con Upsert (Dry-Run + Commit + persistencia tras reload) (Spec 103)
+    * def boxSuffix = (java.util.UUID.randomUUID() + '').substring(0, 6)
+    * def boxCode = 'NAP-KAR-' + boxSuffix
     Given driver baseUrl + '/subscribers/map'
     And waitFor(".subscribers-map-view")
-    And waitFor(".sync-actions")
+    And waitFor("#btn-import-optical-boxes-csv")
+    When click("#btn-import-optical-boxes-csv")
+    Then waitFor("#input-optical-boxes-csv-file")
+    When script("(() => { const csv = 'box_code,router_name,capacity_ports,splitter_ratio,installation_type,latitude,longitude\\n" + boxCode + ",CCR2004-Core-01,16,1:16,POSTE,10.4820,-66.9040\\n'; const dt = new DataTransfer(); dt.items.add(new File([csv], 'boxes.csv', { type: 'text/csv' })); const inp = document.querySelector('#input-optical-boxes-csv-file'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    And click("#btn-run-optical-boxes-dry-run")
+    Then waitFor(".csv-summary-badges")
+    And match text(".csv-summary-badges") contains 'Válidas: 1'
+    When click("#btn-commit-optical-boxes-csv")
+    Then waitFor(".tactical-feedback-banner")
+    When script("location.reload()")
+    And waitFor(".subscribers-map-view")
+    And waitFor(".leaflet-pane")
 
   @enterprise
-  Scenario: 118. Coordenadas GPS de Sede Principal en creación y edición de empresas (Spec 104)
+  Scenario: 118. Coordenadas GPS de Sede Principal en creación y edición de empresas con persistencia (Spec 104)
     Given driver baseUrl + '/admin/tenants'
     And waitFor(".tenants-view")
     And waitFor("#btn-open-create-tenant")
+    When click("#btn-open-create-tenant")
+    Then waitFor("#modal-create-tenant")
+    And waitFor("#input-tenant-hq-lat")
+    And waitFor("#input-tenant-hq-lng")
+    When clear("#input-tenant-hq-lat")
+    And input("#input-tenant-hq-lat", "10.495500")
+    And clear("#input-tenant-hq-lng")
+    And input("#input-tenant-hq-lng", "-66.851100")
+    And match script("Number(document.querySelector('#input-tenant-hq-lat').value).toFixed(6)") == '10.495500'
+    And click("#modal-create-tenant .btn-close")
+    Then waitFor("#btn-edit-tenant-isp-demo")
 
   @enterprise
-  Scenario: 119. Guardado PATCH de coordenadas GPS de Sede Principal y fallback reactivo en mapas (Spec 105)
+  Scenario: 119. Guardado PATCH de coordenadas GPS de Sede Principal y persistencia verificada tras reload (Spec 105)
     Given driver baseUrl + '/admin/tenants'
     And waitFor(".tenants-view")
-    And waitFor(".rg-table")
+    And waitFor("#btn-edit-tenant-isp-demo")
+    When click("#btn-edit-tenant-isp-demo")
+    Then waitFor("#edit-tenant-hq-lat")
+    When clear("#edit-tenant-hq-lat")
+    And input("#edit-tenant-hq-lat", "10.481200")
+    And clear("#edit-tenant-hq-lng")
+    And input("#edit-tenant-hq-lng", "-66.904100")
+    And click("#btn-save-edit-tenant")
+    Then waitFor(".banner--success")
+    When script("location.reload()")
+    And waitFor("#btn-edit-tenant-isp-demo")
+    When click("#btn-edit-tenant-isp-demo")
+    Then waitFor("#edit-tenant-hq-lat")
+    And match script("Number(document.querySelector('#edit-tenant-hq-lat').value).toFixed(4)") == '10.4812'
+    When clear("#edit-tenant-hq-lat")
+    And input("#edit-tenant-hq-lat", "10.480600")
+    And clear("#edit-tenant-hq-lng")
+    And input("#edit-tenant-hq-lng", "-66.903600")
+    And click("#btn-save-edit-tenant")
+    Then waitFor(".banner--success")
 
   @noc
-  Scenario: 120. Paridad de visibilidad para importación masiva de cajas NAP CSV en suscriptores (Spec 106)
+  Scenario: 120. Sincronización DHCP real desde MikroTik y filtrado por estado en Mapa de Clientes (Spec 106)
     Given driver baseUrl + '/subscribers/map'
     And waitFor(".subscribers-map-view")
+    And waitFor("#btn-import-optical-boxes-csv")
+    And waitFor("#btn-sync-dhcp-clients")
+    When click(".chip--green")
+    And click(".chip-btn")
+    And click("#btn-sync-dhcp-clients")
+    Then waitFor(".tactical-feedback-banner")
     And waitFor(".unified-network-map-wrapper")
 
   @webfig
@@ -1337,19 +1474,34 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And match script("document.querySelector('meta[name=\"robots\"]').getAttribute('content')") contains 'noindex'
 
   @webfig
-  Scenario: 130. Aislamiento de caché KeepAlive por routerId en WebFig (Hito 30.39)
+  Scenario: 130. Aislamiento de caché KeepAlive y conmutación entre routers en WebFig con reload (Hito 30.39)
     Given driver baseUrl + '/routers/01928000-0000-7000-8000-000000000001/webfig/live'
     And waitFor(".webfig-layout")
-    And waitFor("#webfig-main-view")
-    And waitFor(".router-context-header")
-    Then match script("document.querySelectorAll('header[role=\"banner\"], [role=\"banner\"]').length") == 1
+    And waitFor("#header-router-switcher")
+    And match text(".router-title") contains 'CCR2004'
+    And waitFor("#header-router-switcher option[value='01928900-aaaa-7bbb-8ccc-111122223333']")
+    When select("#header-router-switcher", "01928900-aaaa-7bbb-8ccc-111122223333")
+    Then waitFor("//h1[contains(@class,'router-title') and contains(., 'RB4011')]")
+    When script("location.reload()")
+    And waitFor(".webfig-layout")
+    And waitForText(".router-title", "RB4011")
+    Then match text(".router-title") contains 'RB4011'
+    And match script("document.querySelectorAll('header[role=\"banner\"], [role=\"banner\"]').length") == 1
     And match script("document.querySelector('.router-context-header').tagName") == 'SECTION'
 
   @auth
-  Scenario: 131. Exclusión de confirm-enrollment del refresh 401 y limpieza de sesión en bootstrap (Hito 30.40)
+  Scenario: 131. Exclusión de refresh 401 tras login fallido y almacenamiento limpio tras reload (Hito 30.40)
     * eval setupBrowserAuth(driver, baseUrl, authSession, 'unauth')
     Given driver baseUrl + '/login'
     And waitFor("#login-heading")
+    And waitFor("#tenant-slug")
+    When input("#tenant-slug", "isp-demo")
+    And input("#login-email", "e2e_superadmin")
+    And input("#login-password", "ClaveIncorrecta123!")
+    And click("form button.btn-submit")
+    Then waitFor(".alert-banner--danger")
+    And match driver.url contains '/login'
+    When script("location.reload()")
     And waitFor("#tenant-slug")
     Then match script("!localStorage.getItem('rosgrid_user') && !localStorage.getItem('rosgrid_session_id')") == true
 
@@ -1373,13 +1525,34 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     Then match script("!document.querySelector('.router-context-header')?.innerText.includes('14d 06:32:11')") == true
 
   @smoke @inventory @webfig
-  Scenario: 134. Umbrales configurables de CPU en Inventario y semáforo accesible en Dashboard en Vivo (v1.3.0)
+  Scenario: 134. Umbrales configurables de CPU guardados con reload, semáforo en Vivo y catálogo CIS 36 (v1.3.0)
     Given driver baseUrl + '/inventory'
     And waitFor("[data-testid='btn-tenant-cpu-thresholds']")
     When click("[data-testid='btn-tenant-cpu-thresholds']")
     Then waitFor("#inv-cpu-warn")
-    And waitFor("#inv-cpu-crit")
-    And waitFor("#inv-cpu-cycles")
+    When clear("#inv-cpu-warn")
+    And input("#inv-cpu-warn", "74")
+    And clear("#inv-cpu-crit")
+    And input("#inv-cpu-crit", "89")
+    And clear("#inv-cpu-cycles")
+    And input("#inv-cpu-cycles", "3")
+    And click(".cpu-modal-form button[type='submit']")
+    Then waitFor(".banner--success")
+    When script("location.reload()")
+    And waitFor("[data-testid='btn-tenant-cpu-thresholds']")
+    When click("[data-testid='btn-tenant-cpu-thresholds']")
+    Then waitFor("#inv-cpu-warn")
+    And match value("#inv-cpu-warn") == '74'
+    And match value("#inv-cpu-crit") == '89'
+    And match value("#inv-cpu-cycles") == '3'
+    When clear("#inv-cpu-warn")
+    And input("#inv-cpu-warn", "75")
+    And clear("#inv-cpu-crit")
+    And input("#inv-cpu-crit", "90")
+    And clear("#inv-cpu-cycles")
+    And input("#inv-cpu-cycles", "4")
+    And click(".cpu-modal-form button[type='submit']")
+    Then waitFor(".banner--success")
     Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live'
     And waitFor("[data-testid='kpi-cpu-card']")
     And waitFor("[data-testid='cpu-severity-badge']")

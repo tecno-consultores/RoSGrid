@@ -86,7 +86,7 @@ flowchart TD
 
 ### 3.3 Bóveda Criptográfica `AES-256-GCM` y *Step-Up Auth* (30s)
 
-- Las credenciales de la REST API de cada router MikroTik se cifran con `AES-256-GCM` vinculando criptográficamente el `tenant_id|router_id` como *Additional Authenticated Data (AAD)*.
+- Las credenciales de la REST API de cada router MikroTik se cifran con `AES-256-GCM` vinculando criptográficamente el `tenant_id:router_id` (`f"{tenant_id}:{router_id}"`) como *Additional Authenticated Data (AAD)*.
 - **Rotación Automática Transaccional:** El worker de bóveda rota las contraseñas API por llaves aleatorias de 32 caracteres manteniendo `previous_password` para recuperación ante cortes de red.
 - **Revelación Efímera (30 Segundos):** Solo los roles `SUPERADMIN_GLOBAL` y `TENANT_ADMIN` pueden consultar una clave tras superar un desafío **Step-Up 2FA TOTP en vivo**. El Frontend purga la clave de la memoria RAM automáticamente tras 30 segundos.
 
@@ -125,7 +125,7 @@ flowchart TD
 
 - Para prevenir registros descontrolados, el auto-registro web (`POST /api/v1/auth/register`) almacena a los solicitantes con bandera inactiva y estado `PENDING_APPROVAL`.
 - El endpoint de inicio de sesión rechaza con `403 Forbidden` cualquier intento de autenticación hasta que un `SUPERADMIN_GLOBAL` o `TENANT_ADMIN` apruebe explícitamente al operador (`PUT /api/v1/users/{id}/approve`) y le asigne un rol RBAC adecuado.
-- Un switch global en KeyDB (`rosgrid:registration_enabled`) permite al Superadmin desactivar completamente el auto-registro público cuando no se esperan nuevos operadores.
+- Un switch global en KeyDB (`rg:config:public_registration_enabled`, con soporte opcional por tenant en `rg:{tenant_id}:config:public_registration_enabled`) permite al Superadmin desactivar completamente el auto-registro público cuando no se esperan nuevos operadores.
 
 ### 3.11 Mitigación Integral de Vectores de Ataque en Plataforma Híbrida (Vue 3 + FastAPI)
 
@@ -133,32 +133,32 @@ La integración entre una SPA en Vue 3 y una API asíncrona en FastAPI introduce
 
 - **Prevención de Asignación Masiva (*Mass Assignment / Over-posting*):**
   - Todos los esquemas de entrada Pydantic v2 configuran `model_config = ConfigDict(extra="forbid")`.
-  - Los modelos de entrada (`RegisterOperatorRequest`, `UserCreate`, `UserUpdate`, `RouterCreateRequest`) están estrictamente desacoplados de los modelos de base de datos (`UserInDB`, `RouterInDB`) y modelos públicos (`UserPublic`, `RouterResponse`), impidiendo la inyección arbitraria de campos como `role`, `is_superuser` o `is_verified`.
+  - Los modelos de entrada (`RegisterUserRequest`, `CreateUserRequest`, `UpdateUserRequest`, `CreateRouterRequest`) están estrictamente desacoplados de los modelos ORM de base de datos (`User`, `Router` en `fastapi/src/models/`) y modelos públicos de salida (`UserProfileResponse`, `UserResponse`, `RouterResponse`), impidiendo la inyección arbitraria de campos como `role`, `is_superuser` o `is_verified`.
 - **Protección Anti-CSWSH (*Cross-Site WebSocket Hijacking*):**
   - Los WebSockets no aplican las restricciones de la política SOP del navegador. Si un atacante aloja un sitio malicioso y el usuario tiene la cookie de sesión activa, un script malicioso podría iniciar un apretón de manos WebSocket.
-  - RoSGrid implementa `_verify_ws_origin(ws)` en `fastapi/src/api/v1/websockets.py` que inspecciona la cabecera `Origin` **antes** de ejecutar `await ws.accept()`. Si el origen no coincide con los dominios autorizados en `settings.ALLOWED_ORIGINS` o falta en entorno de producción, la conexión se aborta inmediatamente con código de cierre de aplicación `4403` ("Forbidden Origin"), sin llegar a establecer el canal.
+  - RoSGrid implementa `_verify_ws_origin(ws)` en `fastapi/src/api/v1/websockets.py` que inspecciona la cabecera `Origin` **antes** de ejecutar `await ws.accept()`. Si el origen no coincide con los dominios autorizados en `settings.cors_origins_list` o falta en entorno de producción, la conexión se aborta inmediatamente con código de cierre de aplicación `4403` ("Forbidden Origin"), sin llegar a establecer el canal.
 - **Sanitización de Errores de Validación 422 (`RequestValidationError`):**
   - En desarrollo, FastAPI devuelve un desglose detallado de campos esperados, regex y estructuras de datos en respuestas 422. En producción (`ROSGRID_ENV=production`), esta información facilita el reconocimiento de la arquitectura interna de la API.
   - Se implementó un manejador global de excepciones para `RequestValidationError` que registra el traceback y detalle en los logs del servidor (Docker stdout) y devuelve al cliente una respuesta genérica y segura: `{"detail": "Los datos proporcionados no cumplen con los requisitos de validación."}`.
 - **Defensa Anti-SSRF en Webhooks y Notificaciones Salientes:**
   - En `alert_dispatcher_worker.py`, las URLs de webhooks configuradas por los tenants se validan mediante `is_safe_webhook_url()`.
-  - La validación resuelve el hostname por DNS antes de emitir la petición y bloquea incondicionalmente cualquier IP que pertenezca a rangos privados (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`), rangos reservados o direcciones multicast, impidiendo que el atacante use RoSGrid como pivote para escanear redes internas o consultar metadatos de proveedores de nube (como `169.254.169.254`).
+  - La validación resuelve el hostname por DNS antes de emitir la petición y bloquea incondicionalmente cualquier IP que pertenezca a rangos privados (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`), rangos reservados o direcciones multicast (salvo CIDRs explícitos en `ROSGRID_OUTBOUND_ALLOWED_CIDRS`), impidiendo que el atacante use RoSGrid como pivote para escanear redes internas o consultar metadatos de proveedores de nube (como `169.254.169.254`).
 - **Sentencias Parametrizadas Seguras en Contexto de Tenant MCP:**
   - En `src/api/v1/mcp.py`, el cambio de contexto para sesiones de agentes IA se realiza mediante `set_tenant_context(session, tenant_id)` utilizando `bindparam` seguro en lugar de interpolación cruda de cadenas (`f-strings`), eliminando cualquier riesgo de inyección SQL.
 - **Límite Estricto de Carga de Archivos (CSV):**
-  - El endpoint de importación masiva de inventario (`POST /api/v1/inventory/routers/import-csv`) impone una cuota máxima de 2 MB por archivo, rechazando peticiones que excedan este umbral con HTTP `413 Payload Too Large` y evitando saturación de memoria RAM en el backend.
+  - Los endpoints de importación masiva de inventario (`POST /api/v1/inventory/import-csv/dry-run` y `POST /api/v1/inventory/import-csv/commit`) imponen una cuota máxima de 2 MB por archivo (y hasta 500 filas por lote), rechazando peticiones que excedan este umbral con HTTP `413 Payload Too Large` y evitando saturación de memoria RAM en el backend.
 - **Preservación de Cabeceras de Proxy Inverso en Nginx:**
-  - Los bloques `location /api/`, `location /health` y `location /ws/` en la configuración de Nginx (`vue3/nginx/default.conf`) aplican `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` y `proxy_set_header X-Forwarded-Proto $forwarded_proto;`, donde `$forwarded_proto` valida mediante `geo $is_trusted_proxy` que la cabecera `X-Forwarded-Proto` entrante provenga de red interna/proxy confiable con fallback seguro a `$scheme`.
+  - Los bloques `location /api/`, `location = /health` y `location /ws/` en la configuración de Nginx (`vue3/nginx/default.conf`) aplican `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` y `proxy_set_header X-Forwarded-Proto $forwarded_proto;`, donde `$forwarded_proto` valida mediante `geo $is_trusted_proxy` que la cabecera `X-Forwarded-Proto` entrante provenga de red interna/proxy confiable con fallback seguro a `$scheme`.
 - **Desacoplamiento de Middleware Anti-CSRF y Protección Escopada:**
-  - El middleware `CSRFProtectionMiddleware` extrae el JWT de sesión directamente desde las cookies del navegador (`__Host-rg_at` / `rg_at`) de forma autónoma respecto a `request.state`, previniendo omisiones (*bypasses*). Se alinea con OWASP CSRF Prevention eximiendo de validación CSRF a las peticiones basadas en cabecera `Authorization: Bearer` (usadas por agentes IA, automatizaciones y el endpoint MCP `/api/v1/mcp`).
+  - El middleware `CSRFProtectionMiddleware` extrae el JWT de sesión directamente desde las cookies del navegador (`__Host-rg_at` / `rg_at`) de forma autónoma respecto a `request.state`, previniendo omisiones (*bypasses*). Se alinea con OWASP CSRF Prevention eximiendo de validación CSRF a las peticiones basadas en cabecera `Authorization: Bearer` (usadas por agentes IA, automatizaciones y el endpoint MCP `/api/v1/mcp`), validando `Origin` contra `settings.cors_origins_list` cuando `Sec-Fetch-Site` es `same-site` o `cross-site`.
 - **Sanitización Estricta Anti-XSS en Capa Cartográfica Leaflet / OpenStreetMap:**
   - La utilidad `escapeHtml` (`vue3/src/utils/security.ts`) sanitiza obligatoriamente cualquier dato dinámico (`display_name`, `ros_identity`, `serial_number`, `physical_location`) antes de inyectarlo en `popupContent.innerHTML` de `OsmRouterMap.vue` y `UnifiedNetworkMap.vue`, neutralizando cualquier vector de inyección de scripts HTML en nombres o identidades de equipos.
 - **Validación Anti-SSRF en Direccionamiento de Routers MikroTik:**
-  - El validador `validate_router_target_url` en esquemas Pydantic y en el asistente CSV masivo descarta esquemas no seguros, loopback (`127.0.0.0/8`, `::1`), metadatos de nube y link-local (`169.254.0.0/16`, `fe80::/10`) y nombres de contenedor Docker internos (`localhost`, `rosgrid-db`, `rosgrid-redis`, `rosgrid-keydb`, `rosgrid-api`, `rosgrid-worker`).
+  - El validador `validate_router_target_url` en esquemas Pydantic y en el asistente CSV masivo descarta esquemas no seguros, loopback (`127.0.0.0/8`, `::1`), metadatos de nube y link-local (`169.254.0.0/16`, `fe80::/10`) y nombres de contenedor Docker internos (`localhost`, `rosgrid-db`, `rosgrid_db`, `rosgrid-redis`, `rosgrid_redis`, `rosgrid-api`, `rosgrid-worker`, `rosgrid-frontend`).
 - **Tolerancia a Carreras Concurrentes (*Grace Period Leeway* de 5s) en Refresh Tokens:**
   - Se añade `ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS` (por defecto 5 segundos) en `rotate_refresh_token` (`src/redis_layer/sessions.py`), eliminando falsos positivos de `REUSE_DETECTED` y revocaciones accidentales de sesión ante refrescos simultáneos en múltiples pestañas.
 - **Aislamiento Multi-Tenant y por Operador en Llaves de Idempotencia:**
-  - `IdempotencyMiddleware` decodifica claims del JWT para estructurar llaves en KeyDB bajo `rg:{tenant_id}:{user_id}:idemp:{key}`, evitando colisiones cruzadas entre inquilinos u operadores que envíen el mismo UUIDv7.
+  - `IdempotencyMiddleware` (`fastapi/src/redis_layer/idempotency.py`) decodifica claims del JWT para estructurar llaves en KeyDB bajo `rg:{tenant_id}:idemp:{user_id}:{idempotency_key}` (con lock atómico `{redis_key}:lock` liberado vía Lua), evitando colisiones cruzadas entre inquilinos u operadores que envíen el mismo UUIDv7 y excluyendo rutas sensibles (`/vault/reveal`, `/mcp-token`, `/auth/2fa/*`, `/reset-2fa` y respuestas `Cache-Control: no-store`).
 
 ---
 

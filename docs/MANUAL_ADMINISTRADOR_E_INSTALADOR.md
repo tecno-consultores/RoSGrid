@@ -89,9 +89,9 @@ flowchart TB
 
 | Escala de Flota | CPU Recomendada | Memoria RAM | Disco SSD / NVMe | Motor en Memoria |
 | :--- | :--- | :--- | :--- | :--- |
-| **Pequeña (1 a 100 Routers)** | 2 vCPU | 4 GB RAM | 30 GB SSD | KeyDB Multi-Hilo (Predeterminado) |
-| **Mediana (100 a 500 Routers)** | 4 vCPU | 8 GB RAM | 60 GB NVMe | KeyDB Multi-Hilo (Predeterminado) |
-| **Gran Escala (500 a 2,500+)** | 8+ vCPU | 16 GB RAM | 120 GB NVMe | Perfil DragonflyDB (Opcional) |
+| **Laboratorio / Flota Pequeña (1 a 100 Routers)** | 2 vCPU | 4 GB RAM | 30 GB SSD | **KeyDB Multi-Hilo** (`--maxmemory 384mb` / límite `512m`, `--server-threads 2`, Predeterminado) |
+| **Operador ISP Mediano (101 a 300 Routers)** | 4 vCPU | 8 GB RAM | 60 GB NVMe | **KeyDB Multi-Hilo** (`384 MB`–`1 GB`, `--server-threads 2`, Predeterminado) |
+| **Gran Flota ISP / Telco (> 300 a 2,000+ Routers)** | 8+ vCPU | 16 GB+ RAM | 120+ GB NVMe | **DragonflyDB** (`2 GB+`, `--proactor_threads=4`, Perfil Opcional) |
 
 - **Sistema Operativo Soportado:** Ubuntu Server 24.04 LTS / 26.04 LTS o Debian 12+ (64 bits).
 - **Motor de Contenedores:** Docker Engine `>= 24.0` y Docker Compose `>= v2.20`.
@@ -142,19 +142,38 @@ cd RoSGrid
 
 ### 3.4 Variables Críticas del Archivo `.env`
 
-| Variable | Descripción | Requisito de Seguridad |
+| Variable | Descripción | Requisito / Valor Predeterminado |
 | :--- | :--- | :--- |
-| `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras. |
-| `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root. |
-| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:5514/udp`). |
+| `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras (`__Host-`). |
+| `ROSGRID_IMAGE_TAG` | Etiqueta de imágenes oficiales Docker (`1.3.0`) | Fija la versión desplegada de backend y frontend. |
+| `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root (alias legado `ROSGRID_HTTP_PORT`). |
+| `ROSGRID_SYSLOG_BIND_IP` | IP de enlace del receptor UDP Syslog (`0.0.0.0`) | Permite restringir la escucha a una interfaz LAN específica o `0.0.0.0`. |
+| `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp`). |
+| `ROSGRID_FORWARDED_ALLOW_IPS` | CIDRs de proxies inversos confiables | Incluye IPv4/IPv6 (`127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`). |
+| `ROSGRID_TRUSTED_PROXIES` | Lista JSON de CIDRs confiables (en comillas simples) | `'["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"]'`. |
 | `ROSGRID_MASTER_VAULT_KEY` | Llave maestra AES-256-GCM (Base64 de 32 bytes) | **Crítica:** Respaldar fuera del servidor. Si se pierde, no podrá desencriptar claves guardadas. |
 | `ROSGRID_JWT_SECRET_KEY` | Secreto de firma para tokens de sesión | Cadena de alta entropía para firma de tokens JWT HS256. |
 | `ROSGRID_CSRF_HMAC_SECRET` | Secreto HMAC-SHA256 para tokens anti-CSRF | Cadena de alta entropía para validación de tokens anti-CSRF. |
+| `POSTGRES_DB` / `POSTGRES_USER` | Base de datos y usuario PostgreSQL 17 | Por defecto `rosgrid` y `rosgrid_user` (host `rosgrid_db:5432`). |
 | `POSTGRES_PASSWORD` | Contraseña del motor PostgreSQL 17 | Generada automáticamente por el instalador. |
-| `REDIS_PASSWORD` | Contraseña del motor KeyDB / Redis | Generada automáticamente por el instalador. |
+| `REDIS_PASSWORD` | Contraseña del motor KeyDB / Redis | Generada automáticamente por el instalador (inyectada vía `/tmp/keydb.conf` `0400`). |
+| `ROSGRID_MAX_LOGIN_ATTEMPTS` / `ROSGRID_LOGIN_LOCKOUT_SECONDS` | Bloqueo ante fuerza bruta STIG (`V-222432`) | Por defecto `3` intentos y `900` segundos (15 min). |
+| `ROSGRID_ADMIN_IDLE_TIMEOUT_SECONDS` / `ROSGRID_USER_IDLE_TIMEOUT_SECONDS` | Timeout de inactividad STIG (`V-222390` / `V-222389`) | `600`s (10 min admins) y `900`s (15 min operadores; exento `NOC_MONITOR` vía `/sessions/heartbeat`). |
+| `ROSGRID_PASSWORD_HISTORY_GENERATIONS` | Historial de contraseñas STIG (`V-222545`) | Impide reutilizar las últimas `5` contraseñas (mín. 15 caracteres). |
+| `ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED` | Sonda ICMP ligera en poller de abonados | `true` por defecto (`/rest/ping` `count=1` para detectar ONUs apagadas). |
+| `ROSGRID_MIKROTIK_FETCH_VERIFY_TLS` | Verificación TLS en descargas `/tool/fetch` | `true` por defecto. |
+| `ROSGRID_OUTBOUND_ALLOWED_CIDRS` | Lista blanca opcional de CIDRs para webhooks/SIEM | Permite salidas a LAN RFC1918 autorizadas (ej. `10.10.0.0/24`). |
+| `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | Bearer token para `/metrics` y `/api/v1/metrics/fleet` | Obligatorio en `production`/staging (sin token responde `401`). |
+| `ROSGRID_MCP_ENABLED` / `ROSGRID_MCP_RATE_LIMIT_PER_MIN` | Servidor MCP (`POST /api/v1/mcp`) | `false` por defecto; límite `30` req/min en KeyDB. |
+| `ROSGRID_CORS_ORIGINS` / `ROSGRID_CROSS_ORIGIN_COOKIES` | Orígenes CORS y cookies cross-origin | `http://localhost:8085` y `false` por defecto. |
+| `VITE_API_BASE_URL` | URL base del Backend API para build/CSP de Vue 3 | `http://localhost:8085` (o dominio API en despliegue separado, D3). |
+| `ROSGRID_CVE_PRIMARY_SOURCE` / `ROSGRID_CVE_RSS_SOURCE` | Fuentes oficiales de boletines MikroTik | `https://mikrotik.com/supportsec` y `https://cdn.mikrotik.com/web-assets/supportsec/rss.xml`. |
+| `ROSGRID_CVE_NVD_SEARCH_SOURCE` / `ROSGRID_CVE_NVD_API_URL` | Fuentes NIST NVD v2.0 (CVSS v4.0/v3.1/v3.0/v2.0) | Búsqueda NVD (entre comillas simples en `.env`) y `https://services.nvd.nist.gov/rest/json/cves/2.0`. |
 | `ROSGRID_CVE_NVD_API_KEY` | API Key opcional de NIST NVD v2.0 | Opcional: Eleva el límite de peticiones de 5 a 50 cada 30 segundos. |
-| `ROSGRID_DIAGNOSTIC_LOG_RING_SIZE` | Tamaño del búfer circular para paquete de diagnóstico | Opcional (predeterminado: 1000 entradas en memoria efímera). |
-| `ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS` | Timeout de envío hacia el SIEM del ISP | Límite de tiempo en segundos para validaciones y envío (default 5s). |
+| `ROSGRID_CVE_NVD_SYNC_ENABLED` / `ROSGRID_CVE_NVD_RESULTS_PER_PAGE` | Control de ingesta NIST NVD v2.0 | `true` y `200` resultados por página. |
+| `ROSGRID_TELEMETRY_BEACON_ENABLED` / `ROSGRID_VERSION_CHECK_ENABLED` | Telemetría anónima opt-in y aviso de releases | `false` (opt-in) y `true` (pasivo sin auto-update). |
+| `ROSGRID_DIAGNOSTIC_LOG_RING_SIZE` | Tamaño del búfer circular para paquete de diagnóstico | Opcional (predeterminado: `1000` entradas en memoria efímera). |
+| `ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS` | Timeout de envío hacia el SIEM del ISP | Límite de tiempo en segundos para validaciones y envío (default `5`s). |
 
 <div style="page-break-after: always;"></div>
 
@@ -184,8 +203,8 @@ sequenceDiagram
 ```
 
 1. **Paso 1 — Crear Organización Principal (*Tenant*):** Ingrese el nombre de la empresa (ej. `ISP Telecom Principal`) y su identificador corto (`slug`, ej. `sistemas`).
-2. **Paso 2 — Crear Cuenta `SUPERADMIN_GLOBAL`:** Defina su nombre de usuario, correo corporativo y contraseña maestra (almacenada con hash `Argon2id`).
-3. **Paso 3 — Vincular Segundo Factor (2FA TOTP):** Escanee el código QR en pantalla con *Google Authenticator*, *Aegis*, *2FAS* o *Bitwarden* e introduzca el código de 6 dígitos. Una vez completado, el endpoint de bootstrap queda sellado permanentemente.
+2. **Paso 2 — Crear Cuenta `SUPERADMIN_GLOBAL`:** Defina su nombre de usuario, correo corporativo y contraseña maestra de al menos **15 caracteres** (STIG `V-222536`, almacenada con hash `Argon2id`).
+3. **Paso 3 — Vincular Segundo Factor (2FA TOTP):** Escanee el código QR en pantalla con *Google Authenticator*, *Aegis*, *2FAS* o *Bitwarden* e introduzca el código de 6 dígitos. Una vez completado, el endpoint de bootstrap queda sellado permanentemente con `HTTP 403 Forbidden`.
 
 ---
 
@@ -240,7 +259,7 @@ El usuario con rol `SUPERADMIN_GLOBAL` dispone en la esquina superior izquierda 
 
 ### 6.2 Estudio de Módulos y Capacidades (`TenantModulesStudioView`)
 
-Desde **Empresas (Tenants) -> `⚙️ Módulos`**, el SuperAdmin gobierna las **19 Feature Flags** divididas en 4 cuadrantes, o aplica **Arquetipos en 1 Clic**:
+Desde **Empresas (Tenants) -> `⚙️ Módulos`**, el `SUPERADMIN_GLOBAL` gobierna las **27 claves de configuración por tenant (`TENANT_FEATURE_DEFAULTS`)** —compuestas por los **19 módulos licenciables booleanos** divididos en 4 cuadrantes más los **8 parámetros operativos** (`mass_outage_threshold`, `default_locale`, `onboarding_completed`, `hq_latitude`, `hq_longitude`, `cpu_warning_threshold_pct`, `cpu_critical_threshold_pct`, `cpu_sustained_cycles`)— o aplica **Arquetipos en 1 Clic** (mientras que `TENANT_ADMIN` puede ajustar únicamente sus propios umbrales de alerta de CPU, sede GPS, idioma y `onboarding_completed`):
 
 ```mermaid
 flowchart LR
@@ -316,15 +335,16 @@ sequenceDiagram
 RoSGrid mantiene el principio **Zero-Metrics Storage** en PostgreSQL, pero expone **dos endpoints nativos para Prometheus** que permiten almacenar y graficar series históricas de meses o años en **Prometheus + Grafana**:
 
 1. **`GET /metrics` (Métricas Internas de la Plataforma RoSGrid):** Expone latencia HTTP (`http_request_duration_seconds`), tasa de peticiones por código de estado (`http_requests_total`), peticiones en vuelo y uso de CPU/RAM del contenedor FastAPI (protegido obligatoriamente en producción/staging mediante cabecera `Authorization: Bearer <ROSGRID_PROMETHEUS_SCRAPE_TOKEN>`).
-2. **`GET /api/v1/metrics/fleet` (Métricas de la Flota de Routers MikroTik):** Extrae en microsegundos desde la caché efímera en KeyDB el estado de cada router MikroTik en estado `PRODUCTION` (protegido por `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` y el flag `prometheus_fleet_exporter_enabled`):
+2. **`GET /api/v1/metrics/fleet` (Métricas de la Flota de Routers MikroTik — 9 Métricas OpenMetrics):** Extrae en microsegundos desde la caché efímera en KeyDB el estado de cada router MikroTik en estado `PRODUCTION` de tenants `ACTIVE` (protegido por `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` y el flag `prometheus_fleet_exporter_enabled`):
    - `rosgrid_router_status{tenant_id, router_id, identity, model, ros_version}` (`1` = `ONLINE`, `0` = `OFFLINE`).
    - `rosgrid_router_cpu_percent{tenant_id, router_id, identity, model, ros_version}` (`0` a `100%`).
+   - `rosgrid_router_cpu_threshold_percent{tenant_id, router_id, identity, model, ros_version, level="warning|critical"}` (Umbral configurado efectivo de alerta de CPU por router o tenant).
    - `rosgrid_router_memory_usage_ratio{tenant_id, router_id, identity, model, ros_version}` (`0.0` a `1.0`).
    - `rosgrid_router_uptime_seconds{tenant_id, router_id, identity, model, ros_version}` (Tiempo de actividad continuo en segundos).
    - `rosgrid_router_temperature_celsius{tenant_id, router_id, identity, model, ros_version}` (Temperatura de CPU o placa en °C desde `/rest/system/health`).
    - `rosgrid_router_voltage_volts{tenant_id, router_id, identity, model, ros_version}` (Voltaje de alimentación DC en voltios desde `/rest/system/health`).
-   - `rosgrid_router_active_cves_count{tenant_id, router_id, identity, model, severity="critical|high"}` (Cantidad de CVEs pendientes).
-   - `rosgrid_router_syslog_critical_events_total{tenant_id, router_id, identity, model}` (Total acumulado de eventos críticos Syslog).
+   - `rosgrid_router_active_cves_count{tenant_id, router_id, identity, model, ros_version, severity="critical|high"}` (Cantidad de CVEs pendientes).
+   - `rosgrid_router_syslog_critical_events_total{tenant_id, router_id, identity, model, ros_version}` (Total acumulado de eventos críticos Syslog).
 
 ### 9.1 Ejemplo de `prometheus.yml`, Reglas Alertmanager y Consultas PromQL en Grafana
 
@@ -367,6 +387,7 @@ scrape_configs:
   - **Disponibilidad Global (%):** `avg(rosgrid_router_status) * 100`
   - **Routers Caídos (Offline):** `rosgrid_router_status == 0`
   - **Top 10 Routers por CPU:** `topk(10, rosgrid_router_cpu_percent)`
+  - **Routers por Encima de su Umbral Warning:** `rosgrid_router_cpu_percent >= on(tenant_id, router_id) rosgrid_router_cpu_threshold_percent{level="warning"}`
   - **RAM Utilizada (%):** `rosgrid_router_memory_usage_ratio * 100`
   - **Temperatura de Hardware (°C):** `rosgrid_router_temperature_celsius > 0`
   - **Voltaje DC (V):** `rosgrid_router_voltage_volts > 0`
@@ -392,17 +413,17 @@ docker compose -f docker-compose.prod.yml logs -f rosgrid-api
 docker compose -f docker-compose.prod.yml logs -f rosgrid-worker
 
 # Realizar copia de seguridad comprimida de la base de datos PostgreSQL 17
-docker compose -f docker-compose.prod.yml exec -T postgres \
-    pg_dump -U rosgrid rosgrid_db | gzip > backup_rosgrid_$(date +%F).sql.gz
+docker compose -f docker-compose.prod.yml exec -T rosgrid-db \
+    pg_dump -U rosgrid_user rosgrid | gzip > backup_rosgrid_$(date +%F).sql.gz
 
 # Actualizar RoSGrid a la última versión publicada en Docker Hub
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-### 10.2 Activación Opcional del Perfil DragonflyDB (Flotas > 500 Routers)
+### 10.2 Activación Opcional del Perfil DragonflyDB (Flotas > 300 Routers)
 
-Por defecto, RoSGrid utiliza **KeyDB Multi-Hilo**, que consume solo ~35 MB de RAM. Si su flota supera los 500 routers concurrentes y su servidor cuenta con `>= 8 GB` de RAM, puede activar el perfil `dragonfly` en `docker-compose.prod.yml` manteniendo total compatibilidad con el protocolo RESP.
+Por defecto, RoSGrid utiliza **KeyDB Multi-Hilo**, que consume solo ~35 MB de RAM en reposo (`--maxmemory 384mb` sobre `mem_limit: 512m`). Si su flota supera los 300 routers concurrentes y su servidor cuenta con `16 GB+` de RAM, puede activar el perfil `dragonfly` en `docker-compose.prod.yml` manteniendo total compatibilidad con el protocolo RESP.
 
 ### 10.3 Guía Rápida de Resolución de Problemas (Troubleshooting)
 
@@ -417,7 +438,7 @@ Por defecto, RoSGrid utiliza **KeyDB Multi-Hilo**, que consume solo ~35 MB de RA
 
 Al pulsar **`🔄 Actualizar Datos`** en **Inventario → Matriz de CVEs (`/inventory/cves`)**, RoSGrid ejecuta una sincronización dual híbrida:
 1. **MikroTik Security Advisories (`rss.xml`):** Boletines oficiales publicados por MikroTik para RouterOS v7.
-2. **NIST NVD REST API v2.0 (`https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=mikrotik`):** Descarga automática de los registros CVE oficiales del NIST, extrayendo descripciones en español (`lang == "es"`), vectores CVSS v3.1/v2 y rangos CPE exactos (`versionStartIncluding` / `versionEndExcluding`), descartando automáticamente vulnerabilidades históricas exclusivas de RouterOS v2–v6 para garantizar cero falsos positivos sobre flotas RouterOS v7.
+2. **NIST NVD REST API v2.0 (`https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=mikrotik`):** Descarga automática de los registros CVE oficiales del NIST, extrayendo descripciones en español (`lang == "es"`), métricas **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version`, `attack_vector`), listado separado de registros pendientes de análisis (`unanalyzed_cves`) y rangos CPE exactos (`versionStartIncluding`, `versionEndExcluding`, `versionEndIncluding`), descartando automáticamente vulnerabilidades históricas exclusivas de RouterOS v2–v6 para garantizar cero falsos positivos sobre flotas RouterOS v7.
 3. **API Key Opcional de NIST NVD:** Si su organización desea ampliar el límite de tasa de consulta del NIST (de 5 req/30s a 50 req/30s), puede definir `ROSGRID_CVE_NVD_API_KEY=<su_api_key>` en su archivo `.env`.
 
 ### 10.5 Paquete de Diagnóstico 1-Click Sanitizado (`.zip` / `.tar.gz`) y Conector SIEM del ISP (`Spec 72`)

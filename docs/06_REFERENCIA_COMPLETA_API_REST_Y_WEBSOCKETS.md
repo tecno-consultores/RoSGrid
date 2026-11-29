@@ -165,7 +165,12 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 - **Roles:** Público (con `challenge_id` válido emitido tras `/login` o `/bootstrap`).
 - **Entrada:** `{"challenge_id": "uuid", "totp_code": "123456"}`
-- **Salida (200):** Establece cookies de sesión (`__Host-rg_at`, `__Secure-rg_rt` o `rg_at` en desarrollo) y devuelve `AuthSessionResponse` (`{"access_token": "...", "user": {...}, "features": {...}}`).
+- **Salida (200):** Establece cookies de sesión (`__Host-rg_at`, `__Secure-rg_rt` o `rg_at` en desarrollo) y devuelve `AuthSessionResponse` (`{"access_token": "...", "user": UserProfileResponse, "features": {...27 claves TENANT_FEATURE_DEFAULTS...}}`).
+
+#### `GET /api/v1/auth/me`
+
+- **Roles:** Cualquier usuario interactivo autenticado (`typ == "access"`). Si la petición incluye la cabecera `X-RoSGrid-Passive-Poll: 1`, valida el idle timeout STIG sin renovar `last_activity_at`.
+- **Salida (200 — `UserProfileResponse`):** Retorna `id`, `username`, `email`, `full_name`, `role`, `tenant_id`, `tenant_slug`, `tenant_name`, `has_all_routers_access`, `totp_enabled`, `feature_flags_override`, `assigned_router_ids`, `features` (las **27 claves exactas de `TENANT_FEATURE_DEFAULTS`**, incluyendo `cpu_warning_threshold_pct`, `cpu_critical_threshold_pct` y `cpu_sustained_cycles`), `last_login_at` y `last_login_ip`.
 
 #### `POST /api/v1/auth/2fa/confirm-enrollment`
 
@@ -244,7 +249,19 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 #### `DELETE /api/v1/sessions/{session_id}` *(Kill-Switch)*
 
 - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`.
-- **Salida (200):** Revoca inmediatamente la sesión en KeyDB y emite señal WebSocket para expulsar al navegador cliente.
+- **Query Param Opcional:** `?reason=<motivo>` (`max_length=255`, persistido en KeyDB y `audit_logs`).
+- **Salida (200):** Revoca inmediatamente la sesión en KeyDB y emite `SESSION_KILLED` en `rg:pubsub:events:{tenant_id}` para expulsar al navegador cliente (`4401`).
+
+#### `DELETE /api/v1/sessions/user/{user_id}/all` *(Kill-Switch Total)*
+
+- **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR` (`TENANT_ADMIN` nunca puede revocar sesiones de `SUPERADMIN_GLOBAL`).
+- **Query Param Opcional:** `?reason=<motivo>` (`max_length=255`).
+- **Salida (200):** Revoca todas las sesiones activas del usuario objetivo.
+
+#### `POST /api/v1/sessions/heartbeat` *(Keepalive Wallboard `NOC_MONITOR`)*
+
+- **Roles:** Exclusivo `NOC_MONITOR` (cualquier otro rol recibe `403 Forbidden`).
+- **Propósito:** Renueva `last_activity_at` para mantener activa 24/7 la sesión de pantallas en `/noc-wallboard`, eximiendo únicamente a `NOC_MONITOR` del idle timeout STIG (`600s`/`900s`).
 
 ---
 
@@ -408,14 +425,14 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 #### `POST /api/v1/inventory/routers/{router_id}/vault/reveal` *(Step-Up Auth 2FA)*
 
 - **Roles:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN` (exclusivo; `SUPERVISOR` no autorizado).
-- **Entrada:** `{"totp_code": "654321"}`
-- **Salida (200):**
+- **Entrada:** `{"totp_code": "654321"}` (si el código TOTP es inválido responde `401 Unauthorized` con cabecera `X-Auth-Error-Code: STEP_UP_2FA_INVALID`).
+- **Salida (200 — `VaultRevealResponse`):**
 
 ```json
 {
   "username": "rosgrid_agent",
   "password": "unencrypted_password_for_onsite_work",
-  "expires_in_seconds": 30
+  "display_ttl_seconds": 30
 }
 ```
 
@@ -705,9 +722,10 @@ Los canales WebSocket de RoSGrid requieren pasar la cookie `__Host-rg_at` durant
 
 ### 3.0 Seguridad Pre-Handshake y Mitigación Anti-CSWSH
 
-- **Validación de Origen (`Origin`):** Para neutralizar ataques de secuestro de WebSocket de sitio cruzado (*Cross-Site WebSocket Hijacking*), el servidor valida la cabecera `Origin` contra `ALLOWED_ORIGINS` antes de aceptar la conexión. Si no coincide o está ausente en modo producción, se cierra de inmediato con código de aplicación **`4403 Forbidden Origin`**.
+- **Validación de Origen (`Origin`):** Para neutralizar ataques de secuestro de WebSocket de sitio cruzado (*Cross-Site WebSocket Hijacking*), el servidor valida la cabecera `Origin` contra `settings.cors_origins_list` antes de aceptar la conexión. Si no coincide o está ausente en modo producción, se cierra de inmediato con código de aplicación **`4403 Forbidden Origin`**.
 - **Cabeceras de Proxy Inverso Nginx:** El bloque `/ws/` propaga `X-Forwarded-For` y `X-Forwarded-Proto` hacia FastAPI para auditoría y trazabilidad IP.
 - **Cierre por Kill-Switch:** Si la sesión es terminada por un administrador, el canal se cierra automáticamente con código **`4401 Session Revoked`**.
+- **Keepalive y STIG:** `/ws/v1/tenant/events` emite tramas keepalive cada `30s` y valida periódicamente `typ == "access"` e idle timeout STIG.
 
 ```mermaid
 flowchart TD
@@ -721,14 +739,14 @@ flowchart TD
     end
 
     subgraph "FastAPI WebSocket Multiplexer"
-        CSWSH{"_verify_ws_origin()<br>Check Origin vs ALLOWED_ORIGINS"}
+        CSWSH{"_verify_ws_origin()<br>Check Origin vs settings.cors_origins_list"}
         AuthWS{"Cookie __Host-rg_at<br>Verificación JWT"}
         WSHub["WebSocket Endpoint Broadcaster"]
     end
 
     subgraph "KeyDB Multi-Hilo Pub/Sub"
-        KeyDBEvents["Canal rg:{tenant_id}:events"]
-        KeyDBTelemetry["Canal rg:{tenant_id}:router:{id}:telemetry"]
+        KeyDBEvents["Canal rg:pubsub:events:{tenant_id}"]
+        KeyDBTelemetry["Canal rg:pubsub:telemetry:{tenant_id}:{router_id}"]
     end
 
     LiveTab --> NginxWS
@@ -785,10 +803,20 @@ Upgrade: websocket
 Connection: Upgrade
 ```
 
-- **Trama `MAKER_CHECKER_REQUEST_CREATED`:** Notifica a los supervisores cuando un cambio ha quedado encolado para su revisión.
-- **Trama `NOC_ROUTER_STATE_CHANGED`:** Alerta instantánea cuando un equipo pasa a estado `OFFLINE` o `DEGRADED`.
+- **Canal Pub/Sub y Envelope Canónico (`rg:pubsub:events:{tenant_id}`):**
+  ```json
+  {
+    "type": "<EVENT_TYPE>",
+    "tenant_id": "uuid",
+    "router_id": "uuid|null",
+    "payload": {},
+    "timestamp": "2026-11-29T12:00:00Z"
+  }
+  ```
+- **Trama `MAKER_CHECKER_REQUESTED` / `MAKER_CHECKER_REQUEST_CREATED`:** Notifica a los supervisores cuando un cambio ha quedado encolado para su revisión.
+- **Trama `ROUTER_STATE_CHANGED` / `NOC_ROUTER_STATE_CHANGED`:** Alerta instantánea cuando un equipo pasa a estado `OFFLINE`, `DEGRADED_HIGH_LOAD`, `CRITICAL_CPU` o `ONLINE`.
 - **Trama `MASS_OUTAGE_DETECTED`:** Alerta prioritaria cuando caen simultáneamente más de `mass_outage_threshold` equipos de última milla.
-- **Trama `SESSION_KILLED`:** Fuerza el cierre de sesión del usuario especificado.
+- **Trama `SESSION_KILLED`:** Fuerza el cierre de sesión del usuario especificado (`4401`).
 
 ---
 
@@ -855,7 +883,7 @@ Permite la administración global de organizaciones, control de cuotas de hardwa
 #### `GET /api/v1/tenants/{id}/features`
 
 - **Roles:** `SUPERADMIN_GLOBAL` o miembros del propio tenant (`TENANT_ADMIN`, etc.).
-- **Salida (200 OK):**
+- **Salida (200 OK — `TenantFeaturesResponse`, 27 claves exactas de `TENANT_FEATURE_DEFAULTS`):**
 
   ```json
   {
@@ -873,23 +901,31 @@ Permite la administración global de organizaciones, control de cuotas de hardwa
     "sdwan_orchestrator_enabled": false,
     "capsman_wifi_enabled": false,
     "sla_tracker_enabled": false,
+    "mass_outage_threshold": 10,
+    "default_locale": "es",
     "l2_topology_enabled": true,
     "syslog_collector_enabled": true,
     "cve_scanner_enabled": true,
     "prometheus_fleet_exporter_enabled": true,
     "rogue_dhcp_enabled": true,
-    "mass_outage_threshold": 10,
-    "default_locale": "es"
+    "onboarding_completed": false,
+    "hq_latitude": 10.4806,
+    "hq_longitude": -66.9036,
+    "cpu_warning_threshold_pct": 75,
+    "cpu_critical_threshold_pct": 90,
+    "cpu_sustained_cycles": 4
   }
   ```
 
-#### `PATCH /api/v1/tenants/{id}/features`
+#### `PATCH /api/v1/tenants/{id}/features` *(y alias `PUT`)*
 
-- **Roles:** `SUPERADMIN_GLOBAL` (modificación completa; `TENANT_ADMIN` únicamente puede enviar `onboarding_completed: true` durante el onboarding inicial de su propio tenant).
+- **Roles:**
+  - `SUPERADMIN_GLOBAL`: modificación completa de las **27 claves** de `TENANT_FEATURE_DEFAULTS` (incluyendo los 19 módulos licenciables booleanos y el DAG de dependencias).
+  - `TENANT_ADMIN`: acceso *self-service* exclusivamente sobre los **3 umbrales de alertas de CPU** (`cpu_warning_threshold_pct`, `cpu_critical_threshold_pct`, `cpu_sustained_cycles`), coordenadas GPS de sede (`hq_latitude`, `hq_longitude`), `default_locale` y `onboarding_completed: true` durante el onboarding inicial (cualquier intento de alterar los 19 módulos licenciables responde `403 Forbidden`).
 - **Cabecera Requerida:** `Idempotency-Key: {uuid}`.
-- **Entrada:** Cualquier subconjunto de los 19 atributos del esquema anterior.
-- **Comportamiento:** Persiste en PostgreSQL, invalida la caché KeyDB y genera traza forense inmutable WORM en `audit_logs` con `event_action: "TENANT_FEATURE_FLAGS_UPDATED"`.
-- **Salida (200 OK):** Objeto con el estado consolidado de los Feature Flags del tenant.
+- **Validación CPU:** `cpu_warning_threshold_pct` (`30..98`) debe ser estrictamente menor que `cpu_critical_threshold_pct` (`31..99`), validado contra los valores existentes del tenant (`HTTP 422` si `warning >= critical`).
+- **Comportamiento:** Persiste en PostgreSQL, invalida la caché KeyDB (`rg:{tenant_id}:features`) y genera traza forense inmutable WORM en `audit_logs` con `event_category: "GOVERNANCE"` y `event_action: "TENANT_FEATURE_FLAGS_UPDATED"`.
+- **Salida (200 OK):** Objeto con el estado consolidado de las 27 claves de configuración del tenant.
 
 ---
 
@@ -1213,7 +1249,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 ##### `POST /api/v1/compliance/config-drift/revert`
 
 - **Propósito:** Revertir la configuración del router a la plantilla homologada en 1 clic (*Auto-Revert*).
-- **Protección:** Safe Mode (60s) forzoso y registro forense inmutable WORM HMAC-SHA256.
+- **Protección:** Safe Mode (60s) forzoso y registro forense inmutable WORM encadenado `SHA-256` (`audit_logs` con `hash_chain` / `previous_hash`).
 - **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`; sujeto a interceptor Maker-Checker en producción).
 - **Payload Entrada:**
 
@@ -1272,7 +1308,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `POST /api/v1/compliance/cis-audit/{router_id}/auto-harden`
 
-- **Propósito:** Auto-remediación asistida individual o global aplicando directivas CIS bajo Safe Mode transaccional de 60 segundos con reversión automática ante corte de gestión.
+- **Propósito:** Auto-remediación asistida individual o global aplicando directivas CIS seguras bajo Safe Mode transaccional de 60 segundos (excluye `CIS-1.12` y `CIS-ISP-10`, omite `CIS-2.1`/`CIS-ISP-3` salvo `bgp_md5_key` explícito, y valida precondiciones `REQUIERE_PRECONDICION` antes de aplicar `CIS-ISP-5`/`CIS-1.7`/`CIS-ISP-1`/`CIS-1.10`, re-ejecutando `run_cis_audit` real al finalizar).
 - **Rol Mínimo:** `SUPPORT_L3` (`SUPPORT_L3`, `SUPERVISOR`, `TENANT_ADMIN`, `SUPERADMIN_GLOBAL`).
 - **Payload Entrada:**
 
@@ -1473,6 +1509,8 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
             "cve_id": "CVE-2023-32154",
             "title": "Desbordamiento de búfer en IPv6 Router Advertisement",
             "cvss_score": 9.8,
+            "cvss_version": "4.0",
+            "attack_vector": "NETWORK",
             "severity": "CRITICAL",
             "affected_versions_expr": ">=7.0.0,<7.9.2",
             "fixed_in_version": "7.9.2",
@@ -1484,6 +1522,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
         ]
       }
     ],
+    "unanalyzed_cves": [],
     "last_synced_at": "2026-10-24T12:00:00Z",
     "cache_expires_at": "2026-10-25T12:00:00Z",
     "cache_ttl_seconds": 86400,
@@ -1585,10 +1624,10 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 ##### `GET /api/v1/metrics/fleet`
 
-- **Propósito:** Endpoint de scraping dinámico para Prometheus / Grafana que expone la telemetría viva de la flota (estado, CPU, RAM, CVEs activos) extrayéndola de KeyDB en microsegundos, sin almacenamiento en PostgreSQL.
-- **Headers:** `Authorization: Bearer <token>` (opcional, requerido si `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` está configurado).
+- **Propósito:** Endpoint de scraping dinámico para Prometheus / Grafana que expone las **9 métricas** de la flota de routers `PRODUCTION` en tenants `ACTIVE` extrayéndolas de KeyDB en microsegundos, sin almacenamiento en PostgreSQL.
+- **Headers:** `Authorization: Bearer <ROSGRID_PROMETHEUS_SCRAPE_TOKEN>` (obligatorio fuera de desarrollo/QA).
 - **Respuesta (200 OK / text/plain):**
-  - Métricas: `rosgrid_router_status`, `rosgrid_router_cpu_percent`, `rosgrid_router_memory_usage_ratio`, `rosgrid_router_active_cves_count`.
+  - Métricas: `rosgrid_router_status`, `rosgrid_router_cpu_percent`, `rosgrid_router_cpu_threshold_percent` (`level="warning|critical"`), `rosgrid_router_memory_usage_ratio`, `rosgrid_router_uptime_seconds`, `rosgrid_router_temperature_celsius`, `rosgrid_router_voltage_volts`, `rosgrid_router_active_cves_count` y `rosgrid_router_syslog_critical_events_total`.
 
 #### 4.6.5 Actualizaciones Masivas PoE-Aware con Safety Stop, Sondeo de Canal y Auto-Detección CHR (`/api/v1/operations/ros-updates/*`)
 
@@ -1613,7 +1652,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 - **Respuesta (200 OK):** Array de objetos plantilla con `id`, `name`, `description`, `target_category`, `variables_schema` y `steps`.
 
 ##### `GET /api/v1/operations/templates/presets`
-- **Propósito:** Devuelve el catálogo inmutable de plantillas predefinidas provistas por el sistema (`CLIENTE_NTP`, `DNS_CORPORATIVO_RESILIENTE`, `SNMP_V2C_MONITOREO_NOC`, `SYSLOG_CENTRALIZADO_ROSGRID`).
+- **Propósito:** Devuelve el catálogo inmutable de las **17 plantillas predefinidas (*Golden Configs*)** provistas por el sistema (`CLIENTE_NTP`, `DNS_CORPORATIVO_RESILIENTE`, `SNMP_V2C_MONITOREO_NOC`, `SYSLOG_CENTRALIZADO_ROSGRID`, `ISP_BGP_RPKI_STRICT_VALIDATION`, `ISP_CGNAT_DETERMINISTIC_OVERLOAD`, `ISP_IPV6_DUAL_STACK_PD`, `COPP_CONTROL_PLANE_PROTECTION`, `BCP38_ANTI_SPOOFING_FILTER`, `TCP_MSS_CLAMPING_OPTIMIZER`, `ENTERPRISE_BRIDGE_VLAN_TRUNK_ACCESS`, `QOS_CAKE_SMART_QUEUE`, `SDWAN_WIREGUARD_SITE_TO_SITE`, `NIGHTLY_ENCRYPTED_BACKUP_SFTP`, `ACTUALIZACION_ROUTEROS_Y_FIRMWARE`, `SEGURIDAD_L2_DHCP_SNOOPING_Y_OPTION82`, `HUSO_HORARIO_SISTEMA`).
 - **Roles Autorizados:** `SUPERADMIN_GLOBAL`, `TENANT_ADMIN`, `SUPERVISOR`, `SUPPORT_L3`, `SUPPORT_L2`.
 - **Respuesta (200 OK):** Array de presets con variables tipadas, pasos REST y scripts CLI correspondientes.
 
@@ -1672,6 +1711,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   {
     "status": "healthy",
     "service": "rosgrid-api",
+    "version": "1.3.0",
     "database": "connected",
     "redis": "connected"
   }
@@ -1681,6 +1721,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   {
     "status": "unhealthy",
     "service": "rosgrid-api",
+    "version": "1.3.0",
     "database": "disconnected",
     "redis": "disconnected"
   }
@@ -1691,10 +1732,11 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 - **Endpoint 1 — Plataforma RoSGrid (`GET /metrics`):**
   - **Propósito:** Exportación de métricas internas del motor FastAPI/Python (`http_requests_total`, `http_request_duration_seconds`, `http_requests_inprogress`, `process_resident_memory_bytes`, `process_cpu_seconds_total`) vía `prometheus_fastapi_instrumentator`.
   - **Autenticación:** Cabecera `Authorization: Bearer <ROSGRID_PROMETHEUS_SCRAPE_TOKEN>` **obligatoria en producción y staging** (`ROSGRID_ENV` distinto de `development`, `local`, `test` o `qa`); si `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` no está configurado en producción/staging responde `401 Unauthorized`. En entornos locales de desarrollo/QA sin token definido permite scraping interno directo.
-- **Endpoint 2 — Flota de Routers MikroTik (`GET /api/v1/metrics/fleet`):**
-  - **Propósito:** Exportación en formato OpenMetrics (`text/plain; version=0.0.4; charset=utf-8`) del estado operativo y salud de hardware de todos los routers MikroTik en estado `PRODUCTION` desde la memoria RAM de KeyDB (Zero-Metrics Storage):
+- **Endpoint 2 — Flota de Routers MikroTik (`GET /api/v1/metrics/fleet` — 9 Métricas OpenMetrics):**
+  - **Propósito:** Exportación en formato OpenMetrics (`text/plain; version=0.0.4; charset=utf-8`) del estado operativo y salud de hardware de todos los routers MikroTik en estado `PRODUCTION` (en tenants `ACTIVE`) desde la memoria RAM de KeyDB (Zero-Metrics Storage):
     - `rosgrid_router_status`: Estado de alcanzabilidad (`1` = ONLINE, `0` = OFFLINE).
     - `rosgrid_router_cpu_percent`: Porcentaje de CPU en vivo (`0` a `100`).
+    - `rosgrid_router_cpu_threshold_percent`: Umbral configurado de alerta de CPU (`level="warning|critical"`).
     - `rosgrid_router_memory_usage_ratio`: Proporción de RAM utilizada (`0.0` a `1.0`).
     - `rosgrid_router_uptime_seconds`: Tiempo continuo de actividad en segundos.
     - `rosgrid_router_temperature_celsius`: Temperatura de CPU o placa en °C (`/rest/system/health`).
@@ -1763,7 +1805,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 
 | Prefijo / Router | Módulo (`fastapi/src/api/v1/`) | Endpoints Principales |
 | :--- | :--- | :--- |
-| `/api/v1/ipam` | `ipam.py` | `GET/POST /vrfs`, `GET/POST /prefixes`, `GET /prefixes/{prefix_id}/next-available`, `GET/POST /addresses`, `GET/POST /customer-services`, `POST /sync-all`, `POST /sync-mikrotik/{router_id}` |
+| `/api/v1/ipam` | `ipam.py` | `GET/POST /vrfs`, `GET/POST /prefixes`, `GET /prefixes/{prefix_id}/next-available` (solo lectura), `POST /prefixes/{prefix_id}/reserve-next` (reserva atómica `SOFT_LOCKED`), `GET/POST /addresses`, `GET/POST /customer-services`, `POST /sync`, `POST /sync-all`, `POST /sync-mikrotik/{router_id}` |
 | `/api/v1/bandwidth-profiles` | `subscribers.py` | `GET/POST ""`, `GET/PATCH/DELETE /{profile_id}`, `GET /{profile_id}/mikrotik-script` |
 | `/api/v1/subscriber-devices` | `subscribers.py` | `GET/POST ""`, `GET/PATCH/DELETE /{device_id}`, `POST /{device_id}/ping`, `GET /{device_id}/live-candidates`, `GET /{device_id}/operational-status`, `GET /{device_id}/mikrotik-queue-script`, `POST /sync-dhcp`, `POST /simulate-from-dhcp`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
 | `/api/v1/optical-boxes` | `optical_boxes.py` | `GET/POST ""`, `GET/PATCH/DELETE /{box_id}`, `GET /template-csv`, `POST /import-csv/dry-run`, `POST /import-csv/commit` |
@@ -1785,8 +1827,8 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 | `/api/v1/routers/{router_id}/webfig/ipv6` | `webfig_ipv6.py` | `GET/POST/PATCH/DELETE /addresses`, `/dhcp-clients`, `/dhcp-servers`, `/pools`, `GET /neighbors`, `GET /nd` |
 | `/api/v1/maintenance` | `maintenance.py` | `GET/POST /windows` (canónico; alias raíz `GET/POST ""`), `DELETE /windows/{window_id}` (alias `DELETE /{window_id}`), `POST /windows/{window_id}/cancel` |
 | `/api/v1/rbac` | `rbac.py` | `GET /roles`, `GET /actions`, `PUT /roles/{role_name}/permissions`, `POST /roles/{role_name}/reset` |
-| `/api/v1/audit/logs` | `audit.py` | `GET ""`, `GET /export`, `POST /verify-integrity` |
-| `/api/v1/sessions` | `sessions.py` | `GET /active`, `DELETE /{session_id}`, `DELETE /user/{user_id}/all` |
+| `/api/v1/audit/logs` | `audit.py` | `GET ""` (filtros `category` → `event_category`, `action`, `limit` `1..200`, orden `seq_num DESC`), `GET /export` (máx `5000`), `POST /verify-integrity` (verificación cadena WORM `SHA-256` en `ORDER BY seq_num ASC, created_at ASC, id ASC`) |
+| `/api/v1/sessions` | `sessions.py` | `GET /active`, `POST /heartbeat` (`NOC_MONITOR`), `DELETE /{session_id}?reason=...`, `DELETE /user/{user_id}/all?reason=...` |
 | `/api/v1/operations/approvals` | `approvals.py` | `GET ""`, `POST /{approval_id}/approve`, `POST /{approval_id}/reject` |
 | `/api/v1/tenants` | `tenants.py` | `GET/POST ""`, `GET/PATCH /{tenant_id}`, `GET/PATCH/PUT /{tenant_id}/features`, `GET /{tenant_id}/features/audit`, `POST /{tenant_id}/onboarding-complete` |
 | `/api/v1/auth` | `auth.py` | `GET /bootstrap-status`, `POST /bootstrap`, `POST /register`, `POST /login`, `POST /2fa/verify`, `POST /2fa/confirm-enrollment`, `POST /refresh`, `POST /logout`, `POST /session-closing`, `POST /switch-tenant`, `GET /me` |

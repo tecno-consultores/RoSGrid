@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Propósito: Extracción y actualización canónica e incremental de grafos semánticos AST (Graphify)
 # para los stacks presentes en el proyecto (FastAPI, Python, Node, Vue 3, React, PHP, MCP, Backend, Frontend o Raíz).
 # Cumple estrictamente con la Regla Cero (ejecución en contenedor Docker efímero) y salida Pass-Quiet (1 línea).
 
+LC_ALL=C
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -177,7 +178,7 @@ UPDATED=()
 SKIPPED=()
 
 # Si existen scripts o validadores en la raíz (.agents/scripts o scripts), mantener también el grafo raíz al día
-if [ -d "${REPO_ROOT}/scripts" ] || [ -d "${REPO_ROOT}/.agents/scripts" ] || [ ${#STACKS[@]} -eq 0 ]; then
+if [ -d "${REPO_ROOT}/scripts" ] || [ -d "${REPO_ROOT}/.agents/scripts" ] || [ "${#STACKS[@]}" -eq 0 ]; then
   if stack_needs_update "${REPO_ROOT}" "."; then
     extract_graph_in_dir "${REPO_ROOT}"
     UPDATED+=("root")

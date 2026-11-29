@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 #
 # Plantilla agnóstica QA-11X (UI-11X-03) — Auditoría Post-Despliegue de Borde (Edge / CDN)
@@ -12,8 +12,11 @@
 #   EDGE_NO_CACHE_PATHS="/api/health,/api/status" bash scripts/audit-edge.sh https://app.example.com
 #   CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... bash scripts/audit-edge.sh --purge-cloudflare-cache https://app.example.com
 
+LC_ALL=C
 set -euo pipefail
 
+QA_DOCKERENV_FILE="${QA11X_DOCKERENV_PATH:-/.dockerenv}"
+BASH_QA_IMAGE="${QA_BASH_IMAGE:-sinfallas/base-bash-qa@sha256:2d1f579e20ef384e85da839304dbae2d28231fcdc893c21cbe79861b44d675a7}"
 CURL_BIN="${CURL_BIN:-curl}"
 EDGE_MISSING_ASSET_PROBE="${EDGE_MISSING_ASSET_PROBE:-/assets/__audit_missing_probe__.js}"
 EDGE_NO_CACHE_PATHS="${EDGE_NO_CACHE_PATHS:-}"
@@ -64,7 +67,33 @@ if [ -z "${BASE_URL}" ]; then
   exit 1
 fi
 
+if [ ! -f "${QA_DOCKERENV_FILE}" ] && [ "${QA11X_INSIDE_DOCKER:-0}" != "1" ]; then
+  if ! command -v docker >/dev/null 2>&1; then
+    printf '❌ [EDGE-11X] Se requiere Docker para ejecutar audit-edge.sh bajo Regla Cero.\n' >&2
+    exit 1
+  fi
+  SCRIPT_ABS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  DOCKER_NET_ARGS=()
+  if [[ "${BASE_URL}" =~ ^https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/|$) ]]; then
+    DOCKER_NET_ARGS=(--network host)
+  fi
+  exec docker run --rm --restart=no --security-opt=no-new-privileges:true \
+    "${DOCKER_NET_ARGS[@]+"${DOCKER_NET_ARGS[@]}"}" \
+    -u "$(id -u):$(id -g)" \
+    -e HOME=/tmp \
+    -e QA11X_INSIDE_DOCKER=1 \
+    -e EDGE_BASE_URL \
+    -e EDGE_NO_CACHE_PATHS \
+    -e EDGE_MISSING_ASSET_PROBE \
+    -e CLOUDFLARE_API_BASE \
+    -e CLOUDFLARE_ZONE_ID \
+    -e CLOUDFLARE_API_TOKEN \
+    -v "${SCRIPT_ABS}:/qa-bin/audit-edge.sh:ro" \
+    "${BASH_QA_IMAGE}" bash /qa-bin/audit-edge.sh "$@"
+fi
+
 TMP_DIR="$(mktemp -d /tmp/qa11x-audit-edge.XXXXXX)"
+# shellcheck disable=SC2329
 cleanup() {
   rm -rf "${TMP_DIR}" 2>/dev/null || true
 }

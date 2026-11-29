@@ -10,7 +10,7 @@ Este documento define las reglas arquitectónicas corporativas (**QA 11X**) para
 * **Pruebas Unitarias, Linting y Mutación:** Contenedor `qa-vue3` (`sinfallas/base-node-ionic:26`).
 * **Lighthouse CI y Playwright E2E:** Contenedor `ui-e2e` (`mcr.microsoft.com/playwright:v1.43.0-jammy`) apuntando a `http://ui-prod:8080` (`lighthouserc.cjs`).
 * **Pruebas BDD (Caja Negra):** Contenedor `karatelabs` / topología full-stack `docker-compose.e2e.yml` (`make qa-ui` desde la raíz).
-* **Observabilidad:** Contenedores `nginx/nginx-prometheus-exporter` (`:8080/stub_status`) y `prom/prometheus`.
+* **Observabilidad:** Contenedores `nginx/nginx-prometheus-exporter` (`:8081/stub_status`) y `prom/prometheus`.
 * **Contexto AST IA:** Script canónico `./scripts/actualizar-grafos-graphify.sh` con `sinfallas/remote-graphify`.
 
 ## 2. Pila Tecnológica y Separación de Responsabilidades
@@ -24,7 +24,7 @@ Este documento define las reglas arquitectónicas corporativas (**QA 11X**) para
 * `eslint-plugin-sonarjs` (`cognitive-complexity <= 15`), `eslint-plugin-security` y `@typescript-eslint/no-explicit-any: error` con `--max-warnings 0`.
 
 ### C. Pruebas de Mutación Frontend (`Stryker`)
-* Evalúa la solidez de las aserciones de Vitest sobre módulos críticos (`stryker.conf.json`, umbral `break: 75`).
+* Evalúa la solidez de las aserciones de Vitest sobre módulos críticos (`stryker.conf.json`, umbral `break: 80`).
 
 ### D. Regresión Visual, Accesibilidad y Rendimiento (`Playwright` + `@axe-core` + `Lighthouse CI`)
 * **Frontera Estricta:** Las pruebas E2E viven en `e2e/*.e2e.ts` apuntando a `http://ui-prod:8080`.
@@ -35,7 +35,7 @@ Este documento define las reglas arquitectónicas corporativas (**QA 11X**) para
 * Escenarios en `vue3/test/ui_business_flow.feature` ejecutados contra el stack full-stack (`docker-compose.e2e.yml`).
 
 ### F. Observabilidad (`Nginx Prometheus Exporter`)
-* Scrape de métricas del servidor Nginx sin privilegios (`:8080/stub_status`) bajo `--profile observability`.
+* Scrape de métricas del servidor Nginx sin privilegios (`:8081/stub_status`) bajo `--profile observability`.
 
 ### G. Ingestión Inteligente (Grafos AST Graphify)
 * Antes de modificar vistas o stores, consulta `vue3/graphify-out/GRAPH_REPORT.md` y lee `package.json`, `vitest.config.ts` y `.eslintrc.json`.

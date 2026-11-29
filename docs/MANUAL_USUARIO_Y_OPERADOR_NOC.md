@@ -23,7 +23,7 @@ license: "GPL-3.0-only"
 5. [Gestión de Direccionamiento IPAM, Mapa Bimodal y Técnico de Campo](#5-gestión-de-direccionamiento-ipam-mapa-bimodal-y-técnico-de-campo)
 6. [Respaldos Git Diff, Acciones Masivas y Ventanas de Mantenimiento](#6-respaldos-git-diff-acciones-masivas-y-ventanas-de-mantenimiento)
 7. [Cumplimiento Corporativo (CIS Benchmark, CVE, Drift, SLA, CAPsMAN) y Auditoría WORM](#7-cumplimiento-corporativo-cis-benchmark-cve-drift-sla-capsman-y-auditoría-worm)
-8. [Administración de Usuarios, Roles y Gobernanza de Flags Granulares](#8-administración-de-usuarios-roles-y-gobernanza-de-flags-granulares-adminusers)
+8. [Administración de Usuarios, Roles y Gobernanza de Flags Granulares (`/users`)](#8-administración-de-usuarios-roles-y-gobernanza-de-flags-granulares-users)
 9. [Diagnóstico del Sistema, Paquete de Soporte 1-Click y Conector SIEM del ISP](#9-diagnóstico-del-sistema-paquete-de-soporte-1-click-y-conector-siem-del-isp)
 
 ---
@@ -91,7 +91,7 @@ Cuando un operador con rol intermedio (como `SUPPORT_L2`) o un agente IA ejecuta
 
 ## 3. Centro de Mando, Inventario de Routers y Wallboard NOC 24/7
 
-### 3.1 Centro de Mando (`/dashboard`)
+### 3.1 Centro de Mando (`/` / alias `/dashboard`)
 
 Presenta de un vistazo la salud general de la flota: total de routers en línea vs fuera de línea, estado de recepción Syslog, alertas recientes y accesos directos a los módulos más utilizados.
 
@@ -103,7 +103,7 @@ Desde esta pantalla puede:
 - **Autodescubrimiento de Hardware (`🔍 Descubrir`):** Consulta en vivo modelo de RouterBOARD/CHR, versión de RouterOS v7, número de serie y arquitectura.
 - **Sincronizar Syslog (`🔄 Syslog`):** Verifica y aprovisiona en 1 clic el envío de eventos hacia RoSGrid.
 
-### 3.3 Wallboard NOC (`/wallboard`)
+### 3.3 Wallboard NOC (`/noc-wallboard`)
 
 Diseñado para monitores y televisores de operación continua 24/7. Muestra el mapa interactivo en vivo, contadores de disponibilidad y alertas visuales/sonoras ante caídas de enlaces o cortes masivos de fibra óptica.
 
@@ -212,25 +212,25 @@ Permite operar el 100% restante de los menús de RouterOS v7 (`/certificate`, `/
 - Al hacer clic en un prefijo `/24`, despliega la **Rejilla Táctica de 256 IPs** coloreando las direcciones libres, asignadas y reservadas.
 - Incluye alertas automáticas de corte de fibra GPON desglosando el puerto PON y la caja NAP afectada.
 
-### 5.2 Mapa Unificado Bimodal (`/subscribers/map`) y Topología L2 (`/topology`)
+### 5.2 Mapa Unificado Bimodal (`/subscribers/map`) y Topología L2 (`/topology/l2`)
 - **3 Capas Conmutables:** Alterne en el mapa entre Routers de Infraestructura, Clientes/ONUs y Enlaces.
 - **Análisis de Causa Raíz (RCA):** Si un router de cabecera cae, el sistema suprime las alarmas redundantes de los equipos hijos conectados aguas abajo para señalar el origen real de la falla.
 - **Cerradura Operativa Anti-Colisión:** Cuando un técnico toma un incidente en el mapa, el nodo queda marcado como "En atención" para evitar que dos cuadrillas trabajen sobre el mismo corte sin saberlo.
 
-### 5.3 Vista de Técnico de Campo (`/field-tech`)
+### 5.3 Vista de Técnico de Campo (`/field-ops`)
 Adaptada para teléfonos móviles, tablets y laptops en terreno: permite ejecutar el **Diagnóstico 360°** (Ping multi-MTU, verificación de niveles ópticos y logs de desconexión), capturar coordenadas GPS del domicilio con un toque y registrar la activación del cliente.
 
 ---
 
 ## 6. Respaldos Git Diff, Acciones Masivas y Ventanas de Mantenimiento
 
-### 6.1 Comparador de Respaldos Estilo Git (`/backups-diff`)
-Compara lado a lado cualquier respaldo histórico `.rsc` contra otro respaldo o contra la configuración en vivo (`LIVE`) del router, resaltando en verde las líneas añadidas y en rojo las líneas eliminadas.
+### 6.1 Comparador de Respaldos Estilo Git (`/backups`)
+Compara lado a lado cualquier respaldo histórico `.rsc` contra otro respaldo o contra la configuración en vivo (`LIVE`) del router (también accesible por equipo en `/routers/:routerId/webfig/backups`), resaltando en verde las líneas añadidas y en rojo las líneas eliminadas.
 
 ### 6.2 Operaciones Masivas y Plantillas Golden Config (`/bulk-ops`)
-Permite aplicar un catálogo de **24 plantillas estandarizadas** (NTP, DNS resiliente, Syslog centralizado, BGP RPKI, CGNAT determinista, CoPP, BCP38, QoS CAKE, VLAN Trunk, etc.) o actualizaciones de firmware PoE-Aware sobre decenas de routers simultáneamente, deteniendo el lote automáticamente (*Safety Stop*) si detecta anomalías.
+Permite aplicar un catálogo de **17 plantillas estandarizadas (*Golden Configs*)** (NTP, DNS resiliente, SNMP v2c, Syslog centralizado, BGP RPKI, CGNAT determinista, IPv6 Dual-Stack PD, CoPP, BCP38, TCP MSS, VLAN Trunk, QoS CAKE, SD-WAN WireGuard, Backups SFTP cifrados, Actualización RouterOS/Firmware, DHCP Snooping L2 y Huso Horario) o actualizaciones de firmware PoE-Aware sobre decenas de routers simultáneamente, deteniendo el lote automáticamente (*Safety Stop*) si detecta anomalías.
 
-### 6.3 Ventanas de Mantenimiento con Auto-Eliminación Auditada (`/maintenance`)
+### 6.3 Ventanas de Mantenimiento con Auto-Eliminación Auditada (`/inventory/maintenance-windows`)
 1. Programe una ventana seleccionando fecha/hora de inicio y fin en el calendario interactivo (o usando los botones rápidos `+1 Hora`, `+2 Horas`, `+4 Horas`, `+24 Horas`) y el alcance (`Global`, `Por Etiqueta` o `Routers Específicos`).
 2. Mientras la ventana está activa, las alertas de los routers incluidos se silencian para evitar falsas alarmas durante trabajos nocturnos.
 3. **Auto-Eliminación Automática al Finalizar:** En cuanto se cumple la hora de finalización programada (`ends_at`), el sistema **elimina automáticamente la ventana vencida** y deja un registro inmutable en la bitácora de auditoría (`MAINTENANCE_WINDOW_EXPIRED_AUTO_DELETED`) y en el log del servidor.
@@ -239,22 +239,22 @@ Permite aplicar un catálogo de **24 plantillas estandarizadas** (NTP, DNS resil
 
 ## 7. Cumplimiento Corporativo (CIS Benchmark, CVE, Drift, SLA, CAPsMAN) y Auditoría WORM
 
-En el menú **`Flota & Seguridad`** (`/enterprise` y `/fleet-cves`):
-- **Auditoría CIS Benchmark Interactivo (28 Directivas):** Evalúa el nivel de endurecimiento de cada router (0 a 100%), permite filtrar por perfil recomendado (`Todos`, `ISP`, `Empresa`), consultar los enlaces oficiales de RFC/MikroTik y aplicar **`⚡ Auto-Remediar`** en 1 clic bajo Safe Mode.
+En el menú **`Flota & Seguridad`** (`/enterprise/compliance` y `/inventory/cves`):
+- **Auditoría CIS Benchmark Interactivo (36 Directivas):** Evalúa el nivel de endurecimiento de cada router (0 a 100%), permite filtrar por perfil recomendado (`Todos`, `ISP`, `Empresa`), consultar los enlaces oficiales de RFC/MikroTik y aplicar **`⚡ Auto-Remediar`** en 1 clic bajo Safe Mode (excluyendo `CIS-1.12` y `CIS-ISP-10` por anti-lockout, exigiendo `bgp_md5_key` explícito para `CIS-2.1`/`CIS-ISP-3` y prevalidando interfaces/VRF/address-list).
 - **Matriz de Vulnerabilidades CVE Multi-Fuente (Spec 71):**
   - **Sincronización Dual:** Cruza la versión exacta de RouterOS v7 de cada equipo contra dos fuentes oficiales sincronizadas: el boletín de seguridad MikroTik (`rss.xml`) y el conector oficial de **NIST NVD REST API v2.0**.
   - **Filtro Táctico de Origen (`#cve-source-filter`):** Permite al operador alternar en pantalla entre `Todas las Fuentes`, `Solo MikroTik` y `Solo NIST NVD`.
-  - **Badges de Origen y Severidad CVSS:** Cada vulnerabilidad indica su procedencia mediante etiquetas (`AMBOS`, `MIKROTIK`, `NIST_NVD`), vector CVSS v3.1/v2, severidad cromática (`CRÍTICA`, `ALTA`, `MEDIA`, `BAJA`) y descripciones localizadas en español con rangos CPE exactos.
+  - **Badges de Origen y Severidad CVSS:** Cada vulnerabilidad indica su procedencia mediante etiquetas (`AMBOS`, `MIKROTIK`, `NIST_NVD`), métricas **CVSS v4.0 / v3.1 / v3.0 / v2.0** (`cvss_version` y `attack_vector`), severidad cromática (`CRÍTICA`, `ALTA`, `MEDIA`, `BAJA`), sección separada para registros pendientes (`unanalyzed_cves`) y descripciones localizadas en español con rangos CPE exactos.
   - **Cero Falsos Positivos:** El motor descarta automáticamente vulnerabilidades obsoletas exclusivas de RouterOS v2–v6, enfocándose estrictamente en las versiones v7 desplegadas en la flota.
 - **Config Drift (Desviación de Configuración):** Detecta si algún cambio manual desvió al router de su plantilla maestra (*Golden Baseline*) y permite revertirlo en 1 clic.
 - **Detección de Rogue DHCP y Monitor de SLA:** Detecta servidores DHCP piratas en la red LAN y mide latencia/jitter P95/P99 hacia proveedores upstream.
-- **Bitácora de Auditoría Forense WORM (`/audit-logs`):** Exclusiva para Auditores y Administradores; permite inspeccionar cada acción humana o de IA con su estado previo/posterior y verificar criptográficamente la cadena de bloques `HMAC-SHA256` que impide alterar o borrar cualquier registro histórico.
+- **Bitácora de Auditoría Forense WORM (`/audit-logs`):** Exclusiva para Auditores y Administradores; permite inspeccionar cada acción humana o de IA con su estado previo/posterior y verificar criptográficamente la cadena encadenada **`SHA-256`** (`prev_record_hash -> record_sha256_hash`) que impide alterar o borrar cualquier registro histórico.
 
 ---
 
-## 8. Administración de Usuarios, Roles y Gobernanza de Flags Granulares (`/admin/users`)
+## 8. Administración de Usuarios, Roles y Gobernanza de Flags Granulares (`/users`)
 
-En el menú de **`Usuarios y Permisos`** (`/admin/users`), los administradores disponen de dos herramientas complementarias para gobernar el acceso de los operadores del NOC:
+En el menú de **`Usuarios y Permisos`** (`/users`, alias `/admin/users`), los administradores disponen de dos herramientas complementarias para gobernar el acceso de los operadores del NOC:
 
 ### 8.1 Matriz de Asignación por Router (`UserRouterMatrixModal`)
 Permite seleccionar exactamente a qué routers físicos tiene acceso un usuario técnico y con qué nivel de privilegios (10 banderas granulares):

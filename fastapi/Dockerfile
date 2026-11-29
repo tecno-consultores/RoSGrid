@@ -21,6 +21,7 @@ LABEL org.opencontainers.image.title="RoSGrid Backend API & Workers" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ROSGRID_IMAGE_PREBUILT=1 \
+    PYTHONPATH=/app \
     PATH="/app/.venv/bin:${PATH}"
 
 WORKDIR /app

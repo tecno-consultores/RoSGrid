@@ -51,9 +51,9 @@ flowchart TD
 
 - **Servidor RoSGrid:** Instancia local levantada con `./scripts/probar-prod-local.sh --keep-alive` o stack en servidor de laboratorio (Docker Compose).
 - **Equipo MikroTik de Prueba:**
-  - Instancia MikroTik CHR v7 en Proxmox/VirtualBox/GNS3 o RouterBOARD físico (hEX, RB4011, etc.).
-  - REST API activa en puerto HTTPS 443 o HTTP 80 (`/ip/service/enable rest`).
-  - Usuario local con permisos REST API (`group=full` o permisos específicos).
+  - Instancia MikroTik CHR v7.13+ en Proxmox/VirtualBox/GNS3 o RouterBOARD físico (hEX, RB4011, etc.).
+  - REST API activa **exclusivamente sobre HTTPS en puerto 443** (`/ip/service/enable www-ssl` con certificado TLS TOFU; HTTP plano `www` debe permanecer deshabilitado).
+  - Usuario local con permisos REST API mediante grupo dedicado `rosgrid-api-group` (`policy=api,rest-api,read,write,ftp,test,reboot,policy,sensitive`).
 - **Navegador del Operador:** Google Chrome, Firefox o Edge en modo incógnito o limpio.
 
 ---
@@ -65,8 +65,8 @@ flowchart TD
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-01** | Autodetección de DB virgen | Contenedores recién creados sin usuarios | 1. Acceder a `http://localhost:8085/`. 2. Observar la pantalla inicial. | La interfaz detecta `is_bootstrapped=false` y muestra el Asistente de Configuración Inicial (*Bootstrap Superadmin*). |
-| **UAT-02** | Creación de Organización y Superadmin | Pantalla de Bootstrap activa | 1. Ingresar Organización: `ISP Central`. 2. Slug: `isp-central`. 3. Admin: `admin_root`. 4. Email: `root@isp.net`. 5. Contraseña: `MasterRoot2026!`. 6. Presionar *Inicializar Sistema*. | Modal de éxito indicando que la organización y el Superadmin fueron creados. Redirección automática a la vista de login. |
-| **UAT-03** | Bloqueo de Re-Bootstrap | Sistema ya inicializado | 1. Intentar acceder a `/bootstrap` o enviar `POST /api/v1/auth/bootstrap`. | El sistema responde HTTP 409 Conflict o redirige a `/login`, impidiendo sobreescribir la configuración. |
+| **UAT-02** | Creación de Organización y Superadmin | Pantalla de Bootstrap activa | 1. Ingresar Organización: `ISP Central`. 2. Slug: `isp-central`. 3. Admin: `admin_root`. 4. Email: `root@isp.net`. 5. Contraseña (mín. 15 caracteres STIG): `MasterRoot2026!`. 6. Presionar *Inicializar Sistema*. | Modal de éxito indicando que la organización y el Superadmin fueron creados y QR 2FA TOTP de enrolamiento. |
+| **UAT-03** | Bloqueo de Re-Bootstrap | Sistema ya inicializado | 1. Intentar acceder a `/bootstrap` o enviar `POST /api/v1/auth/bootstrap`. | El sistema responde **HTTP 403 Forbidden** (*"El sistema ya ha sido inicializado"*) o redirige a `/login`, impidiendo sobreescribir la configuración. |
 
 ---
 
@@ -126,7 +126,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-20** | Generación de Backup Manual `.rsc` | Router en línea | 1. Ir a *Backups* -> *Generar Backup Ahora*. 2. Seleccionar tipo Script Export (`.rsc`). | Se genera el backup, se calcula su hash SHA-256 y se almacena en el volumen aislado `/var/lib/rosgrid/backups/`. |
+| **UAT-20** | Generación de Backup Manual `.rsc` | Router en línea | 1. Ir a *Respaldos y Diff* (`/backups` o `/routers/:id/webfig/backups`) -> *Generar Backup Ahora*. 2. Seleccionar exportación Script Export (`.rsc`). | Se genera el backup vía cuenta de servicio con `policy=ftp`, se calcula su hash `SHA-256` y se almacena cifrado (`AES-256-GCM`) en `router_backups` de PostgreSQL 17. |
 | **UAT-21** | Comparación de Versiones (Diff Estilo Git) | Al menos 2 backups del mismo router | 1. Seleccionar dos versiones consecutivas. 2. Presionar *Comparar Versiones*. | El visor visual muestra adiciones en verde (`+`) y eliminaciones en rojo (`-`), permitiendo auditoría forense precisa. |
 
 ---
@@ -212,7 +212,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-42** | Creación de Organización (Tenant) | Rol `SUPERADMIN_GLOBAL` | 1. Ir a *Organizaciones / Tenants* (`/tenants`). 2. Clic en *"Nueva Organización"*. 3. Ingresar Nombre (ej. `Sucursal Maracaibo`), Slug (`maracaibo`), cuota de routers y usuarios. 4. Guardar. | El nuevo inquilino se crea con su propio esquema RLS en PostgreSQL 17. |
+| **UAT-42** | Creación de Organización (Tenant) | Rol `SUPERADMIN_GLOBAL` | 1. Ir a *Organizaciones / Tenants* (`/admin/tenants`). 2. Clic en *"Nueva Organización"*. 3. Ingresar Nombre (ej. `Sucursal Maracaibo`), Slug (`maracaibo`), cuota de routers y usuarios. 4. Guardar. | El nuevo inquilino se crea con su propio aislamiento RLS en PostgreSQL 17. |
 | **UAT-43** | Aislamiento Estricto de Datos entre Tenants | Dos tenants creados con routers propios | 1. Iniciar sesión con usuario del Tenant A. 2. Verificar que no aparezcan routers ni auditoría del Tenant B en ninguna pantalla ni petición API. | Aislamiento total: PostgreSQL aplica `FORCE ROW LEVEL SECURITY` mediante `app.current_tenant_id` garantizando fuga de datos cero. |
 
 ---
@@ -221,7 +221,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-44** | Programación de Ventana de Mantenimiento | Router en producción | 1. Ir a *Ventanas de Mantenimiento* (`/maintenance`). 2. Clic en *"Programar Ventana"*. 3. Seleccionar router, fecha/hora inicio y fin. 4. Guardar. | El router muestra la insignia táctica *"MANTENIMIENTO"* en Wallboard e Inventario, y las alertas de desconexión se silencian temporalmente. |
+| **UAT-44** | Programación de Ventana de Mantenimiento | Router en producción | 1. Ir a *Ventanas de Mantenimiento* (`/inventory/maintenance-windows`). 2. Clic en *"Programar Ventana"*. 3. Seleccionar router, fecha/hora inicio y fin. 4. Guardar. | El router muestra la insignia táctica *"MANTENIMIENTO"* en Wallboard e Inventario, y las alertas de desconexión se silencian temporalmente. |
 
 ---
 
@@ -238,7 +238,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-47** | Conmutación de Módulo ISP (ON/OFF) | Rol `SUPERADMIN_GLOBAL` | 1. Ir a `/tenants` y abrir pestaña *"Módulos & Capacidades"*. 2. Desactivar switch *"Módulo ISP & Operaciones de Campo"*. 3. Guardar. 4. Observar la barra lateral y paleta `Ctrl+K`. | Desaparecen inmediatamente las opciones *"Técnico de Campo"* y *"Mapa de Abonados"*. La UI se simplifica 100% a modo corporativo. |
+| **UAT-47** | Conmutación de Módulo ISP (ON/OFF) | Rol `SUPERADMIN_GLOBAL` | 1. Ir a `/admin/tenants` y abrir `/admin/tenants/:tenantId/modules` (*"Módulos & Capacidades"*). 2. Desactivar switch *"Módulo ISP & Operaciones de Campo"*. 3. Guardar. 4. Observar la barra lateral y paleta `Ctrl+K`. | Desaparecen inmediatamente las opciones *"Técnico de Campo"* y *"Mapa de Abonados"*. La UI se simplifica 100% a modo corporativo. |
 | **UAT-48** | Protección de Rutas y API ante Módulo Desactivado | Tenant con `isp_module_enabled=false` | 1. Intentar acceder por URL a `/field-ops`. 2. Enviar petición API `POST /api/v1/network-services/1/isolate`. | El router frontend redirige al dashboard con notificación toast. La API responde HTTP 403 Forbidden con `{ "code": "FEATURE_MODULE_DISABLED" }`. |
 | **UAT-49** | Activación Selectiva de BGP Looking Glass | Red con ASN propio | 1. En el panel de Feature Flags, activar switch *"BGP Looking Glass"*. 2. Guardar y verificar la consola. | Aparece la herramienta BGP Looking Glass permitiendo consultas de rutas y AS-Path sin acceso a SSH. |
 | **UAT-50** | Ajuste de Umbral de Caída Masiva | Superadmin configurando tenant | 1. Modificar campo numérico *"Umbral de Caída Masiva"* de 10 a 5. 2. Guardar. | El valor se persiste en la columna `mass_outage_threshold` de la tabla `tenants` y el worker ajusta su sensibilidad en caliente. |
@@ -285,8 +285,8 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-64** | Detección de Desviación (*Config Drift*) | Router con regla de firewall alterada localmente | 1. Ejecutar análisis de Drift contra la Plantilla Maestra (*Golden Baseline*). 2. Observar el visor Diff. | Se resalta en rojo la regla no autorizada. El router pasa a estado `CONFIG_DRIFT_DETECTED`. |
 | **UAT-65** | Remediación en 1-Clic (*Auto-Revert*) | Drift detectado en router | 1. Presionar *"Revertir a Configuración Homologada"*. 2. Confirmar con aprobación Maker-Checker. | RoSGrid aplica el bloque correctivo bajo Safe Mode (60s), eliminando la regla no autorizada y normalizando el estado a `COMPLIANT`. |
-| **UAT-66** | Auditoría CIS Benchmark y Security Score | Router recién instalado | 1. Ejecutar auditoría CIS en el router. 2. Revisar puntuación. | Muestra calificación (ej. 60/100) listando vulnerabilidades: Telnet activo, usuario `admin` existente y DNS remoto permitido. |
-| **UAT-67** | Auto-Endurecimiento (*Auto-Hardening*) | Router con vulnerabilidades CIS | 1. Presionar *"Endurecer Router Automáticamente"*. | Aplica script correctivo con Safe Mode: desactiva servicios inseguros, renombra `admin` y restringe WinBox, elevando el Score a 100/100. |
+| **UAT-66** | Auditoría CIS Benchmark (36 Directivas) y Security Score | Router recién instalado | 1. Ir a `/enterprise/compliance` y ejecutar auditoría CIS en el router. 2. Revisar puntuación y evidencias granulares (`evidence[]`). | Muestra calificación (0–100) sobre las **36 directivas** listando vulnerabilidades detectadas (Telnet activo, usuario `admin` existente, DNS remoto permitido, etc.). |
+| **UAT-67** | Auto-Endurecimiento (*Auto-Hardening* D4 Anti-Lockout) | Router con vulnerabilidades CIS | 1. Presionar *"Endurecer Router Automáticamente"*. | Aplica script correctivo seguro bajo Safe Mode 60s (excluyendo `CIS-1.12` y `CIS-ISP-10`, omitiendo `CIS-2.1`/`CIS-ISP-3` salvo `bgp_md5_key` explícito, y reportando `REQUIERE_PRECONDICION` si faltan `mgmt-vrf`/`bogons`/`WAN`); re-ejecuta `run_cis_audit` real para recalcular el Security Score. |
 | **UAT-68** | Detección de Rogue DHCP en Switch | Switch MikroTik con DHCP Snooping | 1. Conectar servidor DHCP falso en puerto no confiable (`trusted=no`). 2. Observar alerta NOC. | El chip de conmutación descarta los paquetes por hardware y RoSGrid alerta al operador con la MAC del intruso y el puerto físico exacto. |
 | **UAT-69** | Reporte Mensual de Cumplimiento de SLA | Enlace WAN dedicado monitoreado | 1. Ir a Monitor de SLA. 2. Exportar reporte mensual en PDF/CSV. | Genera documento formal con porcentaje de disponibilidad (Uptime), latencia P95/P99 y lista de caídas para reclamos contractuales. |
 | **UAT-70** | Centralización WiFi CAPsMAN (SSIDs) | Entorno con Access Points MikroTik | 1. Desplegar perfil inalámbrico con SSIDs Corporativo (802.1X), Invitados y Dispositivos IoT. | Los APs se aprovisionan simultáneamente, aplicando aislamiento de clientes en la red de invitados y roaming rápido 802.11r. |
@@ -298,7 +298,7 @@ flowchart TD
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
 | **UAT-71** | Diagnóstico Autónomo de Equipo vía MCP | Agente IA (Claude / Hermes) conectado a `/api/v1/mcp` | 1. Indicar al agente: *"Diagnostica la ONU con serial ZTEGC1234567"*. | El agente invoca la tool `rosgrid_run_360_diagnostics`, evalúa latencia multi-MTU y causas de log, y entrega diagnóstico técnico resumido. |
-| **UAT-72** | Aislamiento Técnico de Dispositivo por IA | Permiso de agente configurado | 1. Indicar al agente: *"Aísla el equipo con ID 42 por reporte de bucle"*. | El agente invoca `rosgrid_isolate_subscriber` con cabecera de idempotencia; el cambio se aplica y queda registrado en la bitácora WORM. |
+| **UAT-72** | Aislamiento Técnico de Dispositivo por IA (Maker-Checker) | Permiso de agente configurado | 1. Indicar al agente: *"Aísla el equipo con ID 42 por reporte de bucle"*. 2. Un supervisor revisa `/approvals` y aprueba la solicitud. | El agente invoca `rosgrid_isolate_subscriber`; la mutación queda retenida obligatoriamente con estado **`AWAITING_APPROVAL` (`HTTP 202`)** hasta su aprobación humana (`Checker`), tras lo cual se ejecuta de forma idempotente bajo Safe Mode (60s) y queda auditada en WORM (`MCP_AI_TOOL_CALL`). |
 | **UAT-73** | Consulta de Rutas BGP vía IA | BGP Looking Glass habilitado | 1. Indicar al agente: *"Verifica por cuál proveedor estamos alcanzando el prefijo 1.1.1.0/24"*. | El agente invoca `rosgrid_query_bgp_looking_glass` y analiza el AS-Path y Next-Hop activo de forma autónoma. |
 | **UAT-74** | Detección de Cortes y Caídas Masivas por IA | Evento de caída masiva activo | 1. Indicar al agente: *"Revisa si hay cortes masivos de red en este momento"*. | El agente invoca `rosgrid_detect_mass_outage`, identifica los equipos caídos y la rama o zona afectada, y recomienda acciones de mitigación. |
 
@@ -362,7 +362,7 @@ flowchart TD
 
 | ID | Caso de Prueba | Precondición | Pasos de Ejecución | Resultado Esperado |
 | :--- | :--- | :--- | :--- | :--- |
-| **UAT-87** | Configuración de Bot de Telegram y Prueba de Envío | Token de Bot y Chat ID de Telegram | 1. Ir a *Canales de Notificación* (`/notifications`). 2. Configurar Bot Token y Chat ID. 3. Presionar *"Enviar Notificación de Prueba"*. | La notificación llega en milisegundos al canal o grupo de Telegram con formato Markdown y cabecera táctica RoSGrid. |
+| **UAT-87** | Configuración de Bot de Telegram y Prueba de Envío | Token de Bot y Chat ID de Telegram | 1. Ir a *Flota & Seguridad* (`/enterprise/compliance`) -> pestaña *Canales de Notificación*. 2. Configurar Bot Token y Chat ID. 3. Presionar *"Enviar Notificación de Prueba"*. | La notificación llega en milisegundos al canal o grupo de Telegram con formato Markdown y cabecera táctica RoSGrid. |
 | **UAT-88** | Configuración SMTP y Webhooks con Firma HMAC | Servidor SMTP y URL receptora | 1. Configurar credenciales SMTP y URL de Webhook. 2. Presionar *"Probar Conexión"*. | Se recibe correo de prueba con plantilla HTML de alta densidad y el webhook entrega el payload de prueba firmado con `X-RoSGrid-Signature`. |
 
 ---

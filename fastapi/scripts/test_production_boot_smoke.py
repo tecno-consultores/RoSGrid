@@ -29,7 +29,23 @@ if venv_site.exists() and str(venv_site) not in sys.path:
 
 def verificar_ausencia_paquetes_dev() -> None:
     """Verifica que paquetes exclusivos de desarrollo no estén instalados en el entorno productivo."""
-    dev_packages = ["pytest", "pytest_asyncio", "pytest_mock", "hypothesis", "freezegun", "radon"]
+    dev_packages = [
+        "pytest",
+        "pytest_asyncio",
+        "pytest_cov",
+        "pytest_mock",
+        "hypothesis",
+        "freezegun",
+        "radon",
+        "ruff",
+        "mypy",
+        "bandit",
+        "mutmut",
+        "locust",
+        "schemathesis",
+        "pip_audit",
+        "tox",
+    ]
     detectados = [pkg for pkg in dev_packages if importlib.util.find_spec(pkg) is not None]
     if detectados:
         print(
@@ -90,7 +106,9 @@ async def verificar_instancia_produccion() -> None:
     # Ejecutar health_check in-process
     response = Response()
     res = await health_check(response)
-    assert "status" in res, "La respuesta de health_check debe contener 'status'"
+    assert res.get("status") == "healthy", (
+        f"El estado de health_check debe ser 'healthy', obtenido: {res.get('status')!r}"
+    )
     assert res["service"] == "rosgrid-api", "El servicio reportado debe ser 'rosgrid-api'"
     print(f"✔ Verificado: Health check in-process ejecutado exitosamente -> {res}")
 

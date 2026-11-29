@@ -1,22 +1,56 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "packageManager": "pnpm",
-  "plugins": ["@stryker-mutator/vitest-runner"],
-  "reporters": ["html", "clear-text", "progress"],
+  "plugins": [
+    "@stryker-mutator/vitest-runner",
+    "./scripts/stryker-dynamic-import-ignorer.mjs"
+  ],
+  "ignorers": [
+    "dynamicImport"
+  ],
+  "reporters": [
+    "html",
+    "clear-text",
+    "progress"
+  ],
   "testRunner": "vitest",
   "coverageAnalysis": "perTest",
+  "incremental": true,
+  "incrementalFile": "reports/mutation/stryker-incremental.json",
+  "ignorePatterns": [
+    "dist",
+    "coverage",
+    "e2e",
+    "test",
+    ".lighthouseci",
+    ".vite",
+    "playwright-report",
+    "lhci-reports",
+    "test-results",
+    "reports",
+    "graphify-out",
+    ".stryker-tmp"
+  ],
   "concurrency": 4,
+  "ignoreStatic": true,
   "mutate": [
     "src/api/httpClient.ts",
     "src/composables/useTelemetryRingBuffer.ts",
     "src/stores/useAuthStore.ts",
     "src/stores/useWebFigStore.ts",
     "src/utils/security.ts",
-    "src/components/inventory/VaultRevealModal.vue"
+    "src/components/inventory/VaultRevealModal.vue",
+    "!src/**/*.unit.ts",
+    "!src/**/*.unit.tsx",
+    "!src/**/*.spec.ts",
+    "!src/**/*.spec.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/*.test.vue"
   ],
   "thresholds": {
-    "high": 85,
-    "low": 75,
-    "break": 75
+    "high": 90,
+    "low": 80,
+    "break": 80
   }
 }

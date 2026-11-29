@@ -7,7 +7,7 @@
       "unique-id": "rosgrid-ui-vue3",
       "node-type": "webclient",
       "name": "RoSGrid Tactical UI (Vue 3 + Nginx Non-Root)",
-      "description": "High-density WinBox-style Vue 3 + TypeScript SPA served by hardened non-root Nginx (:8085) with OSHP headers, WCAG 2.1 AA compliance and <KeepAlive :max=5> workspace cache."
+      "description": "High-density WinBox-style Vue 3 + TypeScript SPA served by hardened non-root Nginx (:8080, published as :8085) with OSHP headers, WCAG 2.1 AA compliance and <KeepAlive :max=5> workspace cache."
     },
     {
       "unique-id": "rosgrid-api-fastapi",
@@ -24,8 +24,8 @@
     {
       "unique-id": "rosgrid-postgres17-rls",
       "node-type": "database",
-      "name": "PostgreSQL 17 Multi-Tenant RLS & WORM Store",
-      "description": "PostgreSQL 17.2 database enforcing FORCE ROW LEVEL SECURITY under NOBYPASSRLS role rosgrid_app, hash-chained WORM audit_logs with pg_advisory_xact_lock and AES-256-GCM router credentials vault."
+      "name": "PostgreSQL 17 Multi-Tenant RLS & WORM Store (rosgrid-db)",
+      "description": "PostgreSQL 17.2 database service (rosgrid-db) enforcing FORCE ROW LEVEL SECURITY under NOBYPASSRLS role rosgrid_app, SHA-256 hash-chained WORM audit_logs with pg_advisory_xact_lock and AES-256-GCM router credentials vault."
     },
     {
       "unique-id": "rosgrid-keydb-cache",
@@ -181,9 +181,9 @@
         "rel-workers-to-postgres"
       ]
     },
-    "rosgrid-worm-hmac-audit-chain": {
+    "rosgrid-worm-sha256-audit-chain": {
       "enabled": true,
-      "description": "Tamper-evident append-only WORM audit trail serialized with pg_advisory_xact_lock and deterministic hash chaining.",
+      "description": "Tamper-evident append-only WORM audit trail serialized with pg_advisory_xact_lock and deterministic SHA-256 hash chaining.",
       "requirements": [
         {
           "requirement-url": "https://calm.finos.org/release/1.3/meta/control-requirement.json",

@@ -19,7 +19,7 @@ services:
     cpus: 0.25
     volumes:
       - uv-cache:/tmp/uv-cache
-    command: ["chmod", "-R", "a+rwX", "/tmp/uv-cache"]
+    command: ["sh", "-c", "chown -R ${QA_UID:-1000}:${QA_GID:-1000} /tmp/uv-cache && chmod 0750 /tmp/uv-cache"]
 
   api:
     image: sinfallas/base-python-uv:3.15
@@ -64,6 +64,7 @@ services:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
       interval: 5s
       timeout: 3s
+      start_period: 60s
       retries: 10
     command: bash -c "uv sync --frozen --no-dev -q && uv run --frozen --no-dev alembic upgrade head && uv run --frozen --no-dev uvicorn src.main:app --host 0.0.0.0 --port 8000"
 
@@ -103,6 +104,9 @@ services:
     hostname: rosgrid-redis
     user: "999:1000"
     pull_policy: if_not_present
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -113,35 +117,27 @@ services:
     environment:
       REDIS_PASSWORD: cambiar_en_entorno_local
     command:
-      - keydb-server
-      - --server-threads
-      - "2"
-      - --appendonly
-      - "no"
-      - --save
-      - ""
-      - --maxmemory
-      - 256mb
-      - --maxmemory-policy
-      - volatile-lru
-      - --protected-mode
-      - "yes"
-      - --tcp-keepalive
-      - "300"
-      - --rename-command
-      - FLUSHALL
-      - ""
-      - --rename-command
-      - FLUSHDB
-      - ""
-      - --rename-command
-      - CONFIG
-      - ""
-      - --rename-command
-      - DEBUG
-      - ""
-      - --requirepass
-      - cambiar_en_entorno_local
+      - sh
+      - -c
+      - |
+        rm -f /tmp/keydb.conf
+        umask 077
+        escaped_pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'requirepass "%s"\n' "$$escaped_pw" > /tmp/keydb.conf
+        chmod 0400 /tmp/keydb.conf
+        exec keydb-server /tmp/keydb.conf \
+          --dir /tmp \
+          --server-threads 2 \
+          --appendonly no \
+          --save "" \
+          --maxmemory 192mb \
+          --maxmemory-policy volatile-lru \
+          --protected-mode yes \
+          --tcp-keepalive 300 \
+          --rename-command FLUSHALL "" \
+          --rename-command FLUSHDB "" \
+          --rename-command CONFIG "" \
+          --rename-command DEBUG ""
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" keydb-cli ping | grep -q PONG"]
       interval: 5s
@@ -159,7 +155,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
-    mem_limit: 1536m
+    mem_limit: 3584m
     cpus: 1.5
     depends_on:
       uv-cache-init:
@@ -185,6 +181,7 @@ services:
       ROSGRID_REDIS_URL: "redis://:cambiar_en_entorno_local@rosgrid-redis:6379/0"
     volumes:
       - .:/app
+      - ..:/workspace:ro
       - uv-cache:/tmp/uv-cache
     working_dir: /app
     command: bash -c "echo 'Contenedor QA Backend (Python 3.15) listo para Lint, Pytest y Mutmut'; sleep infinity"
@@ -311,7 +308,7 @@ services:
       - .:/app
       - uv-cache:/tmp/uv-cache
     working_dir: /app
-    command: bash -c "uv sync --frozen --all-extras -q && echo 'Esperando asimilación del caos...' && sleep 5 && uv run --frozen locust -f locustfile.py --headless -u 200 -r 20 -t 1m --host http://api:8000 --html /tmp/chaos-report.html"
+    command: bash -c "uv sync --frozen --all-extras -q && echo 'Esperando asimilación del caos...' && sleep 5 && uv run --frozen locust -f locustfile.py --headless -u 200 -r 20 -t 1m --host http://api:8000 --html /app/chaos-report.html"
 
 networks:
   default:
