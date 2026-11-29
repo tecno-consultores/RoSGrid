@@ -67,8 +67,14 @@ def _process_success_cpu(
     if cpu_load >= critical_cpu_pct:
         high_cpu_count += 1
         if high_cpu_count >= required_high_cpu_cycles and prev_status != STATUS_DEGRADED:
-            alert = None if in_maintenance else ALERT_HIGH_CPU
+            alert_type = ALERT_ROUTER_UP if prev_status == STATUS_OFFLINE else ALERT_HIGH_CPU
+            alert = None if in_maintenance else alert_type
             return STATUS_DEGRADED, alert, high_cpu_count, now_epoch
+        if prev_status == STATUS_OFFLINE:
+            alert = None if in_maintenance else ALERT_ROUTER_UP
+            return STATUS_ONLINE, alert, high_cpu_count, now_epoch
+        if prev_status == STATUS_SSL_MISMATCH:
+            return STATUS_ONLINE, None, high_cpu_count, now_epoch
         return prev_status, None, high_cpu_count, 0
 
     if prev_status == STATUS_DEGRADED:
@@ -162,6 +168,30 @@ def _open_pipeline_compat(redis: Any) -> Any:
     return pipe
 
 
+async def _expire_key_compat(redis: Any, key: str, ttl_seconds: int) -> None:
+    expire_fn = getattr(redis, "expire", None)
+    if not callable(expire_fn):
+        return
+    res = expire_fn(key, ttl_seconds)
+    if asyncio.iscoroutine(res):
+        await res
+
+
+async def _write_monitoring_state_fallback(
+    redis: Any,
+    state_key: str,
+    updated_state: dict[str, str],
+    ttl_seconds: int,
+    router_telemetry_state: dict[str, str] | None,
+    telem_key: str,
+) -> None:
+    await redis.hset(state_key, mapping=updated_state)
+    await _expire_key_compat(redis, state_key, ttl_seconds)
+    if router_telemetry_state:
+        await redis.hset(telem_key, mapping=router_telemetry_state)
+        await _expire_key_compat(redis, telem_key, min(ttl_seconds, 300))
+
+
 async def write_monitoring_state_pipeline(
     redis: Any,
     tenant_id: Any,
@@ -172,17 +202,24 @@ async def write_monitoring_state_pipeline(
 ) -> None:
     """Escribe el estado del monitor y métricas de telemetría en KeyDB mediante un pipeline atómico."""
     state_key = f"rg:{tenant_id}:mon_state:{router_id}"
+    telem_key = f"rg:{tenant_id}:router:{router_id}:state"
     try:
         pipe = _open_pipeline_compat(redis)
         if pipe is not None and hasattr(pipe, "hset"):
             pipe.hset(state_key, mapping=updated_state)
             pipe.expire(state_key, ttl_seconds)
             if router_telemetry_state:
-                telem_key = f"rg:{tenant_id}:router:{router_id}:state"
                 pipe.hset(telem_key, mapping=router_telemetry_state)
                 pipe.expire(telem_key, min(ttl_seconds, 300))
             await pipe.execute()
             return
     except Exception:  # nosec B110
         pass
-    await redis.hset(state_key, mapping=updated_state)
+    await _write_monitoring_state_fallback(
+        redis,
+        state_key,
+        updated_state,
+        ttl_seconds,
+        router_telemetry_state,
+        telem_key,
+    )

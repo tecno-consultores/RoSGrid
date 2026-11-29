@@ -8,6 +8,8 @@
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
   import { useI18n } from '@/composables/useI18n';
+  import { canAccessRouteName } from '@/router/rbacPolicy';
+  import type { RouterItem } from '@/types';
 
   const router = useRouter();
   const authStore = useAuthStore();
@@ -25,6 +27,7 @@
     title: string;
     subtitle: string;
     icon: string;
+    routeName?: string;
     requiredFeature?: string;
     requiredAction?: string;
     action: () => void;
@@ -37,6 +40,7 @@
       title: t('command_palette.cmd_inventory_title', 'Inventario de Routers'),
       subtitle: t('command_palette.cmd_inventory_sub', 'Ver lista general y mapa OpenStreetMap'),
       icon: '🖥️',
+      routeName: 'RouterInventory',
       action: () => router.push('/inventory'),
     },
     {
@@ -45,6 +49,7 @@
       title: t('command_palette.cmd_wallboard_title', 'Wallboard NOC 24/7'),
       subtitle: t('command_palette.cmd_wallboard_sub', 'Pantalla de monitoreo en tiempo real'),
       icon: '📊',
+      routeName: 'NocWallboard',
       action: () => router.push('/noc-wallboard'),
     },
     {
@@ -53,6 +58,7 @@
       title: t('command_palette.cmd_approvals_title', 'Bandeja Maker-Checker'),
       subtitle: t('command_palette.cmd_approvals_sub', 'Aprobar o rechazar cambios críticos'),
       icon: '🛡️',
+      routeName: 'ApprovalsInbox',
       action: () => router.push('/approvals'),
     },
     {
@@ -64,6 +70,7 @@
         'Historial y comparador de configuraciones .rsc',
       ),
       icon: '📦',
+      routeName: 'RscGitDiff',
       action: () => router.push('/backups'),
     },
     {
@@ -72,6 +79,7 @@
       title: t('command_palette.cmd_ipam_title', 'IPAM Dual-Stack & FTTH'),
       subtitle: t('command_palette.cmd_ipam_sub', 'Gestor universal de prefijos, pools y abonados'),
       icon: '🌐',
+      routeName: 'IpamManagement',
       action: () => router.push('/ipam'),
     },
     {
@@ -83,6 +91,7 @@
         'Geolocalización de cajas NAP, terminales FTTH o clientes DHCP',
       ),
       icon: '📍',
+      routeName: 'SubscribersMap',
       action: () => router.push('/subscribers/map'),
     },
     {
@@ -94,8 +103,7 @@
         'Mapa de vecinos MNDP/LLDP, puertos y alimentación PoE',
       ),
       icon: '🕸️',
-      requiredFeature: 'l2_topology_enabled',
-      requiredAction: 'TOPOLOGY_L2_CVE_SYSLOG_MCP',
+      routeName: 'L2Topology',
       action: () => router.push('/topology/l2'),
     },
     {
@@ -107,7 +115,7 @@
         'Aprovisionamiento NAP, altas de clientes y diagnósticos',
       ),
       icon: '🛠️',
-      requiredFeature: 'isp_module_enabled',
+      routeName: 'FieldTechOperations',
       action: () => router.push('/field-ops'),
     },
     {
@@ -132,44 +140,51 @@
   ]);
 
   function isCommandAllowed(cmd: CommandItem): boolean {
+    if (cmd.routeName) {
+      return canAccessRouteName(cmd.routeName, authStore, true);
+    }
     const featureOk = !cmd.requiredFeature || authStore.isFeatureEnabled(cmd.requiredFeature);
     const actionOk = !cmd.requiredAction || authStore.canUseUserFeature(cmd.requiredAction, false);
     return featureOk && actionOk;
   }
 
+  function matchesRouterQuery(r: RouterItem, q: string): boolean {
+    if (!q) return true;
+    const serial = (r.serial_number ?? '').toLowerCase();
+    return (
+      r.display_name.toLowerCase().includes(q) ||
+      r.ip_address.toLowerCase().includes(q) ||
+      serial.includes(q)
+    );
+  }
+
+  function toRouterCommand(r: RouterItem): CommandItem {
+    return {
+      id: `router-${r.id}`,
+      category: 'ROUTER',
+      title: r.display_name,
+      subtitle: `${r.ip_address} • ROS v${r.ros_version} • ${r.admin_state}`,
+      icon: '📡',
+      action: () => router.push(`/routers/${r.id}/webfig/live`),
+    };
+  }
+
+  function matchesStaticCommand(cmd: CommandItem, q: string): boolean {
+    if (!isCommandAllowed(cmd)) {
+      return false;
+    }
+    return !q || cmd.title.toLowerCase().includes(q) || cmd.subtitle.toLowerCase().includes(q);
+  }
+
   const filteredCommands = computed<CommandItem[]>(() => {
     const q = query.value.trim().toLowerCase();
-    const results: CommandItem[] = [];
+    const allowWebFigRouterNav = canAccessRouteName('RouterLiveDashboard', authStore, true);
+    const routerCommands = allowWebFigRouterNav
+      ? inventoryStore.routers.filter((r) => matchesRouterQuery(r, q)).map(toRouterCommand)
+      : [];
+    const navCommands = staticCommands.value.filter((cmd) => matchesStaticCommand(cmd, q));
 
-    // Routers del Inventario
-    for (const r of inventoryStore.routers) {
-      const matchName = r.display_name.toLowerCase().includes(q);
-      const matchIp = r.ip_address.toLowerCase().includes(q);
-      const matchSerial = r.serial_number ? r.serial_number.toLowerCase().includes(q) : false;
-
-      if (!q || matchName || matchIp || matchSerial) {
-        results.push({
-          id: `router-${r.id}`,
-          category: 'ROUTER',
-          title: r.display_name,
-          subtitle: `${r.ip_address} • ROS v${r.ros_version} • ${r.admin_state}`,
-          icon: '📡',
-          action: () => router.push(`/routers/${r.id}/webfig/live`),
-        });
-      }
-    }
-
-    // Comandos de navegación
-    for (const cmd of staticCommands.value) {
-      if (!isCommandAllowed(cmd)) {
-        continue;
-      }
-      if (!q || cmd.title.toLowerCase().includes(q) || cmd.subtitle.toLowerCase().includes(q)) {
-        results.push(cmd);
-      }
-    }
-
-    return results.slice(0, 15);
+    return [...routerCommands, ...navCommands].slice(0, 15);
   });
 
   watch(
@@ -220,7 +235,7 @@
         Math.max(1, filteredCommands.value.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const item = filteredCommands.value[selectedIndex.value];
+      const item = filteredCommands.value.at(selectedIndex.value);
       if (item) {
         executeCommand(item);
       }

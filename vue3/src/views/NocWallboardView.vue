@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import UnifiedNetworkMap from '@/components/network/UnifiedNetworkMap.vue';
   import L2TopologyView from '@/views/L2TopologyView.vue';
@@ -11,12 +11,14 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { useI18n } from '@/composables/useI18n';
   import { formatEventAction, formatEventMessage, isRawUuid } from '@/utils/eventFormatter';
 
   const router = useRouter();
   const authStore = useAuthStore();
   const nocEventsStore = useNocEventsStore();
+  const { setManagedInterval } = useManagedTimers();
   const { t } = useI18n();
 
   interface NocEvent {
@@ -71,7 +73,21 @@
           r.ssl_trust_status !== 'FINGERPRINT_MISMATCH',
       ).length,
   );
-  const highLoadRouters = computed(() => 0);
+  const highLoadRouters = computed(
+    () =>
+      routers.value.filter((r) => {
+        if (!r.is_reachable || r.admin_state === 'MAINTENANCE') return false;
+        if (r.cpu_severity === 'WARNING' || r.cpu_severity === 'CRITICAL') return true;
+        const cpuLoad = r.cpu_load_percent;
+        if (cpuLoad == null) return false;
+        const warnThreshold =
+          r.effective_cpu_warning_pct ??
+          r.cpu_warning_threshold_pct ??
+          authStore.tenantFeatures.cpu_warning_threshold_pct ??
+          75;
+        return cpuLoad >= warnThreshold;
+      }).length,
+  );
   const offlineRouters = computed(
     () => routers.value.filter((r) => !r.is_reachable && r.admin_state !== 'MAINTENANCE').length,
   );
@@ -105,15 +121,28 @@
   });
 
   const isAudioSilenced = ref(false);
+  let sharedAudioCtx: AudioContext | null = null;
+
+  function getOrCreateAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!sharedAudioCtx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended' && typeof sharedAudioCtx.resume === 'function') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
 
   function playTacticalChime(): void {
     if (isAudioSilenced.value || typeof window === 'undefined') return;
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      const ctx = getOrCreateAudioContext();
+      if (!ctx) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
@@ -147,19 +176,34 @@
     massOutageAlert.value.active = false;
   }
 
-  let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
   const isRefreshing = ref(false);
+
+  const ACT_FIELD_OPS = 'FIELD_OPS_OPTICAL_NAP_MGMT';
+  const ACT_SUBSCRIBERS = 'SUBSCRIBERS_QOS_PROVISIONING';
+  const ACT_AUDIT_LOGS = 'AUDIT_LOGS_QUERY';
+
+  function canQueryEndpoint(action: string, requireIsp = false): boolean {
+    if (requireIsp && !authStore.isFeatureEnabled('isp_module_enabled')) {
+      return false;
+    }
+    return !authStore.user || authStore.canUseUserFeature(action, false);
+  }
 
   async function performAutoRefresh(forceProbe = false, isPassive = false) {
     if (isRefreshing.value) return;
     isRefreshing.value = true;
     try {
-      await Promise.allSettled([
-        loadRouters(forceProbe, isPassive),
-        loadOpticalBoxes(isPassive),
-        loadSubscribers(isPassive),
-        loadEvents(isPassive),
-      ]);
+      const tasks: Promise<unknown>[] = [loadRouters(forceProbe, isPassive)];
+      if (canQueryEndpoint(ACT_FIELD_OPS, true)) {
+        tasks.push(loadOpticalBoxes(isPassive));
+      }
+      if (canQueryEndpoint(ACT_SUBSCRIBERS, true)) {
+        tasks.push(loadSubscribers(isPassive));
+      }
+      if (canQueryEndpoint(ACT_AUDIT_LOGS)) {
+        tasks.push(loadEvents(isPassive));
+      }
+      await Promise.allSettled(tasks);
     } finally {
       isRefreshing.value = false;
     }
@@ -228,37 +272,39 @@
           ? await http.get<RouterItem[] | { items: RouterItem[] }>(url, { passivePoll: true })
           : await http.get<RouterItem[] | { items: RouterItem[] }>(url);
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
-      if (raw.length > 0) {
-        routers.value = (raw as unknown as Record<string, unknown>[]).map((item) => ({
-          ...(item as unknown as RouterItem),
-          latitude:
-            item.latitude !== null && item.latitude !== undefined && item.latitude !== ''
-              ? Number(item.latitude)
-              : undefined,
-          longitude:
-            item.longitude !== null && item.longitude !== undefined && item.longitude !== ''
-              ? Number(item.longitude)
-              : undefined,
-          ip_address:
-            (item.ip_address as string) ||
-            ((item.api_base_url as string)
-              ? (item.api_base_url as string)
-                  .replace(/^https?:\/\//, '')
-                  .split('/')[0]
-                  .split(':')[0]
-              : ''),
-          ros_version: (item.ros_version as string) || 'v7',
-          is_reachable: Boolean(
-            item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE',
-          ),
-          operational_status:
-            (item.operational_status as string) ||
-            (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
-          syslog_active: Boolean(item.syslog_active),
-        }));
-      }
+      routers.value = (raw as unknown as Record<string, unknown>[]).map((item) => ({
+        ...(item as unknown as RouterItem),
+        latitude:
+          item.latitude !== null && item.latitude !== undefined && item.latitude !== ''
+            ? Number(item.latitude)
+            : undefined,
+        longitude:
+          item.longitude !== null && item.longitude !== undefined && item.longitude !== ''
+            ? Number(item.longitude)
+            : undefined,
+        ip_address:
+          (item.ip_address as string) ||
+          ((item.api_base_url as string)
+            ? (item.api_base_url as string)
+                .replace(/^https?:\/\//, '')
+                .split('/')[0]
+                .split(':')[0]
+            : ''),
+        ros_version: (item.ros_version as string) || 'v7',
+        is_reachable: Boolean(
+          item.is_reachable || item.syslog_active || item.operational_status === 'ONLINE',
+        ),
+        operational_status:
+          (item.operational_status as string) ||
+          (item.is_reachable || item.syslog_active ? 'ONLINE' : 'OFFLINE'),
+        syslog_active: Boolean(item.syslog_active),
+      }));
 
-      if (offlineRouters.value >= 10 && !massOutageAlert.value.active) {
+      const outageThreshold = Math.max(
+        1,
+        Number(authStore.tenantFeatures.mass_outage_threshold ?? 10) || 10,
+      );
+      if (offlineRouters.value >= outageThreshold && !massOutageAlert.value.active) {
         triggerMassOutage(offlineRouters.value, 'INFRAESTRUCTURA', 'CORE/ROUTERS');
       }
     } catch {
@@ -267,6 +313,7 @@
   }
 
   async function loadOpticalBoxes(isPassive = false) {
+    if (!canQueryEndpoint(ACT_FIELD_OPS, true)) return;
     try {
       const res =
         isPassive === true
@@ -285,6 +332,7 @@
   }
 
   async function loadSubscribers(isPassive = false) {
+    if (!canQueryEndpoint(ACT_SUBSCRIBERS, true)) return;
     try {
       const res =
         isPassive === true
@@ -305,6 +353,7 @@
   }
 
   async function loadEvents(isPassive = false) {
+    if (!canQueryEndpoint(ACT_AUDIT_LOGS)) return;
     try {
       const res =
         isPassive === true
@@ -405,8 +454,6 @@
     }
   }
 
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-
   function sendNocMonitorHeartbeat() {
     if (authStore.currentRole !== 'NOC_MONITOR') {
       return;
@@ -418,20 +465,26 @@
 
   onMounted(() => {
     loadRouters();
-    loadOpticalBoxes();
-    loadSubscribers();
-    loadEvents();
+    if (canQueryEndpoint(ACT_FIELD_OPS, true)) {
+      loadOpticalBoxes();
+    }
+    if (canQueryEndpoint(ACT_SUBSCRIBERS, true)) {
+      loadSubscribers();
+    }
+    if (canQueryEndpoint(ACT_AUDIT_LOGS)) {
+      loadEvents();
+    }
     sendNocMonitorHeartbeat();
 
     // Auto-refresco autónomo cada 15 segundos sin intervención de usuario
-    autoRefreshTimer = setInterval(() => {
+    setManagedInterval(() => {
       if (!isPassivePollingPaused.value) {
         void performAutoRefresh(false, true);
       }
     }, 15000);
 
     // Heartbeat de sesión activa para NOC_MONITOR en wallboard (cada 2 minutos)
-    heartbeatTimer = setInterval(() => {
+    setManagedInterval(() => {
       sendNocMonitorHeartbeat();
     }, 120000);
 
@@ -441,15 +494,11 @@
     document.addEventListener('fullscreenchange', handleFullscreenChange);
   });
 
-  onUnmounted(() => {
+  onBeforeUnmount(() => {
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    if (autoRefreshTimer) {
-      clearInterval(autoRefreshTimer);
-      autoRefreshTimer = null;
-    }
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
+    if (sharedAudioCtx && typeof sharedAudioCtx.close === 'function') {
+      sharedAudioCtx.close().catch(() => {});
+      sharedAudioCtx = null;
     }
   });
 </script>

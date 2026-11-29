@@ -466,6 +466,8 @@ async def test_download_inventory_csv_template_endpoint() -> None:
     assert "display_name,ip_address,api_port" in decoded_body
     assert "CCR2004-Edge-Norte" in decoded_body
     assert "RB5009-Tower-Sur" in decoded_body
+    assert ",443," in decoded_body
+    assert ",8728," not in decoded_body
 
 
 @pytest.mark.asyncio

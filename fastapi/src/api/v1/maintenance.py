@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import (
     commit_or_handle_integrity,
     flush_or_handle_integrity,
+    get_client_ip,
     get_current_user_claims,
     require_action,
     require_roles,
@@ -115,30 +116,12 @@ async def list_maintenance_windows(
     return [MaintenanceWindowResponse.model_validate(w) for w in active_windows]
 
 
-@router.post(
-    "",
-    response_model=MaintenanceWindowResponse,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
-)
-@router.post(
-    "/windows",
-    response_model=MaintenanceWindowResponse,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_action("SCHEDULE_MAINTENANCE"))],
-)
+@router.post("", response_model=MaintenanceWindowResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/windows", response_model=MaintenanceWindowResponse, status_code=status.HTTP_201_CREATED)
 async def create_maintenance_window(
     payload: CreateMaintenanceWindowRequest,
     request: Request,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SCHEDULE_MAINTENANCE")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> MaintenanceWindowResponse:
     """Programa una nueva ventana de mantenimiento para uno o varios routers o grupo por etiqueta."""
@@ -162,7 +145,7 @@ async def create_maintenance_window(
 
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
 
     if target_router_ids:
@@ -292,7 +275,7 @@ async def cancel_maintenance_window(
 
     window.is_cancelled = True
 
-    ip_addr = request.client.host if request.client else "127.0.0.1"
+    ip_addr = get_client_ip(request)
     ua = request.headers.get("User-Agent")
     await write_audit_log(
         session=db,

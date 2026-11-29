@@ -116,6 +116,7 @@ export const useIpamStore = defineStore('ipam', () => {
 
   async function createPrefix(payload: {
     vrf_id: string;
+    parent_id?: string;
     prefix: string;
     ip_family: IPFamily;
     role?: IPPrefixRole;

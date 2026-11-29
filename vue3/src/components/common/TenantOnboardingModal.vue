@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
@@ -13,7 +13,10 @@
 
   const emit = defineEmits<{
     (e: 'completed'): void;
+    (e: 'close'): void;
   }>();
+
+  const isSuperAdmin = computed(() => authStore.currentRole === 'SUPERADMIN_GLOBAL');
 
   type Archetype = 'CORPORATE' | 'ISP' | 'CUSTOM';
   const selectedArchetype = ref<Archetype>('CORPORATE');
@@ -44,6 +47,46 @@
     prometheus_fleet_exporter_enabled: true,
     rogue_dhcp_enabled: true,
     onboarding_completed: true,
+  });
+
+  const tenantOpsForm = ref({
+    onboarding_completed: true,
+    cpu_warning_threshold_pct: authStore.tenantFeatures?.cpu_warning_threshold_pct ?? 75,
+    cpu_critical_threshold_pct: authStore.tenantFeatures?.cpu_critical_threshold_pct ?? 90,
+    cpu_sustained_cycles: authStore.tenantFeatures?.cpu_sustained_cycles ?? 3,
+    hq_latitude:
+      authStore.tenantFeatures?.hq_latitude != null
+        ? authStore.tenantFeatures.hq_latitude
+        : 10.4806,
+    hq_longitude:
+      authStore.tenantFeatures?.hq_longitude != null
+        ? authStore.tenantFeatures.hq_longitude
+        : -66.9036,
+    default_locale: authStore.tenantFeatures?.default_locale || 'es',
+  });
+
+  function handleDismiss() {
+    if (!saving.value) {
+      emit('close');
+    }
+  }
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      handleDismiss();
+    }
+  }
+
+  onMounted(() => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', onWindowKeydown);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', onWindowKeydown);
+    }
   });
 
   function selectArchetype(archetype: Archetype) {
@@ -123,14 +166,36 @@
     errorMessage.value = '';
 
     try {
-      const payload = {
-        ...form.value,
-        bgp_looking_glass_enabled: form.value.isp_module_enabled
-          ? form.value.bgp_looking_glass_enabled
-          : false,
-        sla_tracker_enabled: form.value.isp_module_enabled ? form.value.sla_tracker_enabled : false,
-        onboarding_completed: true,
+      const opsPayload: Partial<TenantFeatureFlags> = {
+        onboarding_completed: Boolean(tenantOpsForm.value.onboarding_completed),
+        cpu_warning_threshold_pct: Number(tenantOpsForm.value.cpu_warning_threshold_pct),
+        cpu_critical_threshold_pct: Number(tenantOpsForm.value.cpu_critical_threshold_pct),
+        cpu_sustained_cycles: Number(tenantOpsForm.value.cpu_sustained_cycles),
+        hq_latitude:
+          tenantOpsForm.value.hq_latitude != null ? Number(tenantOpsForm.value.hq_latitude) : null,
+        hq_longitude:
+          tenantOpsForm.value.hq_longitude != null
+            ? Number(tenantOpsForm.value.hq_longitude)
+            : null,
+        default_locale: tenantOpsForm.value.default_locale === 'en' ? 'en' : 'es',
       };
+
+      const payload: Partial<TenantFeatureFlags> = isSuperAdmin.value
+        ? {
+            ...form.value,
+            ...opsPayload,
+            bgp_looking_glass_enabled: form.value.isp_module_enabled
+              ? form.value.bgp_looking_glass_enabled
+              : false,
+            sla_tracker_enabled: form.value.isp_module_enabled
+              ? form.value.sla_tracker_enabled
+              : false,
+            onboarding_completed: true,
+          }
+        : {
+            ...opsPayload,
+            onboarding_completed: true,
+          };
 
       const res = await http.patch<TenantFeatureFlags>(`/api/v1/tenants/${tid}/features`, payload);
       authStore.updateTenantFeatures(res.data || payload);
@@ -153,6 +218,8 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="onboarding-modal-title"
+    tabindex="-1"
+    @keydown.esc="handleDismiss"
   >
     <div class="onboarding-card">
       <header class="onboarding-header">
@@ -182,7 +249,7 @@
           <span>{{ errorMessage }}</span>
         </div>
 
-        <section class="archetype-section">
+        <section v-if="isSuperAdmin" class="archetype-section">
           <h3 class="section-title">
             {{ t('onboarding.step1_title', '1. Selecciona el Tipo de Operación de tu Red') }}
           </h3>
@@ -286,8 +353,8 @@
           </div>
         </section>
 
-        <!-- Detalle de Feature Flags si es personalizado o inspección -->
-        <section v-if="selectedArchetype === 'CUSTOM'" class="custom-flags-section">
+        <!-- Detalle de Feature Flags (exclusivo SUPERADMIN_GLOBAL) -->
+        <section v-if="isSuperAdmin && selectedArchetype === 'CUSTOM'" class="custom-flags-section">
           <h3 class="section-title">
             {{ t('onboarding.step2_title', '2. Personalización Fina de Feature Flags') }}
           </h3>
@@ -627,6 +694,101 @@
             </label>
           </div>
         </section>
+
+        <!-- Parámetros operativos autorizados para TENANT_ADMIN (y SUPERADMIN_GLOBAL) -->
+        <section class="tenant-ops-section">
+          <h3 class="section-title">
+            {{
+              t(
+                'onboarding.tenant_ops_title',
+                'Parámetros Operativos del Tenant (CPU, Sede GPS y Regional)',
+              )
+            }}
+          </h3>
+          <div class="flags-grid">
+            <label class="ops-field">
+              <span>{{ t('onboarding.cpu_warn_label', 'Umbral CPU Warning (%)') }}</span>
+              <input
+                id="onb-cpu-warn"
+                v-model.number="tenantOpsForm.cpu_warning_threshold_pct"
+                type="number"
+                min="30"
+                max="98"
+                class="ops-input"
+              />
+            </label>
+            <label class="ops-field">
+              <span>{{ t('onboarding.cpu_crit_label', 'Umbral CPU Crítico (%)') }}</span>
+              <input
+                id="onb-cpu-crit"
+                v-model.number="tenantOpsForm.cpu_critical_threshold_pct"
+                type="number"
+                min="31"
+                max="99"
+                class="ops-input"
+              />
+            </label>
+            <label class="ops-field">
+              <span>{{ t('onboarding.cpu_cycles_label', 'Ciclos Sostenidos CPU') }}</span>
+              <input
+                id="onb-cpu-cycles"
+                v-model.number="tenantOpsForm.cpu_sustained_cycles"
+                type="number"
+                min="1"
+                max="20"
+                class="ops-input"
+              />
+            </label>
+            <label class="ops-field">
+              <span>{{ t('onboarding.default_locale_label', 'Idioma Base del Tenant') }}</span>
+              <select
+                id="onb-default-locale"
+                v-model="tenantOpsForm.default_locale"
+                class="ops-input"
+              >
+                <option value="es">Español (es)</option>
+                <option value="en">English (en)</option>
+              </select>
+            </label>
+            <label class="ops-field">
+              <span>{{ t('onboarding.hq_lat_label', 'Latitud Sede Principal (HQ)') }}</span>
+              <input
+                id="onb-hq-lat"
+                v-model.number="tenantOpsForm.hq_latitude"
+                type="number"
+                step="0.000001"
+                min="-90"
+                max="90"
+                class="ops-input"
+              />
+            </label>
+            <label class="ops-field">
+              <span>{{ t('onboarding.hq_lng_label', 'Longitud Sede Principal (HQ)') }}</span>
+              <input
+                id="onb-hq-lng"
+                v-model.number="tenantOpsForm.hq_longitude"
+                type="number"
+                step="0.000001"
+                min="-180"
+                max="180"
+                class="ops-input"
+              />
+            </label>
+          </div>
+          <label class="flag-item onboarding-complete-check">
+            <input
+              id="onb-completed-checkbox"
+              v-model="tenantOpsForm.onboarding_completed"
+              type="checkbox"
+              class="tactical-checkbox"
+            />
+            <div>
+              <strong>{{
+                t('onboarding.confirm_completed_label', 'Marcar onboarding inicial como completado')
+              }}</strong>
+            </div>
+          </label>
+        </section>
       </div>
 
       <footer class="onboarding-footer">
@@ -650,9 +812,10 @@
           <span v-if="saving">{{
             t('onboarding.applying_btn', '⏳ Aplicando configuración...')
           }}</span>
-          <span v-else
+          <span v-else-if="isSuperAdmin"
             >🚀 {{ t('onboarding.start_with_profile', { profile: selectedArchetypeLabel }) }}</span
           >
+          <span v-else>{{ t('onboarding.save_tenant_ops', 'Guardar Parámetros Operativos') }}</span>
         </button>
       </footer>
     </div>
@@ -879,6 +1042,31 @@
     cursor: pointer;
     accent-color: #00e5ff;
     margin-top: 0.1rem;
+  }
+
+  .tenant-ops-section {
+    margin-top: 1.25rem;
+  }
+
+  .ops-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: #cbd5e1;
+  }
+
+  .ops-input {
+    background: #050a14;
+    border: 1px solid #1e293b;
+    border-radius: 6px;
+    color: #f8fafc;
+    padding: 0.45rem 0.65rem;
+    font-size: 0.85rem;
+  }
+
+  .onboarding-complete-check {
+    margin-top: 0.75rem;
   }
 
   .onboarding-footer {

@@ -440,6 +440,47 @@ async def test_auth_contracts_features_hmac_recovery_rate_limit_and_safemode(
 
 
 @pytest.mark.asyncio
+async def test_login_ip_rate_limit_defaults_and_configurable_override(
+    async_client: AsyncClient,
+    fake_redis: FakeAsyncRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert settings.ROSGRID_LOGIN_IP_RATE_LIMIT == 15
+    assert settings.ROSGRID_LOGIN_IP_RATE_WINDOW_SECONDS == 60
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=None)))
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+
+    monkeypatch.setattr(settings, "ROSGRID_LOGIN_IP_RATE_LIMIT", 600)
+    monkeypatch.setattr(settings, "ROSGRID_LOGIN_IP_RATE_WINDOW_SECONDS", 120)
+    try:
+        res_first = await async_client.post(
+            "/api/v1/auth/login",
+            json={"tenant_slug": "feat-co", "email": "x@y.com", "password": "pw"},
+        )
+        assert res_first.status_code == 401
+        ttl_window = await fake_redis.ttl("rg:rl:login:127.0.0.1")
+        assert 61 <= ttl_window <= 120
+
+        await fake_redis.set("rg:rl:login:127.0.0.1", "15")
+        res_under_override = await async_client.post(
+            "/api/v1/auth/login",
+            json={"tenant_slug": "feat-co", "email": "x@y.com", "password": "pw"},
+        )
+        assert res_under_override.status_code == 401
+
+        await fake_redis.set("rg:rl:login:127.0.0.1", "600")
+        res_over_override = await async_client.post(
+            "/api/v1/auth/login",
+            json={"tenant_slug": "feat-co", "email": "x@y.com", "password": "pw"},
+        )
+        assert res_over_override.status_code == 429
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
 async def test_sessions_reason_superadmin_guard_and_idle_filter(
     fake_redis: FakeAsyncRedis,
     monkeypatch: pytest.MonkeyPatch,

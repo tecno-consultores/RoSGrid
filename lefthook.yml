@@ -16,7 +16,7 @@ pre-commit:
     vue3-lint:
       root: "vue3/"
       glob: "*.{js,ts,vue}"
-      run: docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-node-ionic:26 sh -c "if [ -d node_modules ]; then npx eslint --max-warnings=0 src --ext .ts,.vue; else echo 'Omitido eslint (sin node_modules)'; fi"
+      run: docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/app:ro" -w /app sinfallas/base-node-ionic:26 sh -c "if [ -d node_modules ]; then pnpm lint; else echo 'Omitido eslint (sin node_modules)'; fi"
 
     bash-lint:
       glob: "{scripts,fastapi/scripts,vue3/scripts,.agents/scripts}/**/*.sh"
@@ -30,8 +30,10 @@ commit-msg:
   commands:
     conventional-commits:
       run: >-
+        MSG_PATH="{1}";
+        case "$MSG_PATH" in /*) ;; *) MSG_PATH="$(pwd)/$MSG_PATH" ;; esac;
         docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$(id -u):$(id -g)" -e HOME=/tmp
-        -v "$(pwd):/workspace:ro" -v "$(pwd)/{1}:/tmp/COMMIT_EDITMSG:ro" -w /workspace
+        -v "$(pwd):/workspace:ro" -v "${MSG_PATH}:/tmp/COMMIT_EDITMSG:ro" -w /workspace
         sinfallas/base-node-ionic:26 node -e '
         const fs = require("fs");
         const cfg = require("./commitlint.config.js");

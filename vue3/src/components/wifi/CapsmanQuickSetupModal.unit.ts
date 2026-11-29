@@ -4,6 +4,7 @@
 import type { Mock } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import CapsmanQuickSetupModal from './CapsmanQuickSetupModal.vue';
 import { http } from '@/api/httpClient';
 
@@ -21,6 +22,7 @@ vi.mock('@/composables/useI18n', () => ({
 
 describe('CapsmanQuickSetupModal.vue', () => {
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.clearAllMocks();
   });
 

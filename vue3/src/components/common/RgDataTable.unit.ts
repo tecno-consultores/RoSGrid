@@ -360,4 +360,41 @@ describe('RgDataTable.vue — WinBox 32px / Táctil 44px & RouterOS Flags', () =
     expect(wrapper.find('.btn-arrow[disabled]').attributes('aria-label')).toContain('row 1');
     setLocale('es');
   });
+
+  it('ordena columnas col.sortable con aria-sort y evalúa isRosTruthy correctamente', async () => {
+    const sortCols: TableColumn<Record<string, unknown>>[] = [
+      { key: 'name', label: 'Nombre', sortable: true },
+      { key: 'metric', label: 'Métrica', sortable: true },
+    ];
+    const rows = [
+      { id: '1', name: 'ether10', metric: 20, running: 'yes', disabled: 'false' },
+      { id: '2', name: 'ether2', metric: 5, dynamic: 'true', invalid: 'no' },
+    ];
+
+    const wrapper = mount(RgDataTable, {
+      props: { columns: sortCols, rows },
+    });
+
+    const trsInitial = wrapper.findAll('tbody tr.rg-table-row');
+    expect(trsInitial[0].find('.rg-flag--r').exists()).toBe(true);
+    expect(trsInitial[0].find('.rg-flag--x').exists()).toBe(false);
+    expect(trsInitial[1].find('.rg-flag--d').exists()).toBe(true);
+    expect(trsInitial[1].find('.rg-flag--i').exists()).toBe(false);
+
+    const sortBtns = wrapper.findAll('.rg-sort-btn');
+    expect(sortBtns).toHaveLength(2);
+    const metricTh = wrapper.findAll('thead th')[2];
+    expect(metricTh.attributes('aria-sort')).toBe('none');
+
+    await sortBtns[1].trigger('click');
+    expect(metricTh.attributes('aria-sort')).toBe('ascending');
+    expect(wrapper.findAll('tbody tr.rg-table-row')[0].text()).toContain('ether2');
+
+    await sortBtns[1].trigger('click');
+    expect(metricTh.attributes('aria-sort')).toBe('descending');
+    expect(wrapper.findAll('tbody tr.rg-table-row')[0].text()).toContain('ether10');
+
+    await sortBtns[1].trigger('click');
+    expect(metricTh.attributes('aria-sort')).toBe('none');
+  });
 });

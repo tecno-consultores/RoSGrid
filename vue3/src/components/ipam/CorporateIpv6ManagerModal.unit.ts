@@ -15,6 +15,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
   const NEXT_V6_BLOCK = '2803:cafe:1::/48';
   const ROLE_CORP = 'CUSTOMER_CORPORATE';
   const SEL_PREVIEW_CIDR = '.preview-cidr';
+  const SEL_CORP_SUPERNET = '#corp-supernet';
 
   beforeEach(() => {
     setLocale('es');
@@ -73,7 +74,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
 
     await wrapper.find('#corp-client').setValue('Banco Central');
     await wrapper.find('#corp-contract').setValue('RIF-J-0000000-1');
-    await wrapper.find('#corp-supernet').setValue(SUPERNET_ID);
+    await wrapper.find(SEL_CORP_SUPERNET).setValue(SUPERNET_ID);
     await flushPromises();
 
     expect(getSpy).toHaveBeenCalledWith(
@@ -83,7 +84,48 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     expect(wrapper.find(SEL_PREVIEW_CIDR).text()).not.toContain(':b4800:');
     await wrapper.find('form').trigger('submit');
 
-    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: NEXT_V6_BLOCK }));
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vrf_id: 'vrf-01',
+        parent_id: SUPERNET_ID,
+        prefix: NEXT_V6_BLOCK,
+      }),
+    );
+    expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('envía parent_id de la supernet y prioriza su vrf_id sobre vrfs[0]', async () => {
+    const ipamStore = useIpamStore();
+    ipamStore.vrfs = [{ id: 'vrf-01', name: 'default', rd: '65000:1', tenant_id: 't-1' } as never];
+    const CORP_SUPER_ID = 'pfx-v6-corp-44';
+    const CORP_VRF_ID = 'vrf-corp-02';
+    ipamStore.prefixes = [
+      {
+        id: CORP_SUPER_ID,
+        vrf_id: CORP_VRF_ID,
+        prefix: '2001:db8:e100::/44',
+        ip_family: 'IPv6',
+        role: ROLE_CORP,
+      } as never,
+    ];
+    vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
+    const createSpy = vi.spyOn(ipamStore, 'createPrefix').mockResolvedValue({} as never);
+
+    const wrapper = mount(CorporateIpv6ManagerModal);
+    await wrapper.find('#corp-client').setValue('Corp V6 Client');
+    await wrapper.find(SEL_CORP_SUPERNET).setValue(CORP_SUPER_ID);
+    await flushPromises();
+
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vrf_id: CORP_VRF_ID,
+        parent_id: CORP_SUPER_ID,
+        prefix: '2001:db8:e100::/48',
+      }),
+    );
     expect(wrapper.emitted('close')).toBeTruthy();
   });
 
@@ -109,7 +151,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
 
     const wrapper = mount(CorporateIpv6ManagerModal);
-    await wrapper.find('#corp-supernet').setValue(SUPERNET_ID);
+    await wrapper.find(SEL_CORP_SUPERNET).setValue(SUPERNET_ID);
     await flushPromises();
 
     // Salta la colisión 2803:cafe::/48 hacia el siguiente bloque válido RFC 4291

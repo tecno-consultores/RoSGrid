@@ -66,6 +66,18 @@ export class TelemetryRingBuffer<T = TelemetryPoint> {
     return result;
   }
 
+  public pushBatch(items: readonly T[]): void {
+    if (!items || items.length === 0) return;
+    const startIdx = items.length > this.capacity ? items.length - this.capacity : 0;
+    for (let i = startIdx; i < items.length; i += 1) {
+      this.push(items[i]);
+    }
+  }
+
+  public getPoints(): T[] {
+    return this.toArray();
+  }
+
   public clear(): void {
     this.buffer = new Array<T | null>(this.capacity).fill(null);
     this.head = 0;
@@ -92,6 +104,13 @@ export function useTelemetryRingBuffer(capacity = MAX_POINTS) {
 
   function addPoint(pt: TelemetryPoint): void {
     ringBuffer.push(pt);
+    rawPoints.value = ringBuffer.toArray();
+    triggerRef(rawPoints);
+  }
+
+  function loadBatch(points: readonly TelemetryPoint[]): void {
+    ringBuffer.clear();
+    ringBuffer.pushBatch(points);
     rawPoints.value = ringBuffer.toArray();
     triggerRef(rawPoints);
   }
@@ -129,6 +148,7 @@ export function useTelemetryRingBuffer(capacity = MAX_POINTS) {
     selectedWindow,
     setWindow,
     addPoint,
+    loadBatch,
     clearBuffer,
     ringBuffer,
   };

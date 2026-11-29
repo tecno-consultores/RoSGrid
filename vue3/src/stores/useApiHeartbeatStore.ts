@@ -6,6 +6,8 @@ import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { resolveUrl } from '@/api/httpClient';
 
+const MIME_JSON = 'application/json';
+
 export type ApiHealthStatus = 'online' | 'offline' | 'degraded' | 'checking';
 
 export interface ApiHealthServices {
@@ -31,6 +33,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let broadcastChannel: BroadcastChannel | null = null;
   let isMonitoringActive = false;
+  let activeIntervalMs = 45000;
 
   const isOnline = computed(() => status.value === 'online');
   const isOffline = computed(() => status.value === 'offline');
@@ -89,7 +92,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
       let url = resolveUrl(endpoint);
       let response = await fetch(url, {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: MIME_JSON },
         signal: abortController.signal,
       });
 
@@ -99,7 +102,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
         url = resolveUrl(fallbackEndpoint);
         response = await fetch(url, {
           method: 'GET',
-          headers: { Accept: 'application/json' },
+          headers: { Accept: MIME_JSON },
           signal: abortController.signal,
         });
       }
@@ -110,7 +113,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
       );
 
       const contentType = response.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
+      if (!contentType.includes(MIME_JSON)) {
         throw new Error(
           `Respuesta no válida del backend (recibido ${contentType || 'formato no reconocido'}). Se esperaba JSON.`,
         );
@@ -211,15 +214,15 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
     } else {
       const now = Date.now();
       const last = lastChecked.value ? lastChecked.value.getTime() : 0;
-      // Si han pasado más de 45s desde el último chequeo, verificar de inmediato
-      if (now - last > 45000) {
+      // Si han pasado más de activeIntervalMs desde el último chequeo, verificar de inmediato
+      if (now - last > activeIntervalMs) {
         checkHealth();
       }
-      startIntervalTimer();
+      startIntervalTimer(activeIntervalMs);
     }
   }
 
-  function startIntervalTimer(intervalMs = 45000): void {
+  function startIntervalTimer(intervalMs = activeIntervalMs): void {
     stopIntervalTimer();
     heartbeatTimer = setInterval(() => {
       checkHealth();
@@ -233,7 +236,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
     }
   }
 
-  function resetIntervalTimer(intervalMs = 45000): void {
+  function resetIntervalTimer(intervalMs = activeIntervalMs): void {
     if (isMonitoringActive && (!document || !document.hidden)) {
       startIntervalTimer(intervalMs);
     }
@@ -242,6 +245,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
   function startMonitoring(intervalMs = 45000): void {
     if (isMonitoringActive) return;
     isMonitoringActive = true;
+    activeIntervalMs = intervalMs;
 
     initBroadcastChannel();
 

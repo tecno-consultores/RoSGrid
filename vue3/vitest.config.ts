@@ -15,6 +15,14 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    pool: 'forks',
+    maxWorkers: 2,
+    poolOptions: {
+      forks: {
+        maxForks: 2,
+        minForks: 1,
+      },
+    },
     // FRONTERA ESTRICTA (TOOL BOUNDARY): Vitest solo ejecuta pruebas unitarias rápidas.
     include: ['src/**/*.unit.{ts,tsx}', 'src/**/*.spec.{ts,tsx}'],
     coverage: {

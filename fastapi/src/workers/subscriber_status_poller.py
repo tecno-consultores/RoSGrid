@@ -34,6 +34,8 @@ logger = logging.getLogger("rosgrid-subscriber-poller")
 
 DEFAULT_POLL_INTERVAL_SECONDS: int = 180
 MIN_INTER_ROUTER_JITTER_SECONDS: float = 2.0
+_MAX_CONCURRENT_TENANT_POLLS: int = 5
+_MAX_CONCURRENT_ROUTER_POLLS: int = 5
 
 
 def _clean_mac_hex(raw_mac: Any) -> str:
@@ -211,11 +213,18 @@ async def _publish_device_status_change(
     new_status: str,
     now_utc: datetime,
 ) -> None:
-    """Publica el evento DEVICE_STATUS_CHANGED en el canal Pub/Sub del tenant."""
+    """Publica el evento DEVICE_STATUS_CHANGED en el canal Pub/Sub del tenant (Contrato 10)."""
     pubsub_channel = f"rg:pubsub:events:{tenant_id}"
     last_seen = getattr(dev, "last_seen_at", None) or now_utc
+    now_iso = now_utc.isoformat()
     event_payload = {
+        "type": "DEVICE_STATUS_CHANGED",
+        "tenant_id": str(tenant_id),
+        "router_id": str(router_id),
         "event_name": "DEVICE_STATUS_CHANGED",
+        "event": "DEVICE_STATUS_CHANGED",
+        "timestamp": now_iso,
+        "timestamp_iso": now_iso,
         "payload": {
             "device_id": str(dev.id),
             "status": new_status,
@@ -231,14 +240,8 @@ async def _publish_device_status_change(
 
 
 async def _is_router_cb_open(redis: Any, tenant_id: uuid.UUID, router_id: uuid.UUID) -> bool:
-    for cb_key in (
-        f"rg:{tenant_id}:diag:cb:{router_id}",
-        f"rg:{tenant_id}:diag:circuit:router:{router_id}",
-    ):
-        cb_state = await redis.get(cb_key)
-        if cb_state in ("OPEN", b"OPEN"):
-            return True
-    return False
+    cb_state = await redis.get(f"rg:{tenant_id}:diag:cb:{router_id}")
+    return cb_state in ("OPEN", b"OPEN")
 
 
 async def _apply_device_status_deltas(
@@ -391,20 +394,30 @@ async def poll_tenant_subscribers_cycle(tenant_id: uuid.UUID, is_isp_mode: bool)
     if not routers:
         return
 
-    interval = getattr(settings, "ROSGRID_BACKGROUND_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS)
     verify_icmp = bool(getattr(settings, "ROSGRID_SUBSCRIBER_ICMP_PROBE_ENABLED", True))
-    base_delay = max(MIN_INTER_ROUTER_JITTER_SECONDS, interval / max(1, len(routers)))
+    router_sem = asyncio.Semaphore(_MAX_CONCURRENT_ROUTER_POLLS)
 
-    for r in routers:
-        await _poll_single_router_sessions(
-            session=None,
-            tenant_id=tenant_id,
-            router=r,
-            is_isp_mode=is_isp_mode,
-            verify_icmp=verify_icmp,
-        )
-        jitter = random.uniform(0.1, 0.8)
-        await asyncio.sleep(base_delay + jitter)
+    async def _poll_router_bounded(r: Router) -> None:
+        async with router_sem:
+            await asyncio.sleep(random.uniform(0.05, 0.25))  # noqa: S311  # nosec B311
+            await _poll_single_router_sessions(
+                session=None,
+                tenant_id=tenant_id,
+                router=r,
+                is_isp_mode=is_isp_mode,
+                verify_icmp=verify_icmp,
+            )
+
+    await asyncio.gather(*[_poll_router_bounded(r) for r in routers])
+
+
+async def _poll_single_tenant_bounded(t: Tenant, tenant_sem: asyncio.Semaphore) -> None:
+    is_isp = bool(getattr(t, "isp_module_enabled", False))
+    async with tenant_sem:
+        try:
+            await poll_tenant_subscribers_cycle(t.id, is_isp)
+        except Exception as e:
+            logger.warning(f"Error en ciclo de sondeo para tenant {t.name}: {e}")
 
 
 async def _run_single_poller_cycle() -> None:
@@ -413,12 +426,10 @@ async def _run_single_poller_cycle() -> None:
         stmt_t = select(Tenant).where(Tenant.status == TenantStatusEnum.ACTIVE)
         tenants = list((await session.execute(stmt_t)).scalars().all())
 
-    for t in tenants:
-        is_isp = bool(getattr(t, "isp_module_enabled", False))
-        try:
-            await poll_tenant_subscribers_cycle(t.id, is_isp)
-        except Exception as e:
-            logger.warning(f"Error en ciclo de sondeo para tenant {t.name}: {e}")
+    if not tenants:
+        return
+    tenant_sem = asyncio.Semaphore(_MAX_CONCURRENT_TENANT_POLLS)
+    await asyncio.gather(*[_poll_single_tenant_bounded(t, tenant_sem) for t in tenants])
 
 
 async def subscriber_status_poller_worker_loop() -> None:

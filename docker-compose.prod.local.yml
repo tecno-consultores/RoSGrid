@@ -45,6 +45,9 @@ services:
     user: "999:1000"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -56,35 +59,27 @@ services:
       TZ: "${TZDATA:-America/Caracas}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
     command:
-      - keydb-server
-      - --server-threads
-      - "2"
-      - --appendonly
-      - "no"
-      - --save
-      - ""
-      - --maxmemory
-      - 512mb
-      - --maxmemory-policy
-      - volatile-lru
-      - --protected-mode
-      - "yes"
-      - --tcp-keepalive
-      - "300"
-      - --rename-command
-      - FLUSHALL
-      - ""
-      - --rename-command
-      - FLUSHDB
-      - ""
-      - --rename-command
-      - CONFIG
-      - ""
-      - --rename-command
-      - DEBUG
-      - ""
-      - --requirepass
-      - "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+      - sh
+      - -c
+      - |
+        rm -f /tmp/keydb.conf
+        umask 077
+        escaped_pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'requirepass "%s"\n' "$$escaped_pw" > /tmp/keydb.conf
+        chmod 0400 /tmp/keydb.conf
+        exec keydb-server /tmp/keydb.conf \
+          --dir /tmp \
+          --server-threads 2 \
+          --appendonly no \
+          --save "" \
+          --maxmemory 384mb \
+          --maxmemory-policy volatile-lru \
+          --protected-mode yes \
+          --tcp-keepalive 300 \
+          --rename-command FLUSHALL "" \
+          --rename-command FLUSHDB "" \
+          --rename-command CONFIG "" \
+          --rename-command DEBUG ""
     volumes:
       - rosgrid_redis_data_local:/data
     healthcheck:
@@ -158,11 +153,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
     pids_limit: 256
     mem_limit: 1g
     cpus: 1.5
-    volumes:
-      - rosgrid_backups_local:/var/lib/rosgrid/backups
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -223,11 +220,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
     pids_limit: 256
     mem_limit: 768m
     cpus: 1.0
-    volumes:
-      - rosgrid_backups_local:/var/lib/rosgrid/backups
     ports:
       - "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp"
     entrypoint: ["python3", "-m", "src.workers.runner"]
@@ -246,8 +245,10 @@ services:
       dockerfile: Dockerfile
     container_name: rosgrid_ui_local
     hostname: rosgrid_ui
+    user: "101:101"
     pull_policy: never
     restart: "${restart:-unless-stopped}"
+    read_only: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -260,6 +261,12 @@ services:
         condition: service_healthy
     environment:
       TZ: "${TZDATA:-America/Caracas}"
+      VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
+      - /etc/nginx/conf.d:size=8M,mode=1777,noexec,nosuid,nodev
+      - /var/cache/nginx:size=32M,mode=1777,noexec,nosuid,nodev
+      - /var/run:size=8M,mode=1777,noexec,nosuid,nodev
     volumes:
       - rosgrid_nginx_logs_local:/var/log/nginx
     ports:
@@ -281,7 +288,5 @@ volumes:
     name: rosgrid_pg_data_local
   rosgrid_redis_data_local:
     name: rosgrid_redis_data_local
-  rosgrid_backups_local:
-    name: rosgrid_backups_local
   rosgrid_nginx_logs_local:
     name: rosgrid_nginx_logs_local

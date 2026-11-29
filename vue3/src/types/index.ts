@@ -150,7 +150,8 @@ export interface TelemetryPoint {
   freeMemoryPct: number;
   rxBps?: number;
   txBps?: number;
-  temperatureC?: number;
+  temperatureC?: number | null;
+  interfacesTraffic?: Record<string, { rxBps: number; txBps: number }>;
 }
 
 export interface NocEventItem {

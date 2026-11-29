@@ -8,6 +8,8 @@
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { canAccessRouteName } from '@/router/rbacPolicy';
   import { http } from '@/api/httpClient';
   import type { RouterItem, TableColumn, TenantFeatureFlags } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
@@ -20,6 +22,9 @@
   const inventoryStore = useInventoryStore();
   const authStore = useAuthStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
+
+  const canViewCveMatrix = computed(() => canAccessRouteName('FleetCveMatrix', authStore, true));
 
   const isVaultAuthorized = computed(() => {
     const r = authStore.currentRole;
@@ -284,7 +289,7 @@
         await saveTenantCpuThresholds(authStore.user.tenant_id);
       }
       isCpuModalOpen.value = false;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -316,7 +321,7 @@
         inventoryStore.updateRouter(res.data);
       }
       actionMessage.value = t('inventory.discovery_ok', { name: targetRouter.display_name });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -335,7 +340,7 @@
       await http.delete(`/api/v1/inventory/routers/${targetRouter.id}`);
       actionMessage.value = t('inventory.deleted_ok', { name: targetRouter.display_name });
       await inventoryStore.fetchRouters();
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -372,14 +377,14 @@
         state: nextState,
       });
       await inventoryStore.fetchRouters();
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
       const e = err as { detail?: string; message?: string };
       actionError.value =
         e.detail || e.message || 'Error al actualizar el estado administrativo del router.';
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionError.value = '';
       }, 4000);
     }
@@ -389,7 +394,7 @@
     actionMessage.value = `Se importaron ${count} routers correctamente. Sincronizando inventario...`;
     inventoryStore.fetchRouters();
     inventoryStore.fetchNetworkRoles();
-    setTimeout(() => {
+    setManagedTimeout(() => {
       actionMessage.value = '';
     }, 4000);
   }
@@ -402,7 +407,7 @@
     try {
       await Promise.all([inventoryStore.fetchRouters(true), inventoryStore.fetchNetworkRoles()]);
       isFleetUpdated.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isFleetUpdated.value = false;
       }, 3500);
     } finally {
@@ -494,6 +499,7 @@
         </button>
 
         <button
+          v-if="canViewCveMatrix"
           type="button"
           class="btn-cve-matrix"
           :aria-label="t('inventory.aria_cve_matrix', 'Ver matriz de vulnerabilidades CVE')"

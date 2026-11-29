@@ -3,11 +3,12 @@
 
 <script setup lang="ts">
   /* eslint-disable sonarjs/no-duplicate-string */
-  import { ref, computed, onMounted } from 'vue';
+  import { ref, computed, watch, onMounted } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { canAccessRouteName } from '@/router/rbacPolicy';
   import type { Layer2CatalogItem } from '@/types';
 
   const props = defineProps<{
@@ -24,12 +25,19 @@
   const authStore = useAuthStore();
   const { t } = useI18n();
 
-  const canUseBackups = computed(
-    () => !authStore.user || authStore.canUseUserFeature('MANUAL_BACKUP_DIFF_GIT', false),
-  );
-  const canUseLayer2 = computed(
-    () => !authStore.user || authStore.canUseUserFeature('WEBFIG_L2_UNIVERSAL', false),
-  );
+  const canUseLive = computed(() => canAccessRouteName('RouterLiveDashboard', authStore, true));
+  const canUseInterfaces = computed(() => canAccessRouteName('InterfacesAndSfp', authStore, true));
+  const canUseBridge = computed(() => canAccessRouteName('BridgeSwitching', authStore, true));
+  const canUseWireGuard = computed(() => canAccessRouteName('WireGuardVpn', authStore, true));
+  const canUseIp = computed(() => canAccessRouteName('IpAddressesAndDhcp', authStore, true));
+  const canUseIpv6 = computed(() => canAccessRouteName('Ipv6DualStack', authStore, true));
+  const canUseFirewall = computed(() => canAccessRouteName('FirewallRules', authStore, true));
+  const canUseRouting = computed(() => canAccessRouteName('RoutingBgpOspf', authStore, true));
+  const canUsePpp = computed(() => canAccessRouteName('PppAndQueues', authStore, true));
+  const canUseTools = computed(() => canAccessRouteName('LiveToolsDiagnostics', authStore, true));
+  const canUseSyslog = computed(() => canAccessRouteName('RouterSyslogLive', authStore, true));
+  const canUseBackups = computed(() => canAccessRouteName('RouterBackupsGitDiff', authStore, true));
+  const canUseLayer2 = computed(() => canAccessRouteName('DynamicLayer2Resource', authStore, true));
 
   const layer2Catalog = ref<Layer2CatalogItem[]>([
     {
@@ -107,6 +115,15 @@
       loadLayer2Catalog();
     }
   });
+
+  watch(
+    () => props.routerId,
+    (nextId, prevId) => {
+      if (nextId && nextId !== prevId && canUseLayer2.value) {
+        loadLayer2Catalog();
+      }
+    },
+  );
 </script>
 
 <template>
@@ -138,7 +155,7 @@
 
       <nav class="sidebar-nav">
         <!-- Sección 1: Principal -->
-        <div class="nav-group">
+        <div v-if="canUseLive" class="nav-group">
           <span class="group-label">{{ t('webfig.group_main') }}</span>
           <button
             type="button"
@@ -155,6 +172,7 @@
         <div class="nav-group">
           <span class="group-label">{{ t('webfig.group_layer1') }}</span>
           <button
+            v-if="canUseInterfaces"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/interfaces') }"
@@ -165,6 +183,7 @@
           </button>
 
           <button
+            v-if="canUseBridge"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/bridge') }"
@@ -175,6 +194,7 @@
           </button>
 
           <button
+            v-if="canUseWireGuard"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/wireguard') }"
@@ -185,6 +205,7 @@
           </button>
 
           <button
+            v-if="canUseIp"
             type="button"
             class="nav-item"
             :class="{
@@ -197,6 +218,7 @@
           </button>
 
           <button
+            v-if="canUseIpv6"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/ipv6') }"
@@ -207,6 +229,7 @@
           </button>
 
           <button
+            v-if="canUseFirewall"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/firewall') }"
@@ -217,6 +240,7 @@
           </button>
 
           <button
+            v-if="canUseRouting"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/routing') }"
@@ -227,6 +251,7 @@
           </button>
 
           <button
+            v-if="canUsePpp"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/ppp') }"
@@ -237,6 +262,7 @@
           </button>
 
           <button
+            v-if="canUseTools"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/tools') }"
@@ -247,6 +273,7 @@
           </button>
 
           <button
+            v-if="canUseSyslog"
             type="button"
             class="nav-item"
             :class="{ 'nav-item--active': route.path.includes('/syslog') }"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import pathlib
 import sys
@@ -153,6 +154,13 @@ async def _ensure_additional_role_users(session: AsyncSession, admin_pass: str, 
             "supervisor@isp-demo.net",
             "Supervisor Maker-Checker E2E",
             SystemRoleEnum.SUPERVISOR,
+            None,
+        ),
+        (
+            "e2e_support_l2",
+            "support-l2@isp-demo.net",
+            "Soporte L2 E2E",
+            SystemRoleEnum.SUPPORT_L2,
             None,
         ),
     ]
@@ -478,24 +486,7 @@ async def _seed_network_and_ops(
             created_by=admin_user.id,
         )
     )
-    ch_id = uuid.uuid4()
-    ch_ct, ch_iv, ch_tag = encrypt_aes_gcm(
-        b'{"webhook_url":"https://mock.example.net/hook"}',
-        f"{TENANT_ID}:{ch_id}".encode(),
-    )
-    session.add(
-        NotificationChannel(
-            id=ch_id,
-            tenant_id=TENANT_ID,
-            name="Webhook NOC E2E",
-            channel_type=AlertChannelTypeEnum.GENERIC_WEBHOOK,
-            is_enabled=True,
-            config_ciphertext=ch_ct,
-            config_iv=ch_iv,
-            config_tag=ch_tag,
-            subscribed_events=["ROUTER_OFFLINE", "MAKER_CHECKER_REQUESTED"],
-        )
-    )
+    await _ensure_e2e_notification_channels(session)
     session.add(
         SlaProbeMetric(
             tenant_id=TENANT_ID,
@@ -527,6 +518,62 @@ async def _seed_network_and_ops(
     )
 
 
+async def _ensure_e2e_notification_channels(session: AsyncSession) -> None:
+    """Asegura de forma idempotente los canales Webhook + SMTP apuntando al receptor real E2E."""
+    res_ch = await session.execute(select(NotificationChannel.name).where(NotificationChannel.tenant_id == TENANT_ID))
+    existing_names = set(res_ch.scalars().all())
+    subscribed = ["ROUTER_OFFLINE", "MAKER_CHECKER_REQUESTED", "HIGH_CPU", "DEGRADED_HIGH_LOAD", "CPU_RECOVERED"]
+
+    if "Webhook NOC E2E" not in existing_names:
+        ch_id = uuid.uuid4()
+        webhook_url = os.environ.get("E2E_WEBHOOK_URL", "http://webhook-smtp-sink:8095/webhook")
+        webhook_secret = os.environ.get("E2E_WEBHOOK_SECRET", "e2e-webhook-hmac-secret-2026")
+        cfg_bytes = json.dumps({"webhook_url": webhook_url, "secret": webhook_secret}).encode("utf-8")
+        ch_ct, ch_iv, ch_tag = encrypt_aes_gcm(cfg_bytes, f"{TENANT_ID}:{ch_id}".encode())
+        session.add(
+            NotificationChannel(
+                id=ch_id,
+                tenant_id=TENANT_ID,
+                name="Webhook NOC E2E",
+                channel_type=AlertChannelTypeEnum.GENERIC_WEBHOOK,
+                is_enabled=True,
+                config_ciphertext=ch_ct,
+                config_iv=ch_iv,
+                config_tag=ch_tag,
+                subscribed_events=subscribed,
+            )
+        )
+
+    if "SMTP NOC E2E" not in existing_names:
+        smtp_id = uuid.uuid4()
+        smtp_host = os.environ.get("E2E_SMTP_HOST", "webhook-smtp-sink")
+        smtp_port = int(os.environ.get("E2E_SMTP_PORT", "1025"))
+        smtp_cfg = json.dumps(
+            {
+                "smtp_host": smtp_host,
+                "smtp_port": smtp_port,
+                "use_tls": False,
+                "from_email": "alerts@isp-demo.net",
+                "to_emails": ["noc@isp-demo.net"],
+            }
+        ).encode("utf-8")
+        s_ct, s_iv, s_tag = encrypt_aes_gcm(smtp_cfg, f"{TENANT_ID}:{smtp_id}".encode())
+        session.add(
+            NotificationChannel(
+                id=smtp_id,
+                tenant_id=TENANT_ID,
+                name="SMTP NOC E2E",
+                channel_type=AlertChannelTypeEnum.SMTP_EMAIL,
+                is_enabled=True,
+                config_ciphertext=s_ct,
+                config_iv=s_iv,
+                config_tag=s_tag,
+                subscribed_events=subscribed,
+            )
+        )
+    await session.flush()
+
+
 async def run_seed() -> None:
     """Siembra base de datos PostgreSQL 17 y estado efímero KeyDB de forma idempotente."""
     cert_fp = wait_for_cert_fingerprint(CERT_FP_FILE)
@@ -534,110 +581,117 @@ async def run_seed() -> None:
     totp_b32 = os.environ.get("E2E_TOTP_SECRET", "JBSWY3DPEHPK3PXP")
     router_pass = os.environ.get("E2E_ROUTER_PASSWORD", "MockRouterApiPass2026!")
 
+    routers: list[Router] = []
     async with async_session_maker() as session:
         await set_tenant_context(session, None, is_superadmin=True)
         await session.execute(text("SELECT pg_advisory_xact_lock(948271609)"))
         existing = (await session.execute(select(Tenant).where(Tenant.id == TENANT_ID))).scalar_one_or_none()
         if existing is not None:
             res_r = await session.execute(select(Router).where(Router.tenant_id == TENANT_ID))
-            for r in res_r.scalars().all():
+            routers = list(res_r.scalars().all())
+            for r in routers:
                 r.ssl_sha256_fingerprint = cert_fp
                 r.ssl_trust_status = SSLTrustStatusEnum.TRUSTED_PINNED
             added_users = await _ensure_additional_role_users(session, admin_pass, totp_b32)
+            await _ensure_e2e_notification_channels(session)
             await session.commit()
             print(
                 f"[seed_e2e_db] Seed previo detectado; huellas TLS actualizadas ({cert_fp[:12]}...), "
-                f"nuevos usuarios multi-rol={len(added_users)}."
+                f"nuevos usuarios multi-rol={len(added_users)}; sincronizando claves KeyDB..."
             )
-            return
+        else:
+            tenant = Tenant(
+                id=TENANT_ID,
+                slug="isp-demo",
+                name="ISP Demo QA",
+                status=TenantStatusEnum.ACTIVE,
+                isp_module_enabled=True,
+                bgp_looking_glass_enabled=True,
+                sfp_ddm_telemetry_enabled=True,
+                ipfix_analytics_enabled=True,
+                enforce_maker_checker=True,
+                auto_safemode_enforced=True,
+                ai_mcp_integration_enabled=True,
+                nightly_backups_enabled=True,
+                outbound_webhooks_enabled=True,
+                config_drift_monitoring_enabled=True,
+                cis_audit_enabled=True,
+                sdwan_orchestrator_enabled=True,
+                capsman_wifi_enabled=True,
+                sla_tracker_enabled=True,
+                l2_topology_enabled=True,
+                syslog_collector_enabled=True,
+                cve_scanner_enabled=True,
+                prometheus_fleet_exporter_enabled=True,
+                rogue_dhcp_enabled=True,
+                onboarding_completed=True,
+                hq_latitude=10.480600,
+                hq_longitude=-66.903600,
+            )
+            branch_tenant = Tenant(
+                id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+                slug="isp-branch-e2e",
+                name="ISP Branch QA",
+                status=TenantStatusEnum.ACTIVE,
+                isp_module_enabled=True,
+                onboarding_completed=True,
+            )
+            session.add_all([tenant, branch_tenant])
+            await session.flush()
 
-        tenant = Tenant(
-            id=TENANT_ID,
-            slug="isp-demo",
-            name="ISP Demo QA",
-            status=TenantStatusEnum.ACTIVE,
-            isp_module_enabled=True,
-            bgp_looking_glass_enabled=True,
-            sfp_ddm_telemetry_enabled=True,
-            ipfix_analytics_enabled=True,
-            enforce_maker_checker=True,
-            auto_safemode_enforced=True,
-            ai_mcp_integration_enabled=True,
-            nightly_backups_enabled=True,
-            outbound_webhooks_enabled=True,
-            config_drift_monitoring_enabled=True,
-            cis_audit_enabled=True,
-            sdwan_orchestrator_enabled=True,
-            capsman_wifi_enabled=True,
-            sla_tracker_enabled=True,
-            l2_topology_enabled=True,
-            syslog_collector_enabled=True,
-            cve_scanner_enabled=True,
-            prometheus_fleet_exporter_enabled=True,
-            rogue_dhcp_enabled=True,
-            onboarding_completed=True,
-            hq_latitude=10.480600,
-            hq_longitude=-66.903600,
-        )
-        branch_tenant = Tenant(
-            id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
-            slug="isp-branch-e2e",
-            name="ISP Branch QA",
-            status=TenantStatusEnum.ACTIVE,
-            isp_module_enabled=True,
-            onboarding_completed=True,
-        )
-        session.add_all([tenant, branch_tenant])
-        await session.flush()
+            superadmin = _build_user(
+                tenant_id=TENANT_ID,
+                username="e2e_superadmin",
+                email="superadmin@isp-demo.net",
+                full_name="SuperAdmin E2E",
+                role=SystemRoleEnum.SUPERADMIN_GLOBAL,
+                pass_plain=admin_pass,
+                totp_b32=totp_b32,
+            )
+            auth_tester = _build_user(
+                tenant_id=TENANT_ID,
+                username="e2e_auth_tester",
+                email="authtest@isp-demo.net",
+                full_name="Auth Tester E2E",
+                role=SystemRoleEnum.TENANT_ADMIN,
+                pass_plain=admin_pass,
+                totp_b32=totp_b32,
+            )
+            tech_user = _build_user(
+                tenant_id=TENANT_ID,
+                username="e2e_field_tech",
+                email="tech@isp-demo.net",
+                full_name="Tecnico Campo E2E",
+                role=SystemRoleEnum.FIELD_TECH,
+                pass_plain=admin_pass,
+                totp_b32=totp_b32,
+            )
+            session.add_all([superadmin, auth_tester, tech_user])
+            await session.flush()
+            await _ensure_additional_role_users(session, admin_pass, totp_b32)
 
-        superadmin = _build_user(
-            tenant_id=TENANT_ID,
-            username="e2e_superadmin",
-            email="superadmin@isp-demo.net",
-            full_name="SuperAdmin E2E",
-            role=SystemRoleEnum.SUPERADMIN_GLOBAL,
-            pass_plain=admin_pass,
-            totp_b32=totp_b32,
-        )
-        auth_tester = _build_user(
-            tenant_id=TENANT_ID,
-            username="e2e_auth_tester",
-            email="authtest@isp-demo.net",
-            full_name="Auth Tester E2E",
-            role=SystemRoleEnum.TENANT_ADMIN,
-            pass_plain=admin_pass,
-            totp_b32=totp_b32,
-        )
-        tech_user = _build_user(
-            tenant_id=TENANT_ID,
-            username="e2e_field_tech",
-            email="tech@isp-demo.net",
-            full_name="Tecnico Campo E2E",
-            role=SystemRoleEnum.FIELD_TECH,
-            pass_plain=admin_pass,
-            totp_b32=totp_b32,
-        )
-        session.add_all([superadmin, auth_tester, tech_user])
-        await session.flush()
-        await _ensure_additional_role_users(session, admin_pass, totp_b32)
-
-        routers = await _seed_routers_and_vault(session, cert_fp, superadmin.id, router_pass)
-        await _seed_network_and_ops(session, routers, superadmin, tech_user)
-        await session.commit()
+            routers = await _seed_routers_and_vault(session, cert_fp, superadmin.id, router_pass)
+            await _seed_network_and_ops(session, routers, superadmin, tech_user)
+            await session.commit()
 
     redis_client: Any = get_redis_client()
-    for r in routers:
-        await write_monitoring_state_pipeline(
-            redis_client,
-            TENANT_ID,
-            r.id,
-            {"operational_status": "ONLINE"},
-            router_telemetry_state={
-                "cpu_load_pct": "12",
-                "status": "ONLINE",
-                "uptime": "5d04h",
-            },
-        )
+    try:
+        for r in routers:
+            await write_monitoring_state_pipeline(
+                redis_client,
+                TENANT_ID,
+                r.id,
+                {"operational_status": "ONLINE"},
+                router_telemetry_state={
+                    "cpu_load_pct": "12",
+                    "status": "ONLINE",
+                    "uptime": "5d04h",
+                },
+            )
+    finally:
+        aclose_fn = getattr(redis_client, "aclose", None)
+        if callable(aclose_fn):
+            await aclose_fn()
     print(f"[seed_e2e_db] Seed E2E completado: tenant={TENANT_ID}, routers={len(routers)}, cert={cert_fp[:12]}...")
 
 

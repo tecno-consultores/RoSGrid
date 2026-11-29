@@ -7,8 +7,10 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
-  import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
 
@@ -40,8 +42,10 @@
 
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
-  const webFigStore = useWebFigStore();
+  const authStore = useAuthStore();
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWrite = computed(() => canWriteWebFig('CONFIG_STANDARD_L1', authStore, true));
 
   const activeTab = ref<'interfaces' | 'peers'>('interfaces');
   const isLoading = ref(false);
@@ -177,13 +181,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard`,
-        newIface.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_create_iface')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_create_iface'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard`,
+            newIface.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_iface_created', { name: newIface.value.name });
       isCreateIfaceModalOpen.value = false;
       newIface.value = {
@@ -194,9 +201,7 @@
       };
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_create_iface');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_create_iface'));
     } finally {
       isLoading.value = false;
     }
@@ -206,13 +211,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers`,
-        newPeer.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_create_peer')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_create_peer'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers`,
+            newPeer.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_peer_created');
       isCreatePeerModalOpen.value = false;
       newPeer.value = {
@@ -226,9 +234,7 @@
       };
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_create_peer');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_create_peer'));
     } finally {
       isLoading.value = false;
     }
@@ -251,20 +257,21 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(editingIfaceId.value)}`,
-        editIfaceForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_update_iface')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_update_iface'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(editingIfaceId.value)}`,
+            editIfaceForm.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_iface_updated', { name: editIfaceForm.value.name });
       isEditIfaceModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_update_iface');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_update_iface'));
     } finally {
       isLoading.value = false;
     }
@@ -277,18 +284,19 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(iface.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_delete_iface')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_iface'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(iface.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_iface_deleted', { name: iface.name });
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_delete_iface');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_delete_iface'));
     } finally {
       isLoading.value = false;
     }
@@ -314,20 +322,21 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(editingPeerId.value)}`,
-        editPeerForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_update_peer')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_update_peer'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(editingPeerId.value)}`,
+            editPeerForm.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_peer_updated');
       isEditPeerModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_update_peer');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_update_peer'));
     } finally {
       isLoading.value = false;
     }
@@ -340,18 +349,19 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(peer.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.wireguard.mc_delete_peer')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_peer'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(peer.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.wireguard.msg_peer_deleted');
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.wireguard.err_delete_peer');
+      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_delete_peer'));
     } finally {
       isLoading.value = false;
     }
@@ -411,7 +421,7 @@
 
       <div class="header-actions">
         <button
-          v-if="activeTab === 'interfaces'"
+          v-if="canWrite && activeTab === 'interfaces'"
           type="button"
           class="btn-primary"
           @click="isCreateIfaceModalOpen = true"
@@ -419,7 +429,7 @@
           {{ t('webfig.wireguard.btn_create_iface') }}
         </button>
         <button
-          v-if="activeTab === 'peers'"
+          v-if="canWrite && activeTab === 'peers'"
           type="button"
           class="btn-primary"
           @click="isCreatePeerModalOpen = true"
@@ -476,7 +486,7 @@
           row-key="id"
         >
           <template #actions="{ row }">
-            <div class="row-actions">
+            <div v-if="canWrite" class="row-actions">
               <button
                 type="button"
                 class="btn-table-action"
@@ -508,7 +518,7 @@
           row-key="id"
         >
           <template #actions="{ row }">
-            <div class="row-actions">
+            <div v-if="canWrite" class="row-actions">
               <button
                 type="button"
                 class="btn-table-action"
@@ -535,7 +545,7 @@
 
     <!-- Modal Crear Interfaz WireGuard -->
     <div
-      v-if="isCreateIfaceModalOpen"
+      v-if="canWrite && isCreateIfaceModalOpen"
       class="modal-backdrop"
       @click.self="isCreateIfaceModalOpen = false"
     >
@@ -605,7 +615,7 @@
 
     <!-- Modal Agregar Peer WireGuard -->
     <div
-      v-if="isCreatePeerModalOpen"
+      v-if="canWrite && isCreatePeerModalOpen"
       class="modal-backdrop"
       @click.self="isCreatePeerModalOpen = false"
     >
@@ -681,7 +691,7 @@
 
     <!-- Modal Editar Interfaz WireGuard -->
     <div
-      v-if="isEditIfaceModalOpen"
+      v-if="canWrite && isEditIfaceModalOpen"
       class="modal-backdrop"
       @click.self="isEditIfaceModalOpen = false"
     >
@@ -744,7 +754,7 @@
 
     <!-- Modal Editar Peer WireGuard -->
     <div
-      v-if="isEditPeerModalOpen"
+      v-if="canWrite && isEditPeerModalOpen"
       class="modal-backdrop"
       @click.self="isEditPeerModalOpen = false"
     >

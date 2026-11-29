@@ -250,7 +250,8 @@ async def test_evaluate_single_router(sample_router: Router) -> None:
         ),
     ):
         await _evaluate_single_router(session, fake_redis, sample_router)
-        fake_redis.hset.assert_awaited_once()
+        assert fake_redis.hset.await_count == 2
+        assert fake_redis.expire.await_count == 2
 
 
 @pytest.mark.asyncio

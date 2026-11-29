@@ -3,6 +3,7 @@
 <script setup lang="ts">
   import { ref, onMounted, onBeforeUnmount } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
   import { http } from '@/api/httpClient';
   import type { WifiQuickSetupPayload } from '@/types';
 
@@ -17,6 +18,7 @@
   }>();
 
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
 
   const form = ref<WifiQuickSetupPayload>({
     corporate_ssid: 'RoSGrid-Corporate',
@@ -78,21 +80,16 @@
     isSubmitting.value = true;
     errorMsg.value = '';
     try {
-      await http.post(`/api/v1/wifi/capsman/${props.routerId}/quick-setup`, form.value);
+      await runGovernedMutation({
+        execute: () => http.post(`/api/v1/wifi/capsman/${props.routerId}/quick-setup`, form.value),
+      });
       emit('saved');
       emit('close');
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMsg.value =
-        err.detail ||
-        err.response?.data?.detail ||
-        err.message ||
-        t('wifi.deploy_error', 'Error al desplegar asistente Wi-Fi.');
+      errorMsg.value = extractGovernanceError(
+        rawErr,
+        t('wifi.deploy_error', 'Error al desplegar asistente Wi-Fi.'),
+      );
     } finally {
       isSubmitting.value = false;
     }

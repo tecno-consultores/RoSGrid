@@ -101,49 +101,73 @@ function internalRequest(method, reqPath) {
   });
 }
 
+let targetLockQueue = Promise.resolve();
+
+function withTargetLock(fn) {
+  const run = targetLockQueue.then(fn, fn);
+  targetLockQueue = run.catch(() => {});
+  return run;
+}
+
 async function ensureFreshTargetAndFilter(rawText, incomingHost) {
-  let targets = [];
-  try {
-    targets = JSON.parse(rawText);
-  } catch {
-    return rewriteBodyHost(rawText, incomingHost);
-  }
-  if (!Array.isArray(targets)) return rewriteBodyHost(rawText, incomingHost);
-
-  const stalePages = targets.filter(
-    (t) =>
-      t &&
-      t.type === 'page' &&
-      typeof t.id === 'string' &&
-      typeof t.url === 'string' &&
-      !t.url.startsWith('data:text/html'),
-  );
-  for (const stale of stalePages) {
+  return withTargetLock(async () => {
+    let targets = [];
     try {
-      await internalRequest('GET', `/json/close/${encodeURIComponent(stale.id)}`);
+      const latest = await internalRequest('GET', '/json');
+      targets = JSON.parse(latest.body);
     } catch {
-      // Ignore targets already closing from DevToolsDriver.quit()
+      try {
+        targets = JSON.parse(rawText);
+      } catch {
+        return rewriteBodyHost(rawText, incomingHost);
+      }
     }
-  }
+    if (!Array.isArray(targets)) return rewriteBodyHost(rawText, incomingHost);
 
-  let usable = [];
-  let created = await internalRequest('PUT', '/json/new?about:blank');
-  if (created.status === 405) {
-    created = await internalRequest('GET', '/json/new?about:blank');
-  }
-  if (created.status >= 200 && created.status < 300) {
-    try {
-      const target = JSON.parse(created.body);
-      usable = [target];
-    } catch {
+    const stalePages = targets.filter(
+      (t) =>
+        t &&
+        t.type === 'page' &&
+        typeof t.id === 'string' &&
+        typeof t.url === 'string' &&
+        !t.url.startsWith('data:text/html'),
+    );
+    await Promise.all(
+      stalePages.map((stale) =>
+        internalRequest('GET', `/json/close/${encodeURIComponent(stale.id)}`).catch(() => null),
+      ),
+    );
+
+    let usable = [];
+    let created = await internalRequest('PUT', '/json/new?about:blank');
+    if (created.status === 405) {
+      created = await internalRequest('GET', '/json/new?about:blank');
+    }
+    if (created.status >= 200 && created.status < 300) {
+      try {
+        const target = JSON.parse(created.body);
+        if (target && typeof target.id === 'string') {
+          usable = [target];
+        }
+      } catch {
+        usable = [];
+      }
+    }
+    if (usable.length === 0) {
       const refreshed = await internalRequest('GET', '/json');
-      const list = JSON.parse(refreshed.body);
-      usable = list.filter(
-        (t) => t && t.type === 'page' && typeof t.url === 'string' && !t.url.startsWith('data:text/html'),
-      );
+      try {
+        const list = JSON.parse(refreshed.body);
+        if (Array.isArray(list)) {
+          usable = list.filter(
+            (t) => t && t.type === 'page' && typeof t.url === 'string' && !t.url.startsWith('data:text/html'),
+          );
+        }
+      } catch {
+        usable = [];
+      }
     }
-  }
-  return rewriteBodyHost(JSON.stringify(usable), incomingHost);
+    return rewriteBodyHost(JSON.stringify(usable), incomingHost);
+  });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -172,7 +196,8 @@ const server = http.createServer(async (req, res) => {
       proxyRes.on('end', async () => {
         try {
           const rawText = Buffer.concat(chunks).toString('utf8');
-          const isJsonList = req.method === 'GET' && (req.url === '/json' || req.url === '/json/list');
+          const urlPath = (req.url || '').split('?')[0];
+          const isJsonList = req.method === 'GET' && (urlPath === '/json' || urlPath === '/json/list');
           const rewritten = isJsonList
             ? await ensureFreshTargetAndFilter(rawText, incomingHost)
             : rewriteBodyHost(rawText, incomingHost);

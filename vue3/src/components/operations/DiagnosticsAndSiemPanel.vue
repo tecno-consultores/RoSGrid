@@ -5,7 +5,10 @@
   import { onMounted, ref } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { useDiagnosticsCollector } from '@/composables/useDiagnosticsCollector';
+
+  const { setManagedTimeout } = useManagedTimers();
 
   export type BundleFormat = 'zip' | 'tar.gz';
   export type SiemProtocol = 'GELF_UDP' | 'GELF_HTTP' | 'SYSLOG_UDP' | 'SYSLOG_TCP' | 'LOKI_HTTP';
@@ -105,12 +108,19 @@
 
   function triggerBase64Download(base64Data: string, filename: string, contentType: string) {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const binary = typeof atob === 'function' ? atob(base64Data) : '';
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const blob = new Blob([bytes], { type: contentType || 'application/octet-stream' });
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = `data:${contentType};base64,${base64Data}`;
+    link.href = objectUrl;
     link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setManagedTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+    }, 1000);
   }
 
   async function handleGenerateSupportBundle() {

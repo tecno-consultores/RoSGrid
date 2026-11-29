@@ -6,7 +6,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import type { SystemRole, TenantFeatureFlags, UserInfo } from '@/types';
 import { http } from '@/api/httpClient';
-import { runTenantResetHandlers } from './sessionResetRegistry';
+import { resetTenantStores } from './resetTenantStores';
 
 export const defaultTenantFeatures: TenantFeatureFlags = {
   isp_module_enabled: true,
@@ -511,7 +511,7 @@ export const useAuthStore = defineStore('auth', () => {
         const nextUser = getStoredUser();
         const nextTenantId = nextUser?.tenant_id ?? null;
         if (!nextUser || (prevTenantId && nextTenantId !== prevTenantId)) {
-          runTenantResetHandlers();
+          resetTenantStores();
         }
         user.value = nextUser;
         currentRole.value = nextUser?.role ?? null;
@@ -590,7 +590,7 @@ export const useAuthStore = defineStore('auth', () => {
         // Ignora fallos de storage cuota
       }
     }
-    runTenantResetHandlers();
+    resetTenantStores();
   }
 
   function updateTenantFeatures(features: Partial<TenantFeatureFlags>): void {
@@ -683,33 +683,6 @@ export const useAuthStore = defineStore('auth', () => {
     return false; // Fail-closed
   }
 
-  function hasCapability(actionCode: string): boolean {
-    const role = currentRole.value || user.value?.role;
-    if (!role || role === 'SERVICE_ACCOUNT') return false;
-    if (role === 'SUPERADMIN_GLOBAL') return true;
-
-    const userOverrides = user.value?.feature_flags_override;
-    if (userOverrides && actionCode in userOverrides) {
-      const level = userOverrides[actionCode];
-      if (level === 'DENY') return false;
-      if (level === 'ALLOW' || level === 'MAKER_CHECKER' || level === 'READ_ONLY') return true;
-    }
-
-    if (role === 'TENANT_ADMIN') {
-      return true;
-    }
-    if (role === 'AUDITOR') {
-      return actionCode.startsWith('READ_') || actionCode.startsWith('EXPORT_');
-    }
-    if (role === 'NOC_MONITOR') {
-      return actionCode === 'READ_DASHBOARD' || actionCode === 'READ_ALERTS';
-    }
-    if (role === 'INVENTORY_MANAGER') {
-      return actionCode.startsWith('INVENTORY_') || actionCode.startsWith('READ_');
-    }
-    return !actionCode.startsWith('ADMIN_');
-  }
-
   function forceKillSwitchLogout(reason = 'SESSION_KILLED'): void {
     clearAuth();
     if (typeof window !== 'undefined') {
@@ -747,7 +720,7 @@ export const useAuthStore = defineStore('auth', () => {
       }>('/api/v1/auth/switch-tenant', { target_tenant_id: targetTenantId });
 
       if (res.data?.user) {
-        runTenantResetHandlers();
+        resetTenantStores();
         setAuth(res.data.user, res.data.csrf_token, res.data.session_id);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
@@ -781,7 +754,6 @@ export const useAuthStore = defineStore('auth', () => {
     switchTenant,
     isFeatureEnabled,
     canUseUserFeature,
-    hasCapability,
     forceKillSwitchLogout,
     handleSessionRevoked,
     logout,

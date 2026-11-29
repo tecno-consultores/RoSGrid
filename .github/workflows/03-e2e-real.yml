@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+
+name: "Paso 3: QA E2E Real, BATS/ShellCheck & Trivy Image (RoSGrid)"
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-real:
+    name: 🌐 Certificación E2E Full-Stack Real, BATS y Trivy Image (Regla Cero)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 📥 Checkout del código de RoSGrid
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: 🐳 Construir imágenes locales y preparar imágenes base E2E
+        run: |
+          make build-local
+          docker pull postgres:17.2-alpine
+          docker pull eqalpha/keydb:alpine
+          docker pull alpine:3.21
+          docker pull mcr.microsoft.com/playwright:v1.43.0-jammy
+          docker pull sinfallas/karatelabs:1.5.1
+          docker pull sinfallas/base-bash-qa:latest
+
+      - name: 📚 Ejecutar Karate API BDD (r1_r2 & v130)
+        run: make qa-api-e2e
+
+      - name: 🎭 Ejecutar Karate UI BDD (@smoke)
+        run: make qa-ui-smoke
+
+      - name: 🌐 Ejecutar Playwright Real contra Stack Completo (Worker + Mock v7 + Sink)
+        run: make qa-e2e-real
+
+      - name: 🐚 Ejecutar ShellCheck y Suite BATS
+        run: make qa-bats
+
+      - name: 🛡️ Escanear imágenes construidas con Trivy Image (HIGH/CRITICAL = 0)
+        run: |
+          TRIVY_IMG="aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb"
+          docker run --rm --restart=no --security-opt=no-new-privileges:true \
+            -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            "$TRIVY_IMG" image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed sinfallas/rosgrid-backend:local-test
+          docker run --rm --restart=no --security-opt=no-new-privileges:true \
+            -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            "$TRIVY_IMG" image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed sinfallas/rosgrid-frontend:local-test
+
+      - name: 🧹 Limpieza final de contenedores y redes efímeras
+        if: always()
+        run: make clean

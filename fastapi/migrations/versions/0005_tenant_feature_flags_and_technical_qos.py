@@ -187,3 +187,5 @@ def downgrade() -> None:
     ]
     for col in flag_columns:
         op.drop_column("tenants", col)
+
+    op.execute("DROP TYPE IF EXISTS subscriber_device_status_enum;")

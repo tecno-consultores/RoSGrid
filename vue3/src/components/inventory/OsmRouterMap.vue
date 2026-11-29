@@ -10,8 +10,10 @@
   import { escapeHtml, sanitizeHtml } from '@/utils/security';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
 
   const { t, locale } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   interface LocationGroup {
     lat: number;
@@ -41,11 +43,15 @@
     (e: 'coordinates-selected', coords: { lat: number; lng: number }): void;
   }>();
 
-  const isHeadlessTest = computed(
-    () =>
-      typeof navigator !== 'undefined' &&
-      Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver),
-  );
+  const isHeadlessTest = computed(() => {
+    if (import.meta.env.VITE_FORCE_MOCK_MAP === 'true') {
+      return true;
+    }
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('mockMap') === '1';
+    }
+    return false;
+  });
 
   function getTenantHqCoords(): [number, number] {
     try {
@@ -64,6 +70,8 @@
   let markersLayer: L.LayerGroup | null = null;
   let spiderLayer: L.LayerGroup | null = null;
   let resizeObserver: ResizeObserver | null = null;
+  let hasInitialAutoCentered = false;
+  let lastSelfSelectedRouterId: string | null = null;
 
   function getStatusColor(router: RouterItem): string {
     if (router.admin_state === 'MAINTENANCE') return '#38BDF8';
@@ -209,6 +217,28 @@
     `);
 
     L.DomEvent.disableClickPropagation(popupContent);
+    const webfigBtns = popupContent.querySelectorAll<HTMLButtonElement>('.btn-popup-webfig');
+    webfigBtns.forEach((btn) => {
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.on(btn, 'click', (ev) => {
+        L.DomEvent.stopPropagation(ev);
+        L.DomEvent.preventDefault(ev);
+        const rId = btn.dataset.routerId;
+        if (rId) emit('open-webfig', rId);
+      });
+    });
+
+    const selectBtns = popupContent.querySelectorAll<HTMLButtonElement>('.btn-popup-select');
+    selectBtns.forEach((btn) => {
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.on(btn, 'click', (ev) => {
+        L.DomEvent.stopPropagation(ev);
+        L.DomEvent.preventDefault(ev);
+        const rId = btn.dataset.routerId;
+        if (rId) emit('select-router', rId);
+      });
+    });
+
     return popupContent;
   }
 
@@ -264,9 +294,10 @@
 
       // Marcador individual separado radialmente
       const icon = createRouterIcon(color, r.display_name);
-      const marker = L.marker(pos, { icon });
+      const marker = L.marker(pos, { icon, keyboard: false });
       marker.bindPopup(createSingleRouterPopup(r));
       attachMarkerKeyboardSupport(marker, () => {
+        lastSelfSelectedRouterId = r.id;
         emit('select-router', r.id);
       });
       spiderLayer.addLayer(marker);
@@ -344,11 +375,12 @@
       const r = grp.routers[0];
       const color = getStatusColor(r);
       const icon = createRouterIcon(color, r.display_name);
-      const marker = L.marker([grp.lat, grp.lng], { icon });
+      const marker = L.marker([grp.lat, grp.lng], { icon, keyboard: false });
 
       marker.bindPopup(createSingleRouterPopup(r));
       attachMarkerKeyboardSupport(marker, () => {
         clearSpiderLayer();
+        lastSelfSelectedRouterId = r.id;
         emit('select-router', r.id);
       });
 
@@ -356,17 +388,38 @@
     } else {
       const groupColor = getGroupStatusColor(grp.routers);
       const icon = createMultiRouterIcon(groupColor, grp.routers);
-      const clusterMarker = L.marker([grp.lat, grp.lng], { icon });
+      const clusterMarker = L.marker([grp.lat, grp.lng], { icon, keyboard: false });
 
       clusterMarker.bindPopup(createMultiRouterPopup(grp));
       attachMarkerKeyboardSupport(clusterMarker, () => {
         if (grp.routers.length > 0) {
+          lastSelfSelectedRouterId = grp.routers[0].id;
           emit('select-router', grp.routers[0].id);
         }
         spiderfyGroup(grp);
       });
 
       markersLayer.addLayer(clusterMarker);
+    }
+  }
+
+  function applyInitialMapView(groups: LocationGroup[]): void {
+    if (!mapInstance || hasInitialAutoCentered) return;
+    // Auto-encuadre inicial sobre los nodos reales del tenant (1 o múltiples sitios)
+    try {
+      if (groups.length === 0) {
+        mapInstance.setView(getTenantHqCoords(), props.zoomLevel);
+      } else if (groups.length === 1) {
+        mapInstance.setView([groups[0].lat, groups[0].lng], Math.max(props.zoomLevel, 14));
+        hasInitialAutoCentered = true;
+      } else {
+        mapInstance.invalidateSize({ animate: false, pan: false });
+        const bounds = L.latLngBounds(groups.map((g) => [g.lat, g.lng]));
+        mapInstance.fitBounds(bounds, { padding: [50, 50], maxZoom: 15, animate: false });
+        hasInitialAutoCentered = true;
+      }
+    } catch {
+      // Ignorar en entornos sin motor de renderizado vectorial
     }
   }
 
@@ -380,23 +433,13 @@
       renderGroupMarker(grp);
     }
 
-    // Auto-encuadre sobre los nodos reales del tenant (1 o múltiples sitios)
-    try {
-      if (mapInstance && groups.length === 0) {
-        mapInstance.setView(getTenantHqCoords(), props.zoomLevel);
-      } else if (mapInstance && groups.length === 1) {
-        mapInstance.setView([groups[0].lat, groups[0].lng], Math.max(props.zoomLevel, 14));
-      } else if (mapInstance && groups.length > 1) {
-        const bounds = L.latLngBounds(groups.map((g) => [g.lat, g.lng]));
-        mapInstance.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
-      }
-    } catch {
-      // Ignorar en entornos sin motor de renderizado vectorial
-    }
+    applyInitialMapView(groups);
   }
 
   function initMap() {
     if (!mapContainer.value) return;
+    hasInitialAutoCentered = false;
+    lastSelfSelectedRouterId = null;
 
     const initialCenter =
       props.centerCoordinates &&
@@ -424,33 +467,11 @@
     // Limpiar spiderfy al hacer zoom para recalcular posiciones
     mapInstance.on('zoomstart', clearSpiderLayer);
 
-    // Asegurar que cualquier popup abierto maneje correctamente los clics
+    // Asegurar que el popup abierto no propague clics al mapa base (los listeners se atan al construir el popup)
     mapInstance.on('popupopen', (e: L.PopupEvent) => {
       const popupEl = e.popup.getElement();
       if (!popupEl) return;
       L.DomEvent.disableClickPropagation(popupEl);
-
-      const webfigBtns = popupEl.querySelectorAll<HTMLButtonElement>('.btn-popup-webfig');
-      webfigBtns.forEach((btn) => {
-        L.DomEvent.disableClickPropagation(btn);
-        btn.onclick = (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          const rId = btn.dataset.routerId;
-          if (rId) emit('open-webfig', rId);
-        };
-      });
-
-      const selectBtns = popupEl.querySelectorAll<HTMLButtonElement>('.btn-popup-select');
-      selectBtns.forEach((btn) => {
-        L.DomEvent.disableClickPropagation(btn);
-        btn.onclick = (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          const rId = btn.dataset.routerId;
-          if (rId) emit('select-router', rId);
-        };
-      });
     });
 
     // Modo selector de coordenadas
@@ -460,32 +481,6 @@
         emit('coordinates-selected', { lat: e.latlng.lat, lng: e.latlng.lng });
       }
     });
-  }
-
-  function handleContainerClick(ev: MouseEvent) {
-    const target = ev.target as HTMLElement | null;
-    if (!target) return;
-
-    const webfigBtn = target.closest('.btn-popup-webfig') as HTMLElement | null;
-    if (webfigBtn) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const rId = webfigBtn.dataset.routerId;
-      if (rId) {
-        emit('open-webfig', rId);
-      }
-      return;
-    }
-
-    const selectBtn = target.closest('.btn-popup-select') as HTMLElement | null;
-    if (selectBtn) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const rId = selectBtn.dataset.routerId;
-      if (rId) {
-        emit('select-router', rId);
-      }
-    }
   }
 
   watch(
@@ -504,8 +499,13 @@
     () => props.selectedRouterId,
     (id) => {
       if (!id || !mapInstance) return;
+      if (lastSelfSelectedRouterId === id) {
+        lastSelfSelectedRouterId = null;
+        return;
+      }
+      lastSelfSelectedRouterId = null;
       const target = props.routers.find((r) => r.id === id);
-      if (target && target.latitude !== undefined && target.longitude !== undefined) {
+      if (target && target.latitude != null && target.longitude != null) {
         mapInstance.flyTo([target.latitude, target.longitude], 15, { duration: 1 });
       }
     },
@@ -536,33 +536,27 @@
   onMounted(() => {
     if (isHeadlessTest.value) return;
     initMap();
-    if (mapContainer.value) {
-      mapContainer.value.addEventListener('click', handleContainerClick, true);
-    }
     if (typeof ResizeObserver !== 'undefined' && mapContainer.value) {
       resizeObserver = new ResizeObserver(() => {
         if (mapInstance) {
-          mapInstance.invalidateSize();
+          mapInstance.invalidateSize({ animate: false, pan: false });
         }
       });
       resizeObserver.observe(mapContainer.value);
     }
-    setTimeout(() => {
+    setManagedTimeout(() => {
       if (mapInstance) {
-        mapInstance.invalidateSize();
+        mapInstance.invalidateSize({ animate: false, pan: false });
       }
     }, 150);
-    setTimeout(() => {
+    setManagedTimeout(() => {
       if (mapInstance) {
-        mapInstance.invalidateSize();
+        mapInstance.invalidateSize({ animate: false, pan: false });
       }
     }, 500);
   });
 
   onBeforeUnmount(() => {
-    if (mapContainer.value) {
-      mapContainer.value.removeEventListener('click', handleContainerClick, true);
-    }
     if (resizeObserver) {
       resizeObserver.disconnect();
       resizeObserver = null;
@@ -638,6 +632,7 @@
     background-color: var(--pin-color, #22d3ee);
     opacity: 0.35;
     animation: pin-pulsate 2s infinite ease-out;
+    pointer-events: none;
   }
 
   /* Pin para Múltiples Equipos en la Misma Ubicación (Co-ubicados) */

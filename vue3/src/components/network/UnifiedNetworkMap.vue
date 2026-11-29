@@ -56,11 +56,15 @@
   const fieldOpsStore = useFieldOpsStore();
   const nocEventsStore = useNocEventsStore();
 
-  const isHeadlessTest = computed(
-    () =>
-      typeof navigator !== 'undefined' &&
-      Boolean('webdriver' in navigator && (navigator as { webdriver?: boolean }).webdriver),
-  );
+  const isHeadlessTest = computed(() => {
+    if (import.meta.env.VITE_FORCE_MOCK_MAP === 'true') {
+      return true;
+    }
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('mockMap') === '1';
+    }
+    return false;
+  });
 
   const isIspMode = computed<boolean>(() => {
     if (authStore.tenantFeatures?.isp_module_enabled === false) return false;
@@ -79,18 +83,15 @@
       props.mode === 'wallboard',
   );
 
-  // Control RBAC: Si allowWebfig es false (modo técnico de campo), WebFig está terminantemente prohibido
+  // Control RBAC alineado con ROLE_POLICY_MATRIX: Si allowWebfig es false, WebFig está prohibido
   const canAccessWebFig = computed<boolean>(() => {
     if (!props.allowWebfig) return false;
-    const role = authStore.currentRole || authStore.user?.role || '';
-    const privileged = [
-      'SUPERADMIN_GLOBAL',
-      'TENANT_ADMIN',
-      'SUPERVISOR',
-      'SUPPORT_L3',
-      'SUPPORT_L2',
-    ];
-    return privileged.includes(role);
+    return authStore.canUseUserFeature('CONFIG_STANDARD_L1', true);
+  });
+
+  const canShowL2Topology = computed<boolean>(() => {
+    if (!authStore.isFeatureEnabled('l2_topology_enabled')) return false;
+    return !authStore.user || authStore.canUseUserFeature('TOPOLOGY_L2_CVE_SYSLOG_MCP', false);
   });
 
   // Semáforo de salud de Routers: Verde (Online), Naranja (Mantenimiento/Provisión), Rojo (Caído)
@@ -128,7 +129,7 @@
   const showRouters = ref<boolean>(props.mode === 'inventory' || props.mode === 'wallboard');
   const showBoxes = ref<boolean>(canShowBoxesLayer.value && props.mode === 'subscribers');
   const showSubscribers = ref<boolean>(props.mode === 'subscribers');
-  const showL2Links = ref<boolean>(props.mode === 'wallboard');
+  const showL2Links = ref<boolean>(props.mode === 'wallboard' && canShowL2Topology.value);
   const l2Edges = ref<TopologyEdge[]>([]);
   const activeL2Edge = ref<TopologyEdge | null>(null);
 
@@ -177,6 +178,11 @@
   let resizeObserver: ResizeObserver | null = null;
 
   async function loadL2TopologyEdges(): Promise<void> {
+    if (!canShowL2Topology.value) {
+      l2Edges.value = [];
+      showL2Links.value = false;
+      return;
+    }
     try {
       const res = await http.get<L2TopologyResponse>('/api/v1/topology/l2');
       l2Edges.value = Array.isArray(res.data?.edges) ? res.data.edges : [];
@@ -187,6 +193,10 @@
   }
 
   async function toggleL2Links(): Promise<void> {
+    if (!canShowL2Topology.value) {
+      showL2Links.value = false;
+      return;
+    }
     showL2Links.value = !showL2Links.value;
     if (showL2Links.value && l2Edges.value.length === 0) {
       await loadL2TopologyEdges();
@@ -334,7 +344,7 @@
         iconAnchor: [12, 12],
       });
 
-      const marker = L.marker(pos, { icon });
+      const marker = L.marker(pos, { icon, keyboard: false });
       attachMarkerKeyboardSupport(marker, (ev) => {
         if (ev) {
           L.DomEvent.stopPropagation(ev);
@@ -592,7 +602,7 @@
             iconAnchor: [12, 12],
           });
 
-          const marker = L.marker([grp.lat, grp.lng], { icon });
+          const marker = L.marker([grp.lat, grp.lng], { icon, keyboard: false });
           attachMarkerKeyboardSupport(marker, () => {
             clearSpiderLayer();
             activeRouter.value = r;
@@ -622,7 +632,7 @@
             iconAnchor: [14, 14],
           });
 
-          const marker = L.marker([grp.lat, grp.lng], { icon });
+          const marker = L.marker([grp.lat, grp.lng], { icon, keyboard: false });
           attachMarkerKeyboardSupport(marker, () => {
             activeLocationGroup.value = grp;
             activeRouter.value = null;
@@ -693,7 +703,7 @@
           iconAnchor: [12, 12],
         });
 
-        const marker = L.marker([lat, lng], { icon });
+        const marker = L.marker([lat, lng], { icon, keyboard: false });
         attachMarkerKeyboardSupport(marker, () => {
           activeBox.value = b;
           activeRouter.value = null;
@@ -775,7 +785,7 @@
           iconAnchor: [11, 11],
         });
 
-        const marker = L.marker([lat, lng], { icon });
+        const marker = L.marker([lat, lng], { icon, keyboard: false });
         attachMarkerKeyboardSupport(marker, async () => {
           const clickedId = s.id;
           activeSubscriber.value = s;
@@ -1000,6 +1010,7 @@
         </button>
 
         <button
+          v-if="canShowL2Topology"
           id="btn-layer-l2-links"
           type="button"
           class="btn-layer-toggle btn-layer-l2"

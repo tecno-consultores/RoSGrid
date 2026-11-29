@@ -5,6 +5,8 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
+const BACKEND_HTTP_TARGET = 'http://localhost:8000';
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -16,8 +18,12 @@ export default defineConfig({
     port: 5173,
     host: '0.0.0.0',
     proxy: {
+      '/health': {
+        target: BACKEND_HTTP_TARGET,
+        changeOrigin: true,
+      },
       '/api': {
-        target: 'http://localhost:8000',
+        target: BACKEND_HTTP_TARGET,
         changeOrigin: true,
       },
       '/ws': {

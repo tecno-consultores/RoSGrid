@@ -10,6 +10,7 @@
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import UnifiedNetworkMap from '@/components/network/UnifiedNetworkMap.vue';
 
   const router = useRouter();
@@ -17,6 +18,7 @@
   const inventoryStore = useInventoryStore();
   const authStore = useAuthStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const isIspEnabled = computed(() => authStore.isFeatureEnabled('isp_module_enabled'));
 
@@ -53,7 +55,7 @@
     device_serial: '',
     onu_mac_address: '',
     model: 'HG8310M Bridge',
-    onu_mode: 'ROUTER',
+    onu_mode: 'BRIDGE' as 'BRIDGE' | 'ROUTER',
     rx_optical_power_dbm: -19.2,
     drop_cable_meters: 65,
     latitude: authStore.tenantHqCoordinates[0],
@@ -210,10 +212,22 @@
     );
   }
 
+  function deriveOnuModeFromModel(modelName: string): 'BRIDGE' | 'ROUTER' {
+    return modelName.toUpperCase().includes('BRIDGE') ? 'BRIDGE' : 'ROUTER';
+  }
+
+  watch(
+    () => customerForm.value.model,
+    (newModel) => {
+      customerForm.value.onu_mode = deriveOnuModeFromModel(newModel);
+    },
+    { immediate: true },
+  );
+
   function showMessage(msg: string, type: 'success' | 'error' = 'success') {
     actionMessage.value = msg;
     actionStatus.value = type;
-    setTimeout(() => {
+    setManagedTimeout(() => {
       if (actionMessage.value === msg) actionMessage.value = null;
     }, 6000);
   }
@@ -381,6 +395,7 @@
       rawSerial || `MAC-${normalizedMac.replace(/[^0-9A-F]/g, '').slice(-8) || 'ONU'}`;
 
     try {
+      const derivedOnuMode = deriveOnuModeFromModel(customerForm.value.model);
       const dev = await fieldStore.registerSubscriberDevice({
         router_id: routerId,
         endpoint_identifier: customerForm.value.endpoint_identifier.trim(),
@@ -388,7 +403,7 @@
         assigned_ipv4: customerForm.value.assigned_ipv4.trim() || undefined,
         device_serial: effectiveSerial,
         onu_mac_address: normalizedMac || undefined,
-        onu_mode: customerForm.value.onu_mode === 'BRIDGE' ? 'BRIDGE' : 'ROUTER',
+        onu_mode: derivedOnuMode,
         optical_box_id: customerForm.value.optical_box_id,
         optical_box_port: Number(customerForm.value.optical_box_port),
         rx_optical_power_dbm: Number(customerForm.value.rx_optical_power_dbm),
@@ -588,6 +603,21 @@
     );
   }
 
+  function resolveSignatureCoords(
+    canvas: HTMLCanvasElement,
+    e: MouseEvent | TouchEvent,
+  ): { x: number; y: number } | null {
+    const rect = canvas.getBoundingClientRect();
+    const point = 'touches' in e ? e.touches[0] : e;
+    if (!point) return null;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return {
+      x: (point.clientX - rect.left) * scaleX,
+      y: (point.clientY - rect.top) * scaleY,
+    };
+  }
+
   // Canvas de Firma
   function startDrawing(e: MouseEvent | TouchEvent) {
     isDrawing.value = true;
@@ -596,11 +626,10 @@
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const coords = resolveSignatureCoords(canvas, e);
+    if (!coords) return;
     ctx.beginPath();
-    ctx.moveTo(clientX - rect.left, clientY - rect.top);
+    ctx.moveTo(coords.x, coords.y);
   }
 
   function draw(e: MouseEvent | TouchEvent) {
@@ -609,10 +638,9 @@
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    ctx.lineTo(clientX - rect.left, clientY - rect.top);
+    const coords = resolveSignatureCoords(canvas, e);
+    if (!coords) return;
+    ctx.lineTo(coords.x, coords.y);
     ctx.strokeStyle = '#00f3ff';
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
@@ -713,7 +741,7 @@
         tech_latitude: techGps.value?.lat ?? customerForm.value.latitude,
         tech_longitude: techGps.value?.lng ?? customerForm.value.longitude,
         customer_signature_svg: sigDataUrl,
-        notes: 'Certificación en campo con firma táctil',
+        notes: `Certificación en campo con firma táctil (ONU: ${customerForm.value.model})`,
       });
       showMessage(
         t(
@@ -1620,9 +1648,11 @@
                     @mousedown="startDrawing"
                     @mousemove="draw"
                     @mouseup="stopDrawing"
+                    @mouseleave="stopDrawing"
                     @touchstart.prevent="startDrawing"
                     @touchmove.prevent="draw"
                     @touchend.prevent="stopDrawing"
+                    @touchcancel.prevent="stopDrawing"
                   />
                   <div v-if="!hasDrawnSignature" class="signature-watermark" aria-hidden="true">
                     <span>{{

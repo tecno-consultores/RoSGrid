@@ -17,7 +17,6 @@ from src.api.deps import (
     flush_or_handle_integrity,
     get_current_user_claims,
     require_action,
-    require_roles,
 )
 from src.api.v1.audit import serialize_audit_log_record
 from src.core.audit import write_audit_log
@@ -67,13 +66,9 @@ async def _populate_tenant_counts(db: AsyncSession, tenants: list[Tenant]) -> No
         logger.debug("Conteo de cuotas de tenant omitido: %s", exc)
 
 
-@router.get(
-    "",
-    response_model=list[TenantResponse],
-    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
-)
+@router.get("", response_model=list[TenantResponse])
 async def list_tenants(
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT", allow_read_only=True)),
     db: AsyncSession = Depends(get_db_session),
 ) -> list[TenantResponse]:
     user_role = claims.get("rol")
@@ -117,6 +112,13 @@ _TENANT_ADMIN_CPU_THRESHOLD_FIELDS: frozenset[str] = frozenset(
         "cpu_warning_threshold_pct",
         "cpu_critical_threshold_pct",
         "cpu_sustained_cycles",
+    }
+)
+_TENANT_ADMIN_SELF_SERVICE_FIELDS: frozenset[str] = _TENANT_ADMIN_CPU_THRESHOLD_FIELDS | frozenset(
+    {
+        "hq_latitude",
+        "hq_longitude",
+        "default_locale",
     }
 )
 
@@ -188,21 +190,13 @@ async def get_tenant_features(
     return TenantFeaturesResponse.model_validate(features_dict)
 
 
-@router.patch(
-    "/{tenant_id}/features",
-    response_model=TenantFeaturesResponse,
-    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
-)
-@router.put(
-    "/{tenant_id}/features",
-    response_model=TenantFeaturesResponse,
-    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
-)
+@router.patch("/{tenant_id}/features", response_model=TenantFeaturesResponse)
+@router.put("/{tenant_id}/features", response_model=TenantFeaturesResponse)
 async def update_tenant_features(
     tenant_id: uuid.UUID,
     body: UpdateTenantFeaturesRequest,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantFeaturesResponse:
     user_role = claims.get("rol")
@@ -210,20 +204,25 @@ async def update_tenant_features(
     tenant = await _load_tenant_or_404(db, tenant_id)
 
     is_superadmin = user_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    is_same_tenant = str(user_tid) == str(tenant_id)
     is_initial_tenant_onboarding = (
         user_role == SystemRoleEnum.TENANT_ADMIN.value
-        and str(user_tid) == str(tenant_id)
+        and is_same_tenant
         and not bool(getattr(tenant, "onboarding_completed", False))
         and body.onboarding_completed is True
     )
     requested_fields = set(body.model_dump(exclude_unset=True).keys())
-    is_tenant_admin_cpu_only = (
+    is_tenant_admin_self_service = (
         user_role == SystemRoleEnum.TENANT_ADMIN.value
-        and str(user_tid) == str(tenant_id)
+        and is_same_tenant
         and bool(requested_fields)
-        and requested_fields <= _TENANT_ADMIN_CPU_THRESHOLD_FIELDS
+        and requested_fields
+        <= (
+            _TENANT_ADMIN_SELF_SERVICE_FIELDS
+            | ({"onboarding_completed"} if not bool(getattr(tenant, "onboarding_completed", False)) else set())
+        )
     )
-    if not is_superadmin and not is_initial_tenant_onboarding and not is_tenant_admin_cpu_only:
+    if not is_superadmin and not is_initial_tenant_onboarding and not is_tenant_admin_self_service:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo los usuarios con rol SUPERADMIN_GLOBAL pueden modificar los módulos y licencias de las empresas.",
@@ -231,9 +230,14 @@ async def update_tenant_features(
 
     before_state = extract_tenant_features(tenant)
 
-    if is_initial_tenant_onboarding and not is_tenant_admin_cpu_only:
-        # Durante el wizard inicial, TENANT_ADMIN solo puede marcar onboarding_completed=True
-        update_data = {"onboarding_completed": True}
+    if not is_superadmin:
+        # Durante el wizard inicial o ajuste propio de TENANT_ADMIN, los 19 módulos licenciables quedan inmutables
+        raw_data = body.model_dump(exclude_unset=True, exclude_none=True)
+        allowed_keys = _TENANT_ADMIN_SELF_SERVICE_FIELDS | {"onboarding_completed"}
+        update_data = {k: v for k, v in raw_data.items() if k in allowed_keys}
+        if is_initial_tenant_onboarding:
+            update_data["onboarding_completed"] = True
+        _validate_tenant_cpu_thresholds_against_existing(tenant, update_data)
     else:
         update_data = body.model_dump(exclude_unset=True, exclude_none=True)
         _validate_tenant_cpu_thresholds_against_existing(tenant, update_data)
@@ -286,15 +290,11 @@ async def update_tenant_features(
     return TenantFeaturesResponse.model_validate(response_dict)
 
 
-@router.get(
-    "/{tenant_id}/features/audit",
-    response_model=list[AuditLogResponse],
-    dependencies=[Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True))],
-)
+@router.get("/{tenant_id}/features/audit", response_model=list[AuditLogResponse])
 async def get_tenant_features_audit(
     tenant_id: uuid.UUID,
     limit: int = Query(default=20, ge=1, le=100),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("AUDIT_LOGS_QUERY", allow_read_only=True)),
     db: AsyncSession = Depends(get_db_session),
 ) -> list[AuditLogResponse]:
     """Consulta el historial WORM de modificaciones de feature flags para una empresa."""
@@ -325,15 +325,11 @@ async def get_tenant_features_audit(
     return [serialize_audit_log_record(r) for r in records]
 
 
-@router.post(
-    "/{tenant_id}/onboarding-complete",
-    response_model=TenantFeaturesResponse,
-    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
-)
+@router.post("/{tenant_id}/onboarding-complete", response_model=TenantFeaturesResponse)
 async def complete_tenant_onboarding(
     tenant_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantFeaturesResponse:
     """Marca la configuración inicial (Onboarding Wizard) del tenant como completada."""
@@ -366,6 +362,7 @@ async def complete_tenant_onboarding(
         fk_detail="Referencia inválida al actualizar la organización",
     )
     await db.refresh(tenant)
+    await invalidate_tenant_features_cache(tenant_id)
     try:
         redis = get_redis_client()
         await redis.set(f"rg:{tenant_id}:onboarding_completed", "true")
@@ -381,12 +378,11 @@ async def complete_tenant_onboarding(
     "",
     response_model=TenantResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
 )
 async def create_tenant(
     body: CreateTenantRequest,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
+    claims: dict[str, Any] = Depends(require_action("TENANT_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantResponse:
     await set_tenant_context(db, None, is_superadmin=True)
@@ -495,16 +491,12 @@ async def _apply_tenant_updates(db: AsyncSession, tenant: Tenant, update_data: d
     return before_state
 
 
-@router.patch(
-    "/{tenant_id}",
-    response_model=TenantResponse,
-    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
-)
+@router.patch("/{tenant_id}", response_model=TenantResponse)
 async def update_tenant(
     tenant_id: uuid.UUID,
     body: UpdateTenantRequest,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
+    claims: dict[str, Any] = Depends(require_action("TENANT_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantResponse:
     tenant = await _load_tenant_or_404(db, tenant_id)

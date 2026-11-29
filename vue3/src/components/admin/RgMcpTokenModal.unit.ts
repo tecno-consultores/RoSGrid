@@ -198,6 +198,13 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
   });
 
   it('permite descargar el archivo SKILL.md al hacer clic en Descargar', async () => {
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValueOnce({
+      data: new Blob(['# Skill rosgrid-noc-operator'], { type: 'text/markdown' }),
+      status: 200,
+      headers: new Headers(),
+    } as unknown as ApiResponse);
+    globalThis.URL.createObjectURL = vi.fn().mockReturnValue('blob:skill-md');
+    globalThis.URL.revokeObjectURL = vi.fn();
     const createElementSpy = vi.spyOn(document, 'createElement');
 
     const wrapper = mount(RgMcpTokenModal, {
@@ -210,7 +217,9 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     const downloadBtn = wrapper.findAll('.btn-skill-mini')[1];
     expect(downloadBtn.exists()).toBe(true);
     await downloadBtn.trigger('click');
+    await flushPromises();
 
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/mcp/skill', { responseType: 'blob' });
     expect(createElementSpy).toHaveBeenCalledWith('a');
   });
 

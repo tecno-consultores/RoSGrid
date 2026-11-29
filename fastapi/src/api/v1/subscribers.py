@@ -32,7 +32,6 @@ from src.api.deps import (
     parse_csv_commit_json_payload,
     require_action,
     require_feature,
-    require_roles,
     resolve_claim_actor,
 )
 from src.api.v1.webfig_common import _check_router_permission, _create_client_from_vault
@@ -79,6 +78,7 @@ from src.schemas.ipam import (
     SyncDhcpClientsResponse,
     _validate_csv_preview_valid_row,
     _validate_subscriber_identifier_value,
+    resolve_customer_endpoint_fallback,
 )
 from src.services.diagnostic_governor import DiagnosticGovernor
 
@@ -134,14 +134,7 @@ def get_tenant_id(claims: dict[str, Any]) -> uuid.UUID:
 )
 async def list_bandwidth_profiles(
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> list[BandwidthProfile]:
     tenant_id = get_tenant_id(claims)
     stmt = select(BandwidthProfile).where(BandwidthProfile.tenant_id == tenant_id).order_by(BandwidthProfile.name.asc())
@@ -159,7 +152,7 @@ async def create_bandwidth_profile(
     payload: BandwidthProfileCreate,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> BandwidthProfile:
     tenant_id = get_tenant_id(claims)
 
@@ -213,14 +206,7 @@ async def create_bandwidth_profile(
 async def get_bandwidth_profile(
     profile_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> BandwidthProfile:
     tenant_id = get_tenant_id(claims)
     stmt = select(BandwidthProfile).where(BandwidthProfile.id == profile_id, BandwidthProfile.tenant_id == tenant_id)
@@ -240,7 +226,7 @@ async def update_bandwidth_profile(
     payload: BandwidthProfileUpdate,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> BandwidthProfile:
     tenant_id = get_tenant_id(claims)
     stmt = select(BandwidthProfile).where(BandwidthProfile.id == profile_id, BandwidthProfile.tenant_id == tenant_id)
@@ -290,7 +276,7 @@ async def delete_bandwidth_profile(
     profile_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> None:
     tenant_id = get_tenant_id(claims)
     stmt = select(BandwidthProfile).where(BandwidthProfile.id == profile_id, BandwidthProfile.tenant_id == tenant_id)
@@ -341,13 +327,7 @@ async def generate_mikrotik_bandwidth_script(
     profile_id: uuid.UUID,
     target_ip: Optional[str] = Query("100.64.0.2", description="IP objetivo de prueba"),
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> dict[str, str]:
     """Genera sintaxis RouterOS v7 para Simple Queue y Queue Tree basada en el perfil QoS."""
     tenant_id = get_tenant_id(claims)
@@ -410,14 +390,7 @@ async def list_subscriber_devices(
     bandwidth_profile_id: Optional[uuid.UUID] = None,
     status_filter: Optional[CustomerServiceStatusEnum] = Query(None),
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> list[SubscriberDevice]:
     tenant_id = get_tenant_id(claims)
     stmt = (
@@ -463,14 +436,7 @@ async def sync_dhcp_clients(
     reset_existing: bool = Query(False, description="Eliminar clientes sincronizados no manuales antes de refrescar"),
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SyncDhcpClientsResponse:
     """Sincroniza en tiempo real clientes desde /ip/dhcp-server/lease de los routers del tenant.
     En Modo Empresa (isp_module_enabled: false): asimila todos los clientes DHCP asignando automáticamente
@@ -649,13 +615,7 @@ async def simulate_subscribers_from_dhcp(
     reset_existing: bool = Query(False, description="Eliminar clientes simulados anteriores antes de crear nuevos"),
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SimulateSubscribersResponse:
     """Asimila leases DHCP y computadoras conectadas a routers del tenant como dispositivos de abonados (ONUs).
     Asigna georreferenciación en cajas de empalme óptico (NAP) en Caracas para visualización en el mapa cartográfico.
@@ -967,14 +927,7 @@ async def create_subscriber_device(
     payload: SubscriberDeviceCreate,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SubscriberDevice:
     tenant_id = get_tenant_id(claims)
 
@@ -985,7 +938,14 @@ async def create_subscriber_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     # Identificador de endpoint técnico
-    ep_id = payload.endpoint_identifier or payload.pppoe_username or f"SUB-{uuid.uuid4().hex[:8].upper()}"
+    ep_id = payload.endpoint_identifier or payload.pppoe_username
+    if not ep_id and payload.customer_name:
+        try:
+            ep_id = resolve_customer_endpoint_fallback(payload.customer_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    if not ep_id:
+        ep_id = f"SUB-{uuid.uuid4().hex[:8].upper()}"
     serial = payload.device_serial or payload.onu_serial_number
 
     # Validar unicidad de endpoint_identifier en el mismo router
@@ -1427,12 +1387,9 @@ def _validate_subscriber_csv_row(
     )
 
 
-@subscribers_router.get(
-    "/template-csv",
-    dependencies=[Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True))],
-)
+@subscribers_router.get("/template-csv")
 async def download_subscribers_csv_template(
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> Response:
     """Descarga la plantilla CSV oficial RFC 4180 para importación masiva de clientes/abonados."""
     headers = (
@@ -1489,7 +1446,7 @@ async def _load_subscriber_csv_context(
 async def import_subscribers_csv_dry_run(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SubscriberCsvDryRunResponse:
     """Paso 1: Validación en seco de archivo CSV para carga masiva de clientes (máximo 500 filas)."""
     tenant_id = get_tenant_id(claims)
@@ -1559,7 +1516,7 @@ def _validate_commit_row_defense_in_depth(item: SubscriberCsvRowPreview) -> Cust
 async def import_subscribers_csv_commit(
     request: Request,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SubscriberCsvCommitResponse:
     """Paso 2: Confirmación e inserción transaccional de clientes validados por CSV con auditoría WORM."""
     tenant_id = get_tenant_id(claims)
@@ -1725,14 +1682,7 @@ async def get_subscriber_live_pairing_candidates(
     device_id: uuid.UUID,
     bng_router_id: Optional[uuid.UUID] = Query(default=None),
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> SubscriberLiveCandidatesResponse:
     """Consulta en vivo los Leases DHCP activos, Sesiones/Secretos PPPoE y direcciones IPAM.
     Soporta arquitecturas desacopladas donde la Caja NAP cuelga de un nodo L2 Bridge (ej. r3)
@@ -1832,14 +1782,7 @@ async def get_subscriber_live_pairing_candidates(
 async def get_subscriber_device(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> SubscriberDevice:
     tenant_id = get_tenant_id(claims)
     stmt = (
@@ -1899,14 +1842,7 @@ async def update_subscriber_device(
     payload: SubscriberDeviceUpdate,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> SubscriberDevice:
     tenant_id = get_tenant_id(claims)
     stmt = (
@@ -2129,17 +2065,6 @@ async def _discover_and_pair_live_ip_from_router(
     return discovered_ip
 
 
-_DIAGNOSTIC_ALLOWED_ROLES = (
-    SystemRoleEnum.SUPERADMIN_GLOBAL,
-    SystemRoleEnum.TENANT_ADMIN,
-    SystemRoleEnum.SUPERVISOR,
-    SystemRoleEnum.SUPPORT_L3,
-    SystemRoleEnum.SUPPORT_L2,
-    SystemRoleEnum.SUPPORT_L1,
-    SystemRoleEnum.FIELD_TECH,
-)
-
-
 def _extract_ping_stats(res: Any, expected_count: int = 2) -> tuple[bool, Optional[Decimal], Decimal]:
     if not isinstance(res, list) or not res:
         return False, None, Decimal("100.00")
@@ -2230,7 +2155,6 @@ async def _probe_extended_diagnostics(
     "/{device_id}/ping",
     response_model=SubscriberDevicePingResponse,
     dependencies=[
-        Depends(require_roles(*_DIAGNOSTIC_ALLOWED_ROLES)),
         Depends(require_action("LIVE_DIAGNOSTICS")),
     ],
 )
@@ -2512,7 +2436,7 @@ async def delete_subscriber_device(
     device_id: uuid.UUID,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING")),
 ) -> None:
     tenant_id = get_tenant_id(claims)
     stmt = select(SubscriberDevice).where(SubscriberDevice.id == device_id, SubscriberDevice.tenant_id == tenant_id)
@@ -2559,13 +2483,7 @@ def _escape_ros_script_str(val: str) -> str:
 async def generate_subscriber_mikrotik_queue_script(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.NOC_MONITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("SUBSCRIBERS_QOS_PROVISIONING", allow_read_only=True)),
 ) -> dict[str, Any]:
     """Genera el script de provisión o actualización de colas MikroTik para el abonado."""
     tenant_id = get_tenant_id(claims)

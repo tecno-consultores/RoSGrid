@@ -14,6 +14,8 @@
   import { useContextualHelp } from '@/composables/useContextualHelp';
   import { useDiagnosticsCollector } from '@/composables/useDiagnosticsCollector';
   import { useIdleSessionGuard } from '@/composables/useIdleSessionGuard';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { canAccessRouteName } from '@/router/rbacPolicy';
   import { http } from '@/api/httpClient';
   import RgCommandPalette from './RgCommandPalette.vue';
   import RgSafeModeBanner from './RgSafeModeBanner.vue';
@@ -49,8 +51,8 @@
   const userMenuRef = ref<HTMLElement | null>(null);
 
   // Reloj Global del Sistema en Barra Superior (HH:MM sin segundos, reactivo a 24h/12h)
+  const { setManagedInterval } = useManagedTimers();
   const currentHeaderTime = ref('');
-  let headerClockTimer: ReturnType<typeof setInterval> | null = null;
 
   function updateHeaderClock(): void {
     const now = new Date();
@@ -157,7 +159,7 @@
     }
     heartbeatStore.startMonitoring();
     nocStore.connectEventsWebSocket();
-    headerClockTimer = setInterval(updateHeaderClock, 1000);
+    setManagedInterval(updateHeaderClock, 1000);
     if (typeof document !== 'undefined') {
       document.addEventListener('click', onDocumentClick);
       document.addEventListener('keydown', onKeydown);
@@ -166,9 +168,6 @@
 
   onBeforeUnmount(() => {
     heartbeatStore.stopMonitoring();
-    if (headerClockTimer) {
-      clearInterval(headerClockTimer);
-    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('click', onDocumentClick);
       document.removeEventListener('keydown', onKeydown);
@@ -187,7 +186,7 @@
     if (authStore.currentRole === 'SERVICE_ACCOUNT') {
       return [];
     }
-    const items: NavItem[] = [
+    const candidates: NavItem[] = [
       {
         name: 'DashboardRoot',
         path: '/',
@@ -207,130 +206,145 @@
         icon: '📊',
         badge: nocStore.activeAlertsCount,
       },
-    ];
-
-    if (
-      authStore.isFeatureEnabled('enforce_maker_checker') &&
-      (!authStore.user ||
-        authStore.currentRole === 'AUDITOR' ||
-        authStore.canUseUserFeature('APPROVE_MAKER_CHECKER', false) ||
-        authStore.canUseUserFeature('CONFIG_STANDARD_L1', true) ||
-        authStore.canUseUserFeature('REBOOT_SHUTDOWN', true))
-    ) {
-      items.push({
+      {
         name: 'ApprovalsInbox',
         path: '/approvals',
         label: t('nav.maker_checker', 'Maker-Checker'),
         icon: '🛡️',
         badge: nocStore.pendingApprovalsCount,
-      });
-    }
-
-    if (!authStore.user || authStore.canUseUserFeature('IPAM_VRFS_PREFIXES_MGMT', false)) {
-      items.push({
+      },
+      {
         name: 'IpamManagement',
         path: '/ipam',
         label: t('nav.ipam', 'IPAM'),
         icon: '🌐',
-      });
-    }
-
-    if (
-      authStore.isFeatureEnabled('isp_module_enabled') &&
-      (!authStore.user || authStore.canUseUserFeature('SUBSCRIBERS_QOS_PROVISIONING', false))
-    ) {
-      items.push({
+      },
+      {
         name: 'SubscribersMap',
         path: '/subscribers/map',
         label: t('nav.subscribers_map', 'Mapa de Clientes'),
         icon: '📍',
-      });
-    }
-
-    if (
-      authStore.isFeatureEnabled('isp_module_enabled') &&
-      (!authStore.user || authStore.canUseUserFeature('FIELD_OPS_OPTICAL_NAP_MGMT', false))
-    ) {
-      items.push({
+      },
+      {
         name: 'FieldTechOperations',
         path: '/field-ops',
         label: t('nav.field_ops', 'Técnico de Campo'),
         icon: '🛠️',
-      });
-    }
-
-    if (
-      authStore.isFeatureEnabled('l2_topology_enabled') &&
-      (!authStore.user || authStore.canUseUserFeature('TOPOLOGY_L2_CVE_SYSLOG_MCP', false))
-    ) {
-      items.push({
+      },
+      {
         name: 'L2Topology',
         path: '/topology/l2',
         label: t('nav.l2_topology', 'Topología L2'),
         icon: '🕸️',
-      });
-    }
-
-    if (
-      authStore.isFeatureEnabled('nightly_backups_enabled') &&
-      (!authStore.user || authStore.canUseUserFeature('MANUAL_BACKUP_DIFF_GIT', false))
-    ) {
-      items.push({
+      },
+      {
         name: 'RscGitDiff',
         path: '/backups',
         label: t('nav.backups_diff', 'Respaldos Diff'),
         icon: '📦',
-      });
-    }
-
-    if (!authStore.user || authStore.canUseUserFeature('BULK_ACTIONS_UPGRADE_ROS', false)) {
-      items.push({
+      },
+      {
         name: 'BulkOperations',
         path: '/bulk-ops',
         label: t('nav.bulk_ops', 'Acciones Masivas'),
         icon: '⚡',
-      });
-    }
-
-    if (
-      !authStore.user ||
-      authStore.canUseUserFeature('USER_MANAGEMENT', false) ||
-      authStore.canUseUserFeature('VIEW_ACTIVE_SESSIONS_KILLSWITCH', false)
-    ) {
-      items.push({
+      },
+      {
         name: 'UsersAndPermissions',
         path: '/users',
         label: t('nav.users_rbac', 'Usuarios & RBAC'),
         icon: '👥',
-      });
-    }
-
-    if (authStore.currentRole === 'SUPERADMIN_GLOBAL' || authStore.currentRole === 'TENANT_ADMIN') {
-      items.push({
+      },
+      {
         name: 'TenantsManagement',
         path: '/admin/tenants',
         label: t('nav.tenants', 'Empresas (Tenants)'),
         icon: '🏢',
-      });
-    }
-
-    if (
-      !authStore.user ||
-      authStore.canUseUserFeature('ENTERPRISE_CIS_DRIFT_COMPLIANCE', false) ||
-      authStore.canUseUserFeature('ENTERPRISE_SDWAN_SLA_ROGUEDHCP', false) ||
-      authStore.canUseUserFeature('TOPOLOGY_L2_CVE_SYSLOG_MCP', false) ||
-      authStore.canUseUserFeature('AUDIT_LOGS_QUERY', false) ||
-      authStore.canUseUserFeature('WIFI_CAPSMAN_PROVISIONING', false)
-    ) {
-      items.push({
+      },
+      {
         name: 'EnterpriseCompliance',
         path: '/enterprise/compliance',
         label: t('nav.compliance', 'Flota & Seguridad'),
         icon: '🛡️',
-      });
-    }
+      },
+    ];
 
-    return items;
+    return candidates.filter((item) => canAccessRouteName(item.name, authStore, true));
+  });
+
+  interface MobileBottomItem {
+    routeName: string;
+    to: string;
+    label: string;
+    ariaLabel: string;
+    icon: string;
+  }
+
+  const mobileBottomNavItems = computed<MobileBottomItem[]>(() => {
+    const rid = currentRouterId.value;
+    const rawItems: MobileBottomItem[] = isRouterContext.value
+      ? [
+          {
+            routeName: 'RouterLiveDashboard',
+            to: `/routers/${rid}/webfig/live`,
+            label: t('webfig.tab_live_short'),
+            ariaLabel: t('shell.mobile_live_aria'),
+            icon: '📊',
+          },
+          {
+            routeName: 'InterfacesAndSfp',
+            to: `/routers/${rid}/webfig/interfaces`,
+            label: t('webfig.tab_sfp_short'),
+            ariaLabel: t('shell.mobile_sfp_aria'),
+            icon: '🔌',
+          },
+          {
+            routeName: 'PppAndQueues',
+            to: `/routers/${rid}/webfig/ppp`,
+            label: t('shell.mobile_ppp_short'),
+            ariaLabel: t('shell.mobile_ppp_aria'),
+            icon: '⚡',
+          },
+          {
+            routeName: 'LiveToolsDiagnostics',
+            to: `/routers/${rid}/webfig/tools`,
+            label: t('webfig.tab_tools_short'),
+            ariaLabel: t('shell.mobile_tools_aria'),
+            icon: '🛠️',
+          },
+        ]
+      : [
+          {
+            routeName: 'NocWallboard',
+            to: '/noc-wallboard',
+            label: t('webfig.tab_live_short'),
+            ariaLabel: t('shell.mobile_live_aria'),
+            icon: '📊',
+          },
+          {
+            routeName: 'RouterInventory',
+            to: '/inventory',
+            label: t('webfig.tab_sfp_short'),
+            ariaLabel: t('shell.mobile_sfp_aria'),
+            icon: '🔌',
+          },
+          {
+            routeName: 'ApprovalsInbox',
+            to: '/approvals',
+            label: t('shell.mobile_ppp_short'),
+            ariaLabel: t('shell.mobile_ppp_aria'),
+            icon: '⚡',
+          },
+          {
+            routeName: 'RscGitDiff',
+            to: '/backups',
+            label: t('webfig.tab_tools_short'),
+            ariaLabel: t('shell.mobile_tools_aria'),
+            icon: '🛠️',
+          },
+        ];
+
+    return rawItems.filter((item) => canAccessRouteName(item.routeName, authStore, true));
   });
 
   async function handleLogout(): Promise<void> {
@@ -687,7 +701,7 @@
 
       <!-- Área de Contenido Principal -->
       <main id="main-content" class="rg-main" tabindex="-1">
-        <div class="rg-main-content">
+        <div :key="authStore.tenantSlug || 'default'" class="rg-main-content">
           <slot></slot>
         </div>
       </main>
@@ -738,39 +752,14 @@
       :aria-label="t('shell.mobile_nav_aria')"
     >
       <router-link
-        :to="isRouterContext ? `/routers/${currentRouterId}/webfig/live` : '/noc-wallboard'"
+        v-for="mItem in mobileBottomNavItems"
+        :key="mItem.routeName"
+        :to="mItem.to"
         class="mobile-touch-item"
-        :aria-label="t('shell.mobile_live_aria')"
+        :aria-label="mItem.ariaLabel"
       >
-        <span class="touch-icon" aria-hidden="true">📊</span>
-        <span class="touch-label">{{ t('webfig.tab_live_short') }}</span>
-      </router-link>
-
-      <router-link
-        :to="isRouterContext ? `/routers/${currentRouterId}/webfig/interfaces` : '/inventory'"
-        class="mobile-touch-item"
-        :aria-label="t('shell.mobile_sfp_aria')"
-      >
-        <span class="touch-icon" aria-hidden="true">🔌</span>
-        <span class="touch-label">{{ t('webfig.tab_sfp_short') }}</span>
-      </router-link>
-
-      <router-link
-        :to="isRouterContext ? `/routers/${currentRouterId}/webfig/ppp` : '/approvals'"
-        class="mobile-touch-item"
-        :aria-label="t('shell.mobile_ppp_aria')"
-      >
-        <span class="touch-icon" aria-hidden="true">⚡</span>
-        <span class="touch-label">{{ t('shell.mobile_ppp_short') }}</span>
-      </router-link>
-
-      <router-link
-        :to="isRouterContext ? `/routers/${currentRouterId}/webfig/tools` : '/backups'"
-        class="mobile-touch-item"
-        :aria-label="t('shell.mobile_tools_aria')"
-      >
-        <span class="touch-icon" aria-hidden="true">🛠️</span>
-        <span class="touch-label">{{ t('webfig.tab_tools_short') }}</span>
+        <span class="touch-icon" aria-hidden="true">{{ mItem.icon }}</span>
+        <span class="touch-label">{{ mItem.label }}</span>
       </router-link>
 
       <button

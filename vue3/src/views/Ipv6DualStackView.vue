@@ -203,7 +203,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -250,7 +250,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -299,7 +299,7 @@
     if (!confirm(t('webfig.ipv6.confirm_delete_server', { name: String(item.name || '') }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -345,7 +345,7 @@
     if (!confirm(t('webfig.ipv6.confirm_delete_pool', { name: String(item.name || '') }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted

@@ -29,10 +29,14 @@ def _extract_router_host(api_base_url: str | None) -> str:
 
 
 def _normalize_interface_name(name: str) -> str:
-    """Normaliza nombres compuestos de RouterOS (ej. 'ether3,bridge-anillo' o 'bridge-anillo/ether3') al identificador físico base."""
+    """Normaliza nombres compuestos de RouterOS (ej. 'ether3,bridge-anillo' o 'bridge-anillo/sfp-sfpplus1') al identificador físico base."""
     if not name:
         return "unknown"
-    m = re.search(r"(ether\d+|sfp\d+|qsfp\d+|wlan\d+)", name, re.IGNORECASE)
+    m = re.search(
+        r"(ether\d+|sfp-sfpplus\d+|sfp28-\d+|qsfpplus\d+|qsfp28-\d+|sfp\d+|qsfp\d+|wlan\d+|wifi\d+)",
+        name,
+        re.IGNORECASE,
+    )
     if m:
         return m.group(1).lower()
     return name.split(",")[0].split("/")[-1].strip().lower()
@@ -67,8 +71,12 @@ def _extract_poe_status(neighbor: dict[str, Any], poe_map: dict[str, Any]) -> tu
     local_if = _normalize_interface_name(neighbor.get("interface", ""))
     poe_info = poe_map.get(local_if, {})
     is_delivering = poe_info.get("poe-out-status") == "delivering-power"
-    power = float(poe_info.get("poe-out-power", 0.0)) if is_delivering else None
-    return is_delivering, power
+    if not is_delivering:
+        return False, None
+    raw_power = str(poe_info.get("poe-out-power") or "").strip()
+    m_pwr = re.search(r"[-+]?\d+(?:\.\d+)?", raw_power)
+    power = float(m_pwr.group(0)) if m_pwr else 0.0
+    return True, power
 
 
 def _process_single_neighbor(

@@ -54,8 +54,10 @@ qa-dast:
 
 qa-chaos:
 	@echo "💥 Ejecutando Ingeniería del Caos (Pumba + Prometheus + Locust)..."
-	@bash -c 'trap "docker compose --project-directory \"$(PROJECT_DIR)\" -f \"$(COMPOSE_FILE)\" --profile chaos down -v >/dev/null 2>&1 || true" EXIT; \
-		docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" --profile chaos up --abort-on-container-exit'
+	@bash -c 'trap "docker compose --project-directory \"$(PROJECT_DIR)\" -f \"$(COMPOSE_FILE)\" --profile chaos down -v --remove-orphans >/dev/null 2>&1 || true" EXIT; \
+		docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" up -d --wait --wait-timeout 90 uv-cache-init rosgrid-db rosgrid-redis api && \
+		docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" --profile chaos up -d --no-deps pumba prometheus && \
+		docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" --profile chaos run --rm --no-deps -T stress_test'
 
 qa-all: qa-lint qa-unit qa-integration qa-bdd qa-mutation
 	@echo "✅ Pipeline QA Backend (FastAPI RoSGrid) completado exitosamente."

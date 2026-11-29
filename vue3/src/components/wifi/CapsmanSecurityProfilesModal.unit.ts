@@ -5,6 +5,7 @@
 import type { Mock } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import CapsmanSecurityProfilesModal from './CapsmanSecurityProfilesModal.vue';
 import { http } from '@/api/httpClient';
 
@@ -35,6 +36,7 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
   ];
 
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.clearAllMocks();
   });
 

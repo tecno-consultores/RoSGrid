@@ -12,17 +12,18 @@
     onDeactivated,
     watch,
   } from 'vue';
-  import { useRoute } from 'vue-router';
+  import { onBeforeRouteLeave, useRoute } from 'vue-router';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useLiveTelemetryStore } from '@/stores/useLiveTelemetryStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useAuthStore } from '@/stores/useAuthStore';
-  import { http } from '@/api/httpClient';
+  import { http, resolveWsUrl } from '@/api/httpClient';
   import type { RouterItem, TelemetryPoint } from '@/types';
   import RouterContextHeader from '@/components/webfig/RouterContextHeader.vue';
   import RouterSidebarMenu from '@/components/webfig/RouterSidebarMenu.vue';
   import { useContextualHelp } from '@/composables/useContextualHelp';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
 
   const route = useRoute();
   const webFigStore = useWebFigStore();
@@ -31,14 +32,16 @@
   const authStore = useAuthStore();
   const { openHelp, currentHelpEntry } = useContextualHelp();
   const { t } = useI18n();
+  const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
 
   const isMobileSidebarOpen = ref(false);
   const routerId = computed(() => String(route.params.routerId || ''));
 
   let wsInstance: WebSocket | null = null;
-  let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let wsReconnectTimer: ManagedTimerHandle | null = null;
   let wsReconnectAttempts = 0;
   let isUnmounting = false;
+  let routerFetchAbortController: AbortController | null = null;
   const isTelemetryWsConnected = ref(false);
 
   const currentRouter = computed<RouterItem | null>(() => {
@@ -54,14 +57,21 @@
 
   async function loadRouterData() {
     if (!routerId.value) return;
+    if (routerFetchAbortController) {
+      routerFetchAbortController.abort();
+    }
+    const controller = new AbortController();
+    routerFetchAbortController = controller;
     try {
-      const res = await http.get<RouterItem>(`/api/v1/inventory/routers/${routerId.value}`);
-      if (res.data) {
+      const res = await http.get<RouterItem>(`/api/v1/inventory/routers/${routerId.value}`, {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted && res.data) {
         webFigStore.setCurrentRouter(res.data);
         inventoryStore.updateRouter(res.data);
       }
     } catch {
-      // Si falla la consulta, no se inyectan datos simulados
+      // Si falla o se aborta la consulta, no se inyectan datos simulados
     }
   }
 
@@ -71,11 +81,7 @@
 
     if (typeof window !== 'undefined' && 'WebSocket' in window) {
       try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = window.location.host;
-        wsInstance = new WebSocket(
-          `${protocol}//${host}/ws/v1/routers/${routerId.value}/live-telemetry`,
-        );
+        wsInstance = new WebSocket(resolveWsUrl(`/ws/v1/routers/${routerId.value}/live-telemetry`));
 
         wsInstance.onmessage = (event) => {
           try {
@@ -88,12 +94,20 @@
             ) {
               let totalRx = 0;
               let totalTx = 0;
+              const interfacesTrafficMap = new Map<string, { rxBps: number; txBps: number }>();
               if (Array.isArray(data.interfaces)) {
                 for (const iface of data.interfaces) {
-                  totalRx += Number(iface.rx_bps || iface.rxBps || 0);
-                  totalTx += Number(iface.tx_bps || iface.txBps || 0);
+                  const rxVal = Number(iface.rx_bps || iface.rxBps || 0);
+                  const txVal = Number(iface.tx_bps || iface.txBps || 0);
+                  totalRx += rxVal;
+                  totalTx += txVal;
+                  const ifaceName = typeof iface.name === 'string' ? iface.name : '';
+                  if (ifaceName) {
+                    interfacesTrafficMap.set(ifaceName, { rxBps: rxVal, txBps: txVal });
+                  }
                 }
               }
+              const interfacesTraffic = Object.fromEntries(interfacesTrafficMap);
               const freeMemPct = Number(
                 data.system?.free_memory_pct ??
                   data.freeMemoryPct ??
@@ -107,9 +121,10 @@
                 rxBps: data.rxBps !== undefined ? Number(data.rxBps) : totalRx,
                 txBps: data.txBps !== undefined ? Number(data.txBps) : totalTx,
                 temperatureC:
-                  data.system?.temperature_c !== undefined
+                  data.system?.temperature_c != null
                     ? Math.round(Number(data.system.temperature_c))
-                    : data.temperatureC,
+                    : (data.temperatureC ?? null),
+                ...(interfacesTrafficMap.size > 0 ? { interfacesTraffic } : {}),
               };
               liveTelemetryStore.pushTelemetryPoint(normalizedPoint);
             }
@@ -139,7 +154,7 @@
             const baseDelay = Math.min(30000, 1000 * Math.pow(2, wsReconnectAttempts));
             const jitter = Math.floor(Math.random() * 400);
             wsReconnectAttempts += 1;
-            wsReconnectTimer = setTimeout(() => {
+            wsReconnectTimer = setManagedTimeout(() => {
               connectTelemetryWebSocket();
             }, baseDelay + jitter);
           }
@@ -151,10 +166,8 @@
   }
 
   function disconnectTelemetryWebSocket() {
-    if (wsReconnectTimer) {
-      clearTimeout(wsReconnectTimer);
-      wsReconnectTimer = null;
-    }
+    clearManagedTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
     if (wsInstance) {
       wsInstance.onclose = null;
       if (typeof wsInstance.close === 'function') {
@@ -186,8 +199,37 @@
     { immediate: true },
   );
 
+  function handleBeforeUnload(ev: BeforeUnloadEvent): void {
+    if (webFigStore.isSafeModeActive) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  }
+
+  onBeforeRouteLeave((to) => {
+    if (webFigStore.isSafeModeActive && !to.path.includes(`/routers/${routerId.value}/webfig`)) {
+      const proceed =
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(
+              t(
+                'webfig.safemode_leave_confirm',
+                'Safe Mode (60s) está activo con cambios sin confirmar. ¿Salir de esta consola WebFig?',
+              ),
+            )
+          : true;
+      if (!proceed) return false;
+    }
+    return true;
+  });
+
   onMounted(() => {
     isUnmounting = false;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', handleBeforeUnload);
+    }
+    if (inventoryStore.routers.length === 0) {
+      void inventoryStore.fetchRouters();
+    }
   });
 
   onActivated(() => {
@@ -203,6 +245,13 @@
 
   onBeforeUnmount(() => {
     isUnmounting = true;
+    if (routerFetchAbortController) {
+      routerFetchAbortController.abort();
+      routerFetchAbortController = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    }
     disconnectTelemetryWebSocket();
     liveTelemetryStore.resetChartsBuffer();
     if (!webFigStore.isSafeModeActive) {
@@ -263,7 +312,10 @@
 
         <router-view v-slot="{ Component }">
           <keep-alive :max="5">
-            <component :is="Component" :key="`${routerId}:${String(route.name)}`" />
+            <component
+              :is="Component"
+              :key="`${routerId}:${String(route.name)}:${String(route.params.rosPath || '')}`"
+            />
           </keep-alive>
         </router-view>
       </div>

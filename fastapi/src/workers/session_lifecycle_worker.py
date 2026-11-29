@@ -16,6 +16,22 @@ from src.redis_layer.sessions import sweep_expired_closing_sessions
 logger = logging.getLogger("session-lifecycle-worker")
 
 
+async def _prune_empty_closing_tenant(redis: object, tenant_id: str) -> None:
+    """Elimina de rg:closing_tenants_set los tenants cuya cola ZSET de cierre quedó vacía."""
+    zset_key = f"rg:{tenant_id}:closing_sessions_zset"
+    remaining: int | None = None
+    if hasattr(redis, "zcard"):
+        res = await redis.zcard(zset_key)
+        if isinstance(res, int):
+            remaining = res
+    elif hasattr(redis, "zrange"):
+        members = await redis.zrange(zset_key, 0, 0)
+        if isinstance(members, list):
+            remaining = len(members)
+    if remaining == 0 and hasattr(redis, "srem"):
+        await redis.srem("rg:closing_tenants_set", tenant_id)
+
+
 async def sweep_all_tenants_closing_sessions() -> int:
     """Explora todas las colas de cierre por tenant en KeyDB y purga las expiradas."""
     redis = get_redis_client()
@@ -54,6 +70,7 @@ async def sweep_all_tenants_closing_sessions() -> int:
                     len(purged),
                     purged,
                 )
+            await _prune_empty_closing_tenant(redis, tenant_id)
     except Exception as exc:
         logger.error("Error durante barrido de ciclo de vida de sesiones: %s", exc)
 

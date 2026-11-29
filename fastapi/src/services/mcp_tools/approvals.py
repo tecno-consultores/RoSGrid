@@ -3,6 +3,8 @@
 
 """Constructores y persistencia de solicitudes Maker-Checker (AWAITING_APPROVAL) para tools mutantes MCP."""
 
+import json
+import logging
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
@@ -27,6 +29,7 @@ from src.models.operations import (
     ApprovalStatusEnum,
     CriticalActionTypeEnum,
 )
+from src.redis_layer.client import get_redis_client
 from src.services.mcp_tools.catalog import (
     ALLOWED_MCP_PROPOSE_HTTP_METHODS,
     RESERVED_MCP_PAYLOAD_KEYS,
@@ -38,6 +41,46 @@ from src.services.mcp_tools.security import (
     verify_mcp_routers_access,
     verify_tenant_resource_ownership,
 )
+
+logger = logging.getLogger(__name__)
+
+
+async def _publish_canonical_maker_checker_requested(
+    *,
+    tenant_id: uuid.UUID,
+    approval_id: uuid.UUID,
+    summary: str,
+    router_id: uuid.UUID | None,
+) -> None:
+    """Publica MAKER_CHECKER_REQUESTED en KeyDB Pub/Sub bajo Contrato 10 después del commit."""
+    try:
+        redis = get_redis_client()
+        if not redis or not hasattr(redis, "publish"):
+            return
+        now_iso = datetime.now(UTC).isoformat()
+        payload = {
+            "id": str(uuid.uuid4()),
+            "type": "MAKER_CHECKER_REQUESTED",
+            "event": "MAKER_CHECKER_REQUESTED",
+            "event_name": "MAKER_CHECKER_REQUESTED",
+            "tenant_id": str(tenant_id),
+            "router_id": str(router_id) if router_id else None,
+            "approval_request_id": str(approval_id),
+            "severity": "WARNING",
+            "message": summary,
+            "status": "PENDING",
+            "timestamp": now_iso,
+            "timestamp_iso": now_iso,
+            "payload": {
+                "approval_request_id": str(approval_id),
+                "summary": summary,
+                "status": "PENDING",
+                "severity": "WARNING",
+            },
+        }
+        await redis.publish(f"rg:pubsub:events:{tenant_id}", json.dumps(payload))
+    except Exception as exc:
+        logger.debug("No se pudo publicar MAKER_CHECKER_REQUESTED en Pub/Sub: %s", exc)
 
 
 async def create_mcp_approval_request(
@@ -87,11 +130,21 @@ async def create_mcp_approval_request(
     )
     db.add(req)
     await db.flush()
+    if hasattr(db, "commit"):
+        await db.commit()
+    effective_approval_id = req.id or req_id
     if publish_event_fn is not None:
         await publish_event_fn(
             tenant_id=tenant_id,
             event_name="MAKER_CHECKER_REQUESTED",
-            approval_id=req.id or req_id,
+            approval_id=effective_approval_id,
+            summary=req.summary,
+            router_id=router_id,
+        )
+    else:
+        await _publish_canonical_maker_checker_requested(
+            tenant_id=tenant_id,
+            approval_id=effective_approval_id,
             summary=req.summary,
             router_id=router_id,
         )

@@ -58,19 +58,19 @@
     }
   }
 
-  function initNodePositions(): void {
+  function initNodePositions(forceReset = false): void {
     if (!topologyData.value || topologyData.value.nodes.length === 0) return;
     const nodes = topologyData.value.nodes;
     const canvas = canvasRef.value;
-    const width = canvas ? canvas.clientWidth : 800;
-    const height = canvas ? canvas.clientHeight : 600;
+    const width = (canvas ? canvas.clientWidth : 0) || 800;
+    const height = (canvas ? canvas.clientHeight : 0) || 600;
     const centerX = width / 2;
     const centerY = height / 2;
     const radius = Math.min(width, height) * 0.38;
 
     // Organizar jerárquicamente o en círculo
     nodes.forEach((node, idx) => {
-      if (node.x === undefined || node.y === undefined) {
+      if (forceReset || node.x === undefined || node.y === undefined) {
         const angle = (idx / nodes.length) * 2 * Math.PI;
         // Los PSE tienden al centro superior, las hojas abajo
         if (node.is_pse) {
@@ -136,14 +136,64 @@
     return value || fallback;
   }
 
+  interface TopologyThemeCache {
+    bgSurface: string;
+    bgCanvas: string;
+    statusInfo: string;
+    statusWarning: string;
+    statusOnline: string;
+    statusCritical: string;
+    accentCyan: string;
+    accentSubtle: string;
+    borderPanel: string;
+    borderGrid: string;
+    textPrimary: string;
+    textSecondary: string;
+    textMuted: string;
+  }
+
+  const themeCache = ref<TopologyThemeCache>({
+    bgSurface: '#111827',
+    bgCanvas: '#0B0F19',
+    statusInfo: '#38BDF8',
+    statusWarning: '#FACC15',
+    statusOnline: '#10B981',
+    statusCritical: '#EF4444',
+    accentCyan: '#22D3EE',
+    accentSubtle: 'rgba(34, 211, 238, 0.25)',
+    borderPanel: '#334155',
+    borderGrid: 'rgba(30, 41, 59, 0.4)',
+    textPrimary: '#F8FAFC',
+    textSecondary: '#E2E8F0',
+    textMuted: '#94A3B8',
+  });
+
+  function refreshThemeCache(): void {
+    themeCache.value = {
+      bgSurface: getThemeToken('--rg-bg-surface', '#111827'),
+      bgCanvas: getThemeToken('--rg-bg-canvas', '#0B0F19'),
+      statusInfo: getThemeToken('--rg-status-info', '#38BDF8'),
+      statusWarning: getThemeToken(THEME_STATUS_WARNING, '#FACC15'),
+      statusOnline: getThemeToken('--rg-status-online', '#10B981'),
+      statusCritical: getThemeToken('--rg-status-critical', '#EF4444'),
+      accentCyan: getThemeToken('--rg-accent-cyan', '#22D3EE'),
+      accentSubtle: getThemeToken('--rg-accent-subtle', 'rgba(34, 211, 238, 0.25)'),
+      borderPanel: getThemeToken('--rg-border-panel', '#334155'),
+      borderGrid: getThemeToken('--rg-border-grid', 'rgba(30, 41, 59, 0.4)'),
+      textPrimary: getThemeToken('--rg-text-primary', '#F8FAFC'),
+      textSecondary: getThemeToken('--rg-text-secondary', '#E2E8F0'),
+      textMuted: getThemeToken('--rg-text-muted', '#94A3B8'),
+    };
+  }
+
   function drawEdgePoeBadge(
     ctx: CanvasRenderingContext2D,
     watts: number,
     midX: number,
     midY: number,
   ): void {
-    const bgSurface = getThemeToken('--rg-bg-surface', '#111827');
-    const warnText = getThemeToken(THEME_STATUS_WARNING, '#FACC15');
+    const bgSurface = themeCache.value.bgSurface;
+    const warnText = themeCache.value.statusWarning;
     ctx.fillStyle = bgSurface;
     ctx.fillRect(midX - 28, midY - 10, 56, 18);
     ctx.strokeStyle = warnText;
@@ -174,14 +224,10 @@
     ctx.lineTo(dx, dy);
 
     if (edge.is_poe_delivering) {
-      ctx.strokeStyle = isSelected
-        ? getThemeToken('--rg-status-info', '#38BDF8')
-        : getThemeToken(THEME_STATUS_WARNING, '#FACC15');
+      ctx.strokeStyle = isSelected ? themeCache.value.statusInfo : themeCache.value.statusWarning;
       ctx.lineWidth = isSelected ? 3.5 : 2.5;
     } else {
-      ctx.strokeStyle = isSelected
-        ? getThemeToken('--rg-accent-cyan', '#22D3EE')
-        : getThemeToken('--rg-border-panel', '#334155');
+      ctx.strokeStyle = isSelected ? themeCache.value.accentCyan : themeCache.value.borderPanel;
       ctx.lineWidth = isSelected ? 3 : 1.5;
     }
     ctx.stroke();
@@ -200,55 +246,45 @@
     const y = node.y ?? 0;
     const isOnline = node.status === 'ONLINE';
     const radius = node.is_pse ? 32 : 28;
-
-    const surfaceColor = getThemeToken('--rg-bg-surface', '#111827');
-    const canvasColor = getThemeToken('--rg-bg-canvas', '#0B0F19');
-    const cyanColor = getThemeToken('--rg-accent-cyan', '#22D3EE');
-    const warningColor = getThemeToken(THEME_STATUS_WARNING, '#F59E0B');
-    const borderColor = getThemeToken('--rg-border-panel', '#334155');
-    const onlineColor = getThemeToken('--rg-status-online', '#10B981');
-    const criticalColor = getThemeToken('--rg-status-critical', '#EF4444');
-    const textPrimary = getThemeToken('--rg-text-primary', '#F8FAFC');
-    const textSecondary = getThemeToken('--rg-text-secondary', '#E2E8F0');
-    const textMuted = getThemeToken('--rg-text-muted', '#94A3B8');
+    const c = themeCache.value;
 
     if (isSelected) {
       ctx.beginPath();
       ctx.arc(x, y, radius + 6, 0, 2 * Math.PI);
-      ctx.fillStyle = getThemeToken('--rg-accent-subtle', 'rgba(34, 211, 238, 0.25)');
+      ctx.fillStyle = c.accentSubtle;
       ctx.fill();
     }
 
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, 2 * Math.PI);
-    ctx.fillStyle = surfaceColor;
+    ctx.fillStyle = c.bgSurface;
     ctx.fill();
 
-    ctx.strokeStyle = isSelected ? cyanColor : node.is_pse ? warningColor : borderColor;
+    ctx.strokeStyle = isSelected ? c.accentCyan : node.is_pse ? c.statusWarning : c.borderPanel;
     ctx.lineWidth = node.is_pse ? 2.5 : 2;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(x + radius * 0.7, y - radius * 0.7, 5, 0, 2 * Math.PI);
-    ctx.fillStyle = isOnline ? onlineColor : criticalColor;
+    ctx.fillStyle = isOnline ? c.statusOnline : c.statusCritical;
     ctx.fill();
-    ctx.strokeStyle = canvasColor;
+    ctx.strokeStyle = c.bgCanvas;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = node.is_pse ? warningColor : textSecondary;
+    ctx.fillStyle = node.is_pse ? c.statusWarning : c.textSecondary;
     ctx.font = '14px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(node.is_pse ? '⚡' : '🔀', x, y - 2);
 
-    ctx.fillStyle = textPrimary;
+    ctx.fillStyle = c.textPrimary;
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillText(node.ros_identity || node.display_name, x, y + radius + 4);
 
-    ctx.fillStyle = textMuted;
+    ctx.fillStyle = c.textMuted;
     ctx.font = '9px "JetBrains Mono", monospace';
     ctx.fillText(node.ip_address, x, y + radius + 18);
   }
@@ -308,7 +344,7 @@
 
   function drawTacticalGrid(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     const gridSize = 40;
-    ctx.strokeStyle = getThemeToken('--rg-border-grid', 'rgba(30, 41, 59, 0.4)');
+    ctx.strokeStyle = themeCache.value.borderGrid;
     ctx.lineWidth = 0.5;
 
     const startX = -panOffset.value.x / zoomLevel.value;
@@ -456,7 +492,7 @@
   function resetZoomAndPan(): void {
     zoomLevel.value = 1.0;
     panOffset.value = { x: 0, y: 0 };
-    initNodePositions();
+    initNodePositions(true);
     requestDraw();
   }
 
@@ -464,19 +500,34 @@
     router.push(`/routers/${routerId}/webfig/live`);
   }
 
+  let canvasResizeObserver: ResizeObserver | null = null;
+
   onMounted(() => {
+    refreshThemeCache();
     loadTopology();
     window.addEventListener('resize', requestDraw);
+    const target = canvasRef.value?.parentElement || canvasRef.value;
+    if (target && typeof ResizeObserver !== 'undefined') {
+      canvasResizeObserver = new ResizeObserver(() => {
+        requestDraw();
+      });
+      canvasResizeObserver.observe(target);
+    }
   });
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', requestDraw);
+    if (canvasResizeObserver) {
+      canvasResizeObserver.disconnect();
+      canvasResizeObserver = null;
+    }
     if (animationFrameId !== null) {
       cancelAnimationFrame(animationFrameId);
     }
   });
 
   watch([searchQuery, onlyPoeFilter, () => themeStore.theme], () => {
+    refreshThemeCache();
     requestDraw();
   });
 </script>
@@ -562,12 +613,19 @@
       <canvas
         ref="canvasRef"
         class="topology-canvas"
+        role="img"
+        :aria-label="
+          t('l2_topology.canvas_aria', 'Diagrama interactivo de topología física Layer 2')
+        "
         @mousedown="handleMouseDown"
         @mousemove="handleMouseMove"
         @mouseup="handleMouseUp"
         @mouseleave="handleMouseUp"
         @wheel="handleWheel"
       ></canvas>
+      <div v-if="!loading && filteredNodes.length === 0" class="topo-empty-state" role="status">
+        {{ t('l2_topology.empty_state', 'No hay nodos Layer 2 disponibles para mostrar.') }}
+      </div>
 
       <!-- Panel Lateral de Detalles de Selección -->
       <aside
@@ -870,6 +928,19 @@
 
   .topology-canvas:active {
     cursor: grabbing;
+  }
+
+  .topo-empty-state {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    color: var(--rg-text-muted, #94a3b8);
+    font-size: 0.9rem;
+    padding: 1rem;
+    text-align: center;
   }
 
   .detail-drawer {

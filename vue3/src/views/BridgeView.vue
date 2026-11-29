@@ -7,8 +7,10 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
-  import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
@@ -62,8 +64,10 @@
 
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
-  const webFigStore = useWebFigStore();
+  const authStore = useAuthStore();
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWrite = computed(() => canWriteWebFig('L1_OPERATIONS', authStore, true));
 
   const activeTab = ref<'bridges' | 'ports' | 'vlans' | 'hosts'>('bridges');
   const isLoading = ref(false);
@@ -276,13 +280,13 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge`,
-        newBridge.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_bridge'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/interfaces/bridge`, newBridge.value),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_bridge_created', { name: newBridge.value.name });
       isCreateBridgeModalOpen.value = false;
       newBridge.value = {
@@ -293,9 +297,7 @@
       };
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_create_bridge');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_create_bridge'));
     } finally {
       isLoading.value = false;
     }
@@ -305,20 +307,21 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports`,
-        newPort.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_port'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports`,
+            newPort.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_port_added', { bridge: newPort.value.bridge });
       isCreatePortModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_add_port');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_add_port'));
     } finally {
       isLoading.value = false;
     }
@@ -342,20 +345,21 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/${encodeURIComponent(editingBridgeId.value)}`,
-        editBridgeForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge_edit')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_bridge_edit'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/${encodeURIComponent(editingBridgeId.value)}`,
+            editBridgeForm.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_bridge_updated', { name: editBridgeForm.value.name });
       isEditBridgeModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_bridge');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_update_bridge'));
     } finally {
       isLoading.value = false;
     }
@@ -403,18 +407,19 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/${encodeURIComponent(bridge.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_bridge_delete')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_bridge_delete'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/${encodeURIComponent(bridge.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_bridge_deleted', { name: bridge.name });
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_delete_bridge');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_delete_bridge'));
     } finally {
       isLoading.value = false;
     }
@@ -440,13 +445,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports/${encodeURIComponent(editingPortId.value)}`,
-        editPortForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port_edit')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_port_edit'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports/${encodeURIComponent(editingPortId.value)}`,
+            editPortForm.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_port_updated', {
             iface: editPortForm.value.interface,
             bridge: editPortForm.value.bridge,
@@ -454,9 +462,7 @@
       isEditPortModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_port');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_update_port'));
     } finally {
       isLoading.value = false;
     }
@@ -470,21 +476,22 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports/${encodeURIComponent(port.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_port_delete')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_port_delete'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/ports/${encodeURIComponent(port.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_port_deleted', {
             iface: port.interface,
             bridge: port.bridge,
           });
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_delete_port');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_delete_port'));
     } finally {
       isLoading.value = false;
     }
@@ -508,20 +515,21 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans/${encodeURIComponent(editingVlanId.value)}`,
-        editVlanForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_edit')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_vlan_edit'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans/${encodeURIComponent(editingVlanId.value)}`,
+            editVlanForm.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_vlan_updated', { vlanIds: editVlanForm.value.vlan_ids });
       isEditVlanModalOpen.value = false;
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.bridge.err_update_vlan');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_update_vlan'));
     } finally {
       isLoading.value = false;
     }
@@ -545,13 +553,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans`,
-        newVlan.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_vlan_create'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans`,
+            newVlan.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_vlan_created', {
             vlanIds: newVlan.value.vlan_ids,
             bridge: newVlan.value.bridge,
@@ -567,17 +578,7 @@
       };
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.bridge.err_create_vlan');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_create_vlan'));
     } finally {
       isLoading.value = false;
     }
@@ -591,26 +592,19 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans/${vlan.id}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_vlan_delete')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_vlan_delete'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/bridge/vlans/${encodeURIComponent(vlan.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_vlan_deleted', { vlanIds: vlan.vlan_ids || '' });
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.bridge.err_delete_vlan');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_delete_vlan'));
     } finally {
       isLoading.value = false;
     }
@@ -638,13 +632,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/vlan`,
-        newInterfaceVlan.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.bridge.mc_iface_vlan_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.bridge.mc_iface_vlan_create'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/vlan`,
+            newInterfaceVlan.value,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.bridge.msg_iface_vlan_created', {
             name: newInterfaceVlan.value.name,
             vlanId: newInterfaceVlan.value.vlan_id,
@@ -659,17 +656,7 @@
       };
       loadData(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.bridge.err_create_iface_vlan');
+      errorMessage.value = extractGovernanceError(err, t('webfig.bridge.err_create_iface_vlan'));
     } finally {
       isLoading.value = false;
     }
@@ -729,7 +716,7 @@
 
       <div class="header-actions">
         <button
-          v-if="activeTab === 'bridges'"
+          v-if="canWrite && activeTab === 'bridges'"
           type="button"
           class="btn-primary"
           @click="isCreateBridgeModalOpen = true"
@@ -737,7 +724,7 @@
           {{ t('webfig.bridge.btn_create_bridge') }}
         </button>
         <button
-          v-if="activeTab === 'ports'"
+          v-if="canWrite && activeTab === 'ports'"
           type="button"
           class="btn-primary"
           @click="isCreatePortModalOpen = true"
@@ -745,7 +732,7 @@
           {{ t('webfig.bridge.btn_add_port') }}
         </button>
         <button
-          v-if="activeTab === 'vlans'"
+          v-if="canWrite && activeTab === 'vlans'"
           type="button"
           class="btn-primary"
           @click="openCreateVlanModal"
@@ -753,7 +740,7 @@
           {{ t('webfig.bridge.btn_define_vlan') }}
         </button>
         <button
-          v-if="activeTab === 'vlans'"
+          v-if="canWrite && activeTab === 'vlans'"
           type="button"
           class="btn-secondary"
           @click="openCreateInterfaceVlanModal"
@@ -826,7 +813,7 @@
           row-key="id"
         >
           <template #actions="{ row }">
-            <div class="row-actions">
+            <div v-if="canWrite" class="row-actions">
               <button
                 type="button"
                 class="btn-table-action"
@@ -858,7 +845,7 @@
           row-key="id"
         >
           <template #actions="{ row }">
-            <div class="row-actions">
+            <div v-if="canWrite" class="row-actions">
               <button
                 type="button"
                 class="btn-table-action"
@@ -890,7 +877,7 @@
           row-key="id"
         >
           <template #actions="{ row }">
-            <div class="row-actions">
+            <div v-if="canWrite" class="row-actions">
               <button
                 type="button"
                 class="btn-table-action"

@@ -14,10 +14,12 @@
   import { useRoute } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import type { RouterSyslogResponse, SyslogEvent, SyslogTemplateResponse } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
 
@@ -80,9 +82,9 @@
   function copyTemplateToClipboard(): void {
     if (!syslogTemplate.value) return;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(syslogTemplate.value.template_content);
+      navigator.clipboard.writeText(syslogTemplate.value.template_content).catch(() => {});
       copiedToClipboard.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         copiedToClipboard.value = false;
       }, 3000);
     }

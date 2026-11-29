@@ -18,19 +18,29 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def get_sync_db_url() -> str:
-    sync_url = os.environ.get("ROSGRID_SYNC_DATABASE_URL")
-    if sync_url:
-        return sync_url
-    db_url = os.environ.get(
-        "ROSGRID_DATABASE_URL", "postgresql://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
-    )
+def _normalize_sync_url(raw_url: str) -> str:
+    if raw_url.startswith("postgres://"):
+        raw_url = "postgresql://" + raw_url[len("postgres://") :]
     try:
         import psycopg  # noqa: F401
 
-        return db_url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
+        if raw_url.startswith("postgresql+asyncpg://"):
+            return "postgresql+psycopg://" + raw_url[len("postgresql+asyncpg://") :]
+        if raw_url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + raw_url[len("postgresql://") :]
+        return raw_url
     except ImportError:
-        return db_url.replace("postgresql+asyncpg://", "postgresql://")
+        return raw_url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+def get_sync_db_url() -> str:
+    sync_url = os.environ.get("ROSGRID_SYNC_DATABASE_URL")
+    if sync_url:
+        return _normalize_sync_url(sync_url)
+    db_url = os.environ.get(
+        "ROSGRID_DATABASE_URL", "postgresql://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid"
+    )
+    return _normalize_sync_url(db_url)
 
 
 def run_migrations_offline() -> None:

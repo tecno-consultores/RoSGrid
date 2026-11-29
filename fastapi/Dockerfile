@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-FROM sinfallas/base-python-uv:3.15
+# --- Etapa 1: Construcción determinista de dependencias de producción (--no-dev) ---
+FROM sinfallas/base-python-uv:3.15 AS builder
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-cache --compile-bytecode --no-install-project
+
+# --- Etapa 2: Runtime Endurecido Non-Root (UID 10001) ---
+FROM sinfallas/base-python-uv:3.15 AS runtime
 
 ARG BUILD_DATE="unknown"
 LABEL org.opencontainers.image.title="RoSGrid Backend API & Workers" \
@@ -23,19 +32,17 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     if ! getent group 10001 >/dev/null; then groupadd -g 10001 rosgrid; fi && \
     if ! id -u 10001 >/dev/null 2>&1; then useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin rosgrid; fi && \
-    mkdir -p /var/lib/rosgrid/backups && \
-    chown -R 10001:10001 /app /var/lib/rosgrid
+    chown -R 10001:10001 /app
 
-# Copiar archivos de configuración y código fuente
+# Copiar entorno virtual limpio (--no-dev) y artefactos de aplicación
+COPY --from=builder --chown=10001:10001 /app/.venv /app/.venv
 COPY --chown=10001:10001 pyproject.toml uv.lock alembic.ini ./
 COPY --chown=10001:10001 migrations ./migrations
 COPY --chown=10001:10001 scripts ./scripts
 COPY --chown=10001:10001 src ./src
 
-# Sincronizar e instalar todas las dependencias de producción con uv respetando uv.lock
 USER 10001:10001
-RUN chmod +x /app/scripts/*.sh /app/scripts/*.py && \
-    uv sync --frozen --no-dev --compile-bytecode
+RUN chmod +x /app/scripts/*.sh /app/scripts/*.py
 
 EXPOSE 8000
 

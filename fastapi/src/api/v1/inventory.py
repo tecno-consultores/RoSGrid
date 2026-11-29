@@ -39,7 +39,6 @@ from src.api.deps import (
     get_current_user_claims,
     parse_csv_commit_json_payload,
     require_action,
-    require_roles,
 )
 from src.api.v1.inventory_helpers import (
     apply_router_scalar_updates,
@@ -208,7 +207,7 @@ async def list_network_roles(
 async def create_custom_network_role(
     payload: CustomNetworkRoleCreate,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CustomNetworkRoleItem:
     """Crea un rol de red personalizado para la empresa (exclusivo SuperAdmin y TenantAdmin)."""
@@ -266,7 +265,7 @@ async def create_custom_network_role(
 async def delete_custom_network_role(
     role_name: str,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> None:
     """Elimina un rol de red personalizado de la empresa."""
@@ -483,17 +482,7 @@ async def list_routers(
 )
 async def sync_router_syslog(
     router_id: uuid.UUID,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.INVENTORY_MANAGER,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("TOPOLOGY_L2_CVE_SYSLOG_MCP", allow_read_only=True)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> RouterResponse:
     """Verifica y sincroniza activamente la presencia y configuración de Syslog en el router."""
@@ -630,15 +619,7 @@ async def _commit_or_conflict(db: AsyncSession) -> None:
 async def create_router(
     payload: CreateRouterRequest,
     request: Request,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> RouterResponse:
     """Registra un nuevo router MikroTik, almacena credenciales cifradas y realiza TOFU."""
@@ -700,12 +681,14 @@ async def create_router(
 
     if payload.connect_and_discover_now:
         host = extract_host_from_target(payload.api_base_url)
+        use_ssl = not payload.api_base_url.strip().lower().startswith("http://")
         async with MikrotikRestClient(
             host=host,
             port=payload.api_port,
             username=payload.api_username,
             password=payload.api_password,
             timeout=5.0,
+            use_ssl=use_ssl,
         ) as client:
             await perform_discovery(client, new_router)
 
@@ -777,15 +760,7 @@ async def get_router(
 async def update_router(
     router_id: uuid.UUID,
     payload: UpdateRouterRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
     request: Request = None,  # type: ignore[assignment]
 ) -> RouterResponse:
@@ -910,14 +885,7 @@ async def _ensure_router_has_no_dependents(db: AsyncSession, tenant_id: uuid.UUI
 )
 async def delete_router(
     router_id: uuid.UUID,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
     request: Request = None,  # type: ignore[assignment]
 ) -> None:
@@ -969,15 +937,7 @@ async def delete_router(
 )
 async def sync_discovery(
     router_id: uuid.UUID,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
     request: Request = None,  # type: ignore[assignment]
 ) -> RouterResponse:
@@ -1003,6 +963,7 @@ async def sync_discovery(
     ).decode("utf-8")
 
     host = extract_host_from_target(r.api_base_url)
+    use_ssl = not str(r.api_base_url).strip().lower().startswith("http://")
     async with MikrotikRestClient(
         host=host,
         port=r.api_port,
@@ -1010,6 +971,7 @@ async def sync_discovery(
         password=raw_pass,
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
         timeout=8.0,
+        use_ssl=use_ssl,
     ) as client:
         try:
             await perform_discovery(client, r)
@@ -1071,12 +1033,7 @@ async def repin_ssl(
     router_id: uuid.UUID,
     payload: RePinSSLRequest,
     request: Request,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> dict[str, Any]:
     """Autoriza un nuevo certificado SSL autofirmado (Re-Pin TOFU) tras validar 2FA TOTP."""
@@ -1103,7 +1060,11 @@ async def repin_ssl(
 
     clean_totp = str(payload.totp_code).strip()
     if not pyotp.TOTP(secret).verify(clean_totp, valid_window=1):
-        raise HTTPException(status_code=401, detail="Código 2FA TOTP inválido o expirado")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Código 2FA TOTP inválido o expirado",
+            headers={"X-Auth-Error-Code": "STEP_UP_2FA_INVALID"},
+        )
 
     was_initialized = (
         redis_client_mod._redis_client is not None or get_redis_client is not redis_client_mod.get_redis_client
@@ -1111,12 +1072,13 @@ async def repin_ssl(
     redis = get_redis_client()
     if hasattr(redis, "set"):
         try:
-            replay_key = f"rg:{tenant_id}:totp_used:{user.id}:{clean_totp}"
+            replay_key = f"rg:totp_used:{user.id}:{clean_totp}"
             was_unused = await redis.set(replay_key, "1", nx=True, ex=90)
             if was_unused is False:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Código 2FA TOTP ya utilizado recientemente (anti-replay)",
+                    headers={"X-Auth-Error-Code": "STEP_UP_2FA_INVALID"},
                 )
         except HTTPException:
             raise
@@ -1164,14 +1126,16 @@ repin_ssl_legacy_alias = repin_ssl
 
 
 @router.get("/template-csv")
-async def download_inventory_csv_template() -> Response:
+async def download_inventory_csv_template(
+    _claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV", allow_read_only=True)),
+) -> Response:
     """Descarga la plantilla CSV oficial RFC 4180 para importación masiva de routers."""
     headers = (
         "display_name,ip_address,api_port,ros_username,ros_password,network_role,serial_number,latitude,longitude,tags"
     )
-    sample1 = 'CCR2004-Edge-Norte,192.168.10.1,8728,api_admin,ClaveSegura123!,EDGE_BGP,HE4011ABC123,10.4806,-66.9036,"core;zona-norte"'
+    sample1 = 'CCR2004-Edge-Norte,192.168.10.1,443,api_admin,ClaveSegura123!,EDGE_BGP,HE4011ABC123,10.4806,-66.9036,"core;zona-norte"'
     sample2 = (
-        'RB5009-Tower-Sur,192.168.20.1,8728,api_admin,SuperClave987!,TOWER_AP,RB5009XYZ789,10.4850,-66.9100,"torre;sur"'
+        'RB5009-Tower-Sur,192.168.20.1,443,api_admin,SuperClave987!,TOWER_AP,RB5009XYZ789,10.4850,-66.9100,"torre;sur"'
     )
     content = f"\ufeff{headers}\r\n{sample1}\r\n{sample2}\r\n"
     return Response(
@@ -1191,15 +1155,7 @@ async def download_inventory_csv_template() -> Response:
 )
 async def import_csv_dry_run(
     file: UploadFile = File(...),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CsvDryRunResponse:
     """Paso 1: Validación en seco de archivo CSV para onboarding masivo (máximo 500 filas)."""
@@ -1278,15 +1234,7 @@ async def import_csv_dry_run(
 )
 async def import_csv_commit(
     request: Request,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.INVENTORY_MANAGER,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("ROUTER_INVENTORY_CSV")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CsvCommitResponse:
     """Paso 2: Confirmación e inserción transaccional de routers validados por CSV."""
@@ -1357,12 +1305,14 @@ async def import_csv_commit(
 
         try:
             host = extract_host_from_target(item.api_base_url)
+            use_ssl = not str(item.api_base_url).strip().lower().startswith("http://")
             async with MikrotikRestClient(
                 host=host,
                 port=item.api_port,
                 username=item.api_username,
                 password=item.api_password,
                 timeout=5.0,
+                use_ssl=use_ssl,
             ) as client:
                 await perform_discovery(client, r)
         except Exception as exc:

@@ -17,10 +17,14 @@ dist-ssr/
 .eslintcache
 **/.eslintcache/
 
-# Pruebas, Cobertura, Mutación y E2E
+# Pruebas, Cobertura, Mutación, QA y E2E
 test/
 tests/
 e2e/
+scripts/
+src/**/*.unit.ts
+src/**/*.spec.ts
+src/**/*.test.ts
 coverage/
 **/coverage/
 .stryker-tmp/
@@ -42,8 +46,20 @@ lhci-reports/
 **/.lhcache/
 target/
 test/target/
+docker-compose*.yml
+Makefile
+playwright.real.config.ts
+stryker.conf.json
+vitest.config.ts
+lighthouserc.cjs
+.eslintrc*
+.eslintignore
+.prettierrc
 
 # Documentación, datos de monitoreo y análisis AST
+docs/
+*.md
+**/*.md
 graphify-out/
 **/graphify-out/
 prometheus_data/

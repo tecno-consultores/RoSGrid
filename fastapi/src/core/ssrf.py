@@ -350,20 +350,32 @@ async def is_safe_outbound_url_async(
         return False
 
 
-def _parse_smtp_port_and_host(host: str, port: int, allow_localhost_fallback: bool) -> tuple[str | None, bool]:
-    """Valida puerto y estructura básica de host SMTP; retorna (host_limpio, bypass_localhost)."""
+def _parse_smtp_port_and_host(host: str, port: int, allow_localhost_fallback: bool) -> tuple[str | None, bool, int]:
+    """Valida puerto y estructura básica de host SMTP; retorna (host_limpio, bypass_localhost, puerto)."""
     try:
         port_int = int(port)
     except (TypeError, ValueError):
-        return None, False
-    if port_int not in ALLOWED_SMTP_PORTS:
-        return None, False
+        return None, False, 0
+    is_whitelisted_e2e_smtp = port_int == 1025 and bool(settings.outbound_allowed_cidrs_list)
+    if port_int not in ALLOWED_SMTP_PORTS and not is_whitelisted_e2e_smtp:
+        return None, False, 0
     clean_host = _strip_ip_brackets(host)
     if allow_localhost_fallback and clean_host == "localhost":
-        return clean_host, True
+        return clean_host, True, port_int
     if not _validate_hostname_structure(clean_host):
-        return None, False
-    return clean_host, False
+        return None, False, 0
+    return clean_host, False, port_int
+
+
+def _is_smtp_ip_or_resolved_allowed(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    port_int: int,
+) -> bool:
+    if not _is_ip_safe(ip_obj, allow_private_cidrs=None):
+        return False
+    if port_int == 1025:
+        return _is_ip_allowed_by_cidrs(ip_obj, settings.outbound_allowed_cidrs_list)
+    return True
 
 
 def is_safe_smtp_target(
@@ -373,18 +385,21 @@ def is_safe_smtp_target(
     allow_localhost_fallback: bool = False,
 ) -> bool:
     """Valida que un servidor y puerto SMTP no apunten a servicios internos no autorizados."""
-    clean_host, bypass = _parse_smtp_port_and_host(host, port, allow_localhost_fallback)
+    clean_host, bypass, port_int = _parse_smtp_port_and_host(host, port, allow_localhost_fallback)
     if clean_host is None:
         return False
     if bypass:
         return True
     try:
         ip_obj = ipaddress.ip_address(clean_host)
-        return _is_ip_safe(ip_obj, allow_private_cidrs=[])
+        return _is_smtp_ip_or_resolved_allowed(ip_obj, port_int)
     except ValueError:
         try:
             infos = socket.getaddrinfo(clean_host, None, proto=socket.IPPROTO_TCP)
-            return _all_resolved_ips_safe(infos, [])
+            return all(
+                _is_smtp_ip_or_resolved_allowed(ipaddress.ip_address(str(info[4][0]).split("%")[0]), port_int)
+                for info in infos
+            )
         except OSError:
             return _allow_dns_error_fallback()
 
@@ -396,18 +411,21 @@ async def is_safe_smtp_target_async(
     allow_localhost_fallback: bool = False,
 ) -> bool:
     """Valida de forma asíncrona (sin bloquear el event loop) que un destino SMTP sea seguro frente a SSRF."""
-    clean_host, bypass = _parse_smtp_port_and_host(host, port, allow_localhost_fallback)
+    clean_host, bypass, port_int = _parse_smtp_port_and_host(host, port, allow_localhost_fallback)
     if clean_host is None:
         return False
     if bypass:
         return True
     try:
         ip_obj = ipaddress.ip_address(clean_host)
-        return _is_ip_safe(ip_obj, allow_private_cidrs=[])
+        return _is_smtp_ip_or_resolved_allowed(ip_obj, port_int)
     except ValueError:
         try:
             loop = asyncio.get_running_loop()
             infos = await loop.getaddrinfo(clean_host, None, proto=socket.IPPROTO_TCP)
-            return _all_resolved_ips_safe(infos, [])
+            return all(
+                _is_smtp_ip_or_resolved_allowed(ipaddress.ip_address(str(info[4][0]).split("%")[0]), port_int)
+                for info in infos
+            )
         except OSError:
             return _allow_dns_error_fallback()

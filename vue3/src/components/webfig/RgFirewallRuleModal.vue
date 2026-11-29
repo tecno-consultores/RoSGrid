@@ -5,8 +5,9 @@
   /* eslint-disable security/detect-object-injection, sonarjs/cognitive-complexity */
   import type { WebFigDynamic } from '@/types';
   import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
-  import { useAuthStore } from '@/stores/useAuthStore';
+  import { useAuthStore, ROLE_POLICY_MATRIX } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { evaluatePolicyAccess, type RbacAuthEvaluator } from '@/router/rbacPolicy';
   import type { FirewallRuleItem } from '@/types';
 
   const { t } = useI18n();
@@ -28,7 +29,35 @@
   const isMakerCheckerRole = computed(() => {
     try {
       const authStore = useAuthStore();
-      return ['SUPPORT_L1', 'SUPPORT_L2'].includes(String(authStore.currentRole || ''));
+      if (!authStore.currentRole && !authStore.user) return false;
+      const evaluator: RbacAuthEvaluator = authStore.user
+        ? authStore
+        : {
+            user: null,
+            currentRole: authStore.currentRole,
+            isFeatureEnabled: authStore.isFeatureEnabled,
+            canUseUserFeature: (actionKey: string, requireWrite = false): boolean => {
+              const role = authStore.currentRole;
+              if (!role || role === 'SERVICE_ACCOUNT') return false;
+              if (role === 'SUPERADMIN_GLOBAL') return true;
+              const rolePolicies = ROLE_POLICY_MATRIX[role] as Record<string, string> | undefined;
+              const level = rolePolicies?.[actionKey] ?? 'DENY';
+              if (level === 'DENY') return false;
+              if (level === 'READ_ONLY') return !requireWrite;
+              return true;
+            },
+          };
+      const canApproveMakerChecker = evaluatePolicyAccess(
+        { requiredAction: 'APPROVE_MAKER_CHECKER', requiredWrite: false },
+        evaluator,
+        false,
+      );
+      const canWriteFirewall = evaluatePolicyAccess(
+        { requiredAction: 'CRITICAL_NETWORK_ACTIONS', requiredWrite: true },
+        evaluator,
+        false,
+      );
+      return canWriteFirewall && !canApproveMakerChecker;
     } catch {
       return false;
     }
@@ -207,11 +236,14 @@
       if (val.trim()) payload[key] = val.trim();
     }
 
-    // Parámetros NAT
+    // Parámetros NAT / Redirect
     if ((action.value === 'dst-nat' || action.value === 'src-nat') && toAddresses.value.trim()) {
       payload.to_addresses = toAddresses.value.trim();
     }
-    if ((action.value === 'dst-nat' || action.value === 'src-nat') && toPorts.value.trim()) {
+    if (
+      (action.value === 'dst-nat' || action.value === 'src-nat' || action.value === 'redirect') &&
+      toPorts.value.trim()
+    ) {
       payload.to_ports = toPorts.value.trim();
     }
 
@@ -232,7 +264,6 @@
     aria-modal="true"
     aria-labelledby="rule-modal-title"
     @click.self="emit('close')"
-    @keydown="handleKeydown"
   >
     <div class="modal-card" @click.stop>
       <header class="modal-header">
@@ -394,9 +425,9 @@
             />
           </div>
 
-          <!-- Campos condicionales para Src-NAT / Dst-NAT -->
-          <template v-if="action === 'src-nat' || action === 'dst-nat'">
-            <div class="form-group">
+          <!-- Campos condicionales para Src-NAT / Dst-NAT / Redirect -->
+          <template v-if="action === 'src-nat' || action === 'dst-nat' || action === 'redirect'">
+            <div v-if="action === 'src-nat' || action === 'dst-nat'" class="form-group">
               <label for="rule-to-addr" class="form-label">
                 {{
                   action === 'src-nat'

@@ -7,7 +7,10 @@ import difflib
 import hashlib
 import logging
 import os
+import tempfile
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -18,11 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import (
     commit_or_handle_integrity,
     flush_or_handle_integrity,
+    get_client_ip,
     require_action,
-    require_roles,
 )
 from src.api.v1.webfig_common import _check_router_permission, get_router_and_client
 from src.core.audit import write_audit_log
+from src.core.config import settings
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import MikrotikRestClient
@@ -63,26 +67,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/routers/{router_id}/backups", tags=["Backups & Diff"])
 batch_backups_router = APIRouter(prefix="/backups", tags=["Backups & Diff"])
-
-_ALLOWED_BACKUP_ROLES = (
-    SystemRoleEnum.SUPERADMIN_GLOBAL,
-    SystemRoleEnum.TENANT_ADMIN,
-    SystemRoleEnum.SUPERVISOR,
-    SystemRoleEnum.SUPPORT_L3,
-    SystemRoleEnum.SUPPORT_L2,
-    SystemRoleEnum.INVENTORY_MANAGER,
-    SystemRoleEnum.AUDITOR,
-)
-
-_TRIGGER_ROLES = (
-    SystemRoleEnum.SUPERADMIN_GLOBAL,
-    SystemRoleEnum.TENANT_ADMIN,
-    SystemRoleEnum.SUPERVISOR,
-    SystemRoleEnum.SUPPORT_L3,
-    SystemRoleEnum.SUPPORT_L2,
-    SystemRoleEnum.INVENTORY_MANAGER,
-)
-
 
 _EMPTY_EXPORT_HASHES = frozenset(
     {
@@ -174,17 +158,13 @@ async def _ensure_router_exists_in_tenant(
 # ============================================================================
 
 
-@router.get(
-    "",
-    response_model=BackupListResponse,
-    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
-)
+@router.get("", response_model=BackupListResponse)
 async def list_backups(
     router_id: uuid.UUID,
-    claims: dict[str, Any] = Depends(require_roles(*_ALLOWED_BACKUP_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> BackupListResponse:
-    """Historial de respaldos del router con ventana de retención de 30 días."""
+    """Historial de respaldos del router con ventana de retención de 30 días (solo lectura)."""
     tenant_id = uuid.UUID(claims["tid"])
     user_id = uuid.UUID(claims["sub"])
     await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=False)
@@ -196,16 +176,7 @@ async def list_backups(
     )
     records = (await db.execute(stmt)).scalars().all()
 
-    valid_records: list[RouterBackup] = []
-    purged_corrupt = False
-    for r in records:
-        if r.rsc_sha256_hash in _EMPTY_EXPORT_HASHES or r.rsc_size_bytes <= 2:
-            await db.delete(r)
-            purged_corrupt = True
-        else:
-            valid_records.append(r)
-    if purged_corrupt:
-        await db.commit()
+    valid_records = [r for r in records if r.rsc_sha256_hash not in _EMPTY_EXPORT_HASHES and r.rsc_size_bytes > 2]
 
     items = [
         BackupItemResponse(
@@ -227,6 +198,20 @@ async def list_backups(
     return BackupListResponse(router_id=router_id, retention_days=30, items=items)
 
 
+@asynccontextmanager
+async def _managed_client(client: Any) -> AsyncIterator[Any]:
+    if isinstance(client, MikrotikRestClient):
+        async with client as active:
+            yield active
+        return
+    try:
+        yield client
+    finally:
+        close_fn = getattr(client, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
 async def _execute_router_backup_core(
     router_id: uuid.UUID,
     tenant_id: uuid.UUID,
@@ -241,7 +226,8 @@ async def _execute_router_backup_core(
     router_obj, client = await get_router_and_client(
         router_id, claims, db, require_write=True, required_perm_flag="can_trigger_backup"
     )
-    cleaned_rsc = await export_router_rsc(client)
+    async with _managed_client(client) as active_client:
+        cleaned_rsc = await export_router_rsc(active_client)
     rsc_hash = hashlib.sha256(cleaned_rsc.encode("utf-8")).hexdigest()
     now_utc = datetime.now(UTC)
 
@@ -326,12 +312,11 @@ async def _execute_router_backup_core(
 @router.post(
     "/trigger",
     response_model=BackupTriggerResponse,
-    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT"))],
 )
 async def trigger_backup(
     router_id: uuid.UUID,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(*_TRIGGER_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("MANUAL_BACKUP_DIFF_GIT")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> BackupTriggerResponse:
     """Dispara un respaldo manual inmediato (.rsc) con deduplicación por SHA-256."""
@@ -339,7 +324,7 @@ async def trigger_backup(
     user_id = uuid.UUID(claims["sub"])
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "operator")
     actor_role = str(claims.get("rol", SystemRoleEnum.SUPPORT_L3.value))
-    actor_ip = request.client.host if request.client else "127.0.0.1"
+    actor_ip = get_client_ip(request)
 
     _, trigger_resp = await _execute_router_backup_core(
         router_id=router_id,
@@ -357,12 +342,11 @@ async def trigger_backup(
 @batch_backups_router.post(
     "/batch-trigger",
     response_model=BatchBackupTriggerResponse,
-    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT"))],
 )
 async def trigger_batch_backups(
     body: BatchBackupTriggerRequest,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(*_TRIGGER_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("MANUAL_BACKUP_DIFF_GIT")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> BatchBackupTriggerResponse:
     """Dispara respaldos .rsc simultáneos sobre una selección de múltiples routers con deduplicación SHA-256."""
@@ -370,7 +354,7 @@ async def trigger_batch_backups(
     user_id = uuid.UUID(claims["sub"])
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "operator")
     actor_role = str(claims.get("rol", SystemRoleEnum.SUPPORT_L3.value))
-    actor_ip = request.client.host if request.client else "127.0.0.1"
+    actor_ip = get_client_ip(request)
 
     unique_ids = list(dict.fromkeys(body.router_ids))
     results: list[BatchBackupRouterResult] = []
@@ -435,16 +419,42 @@ async def trigger_batch_backups(
     )
 
 
-@router.get(
-    "/diff",
-    response_model=BackupGitDiffResponse,
-    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
-)
+def _resolve_confined_backup_path(raw_path: str) -> str:
+    """Valida y resuelve la ruta de un archivo binario .backup confinado al directorio autorizado."""
+    if not raw_path or "\x00" in raw_path:
+        raise HTTPException(
+            status_code=403,
+            detail="Ruta de respaldo binario inválida o fuera del directorio permitido",
+        )
+    if os.path.islink(raw_path):
+        raise HTTPException(status_code=403, detail="No se permiten enlaces simbólicos para respaldos binarios")
+
+    real_path = os.path.realpath(raw_path)
+    allowed_bases = [os.path.realpath(os.environ.get("ROSGRID_BACKUPS_DIR", "/var/lib/rosgrid/backups"))]
+    env = settings.ROSGRID_ENV.strip().lower()
+    if env in {"test", "qa"} or env.startswith(("test_", "qa_")):
+        allowed_bases.append(os.path.realpath(tempfile.gettempdir()))
+
+    in_allowed_dir = False
+    for base in allowed_bases:
+        try:
+            if os.path.commonpath([base, real_path]) == base and real_path != base:
+                in_allowed_dir = True
+                break
+        except ValueError:
+            continue
+
+    if not in_allowed_dir or not real_path.endswith(".backup"):
+        raise HTTPException(status_code=403, detail="Ruta de respaldo binario fuera del directorio permitido")
+    return real_path
+
+
+@router.get("/diff", response_model=BackupGitDiffResponse)
 async def get_backup_diff(
     router_id: uuid.UUID,
     base_backup_id: uuid.UUID = Query(...),
     target_backup_id: str = Query(...),
-    claims: dict[str, Any] = Depends(require_roles(*_ALLOWED_BACKUP_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> BackupGitDiffResponse:
     """Comparador visual de configuraciones estilo Git (unified_diff) entre dos respaldos o contra LIVE."""
@@ -461,9 +471,15 @@ async def get_backup_diff(
     if target_backup_id.upper() == "LIVE":
         _, client = await get_router_and_client(router_id, claims, db)
         try:
-            target_rsc = await export_router_rsc(client)
-        except Exception:
-            target_rsc = ""
+            async with _managed_client(client) as active_client:
+                target_rsc = await export_router_rsc(active_client)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"No se pudo obtener la configuración LIVE del router para comparar: {exc}",
+            ) from exc
         target_created_at = datetime.now(UTC).isoformat()
     else:
         try:
@@ -494,15 +510,12 @@ async def get_backup_diff(
     )
 
 
-@router.get(
-    "/{backup_id}/download",
-    dependencies=[Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True))],
-)
+@router.get("/{backup_id}/download")
 async def download_backup_file(
     router_id: uuid.UUID,
     backup_id: uuid.UUID,
     format: str = Query("rsc", pattern="^(rsc|backup)$"),
-    claims: dict[str, Any] = Depends(require_roles(*_ALLOWED_BACKUP_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("MANUAL_BACKUP_DIFF_GIT", allow_read_only=True)),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Response:
     """Descarga el respaldo (.rsc descifrado en texto plano o .backup binario)."""
@@ -515,12 +528,18 @@ async def download_backup_file(
         raise HTTPException(status_code=404, detail="Respaldo no encontrado")
 
     if format == "backup":
-        if not backup.binary_backup_file_path or not os.path.exists(backup.binary_backup_file_path):
+        if not backup.binary_backup_file_path:
             raise HTTPException(
                 status_code=400,
                 detail="Este punto de restauración solo contiene el script de configuración .rsc. No existe archivo binario .backup nativo para este punto.",
             )
-        with open(backup.binary_backup_file_path, "rb") as f:
+        safe_bin_path = _resolve_confined_backup_path(backup.binary_backup_file_path)
+        if not os.path.isfile(safe_bin_path):
+            raise HTTPException(
+                status_code=400,
+                detail="Este punto de restauración solo contiene el script de configuración .rsc. No existe archivo binario .backup nativo para este punto.",
+            )
+        with open(safe_bin_path, "rb") as f:
             bin_data = f.read()
         fname = f"rosgrid-backup-{router_id}-{str(backup.id)[:8]}.backup"
         return Response(

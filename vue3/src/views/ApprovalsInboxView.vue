@@ -35,14 +35,27 @@
     );
   });
 
+  const STATUS_EXECUTION_FAILED = 'APPROVED_EXECUTION_FAILED' as ApprovalRequestItem['status'];
+
   const filteredRequests = computed(() => {
     return requests.value.filter((r) => {
       if (activeTab.value === 'pending') return r.status === 'AWAITING_APPROVAL';
       if (activeTab.value === 'approved') return r.status === 'APPROVED';
-      if (activeTab.value === 'rejected') return r.status === 'REJECTED' || r.status === 'EXPIRED';
+      if (activeTab.value === 'rejected') {
+        return (
+          r.status === 'REJECTED' || r.status === 'EXPIRED' || r.status === STATUS_EXECUTION_FAILED
+        );
+      }
       return true;
     });
   });
+
+  function normalizeApprovalStatus(rawStatus: string): ApprovalRequestItem['status'] {
+    if (rawStatus === 'PENDING') return 'AWAITING_APPROVAL';
+    if (rawStatus === STATUS_EXECUTION_FAILED) return STATUS_EXECUTION_FAILED;
+    if (rawStatus.startsWith('APPROVED')) return 'APPROVED';
+    return rawStatus as ApprovalRequestItem['status'];
+  }
 
   async function loadApprovals(isPassive = false) {
     isLoading.value = true;
@@ -60,12 +73,7 @@
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       requests.value = raw.map((item: WebFigDynamic) => {
         const rawStatus = String(item.status || 'AWAITING_APPROVAL');
-        const normalizedStatus =
-          rawStatus === 'PENDING'
-            ? 'AWAITING_APPROVAL'
-            : rawStatus.startsWith('APPROVED')
-              ? 'APPROVED'
-              : (rawStatus as ApprovalRequestItem['status']);
+        const normalizedStatus = normalizeApprovalStatus(rawStatus);
         return {
           ...(item as unknown as ApprovalRequestItem),
           id: String(item.id || ''),
@@ -109,6 +117,18 @@
     return Boolean(authStore.user?.id && request.requested_by === authStore.user.id);
   }
 
+  function extractExecutionErrorMessage(
+    data: WebFigDynamic | undefined,
+    requestId: string,
+  ): string {
+    const execResult = data?.execution_result;
+    if (execResult && typeof execResult === 'object' && 'error' in execResult) {
+      const detail = String((execResult as Record<string, unknown>).error || '').trim();
+      if (detail) return detail;
+    }
+    return `Solicitud ${requestId} aprobada, pero falló su ejecución en la flota MikroTik.`;
+  }
+
   async function handleApprove(request: ApprovalRequestItem) {
     if (isSelfApproval(request)) return;
     try {
@@ -124,18 +144,31 @@
         approveBody,
         { skipAuthRefresh: true },
       );
-      request.status = 'APPROVED';
       if (res.data?.execution_result && typeof res.data.execution_result === 'object') {
         request.execution_result = res.data.execution_result as Record<string, unknown>;
       }
-      actionMessage.value = `Solicitud ${request.id} aprobada y ejecutada en la flota MikroTik.`;
       reviewComment.value = '';
       approvalTotpCode.value = '';
+      if (String(res.data?.status || '') === STATUS_EXECUTION_FAILED) {
+        request.status = STATUS_EXECUTION_FAILED;
+        const execErrorMsg = extractExecutionErrorMessage(res.data, request.id);
+        await loadApprovals();
+        actionMessage.value = '';
+        errorMessage.value = execErrorMsg;
+        setTimeout(() => {
+          errorMessage.value = '';
+        }, 4000);
+        return;
+      }
+      request.status = 'APPROVED';
+      errorMessage.value = '';
+      actionMessage.value = `Solicitud ${request.id} aprobada y ejecutada en la flota MikroTik.`;
       setTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       await loadApprovals();
     } catch (rawErr: unknown) {
+      actionMessage.value = '';
       errorMessage.value = extractApiErrorMessage(
         rawErr,
         'Error al aprobar solicitud en el servidor',

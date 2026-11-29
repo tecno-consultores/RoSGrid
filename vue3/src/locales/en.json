@@ -621,7 +621,9 @@
     "aria_weight_directive": "Weighted score for {code}",
     "aria_remediation_cmd": "Remediation command for {code}",
     "aria_enable_ssid": "Enable {name}",
-    "aria_disable_ssid": "Disable {name}"
+    "aria_disable_ssid": "Disable {name}",
+    "err_save_cis_policies": "Error saving CIS policies.",
+    "err_sync_cis_directive": "Error synchronizing CIS directive."
   },
   "enums": {
     "admin_state": {
@@ -1522,7 +1524,8 @@
       "confirm_delete": "Delete {type} interface \"{name}\"?",
       "mc_delete": "Deletion request awaiting human approval in Maker-Checker.",
       "msg_deleted": "{type} interface \"{name}\" deleted successfully.",
-      "err_delete": "Failed to delete {type} interface."
+      "err_delete": "Failed to delete {type} interface.",
+      "err_sfp_ddm": "Error fetching SFP DDM telemetry."
     },
     "ipv6": {
       "title": "IPv6 Dual Stack & Prefix Delegation (PD)",
@@ -1709,7 +1712,8 @@
       "err_save_config": "Could not save configuration on RouterOS.",
       "msg_maker_checker_del": "Deletion sent to Maker-Checker awaiting approval.",
       "msg_record_deleted": "Record deleted with Safe Mode.",
-      "err_delete_record": "Could not delete the selected record."
+      "err_delete_record": "Could not delete the selected record.",
+      "confirm_delete_msg": "Delete record {id} from the selected resource?"
     },
     "ppp_queues": {
       "col_ppp_user": "PPPoE User",
@@ -2269,7 +2273,8 @@
         "lbl_disabled": "Temporarily disable queue (disabled=yes)",
         "btn_create": "Create Simple Queue"
       }
-    }
+    },
+    "safemode_leave_confirm": "Safe Mode is active ({seconds}s remaining). Leave anyway? Uncommitted changes may roll back."
   },
   "approvals": {
     "title": "Approval Inbox — Maker-Checker",
@@ -2619,7 +2624,9 @@
     "drawer_edge_speed": "Speed:",
     "drawer_edge_proto": "Protocol:",
     "poe_active_supply": "⚡ Active PoE Power Supply",
-    "poe_measured_consumption": "Measured consumption: {watts} Watts"
+    "poe_measured_consumption": "Measured consumption: {watts} Watts",
+    "canvas_aria": "Interactive Layer 2 physical topology diagram",
+    "empty_state": "No Layer 2 nodes available to display."
   },
   "backups_diff": {
     "title": "Backup History & Difference Comparator",
@@ -2644,7 +2651,8 @@
     "keyboard_hint": "n next / p prev",
     "calculating_diff": "Calculating differences...",
     "empty_state_title": "No backups registered for this router.",
-    "empty_state_desc": "Click Create Backup Now to generate the first vault-encrypted backup (.rsc + .backup)."
+    "empty_state_desc": "Click Create Backup Now to generate the first vault-encrypted backup (.rsc + .backup).",
+    "panel_title": "Visual diff comparator"
   },
   "bulk_ops": {
     "title": "Bulk Operations & Fleet Updates",
@@ -4041,7 +4049,16 @@
     "footer_note_prefix": "You can modify these settings later under",
     "footer_note_path": "Administration → Tenants",
     "applying_btn": "⏳ Applying configuration...",
-    "start_with_profile": "Start with {profile} Profile"
+    "start_with_profile": "Start with {profile} Profile",
+    "tenant_ops_title": "Tenant Operational Parameters (CPU, HQ GPS & Locale)",
+    "cpu_warn_label": "CPU Warning Threshold (%)",
+    "cpu_crit_label": "CPU Critical Threshold (%)",
+    "cpu_cycles_label": "Sustained CPU Cycles",
+    "default_locale_label": "Tenant Default Locale",
+    "hq_lat_label": "Headquarters Latitude (HQ)",
+    "hq_lng_label": "Headquarters Longitude (HQ)",
+    "confirm_completed_label": "Mark initial onboarding as completed",
+    "save_tenant_ops": "Save Operational Parameters"
   },
   "login": {
     "reason_logged_out": "Your authenticated session has been safely closed and temporary storage cleared.",

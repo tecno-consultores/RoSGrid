@@ -7,13 +7,17 @@
   import { useRouter } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { validateStigPassword } from '@/utils/passwordPolicy';
   import type { TenantItem } from '@/types';
   import { useAuthStore } from '@/stores/useAuthStore';
 
+  const TENANTS_CHANGED_EVENT = 'rosgrid:tenants-changed';
+
   const { t } = useI18n();
   const router = useRouter();
   const authStore = useAuthStore();
+  const { setManagedTimeout } = useManagedTimers();
   const isLoading = ref(false);
   const errorMessage = ref('');
   const successMessage = ref('');
@@ -146,6 +150,9 @@
         });
         await authStore.fetchTenantFeatures();
       }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(TENANTS_CHANGED_EVENT));
+      }
       isEditModalOpen.value = false;
       successMessage.value = `Datos y cuotas de "${payload.name}" actualizados exitosamente.`;
     } catch (err: unknown) {
@@ -161,9 +168,42 @@
     router.push(`/admin/tenants/${tenant.id}/modules`);
   }
 
+  const VALID_MODULE_KEYS = new Set<string>([
+    'isp_module_enabled',
+    'bgp_looking_glass_enabled',
+    'sfp_ddm_telemetry_enabled',
+    'ipfix_analytics_enabled',
+    'enforce_maker_checker',
+    'auto_safemode_enforced',
+    'ai_mcp_integration_enabled',
+    'nightly_backups_enabled',
+    'outbound_webhooks_enabled',
+    'config_drift_monitoring_enabled',
+    'cis_audit_enabled',
+    'sdwan_orchestrator_enabled',
+    'capsman_wifi_enabled',
+    'sla_tracker_enabled',
+    'l2_topology_enabled',
+    'syslog_collector_enabled',
+    'cve_scanner_enabled',
+    'prometheus_fleet_exporter_enabled',
+    'rogue_dhcp_enabled',
+  ]);
+
   function countActiveModules(tenant: TenantItem): number {
+    const enabledKeys = new Set<string>();
     const feats = tenant.features || {};
-    return Object.values(feats).filter((v) => v === true).length;
+    for (const [k, v] of Object.entries(feats)) {
+      if (VALID_MODULE_KEYS.has(k) && v === true) {
+        enabledKeys.add(k);
+      }
+    }
+    for (const [k, v] of Object.entries(tenant as unknown as Record<string, unknown>)) {
+      if (VALID_MODULE_KEYS.has(k) && v === true) {
+        enabledKeys.add(k);
+      }
+    }
+    return enabledKeys.size;
   }
 
   async function loadTenants() {
@@ -193,8 +233,11 @@
       const newStatus = tenant.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
       await http.patch(`/api/v1/tenants/${tenant.id}`, { status: newStatus });
       tenant.status = newStatus;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(TENANTS_CHANGED_EVENT));
+      }
       successMessage.value = `Estado de "${tenant.name}" actualizado a ${newStatus}.`;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -228,8 +271,10 @@
           newTenant.value.admin_username.trim() ||
           newTenant.value.name.trim() ||
           'Administrador',
-        hq_latitude: Number(newTenant.value.hq_latitude) || 10.4806,
-        hq_longitude: Number(newTenant.value.hq_longitude) || -66.9036,
+        hq_latitude:
+          newTenant.value.hq_latitude != null ? Number(newTenant.value.hq_latitude) : 10.4806,
+        hq_longitude:
+          newTenant.value.hq_longitude != null ? Number(newTenant.value.hq_longitude) : -66.9036,
       };
       const res = await http.post<TenantItem | { tenant: TenantItem }>('/api/v1/tenants', payload);
       const created =
@@ -241,6 +286,9 @@
         tenants.value.push(created);
       }
       await loadTenants();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(TENANTS_CHANGED_EVENT));
+      }
 
       isCreateModalOpen.value = false;
       successMessage.value = `Empresa "${newTenant.value.name}" creada exitosamente.`;
@@ -270,7 +318,9 @@
 
   onMounted(() => {
     loadTenants();
-    loadBeaconStatus();
+    if (authStore.currentRole === 'SUPERADMIN_GLOBAL') {
+      loadBeaconStatus();
+    }
   });
 
   const beaconStatus = ref<{
@@ -370,7 +420,7 @@
     </header>
 
     <!-- Tarjeta Compacta: Telemetría Anónima de Instancia (Beacon) -->
-    <div class="beacon-card">
+    <div v-if="authStore.currentRole === 'SUPERADMIN_GLOBAL'" class="beacon-card">
       <div class="beacon-card__info">
         <div class="beacon-card__header">
           📡 Telemetría Anónima de Instancia (Heartbeat Beacon)

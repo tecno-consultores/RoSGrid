@@ -31,6 +31,7 @@ from src.models.core import SystemRoleEnum
 
 class ApprovalStatusEnum(str, enum.Enum):
     PENDING = "PENDING"
+    EXECUTING = "EXECUTING"
     APPROVED_AND_EXECUTED = "APPROVED_AND_EXECUTED"
     APPROVED_EXECUTION_FAILED = "APPROVED_EXECUTION_FAILED"
     REJECTED = "REJECTED"

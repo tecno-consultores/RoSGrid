@@ -93,6 +93,7 @@ vi.mock('vue-router', () => ({
     push: mockPush,
     replace: mockReplace,
   }),
+  onBeforeRouteLeave: vi.fn(),
   RouterView: { template: '<div class="router-view-stub">ROUTER_VIEW</div>' },
   RouterLink: { template: '<a><slot /></a>' },
 }));
@@ -362,15 +363,21 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     }
     vi.stubGlobal('WebSocket', MockWebSocket);
 
-    vi.spyOn(http, 'get').mockResolvedValueOnce({
-      status: 200,
-      data: {
-        id: 'r-01',
-        display_name: 'Core Router Test',
-        ip_address: '192.168.88.1',
-      },
-      headers: new Headers(),
-    });
+    vi.spyOn(http, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          id: 'r-01',
+          display_name: 'Core Router Test',
+          ip_address: '192.168.88.1',
+        },
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: [],
+        headers: new Headers(),
+      });
 
     const wrapper = mount(RouterWebFigLayout, {
       global: {
@@ -491,6 +498,69 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(wrapper.text()).toContain('Updated-Live-Display');
 
     wrapper.unmount();
+  });
+
+  it('RouterWebFigLayout — carga inventoryStore.fetchRouters al montar si routers está vacío y omite si ya existe (Scenario 130)', async () => {
+    class MockWS {
+      close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', MockWS);
+
+    const { useInventoryStore } = await import('@/stores/useInventoryStore');
+    const inventoryStore = useInventoryStore();
+
+    const routerPrimary: RouterItem = {
+      id: '01928000-0000-7000-8000-000000000001',
+      tenant_id: 't-1',
+      display_name: 'CCR2004-Core-01',
+      ros_identity: 'CCR2004-Core-01',
+      ip_address: '10.0.0.1',
+      api_port: 443,
+      ros_version: '7.16.1',
+      model: 'CCR2004',
+      is_reachable: true,
+      admin_state: 'PRODUCTION',
+      ssl_trust_status: 'TRUSTED_PINNED',
+    };
+    const routerSecondary: RouterItem = {
+      ...routerPrimary,
+      id: '01928900-aaaa-7bbb-8ccc-111122223333',
+      display_name: 'RB4011-Edge',
+      ros_identity: 'RB4011-Edge',
+      ip_address: '10.0.0.2',
+    };
+
+    const fetchRoutersSpy = vi
+      .spyOn(inventoryStore, 'fetchRouters')
+      .mockImplementation(async () => {
+        inventoryStore.setRouters([routerPrimary, routerSecondary]);
+      });
+
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: routerPrimary,
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RouterWebFigLayout, {
+      global: { stubs: { RouterView: true } },
+    });
+    await flushPromises();
+
+    expect(fetchRoutersSpy).toHaveBeenCalledTimes(1);
+    const switcher = wrapper.find('#header-router-switcher');
+    const targetOpt = switcher.find('option[value="01928900-aaaa-7bbb-8ccc-111122223333"]');
+    expect(targetOpt.exists()).toBe(true);
+    wrapper.unmount();
+
+    // Si el inventario ya está poblado antes de montar, no repite fetchRouters()
+    fetchRoutersSpy.mockClear();
+    const wrapperSecond = mount(RouterWebFigLayout, {
+      global: { stubs: { RouterView: true } },
+    });
+    await flushPromises();
+    expect(fetchRoutersSpy).not.toHaveBeenCalled();
+    wrapperSecond.unmount();
   });
 
   it('RouterLiveDashboardView — renderiza canvas determinista y cambia ventanas de tiempo', async () => {

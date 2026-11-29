@@ -799,3 +799,103 @@ async def test_simulate_subscribers_from_dhcp(
         mock_audit.assert_awaited()
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ipam_create_customer_service_customer_name_fallback_persists_static_dhcp(
+    async_client: AsyncClient, fake_redis: FakeAsyncRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.ipam.write_audit_log", mock_audit)
+
+    tenant_id = str(uuid.uuid4())
+    admin_id = str(uuid.uuid4())
+    session_admin = "sess-admin-ipam-cust"
+    await fake_redis.hset(
+        f"rg:{tenant_id}:sess:{session_admin}",
+        mapping={
+            "session_id": session_admin,
+            "user_id": admin_id,
+            "username": "noc_operator",
+            "role": SystemRoleEnum.TENANT_ADMIN.value,
+        },
+    )
+    token_admin = create_jwt_access_token(
+        admin_id, tenant_id, "test_tenant", session_admin, SystemRoleEnum.TENANT_ADMIN.value, True
+    )
+
+    mock_db = MockIpamDbSession(tenant_id)
+    app.dependency_overrides[get_tenant_db_session] = lambda: mock_db
+
+    try:
+        router_id = mock_db.routers[0].id
+
+        # 1. STATIC solo con customer_name (con espacios) persiste en endpoint_identifier y customer_name
+        resp_static = await async_client.post(
+            "/api/v1/ipam/customer-services",
+            headers=make_headers(token_admin),
+            json={
+                "router_id": str(router_id),
+                "customer_name": "E2E Real Static 123456",
+                "service_type": "STATIC",
+                "auth_backend": "LOCAL_SECRET",
+                "onu_mode": "ROUTER",
+                "device_serial": "ONU-STATIC-01",
+            },
+        )
+        assert resp_static.status_code == 201
+        static_data = resp_static.json()
+        assert static_data["endpoint_identifier"] == "E2E Real Static 123456"
+        assert static_data["customer_name"] == "E2E Real Static 123456"
+
+        resp_list = await async_client.get("/api/v1/ipam/customer-services", headers=make_headers(token_admin))
+        assert resp_list.status_code == 200
+        listed = resp_list.json()
+        assert listed[0]["customer_name"] == "E2E Real Static 123456"
+        assert listed[0]["endpoint_identifier"] == "E2E Real Static 123456"
+
+        # 2. DHCP con customer_name largo se recorta a 64 caracteres y se limpia
+        mock_db.customer_services.clear()
+        long_customer = f"  Karate-DHCP-{'X' * 80}  "
+        resp_dhcp = await async_client.post(
+            "/api/v1/ipam/customer-services",
+            headers=make_headers(token_admin),
+            json={
+                "router_id": str(router_id),
+                "customer_name": long_customer,
+                "service_type": "DHCP",
+            },
+        )
+        assert resp_dhcp.status_code == 201
+        dhcp_data = resp_dhcp.json()
+        assert len(dhcp_data["endpoint_identifier"]) == 64
+        assert dhcp_data["customer_name"] == dhcp_data["endpoint_identifier"]
+
+        # 3. customer_name en blanco cae a None si no hay endpoint_identifier ni pppoe_username
+        mock_db.customer_services.clear()
+        resp_blank = await async_client.post(
+            "/api/v1/ipam/customer-services",
+            headers=make_headers(token_admin),
+            json={
+                "router_id": str(router_id),
+                "customer_name": "   ",
+                "service_type": "STATIC",
+            },
+        )
+        assert resp_blank.status_code == 201
+        assert resp_blank.json()["endpoint_identifier"] is None
+
+        # 4. Caracteres prohibidos en fallback customer_name son rechazados con 422
+        resp_bad = await async_client.post(
+            "/api/v1/ipam/customer-services",
+            headers=make_headers(token_admin),
+            json={
+                "router_id": str(router_id),
+                "customer_name": "evil&name=victim",
+                "service_type": "STATIC",
+            },
+        )
+        assert resp_bad.status_code == 422
+        mock_audit.assert_awaited()
+    finally:
+        app.dependency_overrides.clear()

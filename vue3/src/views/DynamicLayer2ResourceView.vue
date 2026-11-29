@@ -15,9 +15,12 @@
   import { useRoute } from 'vue-router';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useLayer2ColumnProfiles } from '@/composables/useLayer2ColumnProfiles';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import { getPresetsForRosPath, type Layer2TemplatePreset } from '@/data/layer2PresetsCatalog';
   import type {
     TableColumn,
@@ -31,6 +34,7 @@
   import RgLayer2RpcActionModal from '@/components/webfig/RgLayer2RpcActionModal.vue';
   import RgLayer2QueryBuilder from '@/components/webfig/RgLayer2QueryBuilder.vue';
   import RgLayer2RscExportDiffModal from '@/components/webfig/RgLayer2RscExportDiffModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   type Layer2ColumnSchema = Layer2ResourceResponse['columns_schema'][number];
 
@@ -69,11 +73,15 @@
 
   const route = useRoute();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const routerId = computed(() => String(route.params.routerId || ''));
   const rosPath = computed(() => String(route.params.rosPath || 'mpls'));
+  const authStore = useAuthStore();
   const webFigStore = useWebFigStore();
   const inventoryStore = useInventoryStore();
   const columnProfiles = useLayer2ColumnProfiles();
+  const tenantSlugKey = computed(() => authStore.tenantSlug || 'default');
+  const canWrite = computed(() => canWriteWebFig('WEBFIG_L2_UNIVERSAL', authStore, true));
 
   const isLoading = ref(false);
   const resourceData = ref<Layer2ResourceResponse>({
@@ -172,7 +180,7 @@
       label: col.label,
       sortable: true,
       formatter: (row: Record<string, unknown>) => {
-        const val = row[col.key];
+        const val = Object.entries(row).find(([k]) => k === col.key)?.[1];
         if (typeof val === 'boolean') return val ? 'true' : 'false';
         const rawStr = String(val ?? '');
         if (rawStr.length > MAX_CELL_CHARS) {
@@ -197,7 +205,7 @@
 
   function showSuccessBanner(msg: string) {
     successMessage.value = msg;
-    setTimeout(() => {
+    setManagedTimeout(() => {
       successMessage.value = '';
     }, 4000);
   }
@@ -223,7 +231,7 @@
 
   function handleSaveColumnProfile() {
     const activeKeys = visibleSchemaColumns.value.map((c) => c.key);
-    columnProfiles.saveColumnProfile(rosPath.value, activeKeys);
+    columnProfiles.saveColumnProfile(rosPath.value, activeKeys, tenantSlugKey.value);
     customSelectedKeys.value = [...activeKeys];
     showSuccessBanner(
       t('webfig.layer2.msg_profile_saved', { count: activeKeys.length, path: rosPath.value }),
@@ -231,7 +239,7 @@
   }
 
   function handleResetColumnProfile() {
-    columnProfiles.clearColumnProfile(rosPath.value);
+    columnProfiles.clearColumnProfile(rosPath.value, tenantSlugKey.value);
     customSelectedKeys.value = [];
     compactColumnsMode.value = true;
     showSuccessBanner(t('webfig.layer2.msg_profile_reset', { path: rosPath.value }));
@@ -246,7 +254,7 @@
     errorMessage.value = '';
     selectedRowIds.value = [];
     compactColumnsMode.value = true;
-    customSelectedKeys.value = columnProfiles.loadSavedColumns(rosPath.value);
+    customSelectedKeys.value = columnProfiles.loadSavedColumns(rosPath.value, tenantSlugKey.value);
     try {
       const query = forceRefresh ? '?refresh=true' : '';
       const [res, rpcRes] = await Promise.all([
@@ -550,9 +558,24 @@
     }
   }
 
-  async function handleDeleteRecord(row: Record<string, unknown>) {
+  const pendingDeleteRow = ref<Record<string, unknown> | null>(null);
+  const isDeletingRecord = ref(false);
+
+  function handleDeleteRecord(row: Record<string, unknown>) {
     const recId = getRecordId(row);
     if (!recId) return;
+    pendingDeleteRow.value = row;
+  }
+
+  async function confirmDeleteRecord() {
+    const row = pendingDeleteRow.value;
+    if (!row) return;
+    const recId = getRecordId(row);
+    if (!recId) {
+      pendingDeleteRow.value = null;
+      return;
+    }
+    isDeletingRecord.value = true;
     try {
       const res = await http.delete(
         `/api/v1/routers/${routerId.value}/webfig/layer2/resource/${rosPath.value}/${encodeURIComponent(recId)}`,
@@ -567,6 +590,9 @@
       loadResource(true);
     } catch (err: unknown) {
       errorMessage.value = extractApiErrorMessage(err, t('webfig.layer2.err_delete_record'));
+    } finally {
+      isDeletingRecord.value = false;
+      pendingDeleteRow.value = null;
     }
   }
 
@@ -684,16 +710,18 @@
         </button>
 
         <!-- Spec 54 — 27.16.2: Acciones RPC a Nivel de Menú -->
-        <button
-          v-for="rpc in menuRpcActions"
-          :id="`btn-rpc-menu-${rpc.action}`"
-          :key="rpc.action"
-          type="button"
-          class="btn-rpc-menu"
-          @click="openRpcActionModal(rpc, null)"
-        >
-          {{ rpc.icon }} {{ rpc.label }}
-        </button>
+        <template v-if="canWrite">
+          <button
+            v-for="rpc in menuRpcActions"
+            :id="`btn-rpc-menu-${rpc.action}`"
+            :key="rpc.action"
+            type="button"
+            class="btn-rpc-menu"
+            @click="openRpcActionModal(rpc, null)"
+          >
+            {{ rpc.icon }} {{ rpc.label }}
+          </button>
+        </template>
 
         <!-- Spec 54 — 27.16.6: Exportación Contextual .rsc y Diff -->
         <button
@@ -706,7 +734,7 @@
         </button>
 
         <button
-          v-if="!resourceData.is_singleton"
+          v-if="canWrite && !resourceData.is_singleton"
           type="button"
           class="btn-primary"
           :disabled="isPackageNotInstalled"
@@ -846,7 +874,7 @@
 
     <!-- Spec 54 — 27.16.5: Barra Flotante de Operaciones por Lote bajo Ventana Única Safe Mode 60s -->
     <div
-      v-if="!resourceData.is_singleton && selectedRowIds.length > 0"
+      v-if="canWrite && !resourceData.is_singleton && selectedRowIds.length > 0"
       id="layer2-bulk-bar"
       class="layer2-bulk-bar font-tabular"
       role="region"
@@ -933,7 +961,7 @@
         @select-row="openEditModal"
       >
         <template #actions="{ row }">
-          <div class="row-actions">
+          <div v-if="canWrite" class="row-actions">
             <!-- Spec 54 — 27.16.2: Acciones RPC Contextuales por Fila -->
             <button
               v-for="rpc in rowRpcActions"
@@ -999,7 +1027,7 @@
           </div>
         </div>
 
-        <button type="submit" class="btn-primary">
+        <button v-if="canWrite" type="submit" class="btn-primary">
           {{ t('webfig.layer2.save_safemode_btn') }}
         </button>
       </form>
@@ -1119,6 +1147,21 @@
       :is-loading="isExportLoading"
       @close="isExportModalOpen = false"
       @refresh="handleOpenExportModal"
+    />
+
+    <RgConfirmModal
+      :is-open="pendingDeleteRow !== null"
+      :title="t('webfig.layer2.delete_aria')"
+      :message="
+        t('webfig.layer2.confirm_delete_msg', {
+          id: pendingDeleteRow ? getRecordId(pendingDeleteRow) : '',
+          path: rosPath,
+        })
+      "
+      variant="danger"
+      :is-loading="isDeletingRecord"
+      @confirm="confirmDeleteRecord"
+      @cancel="pendingDeleteRow = null"
     />
   </div>
 </template>

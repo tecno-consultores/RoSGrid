@@ -7,6 +7,7 @@
   import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
@@ -52,6 +53,7 @@
   const { t } = useI18n();
   const authStore = useAuthStore();
   const inventoryStore = useInventoryStore();
+  const { setManagedTimeout } = useManagedTimers();
 
   type TabType =
     | 'drift'
@@ -83,14 +85,22 @@
       flag: 'cis_audit_enabled',
       actionKey: 'ENTERPRISE_CIS_DRIFT_COMPLIANCE',
     },
-    { id: 'cves', actionKey: 'TOPOLOGY_L2_CVE_SYSLOG_MCP' },
+    {
+      id: 'cves',
+      flag: 'cve_scanner_enabled',
+      actionKey: 'TOPOLOGY_L2_CVE_SYSLOG_MCP',
+    },
     { id: 'audit', actionKey: 'AUDIT_LOGS_QUERY' },
     {
       id: 'sdwan',
       flag: 'sdwan_orchestrator_enabled',
       actionKey: 'ENTERPRISE_SDWAN_SLA_ROGUEDHCP',
     },
-    { id: 'switching', actionKey: 'ENTERPRISE_SDWAN_SLA_ROGUEDHCP' },
+    {
+      id: 'switching',
+      flag: 'rogue_dhcp_enabled',
+      actionKey: 'ENTERPRISE_SDWAN_SLA_ROGUEDHCP',
+    },
     {
       id: 'sla',
       flag: 'sla_tracker_enabled',
@@ -250,8 +260,11 @@
           profile: cisPoliciesConfig.value.profile,
           rules: cisPoliciesConfig.value.rules,
         });
-      } catch (err) {
-        console.debug('Error sincronizando regla CIS:', err);
+      } catch (err: unknown) {
+        errorMessage.value = extractComplianceError(
+          err,
+          t('enterprise.err_sync_cis_directive', 'Error sincronizando directiva CIS.'),
+        );
       }
     }
   }
@@ -639,20 +652,16 @@
     (routers) => {
       if (routers && routers.length > 0 && !selectedRouterId.value) {
         selectedRouterId.value = routers[0].id;
-        loadTabData();
       }
     },
     { immediate: true },
   );
 
-  watch(selectedRouterId, () => {
-    if (selectedRouterId.value) {
+  watch([selectedRouterId, activeTab], ([newRouterId, newTab], [oldRouterId, oldTab]) => {
+    if (!newRouterId) return;
+    if (newRouterId !== oldRouterId || newTab !== oldTab) {
       loadTabData();
     }
-  });
-
-  watch(activeTab, () => {
-    loadTabData();
   });
 
   async function loadDriftTab() {
@@ -670,8 +679,8 @@
     try {
       const res = await http.get<CisPoliciesConfigResponse>('/api/v1/compliance/cis-policies');
       cisPoliciesConfig.value = res.data;
-      selectedCisProfile.value = res.data.profile;
-      editingPolicies.value = JSON.parse(JSON.stringify(res.data.rules));
+      selectedCisProfile.value = res.data?.profile || 'CORPORATE';
+      editingPolicies.value = JSON.parse(JSON.stringify(res.data?.rules || []));
     } catch (err) {
       console.error('Error cargando políticas CIS:', err);
     }
@@ -710,14 +719,17 @@
       cisPoliciesConfig.value = res.data;
       showCisPolicyModal.value = false;
       successMessage.value = t('enterprise.msg_cis_policies_saved');
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
       if (selectedRouterId.value) {
         await loadCisTab();
       }
-    } catch (err) {
-      console.error('Error guardando políticas CIS:', err);
+    } catch (err: unknown) {
+      errorMessage.value = extractComplianceError(
+        err,
+        t('enterprise.err_save_cis_policies', 'Error guardando políticas CIS.'),
+      );
     } finally {
       savingPolicies.value = false;
     }
@@ -778,7 +790,10 @@
   const isMitigatingTraffic = ref(false);
 
   async function loadTrafficAnomalies() {
-    if (!selectedRouterId.value) return;
+    if (!selectedRouterId.value || !authStore.isFeatureEnabled('ipfix_analytics_enabled')) {
+      trafficAnomalies.value = [];
+      return;
+    }
     try {
       const res = await http.get<{ items?: WebFigDynamic[] }>(
         `/api/v1/traffic-flow/anomalies?router_id=${selectedRouterId.value}`,
@@ -1166,8 +1181,9 @@
   onMounted(() => {
     if (inventoryStore.routers.length === 0) {
       inventoryStore.fetchRouters();
-    } else {
+    } else if (!selectedRouterId.value) {
       selectedRouterId.value = inventoryStore.routers[0].id;
+    } else {
       loadTabData();
     }
   });
@@ -2912,6 +2928,7 @@
 
         <!-- Panel de Anomalías de Tráfico & Mitigación en 1 Clic -->
         <div
+          v-if="authStore.isFeatureEnabled('ipfix_analytics_enabled')"
           class="traffic-anomalies-card"
           style="
             margin-top: 1.5rem;

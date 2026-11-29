@@ -132,6 +132,13 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     And match response.current_password != 'MockRouterApiPass2026!'
     * assert response.current_password.length >= 24
 
+    * configure ssl = true
+    Given url 'https://mikrotik-mock-1:8443/__mock/reset'
+    And request { host: 'mikrotik-mock-1' }
+    When method post
+    Then status 200
+    * url baseUrl
+
   @tier1 @f10 @requires_mikrotik_mock
   Scenario: T1-V130-F10-01 Two-phase 60s Safe Mode lifecycle (mutate -> status -> verify -> confirm)
     * def tenant = call read('r1_r2_helpers.feature@create_tenant') { features: { auto_safemode_enforced: true, enforce_maker_checker: false, onboarding_completed: true } }
@@ -270,8 +277,11 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     * def adm = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'TENANT_ADMIN' }
     * def rtr = call read('r1_r2_helpers.feature@create_mock_router') { cookieHeader: '#(adm.cookieHeader)', csrfToken: '#(adm.csrfToken)' }
 
-    # Sembrar archivo binario .pcap simulado en el mock RouterOS
+    # Sembrar archivo binario .pcap simulado en el mock RouterOS con Basic Auth real
+    * def mockPwd = karate.properties['E2E_ROUTER_PASSWORD'] || java.lang.System.getenv('E2E_ROUTER_PASSWORD') || 'MockRouterApiPass2026!'
+    * def mockBasic = 'Basic ' + java.util.Base64.getEncoder().encodeToString(('rosgrid_api_admin:' + mockPwd).getBytes('UTF-8'))
     Given url 'https://mikrotik-mock-1:8443/rest/file'
+    And header Authorization = mockBasic
     And request { name: 'chk.pcap', type: 'file', size: '1736', contents: 'BINARY_PCAP_HEADER_MOCK' }
     When method put
     Then status 201
@@ -299,6 +309,7 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
 
     # Limpiar chk.pcap del mock RouterOS para aislar escenarios posteriores
     Given url 'https://mikrotik-mock-1:8443/rest/file/' + pcapId
+    And header Authorization = mockBasic
     When method delete
     Then status 204
     * url baseUrl
@@ -515,7 +526,9 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     * match tplStr contains 'firewall,info'
     * match tplStr contains 'pppoe,ppp,info,warning,error'
 
+    * def promToken = karate.properties['ROSGRID_PROMETHEUS_SCRAPE_TOKEN'] || java.lang.System.getenv('ROSGRID_PROMETHEUS_SCRAPE_TOKEN') || 'e2e_prometheus_scrape_token_2026'
     Given path '/api/v1/metrics/fleet'
+    And header Authorization = 'Bearer ' + promToken
     When method get
     Then status 200
     And match response contains 'rosgrid_router_status'
@@ -742,6 +755,13 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     And request { host: 'mikrotik-mock-1', fail_identity_count: 0, trigger_scheduler_rollback: true }
     When method post
     Then status 200
+
+    * configure ssl = true
+    Given url 'https://mikrotik-mock-1:8443/__mock/reset'
+    And request { host: 'mikrotik-mock-1' }
+    When method post
+    Then status 200
+    * url baseUrl
 
   @tier2 @f11 @requires_mikrotik_mock
   Scenario: T2-V130-F11-01 Maker-Checker rejects maker self-approval and wrong Step-Up TOTP on approve
@@ -1056,3 +1076,10 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     When method post
     Then status 200
     And match response.bundle_base64 == '#string'
+
+    * configure ssl = true
+    Given url 'https://mikrotik-mock-1:8443/__mock/reset'
+    And request { host: 'mikrotik-mock-1' }
+    When method post
+    Then status 200
+    * url baseUrl

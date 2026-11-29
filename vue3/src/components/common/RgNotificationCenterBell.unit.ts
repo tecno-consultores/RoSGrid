@@ -357,4 +357,19 @@ describe('RgNotificationCenterBell.vue — Centro Táctico de Notificaciones In-
     expect(wrapper.find('.notif-row--read').exists()).toBe(true);
     expect(wrapper.find('#notification-bell-dot').exists()).toBe(false);
   });
+
+  it('omite acciones Maker-Checker si enforce_maker_checker está desactivado en el tenant', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ enforce_maker_checker: false });
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({ data: { items: [] } } as never);
+
+    const wrapper = mount(RgNotificationCenterBell);
+    await flushPromises();
+
+    const calledApprovalEndpoints = getSpy.mock.calls.some((c) =>
+      String(c[0]).includes('/operations/approvals'),
+    );
+    expect(calledApprovalEndpoints).toBe(false);
+    wrapper.unmount();
+  });
 });

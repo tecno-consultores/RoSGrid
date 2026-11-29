@@ -50,6 +50,7 @@ def _on_worker_task_done(task: asyncio.Task[None]) -> None:
 WORKER_HEARTBEAT_PATH = Path("/tmp/worker_heartbeat")
 WORKER_HEARTBEAT_REDIS_KEY = "rg:system:worker_heartbeat"
 _MAX_MANDATORY_WORKER_RESTARTS = 5
+_HEALTHY_FAILURE_RESET_SECONDS = 300.0
 OPTIONAL_WORKERS: frozenset[str] = frozenset({"WorkerHeartbeat", "TelemetryBeaconWorker", "VersionCheckWorker"})
 
 
@@ -94,6 +95,12 @@ async def _wait_backoff_or_stop(stop_event: asyncio.Event, delay_sec: float) -> 
         return False
 
 
+def _reset_failures_if_healthy(failures: int, started_at: float) -> int:
+    if (time.monotonic() - started_at) >= _HEALTHY_FAILURE_RESET_SECONDS:
+        return 0
+    return failures
+
+
 async def _supervise_mandatory_worker(
     name: str,
     worker_factory: Callable[[], Coroutine[Any, Any, None]],
@@ -102,14 +109,16 @@ async def _supervise_mandatory_worker(
     """Supervisa un worker obligatorio reiniciándolo con backoff o deteniendo el runner tras fallos reiterados."""
     failures = 0
     while not stop_event.is_set():
+        started_at = time.monotonic()
         try:
             await worker_factory()
+            failures = _reset_failures_if_healthy(failures, started_at)
             if await _wait_backoff_or_stop(stop_event, 0.5):
                 break
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            failures += 1
+            failures = _reset_failures_if_healthy(failures, started_at) + 1
             logger.error("Worker obligatorio %s falló (%d/%d): %s", name, failures, _MAX_MANDATORY_WORKER_RESTARTS, exc)
             if failures >= _MAX_MANDATORY_WORKER_RESTARTS:
                 logger.critical("Worker %s agotó reintentos; iniciando parada controlada.", name)

@@ -7,7 +7,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import { router } from './index';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useI18n } from '@/composables/useI18n';
-import type { UserInfo } from '@/types';
+import type { SystemRole, UserInfo } from '@/types';
 
 const storageMock = (() => {
   let store: Record<string, string> = {};
@@ -64,6 +64,22 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     await router.push('/login');
     expect(router.currentRoute.value.path).toBe('/login');
     expect(document.title).toContain('Iniciar Sesión');
+  });
+
+  it('resuelve /login sin sesión autenticada sin redirecciones ni bucles', async () => {
+    const auth = useAuthStore();
+    auth.clearAuth();
+
+    const navigationResult = await router.push({
+      path: '/login',
+      query: { redirect: '/inventory' },
+    });
+
+    expect(navigationResult).toBeUndefined();
+    expect(router.currentRoute.value.path).toBe('/login');
+    expect(router.currentRoute.value.query.redirect).toBe('/inventory');
+    expect(router.currentRoute.value.redirectedFrom).toBeUndefined();
+    expect(auth.isAuthenticated).toBe(false);
   });
 
   it('redirige a /login cuando usuario no autenticado accede a ruta protegida', async () => {
@@ -137,6 +153,23 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     auth.setAuth({ ...normalUser, role: 'NOC_MONITOR' });
 
     await router.push('/');
+    expect(router.currentRoute.value.path).toBe('/noc-wallboard');
+  });
+
+  it('redirige fail-closed a /noc-wallboard si el rol está vacío', async () => {
+    const auth = useAuthStore();
+    auth.setAuth({
+      ...normalUser,
+      role: '' as unknown as SystemRole,
+      tenant_feature_flags: { l2_topology_enabled: true },
+    });
+
+    const paths = ['/', '/dashboard', '/inventory', '/audit-logs', '/topology/l2', '/login'];
+    for (const restrictedPath of paths) {
+      await router.push(restrictedPath);
+      expect(router.currentRoute.value.path).toBe('/noc-wallboard');
+    }
+    await router.push('/noc-wallboard');
     expect(router.currentRoute.value.path).toBe('/noc-wallboard');
   });
 
@@ -336,5 +369,74 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
     });
     await router.push('/topology/l2');
     expect(router.currentRoute.value.path).toBe('/inventory');
+  });
+
+  it('protege las rutas WebFig hijas contra roles no autorizados (NOC_MONITOR y FIELD_TECH)', async () => {
+    const auth = useAuthStore();
+    const webFigChildPaths = [
+      '/routers/r-1/webfig/interfaces',
+      '/routers/r-1/webfig/firewall',
+      '/routers/r-1/webfig/bridge',
+      '/routers/r-1/webfig/wireguard',
+      '/routers/r-1/webfig/routing',
+      '/routers/r-1/webfig/layer2/ip/dns',
+    ];
+
+    auth.setAuth({ ...normalUser, role: 'NOC_MONITOR' });
+    for (const path of webFigChildPaths) {
+      await router.push(path);
+      expect(router.currentRoute.value.path).toBe('/noc-wallboard');
+    }
+
+    auth.setAuth({ ...normalUser, role: 'FIELD_TECH' });
+    for (const allowedPath of ['/routers/r-1/webfig/interfaces', '/routers/r-1/webfig/bridge']) {
+      await router.push(allowedPath);
+      expect(router.currentRoute.value.path).toBe(allowedPath);
+    }
+    for (const restrictedPath of [
+      '/routers/r-1/webfig/firewall',
+      '/routers/r-1/webfig/wireguard',
+      '/routers/r-1/webfig/routing',
+      '/routers/r-1/webfig/layer2/ip/dns',
+    ]) {
+      await router.push(restrictedPath);
+      expect(router.currentRoute.value.path).toBe('/inventory');
+    }
+
+    auth.setAuth({
+      ...normalUser,
+      role: 'AUDITOR',
+      tenant_feature_flags: { nightly_backups_enabled: true, syslog_collector_enabled: true },
+    });
+    await router.push('/routers/r-1/webfig/wireguard');
+    expect(router.currentRoute.value.path).toBe('/inventory');
+
+    for (const allowedAuditorPath of [
+      '/routers/r-1/webfig/live',
+      '/routers/r-1/webfig/layer2/bridges',
+      '/routers/r-1/webfig/backups',
+      '/routers/r-1/webfig/syslog',
+    ]) {
+      await router.push(allowedAuditorPath);
+      expect(router.currentRoute.value.path).toBe(allowedAuditorPath);
+    }
+
+    // NOC_MONITOR accede a /topology/l2 con l2_topology_enabled: true y redirige si es false
+    auth.setAuth({
+      ...normalUser,
+      role: 'NOC_MONITOR',
+      tenant_feature_flags: { l2_topology_enabled: true },
+    });
+    await router.push('/topology/l2');
+    expect(router.currentRoute.value.path).toBe('/topology/l2');
+
+    await router.push('/noc-wallboard');
+    auth.setAuth({
+      ...normalUser,
+      role: 'NOC_MONITOR',
+      tenant_feature_flags: { l2_topology_enabled: false },
+    });
+    await router.push('/topology/l2');
+    expect(router.currentRoute.value.path).toBe('/noc-wallboard');
   });
 });

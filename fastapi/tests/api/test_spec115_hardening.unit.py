@@ -1017,6 +1017,20 @@ async def test_notification_channels_crud_ssrf_and_summaries(monkeypatch: pytest
         )
     assert exc_smtp.value.status_code == 400
 
+    from src.core.config import settings
+
+    with patch.object(settings, "ROSGRID_OUTBOUND_ALLOWED_CIDRS", ""):
+        with pytest.raises(HTTPException) as exc_priv_wh:
+            await nc_mod._validate_channel_config_ssrf(
+                AlertChannelTypeEnum.GENERIC_WEBHOOK, {"webhook_url": "http://172.18.0.5:8095/webhook"}
+            )
+        assert exc_priv_wh.value.status_code == 400
+
+    with patch.object(settings, "ROSGRID_OUTBOUND_ALLOWED_CIDRS", "172.16.0.0/12"):
+        await nc_mod._validate_channel_config_ssrf(
+            AlertChannelTypeEnum.GENERIC_WEBHOOK, {"webhook_url": "http://172.18.0.5:8095/webhook"}
+        )
+
     monkeypatch.setattr("src.core.ssrf.is_safe_outbound_url_async", AsyncMock(return_value=True))
     monkeypatch.setattr("src.core.ssrf.is_safe_smtp_target_async", AsyncMock(return_value=True))
 
@@ -1138,6 +1152,70 @@ async def test_notification_channels_crud_ssrf_and_summaries(monkeypatch: pytest
     await nc_mod.delete_channel(created.id, claims=claims, db=fake_db)  # type: ignore[arg-type]
     assert audit_events[-1]["event_action"] == "NOTIFICATION_CHANNEL_DELETED"
     assert audit_events[-1]["before_state"]["name"] == "SMTP NOC Primary"
+
+
+@pytest.mark.asyncio
+async def test_notification_channels_webhook_ssrf_respects_outbound_allowed_cidrs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que notification_channels delega CIDRs privados a ROSGRID_OUTBOUND_ALLOWED_CIDRS."""
+    from src.api.v1 import notification_channels as nc_mod
+    from src.core.config import settings
+    from src.models.operations import AlertChannelTypeEnum, NotificationChannel
+    from src.schemas.notifications import NotificationTestRequest
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    ch_id = uuid.uuid4()
+    claims = {"tid": str(tid), "sub": str(uid), "preferred_username": "noc_admin", "rol": "TENANT_ADMIN"}
+    ct, iv, tag = nc_mod._encrypt_channel_config(tid, ch_id, {"webhook_url": "http://172.18.0.5:8095/webhook"})
+    wh_rec = NotificationChannel(
+        id=ch_id,
+        tenant_id=tid,
+        name="E2E Webhook",
+        channel_type=AlertChannelTypeEnum.GENERIC_WEBHOOK,
+        is_enabled=True,
+        config_ciphertext=ct,
+        config_iv=iv,
+        config_tag=tag,
+        subscribed_events=["ALL"],
+    )
+
+    class _SingleChannelDb:
+        async def get(self, model: type[Any], obj_id: uuid.UUID) -> NotificationChannel | None:
+            if model is NotificationChannel and obj_id == ch_id:
+                return wh_rec
+            return None
+
+    fake_db = _SingleChannelDb()
+    dispatch_mock = AsyncMock()
+    monkeypatch.setattr(nc_mod, "_dispatch_webhook", dispatch_mock)
+
+    with patch.object(settings, "ROSGRID_OUTBOUND_ALLOWED_CIDRS", ""):
+        res_blocked = await nc_mod.test_channel(
+            ch_id,
+            NotificationTestRequest(),
+            claims=claims,
+            db=fake_db,  # type: ignore[arg-type]
+        )
+        assert res_blocked.status == "FAILED"
+        assert "Anti-SSRF" in res_blocked.detail
+        dispatch_mock.assert_not_awaited()
+
+    with patch.object(settings, "ROSGRID_OUTBOUND_ALLOWED_CIDRS", "172.16.0.0/12"):
+        res_allowed = await nc_mod.test_channel(
+            ch_id,
+            NotificationTestRequest(),
+            claims=claims,
+            db=fake_db,  # type: ignore[arg-type]
+        )
+        assert res_allowed.status == "SUCCESS"
+        dispatch_mock.assert_awaited_once()
+        with pytest.raises(HTTPException) as exc_loopback:
+            await nc_mod._validate_channel_config_ssrf(
+                AlertChannelTypeEnum.GENERIC_WEBHOOK, {"webhook_url": "http://127.0.0.1:8095/webhook"}
+            )
+        assert exc_loopback.value.status_code == 400
 
 
 @pytest.mark.asyncio

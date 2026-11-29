@@ -621,7 +621,9 @@
     "aria_weight_directive": "Peso ponderado para {code}",
     "aria_remediation_cmd": "Comando de remediación para {code}",
     "aria_enable_ssid": "Habilitar {name}",
-    "aria_disable_ssid": "Deshabilitar {name}"
+    "aria_disable_ssid": "Deshabilitar {name}",
+    "err_save_cis_policies": "Error guardando políticas CIS.",
+    "err_sync_cis_directive": "Error sincronizando directiva CIS."
   },
   "enums": {
     "admin_state": {
@@ -1522,7 +1524,8 @@
       "confirm_delete": "¿Eliminar la interfaz {type} \"{name}\"?",
       "mc_delete": "Solicitud de eliminación en espera de aprobación humana en Maker-Checker.",
       "msg_deleted": "Interfaz {type} \"{name}\" eliminada exitosamente.",
-      "err_delete": "Error al eliminar la interfaz {type}."
+      "err_delete": "Error al eliminar la interfaz {type}.",
+      "err_sfp_ddm": "Error consultando telemetría SFP DDM."
     },
     "ipv6": {
       "title": "Pila Dual IPv6 & Delegación de Prefijos (PD)",
@@ -1709,7 +1712,8 @@
       "err_save_config": "No fue posible guardar la configuración en RouterOS.",
       "msg_maker_checker_del": "Eliminación enviada a Maker-Checker en espera de aprobación.",
       "msg_record_deleted": "Registro eliminado con Safe Mode.",
-      "err_delete_record": "No fue posible eliminar el registro seleccionado."
+      "err_delete_record": "No fue posible eliminar el registro seleccionado.",
+      "confirm_delete_msg": "¿Eliminar el registro {id} del recurso seleccionado?"
     },
     "ppp_queues": {
       "col_ppp_user": "Usuario PPPoE",
@@ -2269,7 +2273,8 @@
         "lbl_disabled": "Deshabilitar cola temporalmente (disabled=yes)",
         "btn_create": "Crear Cola Simple"
       }
-    }
+    },
+    "safemode_leave_confirm": "El Safe Mode está activo ({seconds}s restantes). ¿Deseas salir igualmente? Los cambios no confirmados podrían revertirse."
   },
   "approvals": {
     "title": "Bandeja de Aprobaciones — Maker-Checker",
@@ -2619,7 +2624,9 @@
     "drawer_edge_speed": "Velocidad:",
     "drawer_edge_proto": "Protocolo:",
     "poe_active_supply": "⚡ Suministro de Energía PoE Activo",
-    "poe_measured_consumption": "Consumo medido: {watts} Watts"
+    "poe_measured_consumption": "Consumo medido: {watts} Watts",
+    "canvas_aria": "Diagrama interactivo de topología física Layer 2",
+    "empty_state": "No hay nodos Layer 2 disponibles para mostrar."
   },
   "backups_diff": {
     "title": "Historial de Respaldos & Comparador de Diferencias",
@@ -2644,7 +2651,8 @@
     "keyboard_hint": "n sig / p ant",
     "calculating_diff": "Calculando diferencias...",
     "empty_state_title": "No hay respaldos registrados para este router.",
-    "empty_state_desc": "Haga clic en Crear Backup Ahora para generar el primer respaldo (.rsc + .backup) cifrado en la bóveda."
+    "empty_state_desc": "Haga clic en Crear Backup Ahora para generar el primer respaldo (.rsc + .backup) cifrado en la bóveda.",
+    "panel_title": "Comparador visual de diferencias"
   },
   "bulk_ops": {
     "title": "Operaciones Masivas & Actualizaciones de Flota",
@@ -4041,7 +4049,16 @@
     "footer_note_prefix": "Podrás modificar estas configuraciones posteriormente desde",
     "footer_note_path": "Administración → Tenants",
     "applying_btn": "⏳ Aplicando configuración...",
-    "start_with_profile": "Comenzar con Perfil {profile}"
+    "start_with_profile": "Comenzar con Perfil {profile}",
+    "tenant_ops_title": "Parámetros Operativos del Tenant (CPU, Sede GPS y Regional)",
+    "cpu_warn_label": "Umbral CPU Warning (%)",
+    "cpu_crit_label": "Umbral CPU Crítico (%)",
+    "cpu_cycles_label": "Ciclos Sostenidos CPU",
+    "default_locale_label": "Idioma Base del Tenant",
+    "hq_lat_label": "Latitud Sede Principal (HQ)",
+    "hq_lng_label": "Longitud Sede Principal (HQ)",
+    "confirm_completed_label": "Marcar onboarding inicial como completado",
+    "save_tenant_ops": "Guardar Parámetros Operativos"
   },
   "login": {
     "reason_logged_out": "Tu sesión autenticada ha sido cerrada de forma segura y el almacenamiento temporal fue limpiado.",

@@ -4,6 +4,7 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -201,3 +202,21 @@ class UserRouterPermission(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
 
     user: Mapped["User"] = relationship("User", foreign_keys=[user_id], back_populates="router_permissions")
+
+
+class TenantRbacRoleOverride(Base):
+    __tablename__ = "tenant_rbac_role_overrides"
+    __table_args__ = (UniqueConstraint("tenant_id", "role_name", name="uq_tenant_rbac_role_override"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    permissions_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

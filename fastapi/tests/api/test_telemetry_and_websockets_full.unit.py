@@ -201,6 +201,7 @@ async def test_websockets_auth_claims() -> None:
         "sid": str(s_id),
         "sub": str(u_id),
         "rol": SystemRoleEnum.TENANT_ADMIN.value,
+        "typ": "access",
         "exp": int(time.time()) + 3600,
     }
     valid_jwt = jwt.encode(payload, settings.ROSGRID_JWT_SECRET_KEY, algorithm="HS256")

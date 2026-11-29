@@ -173,7 +173,13 @@ async def test_extract_ws_claims_failures_and_success() -> None:
     tid = str(uuid.uuid4())
     sid = "sess-123"
     valid_token = jwt.encode(
-        {"sub": str(uuid.uuid4()), "tid": tid, "sid": sid, "rol": SystemRoleEnum.TENANT_ADMIN.value},
+        {
+            "sub": str(uuid.uuid4()),
+            "tid": tid,
+            "sid": sid,
+            "rol": SystemRoleEnum.TENANT_ADMIN.value,
+            "typ": "access",
+        },
         settings.ROSGRID_JWT_SECRET_KEY,
         algorithm="HS256",
     )

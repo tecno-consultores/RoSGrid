@@ -7,8 +7,10 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
-  import { useWebFigStore } from '@/stores/useWebFigStore';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn, BgpSessionItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
@@ -39,7 +41,9 @@
   }
 
   const route = useRoute();
-  const webFigStore = useWebFigStore();
+  const authStore = useAuthStore();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWrite = computed(() => canWriteWebFig('CONFIG_STANDARD_L1', authStore, true));
   const routerId = computed(() => String(route.params.routerId || ''));
 
   type RoutingTab = 'bgp' | 'ospf' | 'routes' | 'policy-routing' | 'filters' | 'bfd';
@@ -350,21 +354,23 @@
   });
 
   async function handleCreateFilterRule() {
+    errorMessage.value = '';
     try {
-      await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/routing/filters/rules`,
-        newFilter.value,
-      );
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_generic'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/routing/filters/rules`,
+            newFilter.value,
+          ),
+      });
+      if (outcome.intercepted) {
+        actionMessage.value = outcome.message;
+      }
       isFilterModalOpen.value = false;
       await loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || t('webfig.routing.err_create_filter');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_create_filter'));
     }
   }
 
@@ -373,67 +379,63 @@
   }
 
   async function executeDeleteFilterRule(ruleId: string) {
+    errorMessage.value = '';
     try {
-      await http.delete(`/api/v1/routers/${routerId.value}/webfig/routing/filters/rules/${ruleId}`);
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_generic'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/routing/filters/rules/${encodeURIComponent(ruleId)}`,
+          ),
+      });
+      if (outcome.intercepted) {
+        actionMessage.value = outcome.message;
+      }
       await loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || t('webfig.routing.err_delete_filter');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_delete_filter'));
     }
   }
 
   // --- Operaciones de Rutas Estáticas ---
   async function handleCreateRoute() {
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/ip/routes`, {
-        dst_address: newRoute.value.dst_address,
-        gateway: newRoute.value.gateway,
-        distance: Number(newRoute.value.distance),
-        routing_table: newRoute.value.routing_table,
-        check_gateway:
-          newRoute.value.check_gateway !== 'none' ? newRoute.value.check_gateway : undefined,
-        comment: newRoute.value.comment || undefined,
-        disabled: newRoute.value.disabled,
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_generic'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/ip/routes`, {
+            dst_address: newRoute.value.dst_address,
+            gateway: newRoute.value.gateway,
+            distance: Number(newRoute.value.distance),
+            routing_table: newRoute.value.routing_table,
+            check_gateway:
+              newRoute.value.check_gateway !== 'none' ? newRoute.value.check_gateway : undefined,
+            comment: newRoute.value.comment || undefined,
+            disabled: newRoute.value.disabled,
+          }),
       });
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_route_created', { dst: newRoute.value.dst_address });
       isRouteModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || err?.message || t('webfig.routing.err_create_route');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_create_route'));
     }
   }
 
   async function handleToggleRoute(r: StaticRouteItem) {
     try {
-      const res = await http.patch(`/api/v1/routers/${routerId.value}/webfig/ip/routes/${r.id}`, {
-        disabled: !r.disabled,
+      await runGovernedMutation({
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/ip/routes/${encodeURIComponent(r.id)}`,
+            { disabled: !r.disabled },
+          ),
       });
-      webFigStore.handleMutationResponse(res, 60);
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_toggle_route');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_toggle_route'));
     }
   }
 
@@ -443,21 +445,19 @@
 
   async function executeDeleteRoute(r: StaticRouteItem) {
     try {
-      const res = await http.delete(`/api/v1/routers/${routerId.value}/webfig/ip/routes/${r.id}`);
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_generic'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/routes/${encodeURIComponent(r.id)}`,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_route_deleted', { dst: r.dst_address });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_delete_route');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_delete_route'));
     }
   }
 
@@ -478,35 +478,31 @@
   async function handleUpdateRoute() {
     if (!editingRouteId.value) return;
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/ip/routes/${encodeURIComponent(editingRouteId.value)}`,
-        {
-          gateway: editRouteForm.value.gateway,
-          distance: Number(editRouteForm.value.distance),
-          routing_table: editRouteForm.value.routing_table,
-          check_gateway:
-            editRouteForm.value.check_gateway !== 'none'
-              ? editRouteForm.value.check_gateway
-              : undefined,
-          comment: editRouteForm.value.comment,
-          disabled: editRouteForm.value.disabled,
-        },
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_generic')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_generic'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/ip/routes/${encodeURIComponent(editingRouteId.value)}`,
+            {
+              gateway: editRouteForm.value.gateway,
+              distance: Number(editRouteForm.value.distance),
+              routing_table: editRouteForm.value.routing_table,
+              check_gateway:
+                editRouteForm.value.check_gateway !== 'none'
+                  ? editRouteForm.value.check_gateway
+                  : undefined,
+              comment: editRouteForm.value.comment,
+              disabled: editRouteForm.value.disabled,
+            },
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_route_updated', { dst: editRouteForm.value.dst_address });
       isEditRouteModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_update_route');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_update_route'));
     }
   }
 
@@ -524,29 +520,25 @@
   async function handleUpdateBgpConnection() {
     if (!editingBgpId.value) return;
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(editingBgpId.value)}`,
-        {
-          remote_address: editBgpForm.value.remote_address,
-          remote_as: Number(editBgpForm.value.remote_as),
-          disabled: editBgpForm.value.disabled,
-        },
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_bgp'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(editingBgpId.value)}`,
+            {
+              remote_address: editBgpForm.value.remote_address,
+              remote_as: Number(editBgpForm.value.remote_as),
+              disabled: editBgpForm.value.disabled,
+            },
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_bgp_updated', { name: editBgpForm.value.name });
       isEditBgpModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_update_bgp');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_update_bgp'));
     }
   }
 
@@ -556,23 +548,19 @@
 
   async function executeDeleteBgpConnection(peer: WebFigDynamic) {
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(String(peer.id || peer['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_bgp'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections/${encodeURIComponent(String(peer.id || peer['.id'] || ''))}`,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_bgp_deleted', { name: String(peer.name || '') });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_delete_bgp');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_delete_bgp'));
     }
   }
 
@@ -589,25 +577,21 @@
   async function handleUpdateTable() {
     if (!editingTableId.value) return;
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(editingTableId.value)}`,
-        editTableForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_fib'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(editingTableId.value)}`,
+            editTableForm.value,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_table_updated', { name: editTableForm.value.name });
       isEditTableModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_update_table');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_update_table'));
     }
   }
 
@@ -617,23 +601,19 @@
 
   async function executeDeleteTable(tbl: WebFigDynamic) {
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(String(tbl.id || tbl['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_fib'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/routing/tables/${encodeURIComponent(String(tbl.id || tbl['.id'] || ''))}`,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_table_deleted', { name: String(tbl.name || '') });
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_delete_table');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_delete_table'));
     }
   }
 
@@ -652,25 +632,21 @@
   async function handleUpdateRule() {
     if (!editingRuleId.value) return;
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(editingRuleId.value)}`,
-        editRuleForm.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_pbr'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(editingRuleId.value)}`,
+            editRuleForm.value,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_pbr_updated');
       isEditRuleModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_update_pbr');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_update_pbr'));
     }
   }
 
@@ -680,23 +656,19 @@
 
   async function executeDeleteRule(rule: WebFigDynamic) {
     try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(String(rule.id || rule['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_pbr'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/routing/rules/${encodeURIComponent(String(rule.id || rule['.id'] || ''))}`,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_pbr_deleted');
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_delete_pbr');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_delete_pbr'));
     }
   }
 
@@ -719,82 +691,61 @@
   // --- Operaciones BGP Connections ---
   async function handleCreateBgpConnection() {
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections`,
-        {
-          name: newBgp.value.name,
-          remote_address: newBgp.value.remote_address,
-          remote_as: Number(newBgp.value.remote_as),
-          local_as: Number(newBgp.value.local_as),
-          templates: newBgp.value.templates,
-          connect: newBgp.value.connect,
-          listen: newBgp.value.listen,
-        },
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_bgp_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_bgp_create'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/routing/bgp/connections`, {
+            name: newBgp.value.name,
+            remote_address: newBgp.value.remote_address,
+            remote_as: Number(newBgp.value.remote_as),
+            local_as: Number(newBgp.value.local_as),
+            templates: newBgp.value.templates,
+            connect: newBgp.value.connect,
+            listen: newBgp.value.listen,
+          }),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_bgp_created', { name: newBgp.value.name });
       isBgpModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_create_bgp');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_create_bgp'));
     }
   }
 
   // --- Operaciones Policy Routing ---
   async function handleCreateTable() {
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/routing/tables`,
-        newTable.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_fib_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_fib_create'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/routing/tables`, newTable.value),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_table_created', { name: newTable.value.name });
       isTableModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_create_table');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_create_table'));
     }
   }
 
   async function handleCreateRule() {
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/routing/rules`,
-        newRule.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.routing.mc_pbr_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.routing.mc_pbr_create'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/routing/rules`, newRule.value),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.routing.msg_pbr_created');
       isRuleModalOpen.value = false;
       loadRoutingData();
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value = err?.detail || t('webfig.routing.err_create_pbr');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.routing.err_create_pbr'));
     }
   }
 
@@ -847,7 +798,7 @@
 
       <div class="header-actions">
         <button
-          v-if="activeTab === 'routes'"
+          v-if="canWrite && activeTab === 'routes'"
           type="button"
           class="btn-tactical btn-cyan"
           @click="isRouteModalOpen = true"
@@ -856,7 +807,7 @@
         </button>
 
         <button
-          v-else-if="activeTab === 'bgp'"
+          v-else-if="canWrite && activeTab === 'bgp'"
           type="button"
           class="btn-tactical btn-cyan"
           @click="isBgpModalOpen = true"
@@ -865,7 +816,7 @@
         </button>
 
         <button
-          v-else-if="activeTab === 'policy-routing'"
+          v-else-if="canWrite && activeTab === 'policy-routing'"
           type="button"
           class="btn-tactical btn-cyan"
           @click="isTableModalOpen = true"
@@ -874,7 +825,7 @@
         </button>
 
         <button
-          v-if="activeTab === 'policy-routing'"
+          v-if="canWrite && activeTab === 'policy-routing'"
           type="button"
           class="btn-tactical btn-outline"
           @click="isRuleModalOpen = true"
@@ -883,7 +834,7 @@
         </button>
 
         <button
-          v-if="activeTab === 'filters'"
+          v-if="canWrite && activeTab === 'filters'"
           type="button"
           class="btn-tactical btn-cyan"
           @click="isFilterModalOpen = true"
@@ -947,7 +898,7 @@
         row-key="id"
       >
         <template #actions="{ row }">
-          <div class="row-actions-group">
+          <div v-if="canWrite" class="row-actions-group">
             <button
               type="button"
               class="btn-icon"
@@ -1283,7 +1234,12 @@
             {{ t('webfig.routing.filters_subtitle') }}
           </p>
         </div>
-        <button type="button" class="btn-tactical btn-cyan" @click="isFilterModalOpen = true">
+        <button
+          v-if="canWrite"
+          type="button"
+          class="btn-tactical btn-cyan"
+          @click="isFilterModalOpen = true"
+        >
           {{ t('webfig.routing.btn_new_filter') }}
         </button>
       </header>
@@ -1322,6 +1278,7 @@
             </td>
             <td class="actions-col">
               <button
+                v-if="canWrite"
                 type="button"
                 class="btn-icon btn-danger"
                 :title="t('webfig.routing.act_delete_filter')"
@@ -1418,34 +1375,36 @@
               </span>
             </td>
             <td class="actions-col">
-              <button
-                type="button"
-                class="btn-icon"
-                :title="t('webfig.routing.act_edit_route')"
-                @click="openEditRouteModal(r)"
-              >
-                ✏️
-              </button>
-              <button
-                type="button"
-                class="btn-icon"
-                :title="
-                  r.disabled
-                    ? t('webfig.routing.act_enable_route')
-                    : t('webfig.routing.act_disable_route')
-                "
-                @click="handleToggleRoute(r)"
-              >
-                {{ r.disabled ? '▶' : '⏸' }}
-              </button>
-              <button
-                type="button"
-                class="btn-icon btn-danger"
-                :title="t('webfig.routing.act_delete_route')"
-                @click="handleDeleteRoute(r)"
-              >
-                🗑
-              </button>
+              <template v-if="canWrite">
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :title="t('webfig.routing.act_edit_route')"
+                  @click="openEditRouteModal(r)"
+                >
+                  ✏️
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :title="
+                    r.disabled
+                      ? t('webfig.routing.act_enable_route')
+                      : t('webfig.routing.act_disable_route')
+                  "
+                  @click="handleToggleRoute(r)"
+                >
+                  {{ r.disabled ? '▶' : '⏸' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon btn-danger"
+                  :title="t('webfig.routing.act_delete_route')"
+                  @click="handleDeleteRoute(r)"
+                >
+                  🗑
+                </button>
+              </template>
             </td>
           </tr>
         </tbody>
@@ -1486,22 +1445,24 @@
                 }}
               </td>
               <td class="actions-col">
-                <button
-                  type="button"
-                  class="btn-icon"
-                  :title="t('webfig.routing.act_edit_table')"
-                  @click="openEditTableModal(tbl)"
-                >
-                  ✏️
-                </button>
-                <button
-                  type="button"
-                  class="btn-icon btn-danger"
-                  :title="t('webfig.routing.act_delete_table')"
-                  @click="handleDeleteTable(tbl)"
-                >
-                  🗑
-                </button>
+                <template v-if="canWrite">
+                  <button
+                    type="button"
+                    class="btn-icon"
+                    :title="t('webfig.routing.act_edit_table')"
+                    @click="openEditTableModal(tbl)"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon btn-danger"
+                    :title="t('webfig.routing.act_delete_table')"
+                    @click="handleDeleteTable(tbl)"
+                  >
+                    🗑
+                  </button>
+                </template>
               </td>
             </tr>
           </tbody>
@@ -1530,22 +1491,24 @@
               <td>{{ rule.action }}</td>
               <td class="font-bold">{{ rule.table }}</td>
               <td class="actions-col">
-                <button
-                  type="button"
-                  class="btn-icon"
-                  :title="t('webfig.routing.act_edit_pbr')"
-                  @click="openEditRuleModal(rule)"
-                >
-                  ✏️
-                </button>
-                <button
-                  type="button"
-                  class="btn-icon btn-danger"
-                  :title="t('webfig.routing.act_delete_pbr')"
-                  @click="handleDeleteRule(rule)"
-                >
-                  🗑
-                </button>
+                <template v-if="canWrite">
+                  <button
+                    type="button"
+                    class="btn-icon"
+                    :title="t('webfig.routing.act_edit_pbr')"
+                    @click="openEditRuleModal(rule)"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon btn-danger"
+                    :title="t('webfig.routing.act_delete_pbr')"
+                    @click="handleDeleteRule(rule)"
+                  >
+                    🗑
+                  </button>
+                </template>
               </td>
             </tr>
           </tbody>

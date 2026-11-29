@@ -2,21 +2,27 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref, computed, onMounted, onUnmounted } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { canCancelMaintenanceWindow } from '@/router/rbacPolicy';
   import type { MaintenanceWindowItem } from '@/types';
 
+  const authStore = useAuthStore();
   const inventoryStore = useInventoryStore();
   const { t } = useI18n();
+  const { setManagedTimeout, setManagedInterval } = useManagedTimers();
+
+  const canCancelWindow = computed(() => canCancelMaintenanceWindow(authStore, true));
 
   const isLoading = ref(false);
   const errorMessage = ref('');
   const successMessage = ref('');
   const windowsList = ref<MaintenanceWindowItem[]>([]);
   const nowMsRef = ref<number>(Date.now());
-  let expirationCheckTimer: ReturnType<typeof setInterval> | null = null;
 
   const pickerTitleText = computed(() =>
     t('maintenance.picker_title', 'Abrir selector de fecha y hora'),
@@ -218,7 +224,7 @@
         'maintenance.msg_cancelled',
         'Ventana de mantenimiento cancelada exitosamente.',
       );
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -308,7 +314,7 @@
         'maintenance.msg_created',
         'Ventana de mantenimiento programada exitosamente.',
       );
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
 
@@ -358,7 +364,7 @@
       await inventoryStore.fetchRouters();
     }
     if (isUnmounted) return;
-    expirationCheckTimer = setInterval(() => {
+    setManagedInterval(() => {
       const prevNow = nowMsRef.value;
       const nowMs = Date.now();
       nowMsRef.value = nowMs;
@@ -379,14 +385,10 @@
     }, 15000);
   });
 
-  onUnmounted(() => {
+  onBeforeUnmount(() => {
     isUnmounted = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleEscapeKey);
-    }
-    if (expirationCheckTimer !== null) {
-      clearInterval(expirationCheckTimer);
-      expirationCheckTimer = null;
     }
   });
 </script>
@@ -503,7 +505,7 @@
             </td>
             <td class="col-actions">
               <button
-                v-if="!w.is_cancelled"
+                v-if="!w.is_cancelled && canCancelWindow"
                 type="button"
                 class="btn-cancel-window"
                 @click="cancelMaintenanceWindow(w)"

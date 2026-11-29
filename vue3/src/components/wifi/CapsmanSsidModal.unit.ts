@@ -4,6 +4,7 @@
 import type { Mock } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import CapsmanSsidModal from './CapsmanSsidModal.vue';
 import { http } from '@/api/httpClient';
 
@@ -22,6 +23,7 @@ vi.mock('@/composables/useI18n', () => ({
 
 describe('CapsmanSsidModal.vue', () => {
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.clearAllMocks();
   });
 

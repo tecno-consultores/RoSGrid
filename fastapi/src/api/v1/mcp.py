@@ -17,7 +17,7 @@ from src.api.deps import get_current_user_claims
 from src.api.v1.backups import (
     _compute_diff_stats,
     _decrypt_backup_rsc,
-    _extract_raw_rsc_text,
+    _managed_client,
     clean_rsc_export_comments,
 )
 from src.api.v1.bgp_looking_glass import (
@@ -29,10 +29,11 @@ from src.api.v1.compliance import check_config_drift, run_cis_audit
 from src.api.v1.diagnostics_360 import run_endpoint_360_diagnostics
 from src.api.v1.field_ops import detect_fiber_cuts_engine
 from src.api.v1.topology_l2 import _collect_live_topology_data
-from src.api.v1.webfig_common import get_router_and_client, publish_maker_checker_event
+from src.api.v1.webfig_common import get_router_and_client
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.db.session import get_tenant_db_session, set_tenant_context
+from src.mikrotik.rsc_export import export_router_rsc
 from src.models.core import SystemRoleEnum, UserRouterPermission
 from src.models.inventory import Router
 from src.models.operations import CriticalActionTypeEnum, RouterBackup
@@ -40,7 +41,12 @@ from src.redis_layer.client import get_redis_client
 from src.schemas.diagnostics_360 import Endpoint360Request
 from src.schemas.mcp import McpJsonRpcRequest, McpJsonRpcResponse
 from src.schemas.topology_l2 import L2TopologyResponse
-from src.services.cve_matcher import evaluate_fleet_cves, evaluate_router_cves, load_unanalyzed_cves_async
+from src.services.cve_matcher import (
+    evaluate_fleet_cves,
+    evaluate_router_cves,
+    load_cve_catalog_async,
+    load_unanalyzed_cves_async,
+)
 from src.services.mcp_tools.approvals import (
     create_mcp_approval_request,
     handle_change_rate_limit,
@@ -150,11 +156,9 @@ router = APIRouter(prefix="/mcp", tags=["Model Context Protocol (MCP)"])
 
 async def _fetch_live_rsc(router_id: uuid.UUID, claims: dict[str, Any], db: AsyncSession) -> str:
     _, client = await get_router_and_client(router_id, claims, db)
-    try:
-        live = await client.post("export", {"terse": "false", "show-sensitive": "false"})
-        return clean_rsc_export_comments(_extract_raw_rsc_text(live))
-    finally:
-        await client.close()
+    async with _managed_client(client) as active_client:
+        live = await export_router_rsc(active_client)
+        return clean_rsc_export_comments(live)
 
 
 async def _fetch_backup_rsc_from_db(
@@ -337,16 +341,14 @@ async def _handle_reconnect_pppoe(
             "mcp_tool": "rosgrid_reconnect_pppoe_client",
         },
         extra_fields={"router_id": str(router_id), "pppoe_username": user_target, "reason": reason},
-        publish_event_fn=publish_maker_checker_event,
+        publish_event_fn=None,
     )
 
 
 async def _handle_propose_network_change(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return await handle_propose_network_change(
-        db, tenant_id, user_id, claims, args, publish_event_fn=publish_maker_checker_event
-    )
+    return await handle_propose_network_change(db, tenant_id, user_id, claims, args, publish_event_fn=None)
 
 
 async def _handle_run_360_diagnostics(
@@ -365,25 +367,19 @@ async def _handle_run_360_diagnostics(
 async def _handle_isolate_subscriber(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return await handle_isolate_subscriber(
-        db, tenant_id, user_id, claims, args, publish_event_fn=publish_maker_checker_event
-    )
+    return await handle_isolate_subscriber(db, tenant_id, user_id, claims, args, publish_event_fn=None)
 
 
 async def _handle_restore_subscriber(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return await handle_restore_subscriber(
-        db, tenant_id, user_id, claims, args, publish_event_fn=publish_maker_checker_event
-    )
+    return await handle_restore_subscriber(db, tenant_id, user_id, claims, args, publish_event_fn=None)
 
 
 async def _handle_change_rate_limit(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return await handle_change_rate_limit(
-        db, tenant_id, user_id, claims, args, publish_event_fn=publish_maker_checker_event
-    )
+    return await handle_change_rate_limit(db, tenant_id, user_id, claims, args, publish_event_fn=None)
 
 
 async def _handle_query_bgp_looking_glass(
@@ -468,6 +464,7 @@ async def _handle_get_l2_topology(
 async def _handle_check_fleet_cves(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
+    catalog = await load_cve_catalog_async()
     router_id_str = args.get("router_id")
     if router_id_str:
         rid = uuid.UUID(str(router_id_str))
@@ -477,7 +474,7 @@ async def _handle_check_fleet_cves(
         ).scalar_one_or_none()
         if not r:
             raise HTTPException(status_code=404, detail=f"Router {rid} no encontrado")
-        return evaluate_router_cves(r.id, r.display_name, r.ros_version).model_dump(mode="json")
+        return evaluate_router_cves(r.id, r.display_name, r.ros_version, catalog=catalog).model_dump(mode="json")
 
     fleet_stmt = select(Router).where(Router.tenant_id == tenant_id)
     if _should_filter_user_routers(claims):
@@ -490,7 +487,7 @@ async def _handle_check_fleet_cves(
     routers = list((await db.execute(fleet_stmt)).scalars().all())
     routers_data = [{"id": r.id, "display_name": r.display_name, "ros_version": r.ros_version} for r in routers]
     unanalyzed = await load_unanalyzed_cves_async()
-    return evaluate_fleet_cves(routers_data, unanalyzed_cves=unanalyzed).model_dump(mode="json")
+    return evaluate_fleet_cves(routers_data, catalog=catalog, unanalyzed_cves=unanalyzed).model_dump(mode="json")
 
 
 async def _handle_get_recent_syslog(
@@ -519,7 +516,7 @@ async def _handle_execute_poe_aware_upgrade(
         claims,
         args,
         resolve_upgrade_stages_fn=_resolve_upgrade_stages,
-        publish_event_fn=publish_maker_checker_event,
+        publish_event_fn=None,
     )
 
 

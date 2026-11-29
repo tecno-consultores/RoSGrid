@@ -121,6 +121,30 @@
     }
   }
 
+  function formatMetricValue(val: number | string): string {
+    const str = String(val ?? '').trim();
+    if (!str) return '—';
+    if (/[a-zA-Z%]/.test(str)) return str;
+    return `${str} ms`;
+  }
+
+  function getToolStatusBadgeClass(status: string): string {
+    const normalized = String(status || '').toLowerCase();
+    if (
+      normalized.includes('timeout') ||
+      normalized.includes('error') ||
+      normalized.includes('fail') ||
+      normalized.includes('down') ||
+      normalized.includes('loss')
+    ) {
+      return 'badge-status-error';
+    }
+    if (normalized.includes('warn') || normalized.includes('degrad')) {
+      return 'badge-status-warn';
+    }
+    return 'badge-status-ok';
+  }
+
   async function loadLogs() {
     errorMessage.value = '';
     try {
@@ -286,9 +310,9 @@
               <td>{{ row.host }}</td>
               <td>{{ row.size || 56 }} B</td>
               <td>{{ row.ttl || 64 }}</td>
-              <td class="text-cyan font-bold">{{ row.time_ms }} ms</td>
+              <td class="text-cyan font-bold">{{ formatMetricValue(row.time_ms) }}</td>
               <td>
-                <span class="badge-status-ok">{{ row.status }}</span>
+                <span :class="getToolStatusBadgeClass(row.status)">{{ row.status }}</span>
               </td>
             </tr>
           </tbody>
@@ -442,6 +466,16 @@
 
   .badge-status-ok {
     color: #10b981;
+  }
+
+  .badge-status-warn {
+    color: #f59e0b;
+    font-weight: 600;
+  }
+
+  .badge-status-error {
+    color: #ef4444;
+    font-weight: 700;
   }
 
   .logs-container {

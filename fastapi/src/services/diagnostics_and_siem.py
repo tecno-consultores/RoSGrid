@@ -14,6 +14,7 @@ import logging
 import platform
 import re
 import socket
+import ssl
 import tarfile
 import time
 import zipfile
@@ -447,10 +448,26 @@ def _format_url_host(host: str) -> str:
     return f"[{clean_host}]" if ":" in clean_host and not clean_host.startswith("[") else clean_host
 
 
-def _send_tcp_syslog_frame(host: str, port: int, payload: bytes) -> None:
-    """Envía una trama Syslog RFC 5424 sobre TCP hacia el colector del ISP (CC = 1)."""
+def _redact_extra_value(val: Any) -> Any:
+    """Redacta recursivamente cadenas potencialmente sensibles en extra_fields SIEM."""
+    if isinstance(val, str):
+        return redact_sensitive_diagnostic_text(val)[0]
+    if isinstance(val, dict):
+        return {str(k): _redact_extra_value(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_redact_extra_value(item) for item in val]
+    return val
+
+
+def _send_tcp_syslog_frame(host: str, port: int, payload: bytes, use_tls: bool = False) -> None:
+    """Envía una trama Syslog RFC 5424 sobre TCP (o TLS 1.2+) hacia el colector del ISP (CC = 2)."""
     clean_host = host.strip("[]")
     with socket.create_connection((clean_host, port), timeout=settings.ROSGRID_SIEM_FORWARDER_TIMEOUT_SECONDS) as sock:
+        if use_tls:
+            ssl_ctx = ssl.create_default_context()
+            with ssl_ctx.wrap_socket(sock, server_hostname=clean_host) as tls_sock:
+                tls_sock.sendall(payload + b"\n")
+            return
         sock.sendall(payload + b"\n")
 
 
@@ -504,7 +521,7 @@ async def _dispatch_gelf(
     }
     if extra_fields:
         for k, v in extra_fields.items():
-            gelf_body[f"_{k}"] = v
+            gelf_body[f"_{k}"] = _redact_extra_value(v)
     fmt_host = _format_url_host(host)
     if proto == "GELF_UDP":
         await _validate_siem_socket_ssrf(host, port)
@@ -556,8 +573,9 @@ async def _dispatch_syslog(
     level: str,
     source_layer: str,
     clean_message: str,
+    use_tls: bool = False,
 ) -> str:
-    """Despacha un mensaje RFC 5424 hacia el Syslog central del ISP sobre UDP o TCP (CC = 2)."""
+    """Despacha un mensaje RFC 5424 hacia el Syslog central del ISP sobre UDP o TCP/TLS (CC = 2)."""
     safe_stream = stream_label.replace("\r", " ").replace("\n", " ").replace("\x00", "")
     safe_msg = clean_message.replace("\r", " ").replace("\n", " ").replace("\x00", "")
     syslog_line = (
@@ -566,8 +584,8 @@ async def _dispatch_syslog(
     await _validate_siem_socket_ssrf(host, port)
     fmt_host = _format_url_host(host)
     if proto == "SYSLOG_TCP":
-        await asyncio.to_thread(_send_tcp_syslog_frame, host, port, syslog_line.encode("utf-8"))
-        return f"tcp://{fmt_host}:{port}"
+        await asyncio.to_thread(_send_tcp_syslog_frame, host, port, syslog_line.encode("utf-8"), use_tls)
+        return f"{'tls' if use_tls else 'tcp'}://{fmt_host}:{port}"
     await asyncio.to_thread(_send_udp_datagram, host, port, syslog_line.encode("utf-8"))
     return f"udp://{fmt_host}:{port}"
 
@@ -585,7 +603,8 @@ async def _dispatch_siem_protocol(
     host = str(cfg.get("host", "127.0.0.1"))
     port = int(cfg.get("port", 12201))
     stream_label = str(cfg.get("custom_stream_label", "rosgrid-noc"))
-    scheme = "https" if cfg.get("use_tls") else "http"
+    use_tls = bool(cfg.get("use_tls"))
+    scheme = "https" if use_tls else "http"
     path = str(cfg.get("endpoint_path", "/gelf"))
     auth_token = str(cfg.get("auth_token", ""))
 
@@ -608,7 +627,7 @@ async def _dispatch_siem_protocol(
         return await _dispatch_loki(
             host, port, scheme, path, stream_label, tenant_id, level, source_layer, clean_message, auth_token
         )
-    return await _dispatch_syslog(proto, host, port, stream_label, level, source_layer, clean_message)
+    return await _dispatch_syslog(proto, host, port, stream_label, level, source_layer, clean_message, use_tls=use_tls)
 
 
 def _should_skip_siem_forward(cfg: dict[str, Any], level: str, source_layer: str) -> bool:

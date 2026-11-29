@@ -3,6 +3,7 @@
 <script setup lang="ts">
   import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
   import { http } from '@/api/httpClient';
   import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
 
@@ -28,10 +29,12 @@
   }>();
 
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
 
   const rules = ref<WifiProvisioningRuleItem[]>([]);
   const isLoading = ref(false);
   const errorMsg = ref('');
+  const statusMsg = ref('');
 
   const showAddForm = ref(false);
   const isCreating = ref(false);
@@ -106,16 +109,23 @@
       .filter(Boolean);
 
     isCreating.value = true;
+    statusMsg.value = '';
     try {
-      await http.post(`/api/v1/wifi/capsman/${props.routerId}/provisioning`, {
-        name: newRule.value.name.trim() || 'prov-rule',
-        action: newRule.value.action,
-        master_configuration: newRule.value.master_configuration.trim(),
-        slave_configurations: slaves,
-        supported_bands: newRule.value.supported_bands,
-        identity_regex: newRule.value.identity_regex.trim() || '.*',
-        comment: newRule.value.comment.trim() || null,
+      const outcome = await runGovernedMutation({
+        execute: () =>
+          http.post(`/api/v1/wifi/capsman/${props.routerId}/provisioning`, {
+            name: newRule.value.name.trim() || 'prov-rule',
+            action: newRule.value.action,
+            master_configuration: newRule.value.master_configuration.trim(),
+            slave_configurations: slaves,
+            supported_bands: newRule.value.supported_bands,
+            identity_regex: newRule.value.identity_regex.trim() || '.*',
+            comment: newRule.value.comment.trim() || null,
+          }),
       });
+      if (outcome.intercepted) {
+        statusMsg.value = outcome.message;
+      }
       showAddForm.value = false;
       newRule.value = {
         name: 'prov-all-bands',
@@ -129,7 +139,7 @@
       await fetchRules();
       emit('updated');
     } catch (rawErr: unknown) {
-      errorMsg.value = extractWifiError(
+      errorMsg.value = extractGovernanceError(
         rawErr,
         t('wifi.create_prov_error', 'Error creando regla de aprovisionamiento.'),
       );
@@ -141,14 +151,22 @@
   async function handleDeleteRule(provId: string) {
     if (!confirm(t('wifi.confirm_delete_prov', '¿Eliminar esta regla de aprovisionamiento?')))
       return;
+    errorMsg.value = '';
+    statusMsg.value = '';
     try {
-      await http.delete(
-        `/api/v1/wifi/capsman/${props.routerId}/provisioning/${encodeURIComponent(provId)}`,
-      );
+      const outcome = await runGovernedMutation({
+        execute: () =>
+          http.delete(
+            `/api/v1/wifi/capsman/${props.routerId}/provisioning/${encodeURIComponent(provId)}`,
+          ),
+      });
+      if (outcome.intercepted) {
+        statusMsg.value = outcome.message;
+      }
       await fetchRules();
       emit('updated');
     } catch (rawErr: unknown) {
-      errorMsg.value = extractWifiError(
+      errorMsg.value = extractGovernanceError(
         rawErr,
         t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.'),
       );
@@ -213,6 +231,9 @@
       <div class="rg-modal-body">
         <div v-if="errorMsg" class="rg-alert-danger" role="alert">
           {{ errorMsg }}
+        </div>
+        <div v-if="statusMsg" class="rg-safe-mode-badge" role="status">
+          {{ statusMsg }}
         </div>
 
         <div class="rg-toolbar">

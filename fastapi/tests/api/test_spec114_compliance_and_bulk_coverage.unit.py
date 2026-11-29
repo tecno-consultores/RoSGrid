@@ -1188,16 +1188,16 @@ async def test_backups_and_approvals_missing_branches() -> None:
         )
     assert batch_res.failed_count == 1
 
-    # get_backup_diff con LIVE y excepción en export (líneas 684-689)
+    # get_backup_diff con LIVE y excepción en export propaga error real (502) y cierra client
     db.get.return_value = prev_backup
     with (
         patch("src.api.v1.backups.get_router_and_client", AsyncMock(return_value=(r_obj, client))),
         patch("src.api.v1.backups.export_router_rsc", AsyncMock(side_effect=RuntimeError("Live export err"))),
+        pytest.raises(HTTPException) as exc_live_err,
     ):
-        diff_live = await get_backup_diff(
-            r_obj.id, base_backup_id=prev_backup.id, target_backup_id="LIVE", claims=claims, db=db
-        )
-    assert diff_live.lines_removed >= 1
+        await get_backup_diff(r_obj.id, base_backup_id=prev_backup.id, target_backup_id="LIVE", claims=claims, db=db)
+    assert exc_live_err.value.status_code == 502
+    assert "Live export err" in str(exc_live_err.value.detail)
 
     # Approvals: _execute_deferred_operation con prefijo rest/ (línea 93)
     app_req = ApprovalRequest(

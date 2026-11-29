@@ -15,14 +15,23 @@
   } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useI18n } from '@/composables/useI18n';
+  import {
+    isMakerCheckerResponse,
+    useMutationGovernance,
+  } from '@/composables/useMutationGovernance';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn, FirewallRuleItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import RgFirewallRuleModal from '@/components/webfig/RgFirewallRuleModal.vue';
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
+  const authStore = useAuthStore();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWrite = computed(() => canWriteWebFig('CRITICAL_NETWORK_ACTIONS', authStore, true));
 
   const route = useRoute();
   const router = useRouter();
@@ -220,19 +229,6 @@
     }
   }
 
-  function isInterceptedResponse(res: unknown): boolean {
-    const rec = (res && typeof res === 'object' ? res : null) as {
-      status?: number;
-      isMakerCheckerIntercepted?: boolean;
-      data?: { status?: string };
-    } | null;
-    return (
-      rec?.status === 202 ||
-      Boolean(rec?.isMakerCheckerIntercepted) ||
-      rec?.data?.status === 'INTERCEPTED_FOR_APPROVAL'
-    );
-  }
-
   function openCreateRuleModal() {
     if (activeTab.value === 'address-list') {
       isEditingAddressList.value = false;
@@ -268,48 +264,39 @@
     errorMessage.value = '';
     actionMessage.value = '';
     try {
-      let res;
-      if (isEditingAddressList.value && editingAddressListId.value) {
-        res = await http.patch(
-          `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/address-lists/${encodeURIComponent(editingAddressListId.value)}`,
-          {
-            list: addressListForm.value.list,
-            address: addressListForm.value.address,
-            timeout: addressListForm.value.timeout || undefined,
-            comment: addressListForm.value.comment,
-          },
-        );
-        const intercepted = webFigStore.handleMutationResponse(res, 60);
-        actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_address_list')
-          : t('webfig.firewall.msg_al_updated');
-      } else {
-        res = await http.post(
-          `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/address-lists`,
-          {
-            list: addressListForm.value.list,
-            address: addressListForm.value.address,
-            timeout: addressListForm.value.timeout || undefined,
-            comment: addressListForm.value.comment || undefined,
-          },
-        );
-        const intercepted = webFigStore.handleMutationResponse(res, 60);
-        actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_address_list')
+      const isEdit = Boolean(isEditingAddressList.value && editingAddressListId.value);
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_address_list'),
+        execute: () =>
+          isEdit
+            ? http.patch(
+                `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/address-lists/${encodeURIComponent(editingAddressListId.value)}`,
+                {
+                  list: addressListForm.value.list,
+                  address: addressListForm.value.address,
+                  timeout: addressListForm.value.timeout || undefined,
+                  comment: addressListForm.value.comment,
+                },
+              )
+            : http.post(
+                `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/address-lists`,
+                {
+                  list: addressListForm.value.list,
+                  address: addressListForm.value.address,
+                  timeout: addressListForm.value.timeout || undefined,
+                  comment: addressListForm.value.comment || undefined,
+                },
+              ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
+        : isEdit
+          ? t('webfig.firewall.msg_al_updated')
           : t('webfig.firewall.msg_al_added');
-      }
       isAddressListModalOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || t('webfig.firewall.err_save_al');
+      errorMessage.value = extractGovernanceError(rawE, t('webfig.firewall.err_save_al'));
     }
   }
 
@@ -328,66 +315,48 @@
     actionMessage.value = '';
 
     try {
-      let res;
-      if (isEditingRule.value && selectedRule.value?.id) {
-        res = await http.patch(
-          `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${selectedRule.value.id}`,
-          payload,
-        );
-        const intercepted = webFigStore.handleMutationResponse(res, 60);
-        actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic')
-          : t('webfig.firewall.msg_rule_updated');
-      } else {
-        res = await http.post(
-          `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}`,
-          payload,
-        );
-        const intercepted = webFigStore.handleMutationResponse(res, 60);
-        actionMessage.value = intercepted
-          ? (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic')
+      const isEdit = Boolean(isEditingRule.value && selectedRule.value?.id);
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_generic'),
+        execute: () =>
+          isEdit
+            ? http.patch(
+                `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${encodeURIComponent(selectedRule.value!.id)}`,
+                payload,
+              )
+            : http.post(
+                `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}`,
+                payload,
+              ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
+        : isEdit
+          ? t('webfig.firewall.msg_rule_updated')
           : t('webfig.firewall.msg_rule_created');
-      }
       isRuleModalOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        e?.detail || e?.response?.data?.detail || e?.message || t('webfig.firewall.err_save_rule');
+      errorMessage.value = extractGovernanceError(rawE, t('webfig.firewall.err_save_rule'));
     }
   }
 
   async function handleToggleRule(rule: FirewallRuleItem) {
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${rule.id}`,
-        { disabled: !rule.disabled },
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      if (intercepted) {
-        actionMessage.value =
-          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic');
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_generic'),
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${encodeURIComponent(rule.id)}`,
+            { disabled: !rule.disabled },
+          ),
+      });
+      if (outcome.intercepted) {
+        actionMessage.value = outcome.message;
       }
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        e?.detail ||
-        e?.response?.data?.detail ||
-        e?.message ||
-        t('webfig.firewall.err_toggle_rule');
+      errorMessage.value = extractGovernanceError(rawE, t('webfig.firewall.err_toggle_rule'));
     }
   }
 
@@ -430,29 +399,17 @@
           ? activeProto.value === 'ipv6'
             ? `/api/v1/routers/${routerId.value}/webfig/firewall/ipv6/connections/${encodeURIComponent(rule.id)}`
             : `/api/v1/routers/${routerId.value}/webfig/firewall/connections/${encodeURIComponent(rule.id)}`
-          : `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${rule.id}`;
-      const res = await http.delete(deleteUrl);
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      if (intercepted) {
-        actionMessage.value =
-          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_generic');
-      } else {
-        actionMessage.value = t('webfig.firewall.msg_rule_deleted');
-      }
+          : `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/${encodeURIComponent(rule.id)}`;
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_generic'),
+        execute: () => http.delete(deleteUrl),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
+        : t('webfig.firewall.msg_rule_deleted');
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        e?.detail ||
-        e?.response?.data?.detail ||
-        e?.message ||
-        t('webfig.firewall.err_delete_rule');
+      errorMessage.value = extractGovernanceError(rawE, t('webfig.firewall.err_delete_rule'));
     }
   }
 
@@ -463,23 +420,19 @@
   async function executeResetCounters() {
     isResetting.value = true;
     try {
-      await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/reset-counters`,
-      );
-      actionMessage.value = t('webfig.firewall.msg_counters_reset');
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_generic'),
+        execute: () =>
+          http.post(
+            `/api/v1/routers/${routerId.value}/webfig/firewall/${activeProto.value}/${activeTab.value}/reset-counters`,
+          ),
+      });
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
+        : t('webfig.firewall.msg_counters_reset');
       await loadFirewallRules(true);
     } catch (rawE: unknown) {
-      const e = rawE as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value =
-        e?.detail ||
-        e?.response?.data?.detail ||
-        e?.message ||
-        t('webfig.firewall.err_reset_counters');
+      errorMessage.value = extractGovernanceError(rawE, t('webfig.firewall.err_reset_counters'));
     } finally {
       isResetting.value = false;
     }
@@ -542,36 +495,25 @@
   async function handleExecuteMasquerade() {
     errorMessage.value = '';
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`, {
-        chain: 'srcnat',
-        out_interface: masqueradeWan.value,
-        action: 'masquerade',
-        comment: 'NAT Masquerade RoSGrid Wizard',
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.firewall.mc_masquerade'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/firewall/ip/nat`, {
+            chain: 'srcnat',
+            out_interface: masqueradeWan.value,
+            action: 'masquerade',
+            comment: 'NAT Masquerade RoSGrid Wizard',
+          }),
       });
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      if (intercepted) {
-        actionMessage.value =
-          (res.data as { detail?: string })?.detail || t('webfig.firewall.mc_masquerade');
-      } else {
-        actionMessage.value = t('webfig.firewall.msg_masquerade_created', {
-          iface: masqueradeWan.value,
-        });
-      }
+      actionMessage.value = outcome.intercepted
+        ? outcome.message
+        : t('webfig.firewall.msg_masquerade_created', {
+            iface: masqueradeWan.value,
+          });
       isMasqueradeWizardOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        t('webfig.firewall.err_masquerade');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.firewall.err_masquerade'));
     }
   }
 
@@ -603,14 +545,13 @@
         });
       }
 
-      if (isInterceptedResponse(resNat) || isInterceptedResponse(resFilter)) {
-        webFigStore.notifyMakerCheckerPending(
-          (resNat.data as { detail?: string })?.detail || t('webfig.firewall.mc_port_forward'),
-        );
-        actionMessage.value =
+      if (isMakerCheckerResponse(resNat) || isMakerCheckerResponse(resFilter)) {
+        const mcMsg =
           (resNat.data as { detail?: string })?.detail || t('webfig.firewall.mc_port_forward');
+        webFigStore.notifyMakerCheckerPending(mcMsg);
+        actionMessage.value = mcMsg;
       } else {
-        webFigStore.startSafeModeCountdown(60);
+        webFigStore.handleMutationResponse(resFilter || resNat, 60);
         actionMessage.value = t('webfig.firewall.msg_port_forward_created', {
           extPort: portForward.value.dst_port,
           ip: portForward.value.to_addresses,
@@ -620,18 +561,7 @@
       isPortForwardWizardOpen.value = false;
       await loadFirewallRules(true);
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      webFigStore.stopSafeMode?.();
-      errorMessage.value =
-        err?.detail ||
-        err?.response?.data?.detail ||
-        err?.message ||
-        t('webfig.firewall.err_port_forward');
+      errorMessage.value = extractGovernanceError(rawErr, t('webfig.firewall.err_port_forward'));
     }
   }
 
@@ -763,7 +693,7 @@
 
         <div class="header-actions">
           <button
-            v-if="activeTab === 'nat' && activeProto === 'ip'"
+            v-if="canWrite && activeTab === 'nat' && activeProto === 'ip'"
             type="button"
             class="btn-wizard-action"
             @click="isMasqueradeWizardOpen = true"
@@ -771,7 +701,7 @@
             🧙‍♂️ Masquerade
           </button>
           <button
-            v-if="activeTab === 'nat' && activeProto === 'ip'"
+            v-if="canWrite && activeTab === 'nat' && activeProto === 'ip'"
             type="button"
             class="btn-wizard-action"
             @click="isPortForwardWizardOpen = true"
@@ -789,6 +719,7 @@
             {{ isLoading ? `🔄 ${t('webfig.firewall.refreshing')}` : `🔄 ${t('common.refresh')}` }}
           </button>
           <button
+            v-if="canWrite"
             type="button"
             class="btn-secondary-action"
             :disabled="isResetting"
@@ -798,11 +729,12 @@
           </button>
           <button
             v-if="
-              activeTab === 'filter' ||
-              activeTab === 'nat' ||
-              activeTab === 'mangle' ||
-              activeTab === 'raw' ||
-              activeTab === 'address-list'
+              canWrite &&
+              (activeTab === 'filter' ||
+                activeTab === 'nat' ||
+                activeTab === 'mangle' ||
+                activeTab === 'raw' ||
+                activeTab === 'address-list')
             "
             type="button"
             class="btn-primary-action"
@@ -850,13 +782,13 @@
       <RgDataTable
         :columns="computedColumns"
         :rows="filteredRules"
-        :sortable-rows="activeTab !== 'address-list' && activeTab !== 'connections'"
+        :sortable-rows="canWrite && activeTab !== 'address-list' && activeTab !== 'connections'"
         :caption="t('webfig.firewall.table_caption')"
         row-key="id"
         @reorder="handleReorder"
       >
         <template #actions="{ row }">
-          <div class="row-actions-group">
+          <div v-if="canWrite" class="row-actions-group">
             <button
               type="button"
               class="btn-table-action"

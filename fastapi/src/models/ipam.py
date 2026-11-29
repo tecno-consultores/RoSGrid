@@ -202,14 +202,6 @@ class IPAMAddress(Base):
     prefix_rel: Mapped["IPAMPrefix"] = relationship("IPAMPrefix", back_populates="addresses")
 
 
-class SubscriberDeviceStatusEnum(str, enum.Enum):
-    PENDING_ACTIVATION = "PENDING_ACTIVATION"
-    ACTIVE = "ACTIVE"
-    ISOLATED_ADMINISTRATIVE = "ISOLATED_ADMINISTRATIVE"
-    SUSPENDED_TECHNICAL = "SUSPENDED_TECHNICAL"
-    DECOMMISSIONED = "DECOMMISSIONED"
-
-
 class BandwidthProfile(Base):
     __tablename__ = "bandwidth_profiles"
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_bandwidth_profiles_tenant_name"),)

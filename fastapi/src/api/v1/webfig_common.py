@@ -843,6 +843,7 @@ async def execute_safe_mutation(
     tenant_id: uuid.UUID | str | None = None,
     owner_user_id: uuid.UUID | str | None = None,
     allow_noop: bool = True,
+    keep_alive_for_confirmation: bool = True,
 ) -> Any:
     """Envuelve una mutación sensible en el motor Dead Man's Switch de 2 fases (Safe Mode a 60s)."""
     from src.mikrotik.safemode import SafeModeRollbackTriggeredError, generate_safemode_job_name
@@ -869,7 +870,7 @@ async def execute_safe_mutation(
             operation_fn=coro_fn,
             interval_seconds=60,
             job_name=job_name,
-            keep_alive_for_confirmation=True,
+            keep_alive_for_confirmation=keep_alive_for_confirmation,
         )
     except SafeModeRollbackTriggeredError:
         raise
@@ -888,6 +889,11 @@ async def execute_safe_mutation(
         if acquired_lock:
             await _release_safemode_router_lock(redis, effective_tid, effective_rid)
         raise
+
+    if not keep_alive_for_confirmation:
+        if acquired_lock:
+            await _release_safemode_router_lock(redis, effective_tid, effective_rid)
+        return result
 
     effective_item_id = item_id
     if action.lower() in {"create", "put", "add"} and isinstance(result, dict):

@@ -14,6 +14,12 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useWebFigStore } from '@/stores/useWebFigStore';
 import { useInventoryStore } from '@/stores/useInventoryStore';
 import { useI18n } from '@/composables/useI18n';
+import {
+  evaluatePolicyAccess,
+  getRoutePolicy,
+  type RbacAccessPolicy,
+  type RbacActionRule,
+} from './rbacPolicy';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -586,11 +592,6 @@ if (typeof window !== 'undefined') {
   });
 }
 
-interface RouteActionRule {
-  action: string;
-  requireWrite?: boolean;
-}
-
 const FORCED_LOGOUT_REASONS = new Set([
   'session_expired',
   'session_revoked',
@@ -608,52 +609,12 @@ function shouldClearSessionOnLogin(to: RouteLocationNormalized, isAuthenticated:
   );
 }
 
-function hasRouteActionAccess(
+function resolveMetaRedirect(
   to: RouteLocationNormalized,
   role: SystemRole | null,
   authStore: ReturnType<typeof useAuthStore>,
-): boolean {
-  const bypassRoles = to.meta.actionBypassRoles as SystemRole[] | undefined;
-  if (role && bypassRoles?.includes(role)) {
-    return true;
-  }
-
-  const requiredAction = to.meta.requiredAction as string | undefined;
-  if (requiredAction && !authStore.canUseUserFeature(requiredAction, false)) {
-    return false;
-  }
-
-  const requiredAnyActions = to.meta.requiredAnyActions as string[] | undefined;
-  if (
-    requiredAnyActions &&
-    !requiredAnyActions.some((action) => authStore.canUseUserFeature(action, false))
-  ) {
-    return false;
-  }
-
-  const requiredAnyActionRules = to.meta.requiredAnyActionRules as RouteActionRule[] | undefined;
-  return (
-    !requiredAnyActionRules ||
-    requiredAnyActionRules.some((rule) =>
-      authStore.canUseUserFeature(rule.action, Boolean(rule.requireWrite)),
-    )
-  );
-}
-
-function resolveRbacRedirect(
-  to: RouteLocationNormalized,
-  role: SystemRole | null,
-  authStore: ReturnType<typeof useAuthStore>,
+  fallbackPath: string,
 ): RouteLocationRaw | null {
-  if (role === 'NOC_MONITOR' && to.path !== '/noc-wallboard') {
-    return { path: '/noc-wallboard' };
-  }
-
-  const fallbackPath = role === 'NOC_MONITOR' ? '/noc-wallboard' : '/inventory';
-  if (to.path === fallbackPath) {
-    return null;
-  }
-
   const allowed = to.meta.allowedRoles as SystemRole[] | undefined;
   if (allowed && (!role || !allowed.includes(role))) {
     return { path: fallbackPath };
@@ -664,7 +625,46 @@ function resolveRbacRedirect(
     return { path: fallbackPath };
   }
 
-  return hasRouteActionAccess(to, role, authStore) ? null : { path: fallbackPath };
+  const metaPolicy: RbacAccessPolicy = {
+    requiredAction: to.meta.requiredAction as string | undefined,
+    requiredAnyActions: to.meta.requiredAnyActions as string[] | undefined,
+    requiredAnyActionRules: to.meta.requiredAnyActionRules as RbacActionRule[] | undefined,
+    actionBypassRoles: to.meta.actionBypassRoles as SystemRole[] | undefined,
+  };
+  return evaluatePolicyAccess(metaPolicy, authStore, false) ? null : { path: fallbackPath };
+}
+
+function getDefaultLandingPath(role: SystemRole | null): string {
+  const isNocOrMissing = !role || role === 'NOC_MONITOR';
+  return isNocOrMissing ? '/noc-wallboard' : '/inventory';
+}
+
+function resolveRbacRedirect(
+  to: RouteLocationNormalized,
+  role: SystemRole | null,
+  authStore: ReturnType<typeof useAuthStore>,
+): RouteLocationRaw | null {
+  if (to.meta.requiresAuth === false || !authStore.isAuthenticated) {
+    return null;
+  }
+
+  const isNocOrMissing = !role || role === 'NOC_MONITOR';
+  const isNocL2Topology = role === 'NOC_MONITOR' && to.name === 'L2Topology';
+  if (isNocOrMissing && to.path !== '/noc-wallboard' && !isNocL2Topology) {
+    return { path: '/noc-wallboard' };
+  }
+
+  const fallbackPath = getDefaultLandingPath(role);
+  if (to.path === fallbackPath) {
+    return null;
+  }
+
+  const centralPolicy = to.name ? getRoutePolicy(String(to.name)) : undefined;
+  if (centralPolicy) {
+    return evaluatePolicyAccess(centralPolicy, authStore, false) ? null : { path: fallbackPath };
+  }
+
+  return resolveMetaRedirect(to, role, authStore, fallbackPath);
 }
 
 router.beforeEach((to, _from, next) => {
@@ -692,7 +692,11 @@ router.beforeEach((to, _from, next) => {
   }
 
   if (to.path === '/login' && authStore.isAuthenticated) {
-    return next({ path: role === 'NOC_MONITOR' ? '/noc-wallboard' : '/inventory' });
+    return next({ path: getDefaultLandingPath(role) });
+  }
+
+  if (!requiresAuth || !authStore.isAuthenticated) {
+    return next();
   }
 
   // 3–6. Reglas RBAC por rol, allowedRoles, feature flags y POLICY_MATRIX

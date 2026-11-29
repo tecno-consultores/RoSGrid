@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-# Stack E2E Full-Stack Determinista (Spec 116 / Hito 30.44): PostgreSQL 17 + KeyDB + FastAPI + Mock RouterOS v7 + Nginx + Chromium CDP + Karate UI
+# Stack E2E Full-Stack Determinista (Spec 116 / Hito 30.44): PostgreSQL 17 + KeyDB + FastAPI + Worker + Webhook/SMTP Sink + Mock RouterOS v7 + Nginx + Chromium CDP + Karate UI
 
 services:
   e2e-shared-init:
@@ -63,6 +63,9 @@ services:
     hostname: rosgrid_e2e_redis
     user: "999:1000"
     pull_policy: if_not_present
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -74,21 +77,27 @@ services:
       TZ: "America/Caracas"
       REDIS_PASSWORD: "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
     command:
-      - keydb-server
-      - --server-threads
-      - "2"
-      - --appendonly
-      - "no"
-      - --save
-      - ""
-      - --maxmemory
-      - 256mb
-      - --maxmemory-policy
-      - volatile-lru
-      - --protected-mode
-      - "yes"
-      - --requirepass
-      - "${REDIS_PASSWORD:-cambiar_en_entorno_local}"
+      - sh
+      - -c
+      - |
+        rm -f /tmp/keydb.conf
+        umask 077
+        escaped_pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'requirepass "%s"\n' "$$escaped_pw" > /tmp/keydb.conf
+        chmod 0400 /tmp/keydb.conf
+        exec keydb-server /tmp/keydb.conf \
+          --dir /tmp \
+          --server-threads 2 \
+          --appendonly no \
+          --save "" \
+          --maxmemory 192mb \
+          --maxmemory-policy volatile-lru \
+          --protected-mode yes \
+          --tcp-keepalive 300 \
+          --rename-command FLUSHALL "" \
+          --rename-command FLUSHDB "" \
+          --rename-command CONFIG "" \
+          --rename-command DEBUG ""
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD:-cambiar_en_entorno_local}\" keydb-cli ping | grep -q PONG"]
       interval: 3s
@@ -100,8 +109,11 @@ services:
   mikrotik-mock:
     image: sinfallas/rosgrid-backend:local-test
     container_name: rosgrid_e2e_mikrotik_mock
-    pull_policy: if_not_present
+    pull_policy: never
     user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -136,12 +148,50 @@ services:
           - mikrotik-mock-4
           - mikrotik-mock-chr
 
+  webhook-smtp-sink:
+    image: sinfallas/rosgrid-backend:local-test
+    container_name: rosgrid_e2e_webhook_smtp_sink
+    hostname: webhook-smtp-sink
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      SINK_HTTP_HOST: "0.0.0.0"
+      SINK_HTTP_PORT: "8095"
+      SINK_SMTP_HOST: "0.0.0.0"
+      SINK_SMTP_PORT: "1025"
+      SINK_WEBHOOK_SECRET: "${E2E_WEBHOOK_SECRET:-}"
+    volumes:
+      - ./scripts/e2e/webhook_smtp_sink.py:/app/e2e_scripts/webhook_smtp_sink.py:ro
+    entrypoint: ["python3", "/app/e2e_scripts/webhook_smtp_sink.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8095/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks:
+      - rosgrid_e2e_net
+
   rosgrid-api:
     image: sinfallas/rosgrid-backend:local-test
     container_name: rosgrid_e2e_api
     hostname: rosgrid-api
-    pull_policy: if_not_present
+    pull_policy: never
     user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -157,19 +207,23 @@ services:
     environment:
       HOME: /tmp
       TZ: "America/Caracas"
-      ROSGRID_ENV: "qa_e2e"
+      ROSGRID_ENV: "production"
       ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
-      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
-      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
-      ROSGRID_CORS_ORIGINS: "http://ui-prod:8080,http://127.0.0.1:8080"
+      ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
+      ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:-local_prod_validation_jwt_secret_key_ephemeral_only}"
+      ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:-local_prod_validation_csrf_hmac_secret_ephemeral_only}"
+      ROSGRID_CORS_ORIGINS: "http://ui-prod:8080,http://127.0.0.1:8080,http://localhost:8080"
       ROSGRID_CROSS_ORIGIN_COOKIES: "false"
       ROSGRID_MCP_ENABLED: "true"
       ROSGRID_TELEMETRY_BEACON_ENABLED: "false"
       ROSGRID_VERSION_CHECK_ENABLED: "false"
+      ROSGRID_CVE_NVD_SYNC_ENABLED: "false"
+      ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-172.16.0.0/12}"
+      ROSGRID_PROMETHEUS_SCRAPE_TOKEN: "${ROSGRID_PROMETHEUS_SCRAPE_TOKEN:-e2e_prometheus_scrape_token_2026}"
       ROSGRID_MAX_LOGIN_ATTEMPTS: "50"
+      ROSGRID_LOGIN_IP_RATE_LIMIT: "600"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
       interval: 3s
@@ -181,8 +235,11 @@ services:
   rosgrid-e2e-seeder:
     image: sinfallas/rosgrid-backend:local-test
     container_name: rosgrid_e2e_seeder
-    pull_policy: if_not_present
+    pull_policy: never
     user: "${QA_UID:-1000}:${QA_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -199,13 +256,13 @@ services:
       HOME: /tmp
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONPATH: /app:/app/src
-      ROSGRID_ENV: "qa_e2e"
+      ROSGRID_ENV: "production"
       ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
-      ROSGRID_MASTER_VAULT_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-      ROSGRID_JWT_SECRET_KEY: "qa_jwt_secret_key_for_ephemeral_testing_only"
-      ROSGRID_CSRF_HMAC_SECRET: "qa_csrf_hmac_secret_for_ephemeral_testing_only"
+      ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
+      ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:-local_prod_validation_jwt_secret_key_ephemeral_only}"
+      ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:-local_prod_validation_csrf_hmac_secret_ephemeral_only}"
       E2E_CERT_FP_PATH: /tmp/e2e-shared/mikrotik_cert.sha256
       E2E_ADMIN_PASSWORD: "${E2E_ADMIN_PASSWORD:-MockE2eAdminPass2026!}"
       E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}" # secret-scan-ignore
@@ -218,12 +275,69 @@ services:
     networks:
       - rosgrid_e2e_net
 
+  rosgrid-worker:
+    image: sinfallas/rosgrid-backend:local-test
+    container_name: rosgrid_e2e_worker
+    hostname: rosgrid-worker
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 768m
+    cpus: 1.0
+    depends_on:
+      rosgrid-api:
+        condition: service_healthy
+      rosgrid-e2e-seeder:
+        condition: service_completed_successfully
+      mikrotik-mock:
+        condition: service_healthy
+      webhook-smtp-sink:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      TZ: "America/Caracas"
+      ROSGRID_ENV: "production"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
+      ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
+      ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:-local_prod_validation_jwt_secret_key_ephemeral_only}"
+      ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:-local_prod_validation_csrf_hmac_secret_ephemeral_only}"
+      ROSGRID_TELEMETRY_BEACON_ENABLED: "false"
+      ROSGRID_VERSION_CHECK_ENABLED: "false"
+      ROSGRID_CVE_NVD_SYNC_ENABLED: "false"
+      ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-172.16.0.0/12}"
+      ROSGRID_SYSLOG_PORT: "${ROSGRID_SYSLOG_PORT:-5514}"
+    entrypoint: ["python3", "-m", "src.workers.runner"]
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/worker_heartbeat -mmin -2 | grep -q worker_heartbeat || exit 1"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 10
+    networks:
+      - rosgrid_e2e_net
+
   ui-prod:
     image: sinfallas/rosgrid-frontend:local-test
     container_name: rosgrid_e2e_ui
     hostname: ui-prod
-    pull_policy: if_not_present
+    pull_policy: never
     user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
+      - /etc/nginx/conf.d:size=8M,mode=1777,noexec,nosuid,nodev
+      - /var/cache/nginx:size=32M,mode=1777,noexec,nosuid,nodev
+      - /var/run:size=8M,mode=1777,noexec,nosuid,nodev
+      - /var/log/nginx:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -347,6 +461,7 @@ services:
       E2E_TENANT_SLUG: "isp-demo"
       E2E_TOTP_SECRET: "${E2E_TOTP_SECRET:-JBSWY3DPEHPK3PXP}" # secret-scan-ignore
       E2E_ROUTER_PASSWORD: "${E2E_ROUTER_PASSWORD:-MockRouterApiPass2026!}"
+      ROSGRID_PROMETHEUS_SCRAPE_TOKEN: "${ROSGRID_PROMETHEUS_SCRAPE_TOKEN:-e2e_prometheus_scrape_token_2026}"
       KARATE_TAGS: "${KARATE_TAGS:-~@ignore}"
     volumes:
       - ./fastapi/e2e:/app/src/test/java/examples/e2e:ro

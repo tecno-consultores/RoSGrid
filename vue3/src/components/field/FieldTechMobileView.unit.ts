@@ -656,4 +656,78 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
     expect(wrapper.text()).toContain('PASS');
     expect(wrapper.text()).toContain('Desconexiones detectadas: 1');
   });
+
+  it('deriva onu_mode desde el modelo ONU y escala coordenadas táctiles del canvas', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ isp_module_enabled: true });
+
+    const fieldStore = useFieldOpsStore();
+    fieldStore.opticalBoxes = [
+      {
+        id: 'box-2',
+        router_id: 'r-01',
+        box_code: 'NAP-02',
+        capacity_ports: 8,
+        occupied_ports_count: 0,
+        available_ports_count: 8,
+      } as never,
+    ];
+    vi.spyOn(fieldStore, 'fetchOpticalBoxDetail').mockResolvedValue({
+      id: 'box-2',
+      ports: [{ port_number: 1, status: 'FREE' }],
+    } as never);
+    const registerSpy = vi.spyOn(fieldStore, 'registerSubscriberDevice').mockResolvedValue({
+      id: 'sub-wifi-1',
+      router_id: 'r-01',
+      endpoint_identifier: 'CLI-WIFI-1',
+    } as never);
+
+    const wrapper = mount(FieldTechMobileView);
+    await wrapper.find('#tab-btn-customer').trigger('click');
+    await wrapper.find('#cust-service-id').setValue('CLI-WIFI-1');
+    await wrapper.find('#cust-nap-select').setValue('box-2');
+    await wrapper.find('#cust-onu-mac').setValue('AA:BB:CC:DD:EE:01');
+    await wrapper.find('#cust-onu-model').setValue('F670L WiFi-6');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(registerSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onu_mode: 'ROUTER',
+      }),
+    );
+
+    const moveToSpy = vi.fn();
+    const lineToSpy = vi.fn();
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+      beginPath: vi.fn(),
+      moveTo: moveToSpy,
+      lineTo: lineToSpy,
+      stroke: vi.fn(),
+      clearRect: vi.fn(),
+    });
+
+    await wrapper.find('#tab-btn-diagnostics').trigger('click');
+    const canvas = wrapper.find('#signature-canvas');
+    const el = canvas.element as HTMLCanvasElement;
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 240,
+      height: 80,
+      right: 240,
+      bottom: 80,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await canvas.trigger('mousedown', { clientX: 60, clientY: 20 });
+    await canvas.trigger('mousemove', { clientX: 120, clientY: 40 });
+    await canvas.trigger('mouseleave');
+
+    expect(moveToSpy).toHaveBeenCalledWith(120, 40);
+    expect(lineToSpy).toHaveBeenCalledWith(240, 80);
+    wrapper.unmount();
+  });
 });

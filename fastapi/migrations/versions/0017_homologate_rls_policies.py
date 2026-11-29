@@ -90,5 +90,29 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """No-op para preservar aislamiento multi-tenant y acceso global de SuperAdmin."""
-    pass
+    """Restaura las políticas RLS previas (homologadas en 0016) preservando el aislamiento multi-tenant."""
+    for table_name, policy_name in _TENANT_POLICY_MAP:
+        op.execute(
+            sa.text(
+                f"""
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM pg_policies
+                        WHERE schemaname = 'public' AND tablename = '{table_name}' AND policyname = '{policy_name}'
+                    ) THEN
+                        ALTER POLICY {policy_name} ON {table_name}
+                        USING (
+                            current_setting('app.is_superadmin_global', true) = 'true'
+                            OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
+                        )
+                        WITH CHECK (
+                            current_setting('app.is_superadmin_global', true) = 'true'
+                            OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
+                        );
+                    END IF;
+                END
+                $$;
+                """
+            )
+        )

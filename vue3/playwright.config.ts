@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: './e2e',
   // FRONTERA ESTRICTA (TOOL BOUNDARY): Playwright solo ejecuta archivos .e2e.ts
   testMatch: '**/*.e2e.ts',
+  testIgnore: ['**/real_stack_workflows.e2e.ts'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

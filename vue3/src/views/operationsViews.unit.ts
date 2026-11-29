@@ -400,6 +400,125 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     vi.useRealTimers();
   });
 
+  it('ApprovalsInboxView — reporta error si falla ejecución diferida', async () => {
+    vi.useFakeTimers();
+
+    const { useAuthStore } = await import('@/stores/useAuthStore');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-checker',
+      email: 'checker@example.com',
+      username: 'checker.user',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      role: 'SUPERVISOR',
+      totp_enabled: true,
+    });
+
+    const baseApproval = {
+      id: 'appr-fail-1',
+      requested_by: 'usr-maker',
+      requested_by_username: 'maker.user',
+      requested_by_role: 'SUPPORT_L2',
+      action_type: 'FIREWALL_DROP',
+      router_id: 'r-01',
+      router_name: 'Core-01',
+      justification: 'Regla firewall fallida',
+      previous_state_snapshot: {},
+      request_payload: {},
+      created_at: new Date().toISOString(),
+    };
+
+    const getSpy = vi
+      .spyOn(http, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { items: [{ ...baseApproval, status: 'AWAITING_APPROVAL' }] },
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          items: [
+            {
+              ...baseApproval,
+              status: 'APPROVED_EXECUTION_FAILED',
+              execution_result: { error: 'Timeout MikroTik REST' },
+            },
+          ],
+        },
+        headers: new Headers(),
+      });
+
+    vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        id: 'appr-fail-1',
+        status: 'APPROVED_EXECUTION_FAILED',
+        execution_result: { error: 'Timeout MikroTik REST' },
+      },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(ApprovalsInboxView);
+    await flushPromises();
+
+    await wrapper.find('.btn-approve').trigger('click');
+    await flushPromises();
+
+    expect(getSpy).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
+    expect(wrapper.find('.banner--error[role="alert"]').text()).toContain('Timeout MikroTik REST');
+
+    const tabs = wrapper.findAll('.btn-subtab');
+    await tabs[1].trigger('click');
+    expect(wrapper.findAll('.inbox-card')).toHaveLength(0);
+
+    await tabs[2].trigger('click');
+    expect(wrapper.findAll('.inbox-card')).toHaveLength(1);
+    await wrapper.find('.inbox-card').trigger('click');
+    expect(wrapper.find('.badge-status').text()).toBe('APPROVED_EXECUTION_FAILED');
+    expect(wrapper.find('.execution-result-panel .badge--rejected').exists()).toBe(true);
+
+    vi.advanceTimersByTime(4500);
+    await flushPromises();
+    expect(wrapper.find('.banner--error[role="alert"]').exists()).toBe(false);
+
+    // Probar fallback genérico si execution_result no trae campo error
+    getSpy
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { items: [{ ...baseApproval, id: 'appr-fail-2', status: 'AWAITING_APPROVAL' }] },
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          items: [{ ...baseApproval, id: 'appr-fail-2', status: 'APPROVED_EXECUTION_FAILED' }],
+        },
+        headers: new Headers(),
+      });
+    vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: { id: 'appr-fail-2', status: 'APPROVED_EXECUTION_FAILED' },
+      headers: new Headers(),
+    });
+
+    await tabs[0].trigger('click');
+    await wrapper.find('#btn-refresh-approvals').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-approve').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
+    expect(wrapper.find('.banner--error[role="alert"]').text()).toContain(
+      'falló su ejecución en la flota MikroTik',
+    );
+
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
+
   it('RscGitDiffViewer — calcula diferencias, cambia modos y descarga backups', async () => {
     vi.spyOn(http, 'get').mockResolvedValue({
       status: 200,

@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import UnifiedNetworkMap from './UnifiedNetworkMap.vue';
 import type { RouterItem, OpticalBoxItem, SubscriberDeviceItem } from '@/types';
@@ -103,6 +103,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
   let pinia: ReturnType<typeof createPinia>;
 
   beforeEach(() => {
+    globalThis.localStorage?.clear?.();
     vi.restoreAllMocks();
     pinia = createPinia();
     setActivePinia(pinia);
@@ -313,8 +314,16 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
   it('aplica gobernanza RBAC para WebFig: bloquea acceso para técnicos de calle (FIELD_TECH)', async () => {
     const authStore = useAuthStore();
-    authStore.currentRole = 'FIELD_TECH';
-    authStore.tenantFeatures = { isp_module_enabled: true };
+    authStore.setAuth({
+      id: 'u-field-rbac',
+      username: 'field_tech',
+      email: 'field@rosgrid.local',
+      role: 'FIELD_TECH',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+      tenant_feature_flags: { isp_module_enabled: true },
+    });
 
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
@@ -344,8 +353,16 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
   it('permite acceso a consola WebFig para administradores e ingenieros de NOC', async () => {
     const authStore = useAuthStore();
-    authStore.currentRole = 'TENANT_ADMIN';
-    authStore.tenantFeatures = { isp_module_enabled: true };
+    authStore.setAuth({
+      id: 'u-admin-webfig',
+      username: 'tenant_admin',
+      email: 'admin@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+      tenant_feature_flags: { isp_module_enabled: true },
+    });
 
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
@@ -625,6 +642,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
   });
 
   it('renderiza el cuarto botón de capa #btn-layer-l2-links y conmuta polilíneas L2 (Spec 101 / Hito 30.24)', async () => {
+    const authStore = useAuthStore();
+    authStore.tenantFeatures = { l2_topology_enabled: true };
+
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
         mode: 'inventory',
@@ -656,6 +676,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
   });
 
   it('activa la capa de enlaces L2 por defecto en mode="wallboard"', async () => {
+    const authStore = useAuthStore();
+    authStore.tenantFeatures = { l2_topology_enabled: true };
+
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
         mode: 'wallboard',
@@ -1019,6 +1042,49 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     roleBtn.dispatchEvent(spaceEvent);
     expect(spaceEvent.defaultPrevented).toBe(true);
     expect(wrapper.emitted('select-router')).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it('monta Leaflet bajo navigator.webdriver sin ?mockMap=1, bloquea WebFig para FIELD_TECH y valida l2_topology_enabled', async () => {
+    Object.defineProperty(navigator, 'webdriver', { value: true, configurable: true });
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-field',
+      username: 'tech_field',
+      email: 'field@rosgrid.local',
+      role: 'FIELD_TECH',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+      tenant_feature_flags: { l2_topology_enabled: false },
+    });
+
+    const wrapper = mount(UnifiedNetworkMap, {
+      props: {
+        mode: 'inventory',
+        routers: mockRouters,
+        opticalBoxes: [],
+        subscribers: [],
+      },
+      global: { plugins: [pinia], stubs: { RouterLink: true } },
+    });
+
+    await flushPromises();
+    expect(wrapper.find('.deterministic-grid-placeholder').exists()).toBe(false);
+    expect(wrapper.find('#btn-layer-l2-links').exists()).toBe(false);
+    expect(L.map).toHaveBeenCalled();
+
+    // Con ?mockMap=1 omite el montaje de Leaflet manteniendo .unified-leaflet-container vacío
+    const prevUrl = window.location.href;
+    window.history.replaceState({}, '', '/inventory?mockMap=1');
+    const mockWrapper = mount(UnifiedNetworkMap, {
+      props: { mode: 'inventory', routers: [], opticalBoxes: [], subscribers: [] },
+      global: { plugins: [pinia], stubs: { RouterLink: true } },
+    });
+    expect(mockWrapper.find('.unified-leaflet-container').exists()).toBe(true);
+    expect(L.map).toHaveBeenCalledTimes(1);
+    window.history.replaceState({}, '', prevUrl);
+    mockWrapper.unmount();
     wrapper.unmount();
   });
 });

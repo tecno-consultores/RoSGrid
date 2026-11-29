@@ -72,6 +72,9 @@ const ROUTES = {
   WEBFIG_FIREWALL: `/routers/${MOCK_ROUTER_ID}/webfig/firewall`,
   WEBFIG_ROUTING: `/routers/${MOCK_ROUTER_ID}/webfig/routing`,
   WEBFIG_PPP: `/routers/${MOCK_ROUTER_ID}/webfig/ppp`,
+  WEBFIG_LAYER2_CERT: `/routers/${MOCK_ROUTER_ID}/webfig/layer2/certificate`,
+  WEBFIG_BACKUPS: `/routers/${MOCK_ROUTER_ID}/webfig/backups`,
+  WEBFIG_SYSLOG: `/routers/${MOCK_ROUTER_ID}/webfig/syslog`,
 } as const;
 
 const CRITICAL_EXPANDED_ROUTES: readonly string[] = [
@@ -1157,22 +1160,18 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases (R1 & R2 / Spec 118)
     expect(tableText).not.toContain('GUEST');
   });
 
-  test('T2-F10-05: DashboardHomeView missing-role fallback is fail-closed NOC_MONITOR (not AUDITOR)', async ({
-    page,
-  }) => {
+  test('T2-F10-05: missing-role user redirects fail-closed to /noc-wallboard', async ({ page }) => {
     const degradedUser = buildMockUser('', { username: 'degraded_no_role' });
     await setupSession(page, { user: degradedUser });
 
-    await page.goto(ROUTES.DASHBOARD);
-    await page.waitForLoadState('networkidle');
+    for (const blockedRoute of [ROUTES.DASHBOARD, ROUTES.INVENTORY, ROUTES.AUDIT_LOGS]) {
+      await page.goto(blockedRoute);
+      await page.waitForLoadState('networkidle');
+      await expect(page).toHaveURL(/\/noc-wallboard/);
+      await expect(page).not.toHaveURL(/\/inventory|\/dashboard|\/audit-logs/);
+    }
 
-    const roleLabel = (await page.locator(SELECTORS.SECTION_COUNT).textContent()) || '';
-    expect(roleLabel).toContain(ROLES.NOC_MONITOR);
-    expect(roleLabel).not.toContain(ROLES.AUDITOR);
-
-    const cardsText = (await page.locator(SELECTORS.TILE_CARD).allTextContents()).join(' ');
-    expect(cardsText).not.toMatch(/Auditoría Forense|Forensic WORM Audit/i);
-    expect(cardsText).not.toMatch(/Usuarios & Matriz RBAC|Users & RBAC Matrix/i);
+    await expect(page.locator('.noc-wallboard')).toBeVisible();
   });
 
   test('T2-F11-04: RgConfirmModal Cancel button and Escape key abort destructive action without HTTP DELETE', async ({
@@ -1643,19 +1642,22 @@ test.describe('Tier 4 — Real-World Browser Workflows (Playwright + Axe)', () =
     await expect(page.locator(`${SELECTORS.NAV_RAIL} a[href="${ROUTES.BULK_OPS}"]`)).toHaveCount(0);
     await expect(page.locator(`${SELECTORS.NAV_RAIL} a[href="${ROUTES.TENANTS}"]`)).toHaveCount(0);
 
-    const routes = [
+    const allowedAuditorWebFigRoutes = [
       ROUTES.WEBFIG_LIVE,
-      ROUTES.WEBFIG_INTERFACES,
-      ROUTES.WEBFIG_BRIDGE,
-      ROUTES.WEBFIG_FIREWALL,
-      ROUTES.WEBFIG_ROUTING,
+      ROUTES.WEBFIG_LAYER2_CERT,
+      ROUTES.WEBFIG_BACKUPS,
+      ROUTES.WEBFIG_SYSLOG,
     ];
-    for (const r of routes) {
+    for (const r of allowedAuditorWebFigRoutes) {
       await page.goto(r);
       await page.waitForLoadState('networkidle');
       await expect(page.locator(SELECTORS.WEBFIG_LAYOUT)).toBeVisible();
       await assertZeroAxeViolations(page);
     }
+
+    await page.goto(ROUTES.WEBFIG_FIREWALL);
+    await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/inventory/);
 
     expect(guards.dialogs).toEqual([]);
     expect(guards.pageErrors).toEqual([]);

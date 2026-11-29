@@ -5,9 +5,11 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { RouterPermissionItem, UserManagementItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -28,6 +30,26 @@
 
   // Lista de permisos por router
   const permissionsList = ref<RouterPermissionItem[]>([]);
+
+  const availableTags = computed(() =>
+    Array.from(
+      new Set(
+        permissionsList.value
+          .map((p) => p.tag?.trim())
+          .filter((tag): tag is string => Boolean(tag)),
+      ),
+    ),
+  );
+
+  const availableNetworkRoles = computed(() =>
+    Array.from(
+      new Set(
+        permissionsList.value
+          .map((p) => p.network_role?.trim())
+          .filter((role): role is string => Boolean(role)),
+      ),
+    ),
+  );
 
   // Filtro reactivo en la tabla de routers
   const filteredPermissions = computed(() => {
@@ -127,7 +149,7 @@
 
       successMessage.value = t('users_mgmt.router_matrix_modal.msg_saved');
       emit('saved', permissionsList.value);
-      setTimeout(() => {
+      setManagedTimeout(() => {
         emit('close');
       }, 1000);
     } catch (err: unknown) {
@@ -244,11 +266,23 @@
               >
                 {{ t('users_mgmt.router_matrix_modal.batch_diag_all') }}
               </button>
-              <button type="button" class="btn-batch" @click="assignByTag('zona-norte')">
-                {{ t('users_mgmt.router_matrix_modal.batch_tag_north') }}
+              <button
+                v-for="tag in availableTags"
+                :key="`tag-${tag}`"
+                type="button"
+                class="btn-batch"
+                @click="assignByTag(tag)"
+              >
+                + Tag: {{ tag }}
               </button>
-              <button type="button" class="btn-batch" @click="assignByRole('TOWER_AP')">
-                {{ t('users_mgmt.router_matrix_modal.batch_role_tower') }}
+              <button
+                v-for="role in availableNetworkRoles"
+                :key="`role-${role}`"
+                type="button"
+                class="btn-batch"
+                @click="assignByRole(role)"
+              >
+                + {{ role }}
               </button>
             </div>
           </div>

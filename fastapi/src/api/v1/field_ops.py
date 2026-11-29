@@ -23,7 +23,6 @@ from src.api.deps import (
     get_current_user_claims,
     require_action,
     require_feature,
-    require_roles,
     resolve_claim_actor,
 )
 from src.api.v1.webfig_common import _check_router_permission, _create_client_from_vault
@@ -57,15 +56,6 @@ router = APIRouter(
     prefix="/field-ops",
     tags=["Field Operations & Fiber Cut Detection"],
     dependencies=[Depends(require_feature("isp_module_enabled"))],
-)
-
-_FIELD_OPS_ROLES = (
-    SystemRoleEnum.SUPERADMIN_GLOBAL,
-    SystemRoleEnum.TENANT_ADMIN,
-    SystemRoleEnum.SUPERVISOR,
-    SystemRoleEnum.SUPPORT_L3,
-    SystemRoleEnum.SUPPORT_L2,
-    SystemRoleEnum.FIELD_TECH,
 )
 
 
@@ -117,14 +107,7 @@ async def create_field_order(
     payload: FieldOrderCreate,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L2,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT")),
 ) -> Any:
     """Crea y asigna una nueva orden de instalación para un técnico de campo."""
     tenant_id = get_tenant_id(claims)
@@ -333,7 +316,7 @@ async def verify_subscriber_live(
     customer_service_id: uuid.UUID,
     payload: Optional[FieldVerifySubscriberRequest] = None,
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(*_FIELD_OPS_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT")),
 ) -> Any:
     """Comprueba en tiempo real la activación de la ONU o equipo del cliente en el router MikroTik."""
     tenant_id = get_tenant_id(claims)
@@ -582,7 +565,7 @@ async def certify_installation(
     payload: FieldCertifyOrderRequest,
     request: Request = None,  # type: ignore[assignment]
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(require_roles(*_FIELD_OPS_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT")),
 ) -> Any:
     """Cierra y certifica digitalmente la orden o alta de instalación con GPS, firma del cliente y registro WORM."""
     tenant_id = get_tenant_id(claims)
@@ -636,14 +619,7 @@ async def detect_fiber_cuts_engine(
         3, ge=1, le=10000, description="Mínimo de ONUs caídas en el mismo puerto PON o caja para considerar corte"
     ),
     db: AsyncSession = Depends(get_tenant_db_session),
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.NOC_MONITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("FIELD_OPS_OPTICAL_NAP_MGMT")),
     request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     """Motor de correlación: agrupa ONUs caídas por puerto PON o caja óptica y genera alertas de corte de fibra."""

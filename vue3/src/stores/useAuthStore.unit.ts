@@ -69,36 +69,36 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(auth.currentRole).toBe('SUPERADMIN_GLOBAL');
     expect(auth.tenantSlug).toBe('corp');
     expect(auth.csrfToken).toBe('sample-csrf-token');
-    expect(auth.hasCapability('ANY_ACTION')).toBe(true);
+    expect('hasCapability' in auth).toBe(false);
   });
 
-  it('evalúa capacidades para roles con privilegios restringidos', () => {
+  it('evalúa canUseUserFeature para roles con privilegios restringidos', () => {
     const auth = useAuthStore();
     auth.setAuth({ ...sampleUser, role: 'AUDITOR' });
-    expect(auth.hasCapability('READ_LOGS')).toBe(true);
-    expect(auth.hasCapability('EXPORT_REPORTS')).toBe(true);
-    expect(auth.hasCapability('WRITE_CONFIG')).toBe(false);
+    expect(auth.canUseUserFeature('AUDIT_LOGS_QUERY')).toBe(true);
+    expect(auth.canUseUserFeature('WEBFIG_L2_UNIVERSAL', false)).toBe(true);
+    expect(auth.canUseUserFeature('WEBFIG_L2_UNIVERSAL', true)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'NOC_MONITOR' });
-    expect(auth.hasCapability('READ_DASHBOARD')).toBe(true);
-    expect(auth.hasCapability('WRITE_CONFIG')).toBe(false);
+    expect(auth.canUseUserFeature('VIEW_OSM_MAP_NOC_CHARTS')).toBe(true);
+    expect(auth.canUseUserFeature('CONFIG_STANDARD_L1', true)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'FIELD_TECH' });
-    expect(auth.hasCapability('APPLY_CONFIG')).toBe(true);
-    expect(auth.hasCapability('ADMIN_DELETE')).toBe(false);
+    expect(auth.canUseUserFeature('FIELD_OPS_OPTICAL_NAP_MGMT', true)).toBe(true);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT', true)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'SERVICE_ACCOUNT' });
-    expect(auth.hasCapability('READ_LOGS')).toBe(false);
-    expect(auth.hasCapability('APPLY_CONFIG')).toBe(false);
+    expect(auth.canUseUserFeature('AUDIT_LOGS_QUERY')).toBe(false);
+    expect(auth.canUseUserFeature('CONFIG_STANDARD_L1', true)).toBe(false);
     expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS', false)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'INVENTORY_MANAGER' });
-    expect(auth.hasCapability('INVENTORY_EDIT')).toBe(true);
-    expect(auth.hasCapability('ADMIN_DELETE')).toBe(false);
+    expect(auth.canUseUserFeature('ROUTER_INVENTORY_CSV', true)).toBe(true);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT', true)).toBe(false);
 
     auth.setAuth({ ...sampleUser, role: 'SUPPORT_L3' });
-    expect(auth.hasCapability('APPLY_CONFIG')).toBe(true);
-    expect(auth.hasCapability('ADMIN_DELETE')).toBe(false);
+    expect(auth.canUseUserFeature('CONFIG_STANDARD_L1', true)).toBe(true);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT', true)).toBe(false);
   });
 
   it('limpia estado al invocar clearAuth', () => {
@@ -347,7 +347,7 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(inventory.routers).toEqual([]);
   });
 
-  it('deniega SERVICE_ACCOUNT en canUseUserFeature y hasCapability incluso con overrides ALLOW (Spec 118)', () => {
+  it('deniega SERVICE_ACCOUNT en canUseUserFeature incluso con overrides ALLOW (Spec 118)', () => {
     const auth = useAuthStore();
     auth.setAuth({
       ...sampleUser,
@@ -356,18 +356,17 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
         LIVE_DIAGNOSTICS: 'ALLOW',
         VIEW_OSM_MAP_NOC_CHARTS: 'READ_ONLY',
         CONFIG_STANDARD_L1: 'MAKER_CHECKER',
-        READ_DASHBOARD: 'ALLOW',
+        AUDIT_LOGS_QUERY: 'ALLOW',
       },
     });
 
     expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS', false)).toBe(false);
     expect(auth.canUseUserFeature('VIEW_OSM_MAP_NOC_CHARTS', false)).toBe(false);
     expect(auth.canUseUserFeature('CONFIG_STANDARD_L1', true)).toBe(false);
-    expect(auth.hasCapability('READ_DASHBOARD')).toBe(false);
-    expect(auth.hasCapability('LIVE_DIAGNOSTICS')).toBe(false);
+    expect(auth.canUseUserFeature('AUDIT_LOGS_QUERY', false)).toBe(false);
   });
 
-  it('respeta feature_flags_override en hasCapability para roles humanos no superadmin (Spec 118)', () => {
+  it('respeta feature_flags_override en canUseUserFeature para roles humanos no superadmin (Spec 118)', () => {
     const auth = useAuthStore();
 
     // TENANT_ADMIN con override DENY -> bloqueado; sin override -> permitido
@@ -378,22 +377,22 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
         BULK_ACTIONS_UPGRADE_ROS: 'DENY',
       },
     });
-    expect(auth.hasCapability('BULK_ACTIONS_UPGRADE_ROS')).toBe(false);
-    expect(auth.hasCapability('USER_MANAGEMENT')).toBe(true);
+    expect(auth.canUseUserFeature('BULK_ACTIONS_UPGRADE_ROS')).toBe(false);
+    expect(auth.canUseUserFeature('USER_MANAGEMENT')).toBe(true);
 
     // NOC_MONITOR con override ALLOW -> permitido; con DENY -> bloqueado
     auth.setAuth({
       ...sampleUser,
       role: 'NOC_MONITOR',
       feature_flags_override: {
-        READ_DASHBOARD: 'DENY',
-        WRITE_TOPOLOGY: 'ALLOW',
+        VIEW_OSM_MAP_NOC_CHARTS: 'DENY',
+        TOPOLOGY_L2_CVE_SYSLOG_MCP: 'ALLOW',
       },
     });
-    expect(auth.hasCapability('READ_DASHBOARD')).toBe(false);
-    expect(auth.hasCapability('WRITE_TOPOLOGY')).toBe(true);
+    expect(auth.canUseUserFeature('VIEW_OSM_MAP_NOC_CHARTS')).toBe(false);
+    expect(auth.canUseUserFeature('TOPOLOGY_L2_CVE_SYSLOG_MCP', true)).toBe(true);
 
-    // SUPERADMIN_GLOBAL conserva bypass consistente con canUseUserFeature / Backend
+    // SUPERADMIN_GLOBAL conserva bypass consistente con Backend
     auth.setAuth({
       ...sampleUser,
       role: 'SUPERADMIN_GLOBAL',
@@ -401,7 +400,6 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
         BULK_ACTIONS_UPGRADE_ROS: 'DENY',
       },
     });
-    expect(auth.hasCapability('BULK_ACTIONS_UPGRADE_ROS')).toBe(true);
     expect(auth.canUseUserFeature('BULK_ACTIONS_UPGRADE_ROS', false)).toBe(true);
   });
 
@@ -562,10 +560,9 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(persisted.features?.sla_tracker_enabled).toBe(true);
   });
 
-  it('cubre todas las ramas de canUseUserFeature, hasCapability, forceKillSwitchLogout y switchTenant', async () => {
+  it('cubre todas las ramas de canUseUserFeature, forceKillSwitchLogout y switchTenant', async () => {
     const auth = useAuthStore();
     expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS')).toBe(false);
-    expect(auth.hasCapability('READ_LOGS')).toBe(false);
 
     // Rol desconocido -> fail-closed
     auth.setAuth({ ...sampleUser, role: 'UNKNOWN_ROLE' as never });
@@ -575,7 +572,7 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     auth.setAuth({ ...sampleUser, role: 'SUPPORT_L2' });
     expect(auth.canUseUserFeature('NON_EXISTENT_ACTION')).toBe(false);
 
-    // Overrides ALLOW, MAKER_CHECKER, DENY y READ_ONLY en ambas funciones
+    // Overrides ALLOW, MAKER_CHECKER, DENY y READ_ONLY
     auth.setAuth({
       ...sampleUser,
       role: 'SUPPORT_L2',
@@ -591,19 +588,17 @@ describe('useAuthStore — Autenticación Zero-Trust & RBAC', () => {
     expect(auth.canUseUserFeature('LIVE_DIAGNOSTICS')).toBe(false);
     expect(auth.canUseUserFeature('TENANT_MANAGEMENT')).toBe(true);
     expect(auth.canUseUserFeature('TENANT_MANAGEMENT', true)).toBe(false);
-    expect(auth.hasCapability('USER_MANAGEMENT')).toBe(true);
-    expect(auth.hasCapability('TENANT_MANAGEMENT')).toBe(true);
 
-    // Roles específicos en hasCapability
+    // Roles específicos en canUseUserFeature
     auth.setAuth({ ...sampleUser, role: 'TENANT_ADMIN' });
-    expect(auth.hasCapability('ADMIN_USERS')).toBe(true);
+    expect(auth.canUseUserFeature('USER_MANAGEMENT', true)).toBe(true);
 
     auth.setAuth({ ...sampleUser, role: 'NOC_MONITOR' });
-    expect(auth.hasCapability('READ_ALERTS')).toBe(true);
+    expect(auth.canUseUserFeature('VIEW_OSM_MAP_NOC_CHARTS')).toBe(true);
 
     auth.setAuth({ ...sampleUser, role: 'INVENTORY_MANAGER' });
-    expect(auth.hasCapability('READ_ROUTERS')).toBe(true);
-    expect(auth.hasCapability('X_READ_ROUTERS')).toBe(false);
+    expect(auth.canUseUserFeature('ROUTER_INVENTORY_CSV', true)).toBe(true);
+    expect(auth.canUseUserFeature('TENANT_MANAGEMENT')).toBe(false);
 
     // forceKillSwitchLogout con razón por defecto y razón personalizada
     const ksEvents: Array<CustomEvent> = [];

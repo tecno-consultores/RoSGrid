@@ -397,7 +397,12 @@ async def login_step1(
     request: Request,
     db: AsyncSession = Depends(get_db_session),
 ) -> LoginStep1Response:
-    await _enforce_ip_rate_limit(request, "login", 15, 60)
+    await _enforce_ip_rate_limit(
+        request,
+        "login",
+        settings.ROSGRID_LOGIN_IP_RATE_LIMIT,
+        settings.ROSGRID_LOGIN_IP_RATE_WINDOW_SECONDS,
+    )
     tenant = await _get_active_tenant(db, body.tenant_slug)
     await set_tenant_context(db, tenant.id, is_superadmin=False)
 

@@ -2,7 +2,14 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 from src.models.base import Base
-from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User, UserRouterPermission
+from src.models.core import (
+    SystemRoleEnum,
+    Tenant,
+    TenantRbacRoleOverride,
+    TenantStatusEnum,
+    User,
+    UserRouterPermission,
+)
 from src.models.inventory import (
     MaintenanceWindow,
     Router,
@@ -32,7 +39,6 @@ from src.models.ipam import (
     IPPrefixStatusEnum,
     ONUModeEnum,
     SubscriberDevice,
-    SubscriberDeviceStatusEnum,
 )
 from src.models.operations import (
     AlertChannelTypeEnum,
@@ -92,10 +98,10 @@ __all__ = [
     "SdwanSpokeTunnel",
     "SlaProbeMetric",
     "SubscriberDevice",
-    "SubscriberDeviceStatusEnum",
     "SystemRoleEnum",
     "Tenant",
     "TenantCustomRole",
+    "TenantRbacRoleOverride",
     "TenantStatusEnum",
     "User",
     "UserRouterPermission",

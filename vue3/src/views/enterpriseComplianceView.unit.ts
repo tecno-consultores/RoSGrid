@@ -52,6 +52,9 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
         sla_tracker_enabled: true,
         capsman_wifi_enabled: true,
         outbound_webhooks_enabled: true,
+        cve_scanner_enabled: true,
+        rogue_dhcp_enabled: true,
+        ipfix_analytics_enabled: true,
       },
     };
     authStore.tenantFeatures = {
@@ -61,6 +64,9 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
       sla_tracker_enabled: true,
       capsman_wifi_enabled: true,
       outbound_webhooks_enabled: true,
+      cve_scanner_enabled: true,
+      rogue_dhcp_enabled: true,
+      ipfix_analytics_enabled: true,
     };
 
     const inventoryStore = useInventoryStore();
@@ -488,8 +494,11 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     } as unknown as ApiResponse);
 
     const wrapper = mount(EnterpriseComplianceView);
+    await flushPromises();
     await vi.waitFor(() => {
-      expect(wrapper.find('#btn-revert-drift').exists()).toBe(true);
+      const btn = wrapper.find('#btn-revert-drift');
+      expect(btn.exists()).toBe(true);
+      expect(btn.attributes('disabled')).toBeUndefined();
     });
 
     const revertBtn = wrapper.find('#btn-revert-drift');
@@ -915,5 +924,46 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     expect(wrapper.find('.alert-banner.alert-error[role="alert"]').text()).toContain(
       'No se pudo expulsar cliente Wi-Fi',
     );
+  });
+
+  it('respeta guardias cve_scanner_enabled, rogue_dhcp_enabled e ipfix_analytics_enabled y muestra error al guardar CIS', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({
+      cve_scanner_enabled: false,
+      rogue_dhcp_enabled: false,
+      ipfix_analytics_enabled: false,
+    });
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: {},
+      headers: new Headers(),
+    });
+    vi.spyOn(http, 'put').mockRejectedValueOnce({ detail: 'Fallo al guardar políticas CIS' });
+
+    const wrapper = mount(EnterpriseComplianceView);
+    await flushPromises();
+
+    expect(wrapper.find('#tab-btn-cves').exists()).toBe(false);
+    expect(wrapper.find('#tab-btn-switching').exists()).toBe(false);
+
+    await wrapper.find('#tab-btn-sla').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.traffic-anomalies-card').exists()).toBe(false);
+    expect(getSpy.mock.calls.some((c) => String(c[0]).includes('/traffic-flow/anomalies'))).toBe(
+      false,
+    );
+
+    await wrapper.find('#tab-btn-cis').trigger('click');
+    await flushPromises();
+    const policyBtn = wrapper.find('#btn-open-cis-policies');
+    expect(policyBtn.exists()).toBe(true);
+    await policyBtn.trigger('click');
+    await flushPromises();
+    const savePolicyBtn = wrapper.find('#btn-save-cis-policies');
+    expect(savePolicyBtn.exists()).toBe(true);
+    await savePolicyBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Fallo al guardar políticas CIS');
+    wrapper.unmount();
   });
 });

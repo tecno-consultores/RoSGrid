@@ -53,7 +53,7 @@ router = APIRouter(
 async def _validate_webhook_url_ssrf(webhook_url: str) -> None:
     from src.core import ssrf as ssrf_mod
 
-    if webhook_url and not await ssrf_mod.is_safe_outbound_url_async(webhook_url, allow_private_cidrs=[]):
+    if webhook_url and not await ssrf_mod.is_safe_outbound_url_async(webhook_url, allow_private_cidrs=None):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="URL webhook bloqueada por política Anti-SSRF",
@@ -404,7 +404,7 @@ async def test_channel(
             return NotificationTestResponse(status="FAILED", detail="Falta 'webhook_url'")
         from src.core.ssrf import is_safe_outbound_url_async
 
-        if not await is_safe_outbound_url_async(str(conf["webhook_url"]), allow_private_cidrs=[]):
+        if not await is_safe_outbound_url_async(str(conf["webhook_url"]), allow_private_cidrs=None):
             return NotificationTestResponse(
                 status="FAILED",
                 detail="Fallo al enviar prueba (GENERIC_WEBHOOK): URL bloqueada por política Anti-SSRF",

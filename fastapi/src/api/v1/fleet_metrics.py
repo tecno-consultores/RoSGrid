@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import is_dev_environment, settings
 from src.db.session import get_tenant_db_session
-from src.models.core import Tenant
+from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
-from src.services.cve_matcher import evaluate_router_cves
+from src.services.cve_matcher import evaluate_router_cves, load_cve_catalog_async
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +124,14 @@ def _validate_scrape_auth(authorization: str | None = Header(None)) -> None:
         )
 
 
+def _escape_prometheus_label_value(val: Any) -> str:
+    """Escapa valores de etiqueta según especificación OpenMetrics/Prometheus (\\, \\n, \\\")."""
+    return str(val).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
 def _format_metric_line(name: str, labels: dict[str, str], value: Any) -> str:
     """Formatea una línea individual en formato estándar OpenMetrics (CC = 1)."""
-    labels_str = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    labels_str = ",".join(f'{k}="{_escape_prometheus_label_value(v)}"' for k, v in labels.items())
     return f"{name}{{{labels_str}}} {value}\n"
 
 
@@ -167,17 +172,40 @@ async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dic
         raw = await redis.hgetall(f"rg:{tenant_id}:router:{router_id}:state")
         if not raw:
             raw = await redis.hgetall(f"rg:{tenant_id}:mon_state:{router_id}")
-        if not raw:
+        syslog_raw: Mapping[Any, Any] = {}
+        try:
+            syslog_raw = await redis.hgetall(f"rg:{tenant_id}:router:{router_id}:syslog_stats") or {}
+        except Exception:
+            syslog_raw = {}
+        if not raw and not syslog_raw:
             return default_data
+
+        raw_dict = raw or {}
+        cpu_raw = raw_dict.get("cpu_percent")
+        if cpu_raw is None:
+            cpu_raw = raw_dict.get("last_cpu_load_pct")
+
+        if raw_dict.get("memory_usage_ratio") is not None:
+            mem_ratio = _safe_float(raw_dict.get("memory_usage_ratio"))
+        elif raw_dict.get("last_free_memory_pct") is not None:
+            mem_ratio = max(0.0, min(1.0, (100.0 - _safe_float(raw_dict.get("last_free_memory_pct"))) / 100.0))
+        else:
+            mem_ratio = 0.0
+
+        syslog_crit_raw = (
+            syslog_raw.get("syslog_critical_events_total")
+            if isinstance(syslog_raw, Mapping) and syslog_raw.get("syslog_critical_events_total") is not None
+            else raw_dict.get("syslog_critical_events_total")
+        )
         return {
-            "cpu_percent": _safe_float(raw.get("cpu_percent")),
-            "memory_usage_ratio": _safe_float(raw.get("memory_usage_ratio")),
-            "uptime_seconds": _extract_raw_uptime(raw),
-            "temperature_celsius": _extract_raw_temp(raw),
-            "voltage_volts": _extract_raw_voltage(raw),
-            "syslog_critical_events_total": _safe_int(raw.get("syslog_critical_events_total")),
-            "cpu_warning_pct": _safe_optional_int(raw.get("cpu_warning_pct")),
-            "cpu_critical_pct": _safe_optional_int(raw.get("cpu_critical_pct")),
+            "cpu_percent": _safe_float(cpu_raw),
+            "memory_usage_ratio": mem_ratio,
+            "uptime_seconds": _extract_raw_uptime(raw_dict),
+            "temperature_celsius": _extract_raw_temp(raw_dict),
+            "voltage_volts": _extract_raw_voltage(raw_dict),
+            "syslog_critical_events_total": _safe_int(syslog_crit_raw),
+            "cpu_warning_pct": _safe_optional_int(raw_dict.get("cpu_warning_pct")),
+            "cpu_critical_pct": _safe_optional_int(raw_dict.get("cpu_critical_pct")),
         }
     except Exception:
         return default_data
@@ -224,6 +252,7 @@ def _append_router_metrics(
     r: Router,
     telem: dict[str, Any],
     tenant_thresholds: dict[Any, tuple[int, int]] | None = None,
+    cve_catalog: list[Any] | None = None,
 ) -> None:
     """Genera las líneas OpenMetrics para un router individual (CC = 2)."""
     labels = _build_router_labels(r)
@@ -245,7 +274,7 @@ def _append_router_metrics(
         "model": labels["model"],
         "ros_version": labels["ros_version"],
     }
-    cve_eval = evaluate_router_cves(r.id, r.display_name, r.ros_version)
+    cve_eval = evaluate_router_cves(r.id, r.display_name, r.ros_version, catalog=cve_catalog)
     crit_labels = {**base_labels, "severity": "critical"}
     lines.append(_format_metric_line("rosgrid_router_active_cves_count", crit_labels, cve_eval.critical_count))
     high_labels = {**base_labels, "severity": "high"}
@@ -271,16 +300,21 @@ async def get_prometheus_fleet_metrics(
     query = (
         select(Router)
         .join(Tenant, Router.tenant_id == Tenant.id)
-        .where(Router.admin_state == "PRODUCTION", Tenant.prometheus_fleet_exporter_enabled.is_(True))
+        .where(
+            Router.admin_state == "PRODUCTION",
+            Tenant.status == TenantStatusEnum.ACTIVE,
+            Tenant.prometheus_fleet_exporter_enabled.is_(True),
+        )
     )
     result = await db.execute(query)
     routers = list(result.scalars().all())
     tenant_thresholds = await _load_tenant_cpu_thresholds(db, routers)
+    cve_catalog = await load_cve_catalog_async()
 
     lines: list[str] = list(METRIC_HEADERS)
     for r in routers:
         telem = await _get_router_ephemeral_telemetry(r.tenant_id, r.id)
-        _append_router_metrics(lines, r, telem, tenant_thresholds)
+        _append_router_metrics(lines, r, telem, tenant_thresholds, cve_catalog=cve_catalog)
 
     content = "".join(lines)
     return Response(content=content, media_type="text/plain; version=0.0.4; charset=utf-8")

@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.db.session import async_session_maker
-from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.client import MikrotikAuthFailedError, MikrotikRestClient
 from src.mikrotik.vault_client import create_client_from_vault
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
@@ -82,10 +82,14 @@ async def _fetch_raw_telemetry(
     health_raw: Any = results[1]
     iface_raw: Any = results[2]
 
-    res_dict = res_raw if isinstance(res_raw, dict) else {}
+    if isinstance(res_raw, BaseException):
+        raise res_raw
+    if not isinstance(res_raw, dict) or not res_raw:
+        raise RuntimeError("Respuesta vacía o inválida de /system/resource")
+
     health_dict = normalize_health_payload(health_raw)
     iface_list = iface_raw if isinstance(iface_raw, list) else []
-    return res_dict, health_dict, iface_list
+    return res_raw, health_dict, iface_list
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
@@ -159,10 +163,14 @@ def _build_telemetry_frame(
     health: dict[str, Any],
     ifaces: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    total_mem = max(1, _safe_int(res.get("total-memory"), 1)) if "total-memory" in res else 1
+    raw_tot = _safe_int(res.get("total-memory"), 0) if "total-memory" in res else 0
     free_mem = _safe_int(res.get("free-memory"), 0)
-    used_pct = round(((total_mem - free_mem) / total_mem) * 100) if total_mem > 0 else 0
-    free_pct = round((free_mem / total_mem) * 100) if total_mem > 0 else 100
+    if raw_tot > 0:
+        used_pct = max(0, min(100, round(((raw_tot - free_mem) / raw_tot) * 100)))
+        free_pct = max(0, min(100, round((free_mem / raw_tot) * 100)))
+    else:
+        used_pct = 0
+        free_pct = 0
 
     return {
         "type": "TELEMETRY_TICK",
@@ -174,7 +182,7 @@ def _build_telemetry_frame(
             "cpu_count": max(1, _safe_int(res.get("cpu-count"), 1)),
             "cpu_frequency_mhz": _safe_int(res.get("cpu-frequency"), 0) if "cpu-frequency" in res else None,
             "free_memory_bytes": free_mem,
-            "total_memory_bytes": _safe_int(res.get("total-memory"), 1),
+            "total_memory_bytes": raw_tot,
             "memory_used_pct": used_pct,
             "free_memory_pct": free_pct,
             "free_hdd_bytes": _safe_int(res.get("free-hdd-space"), 0),
@@ -184,6 +192,41 @@ def _build_telemetry_frame(
         },
         "interfaces": ifaces,
     }
+
+
+def _build_telemetry_error_frame(
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+    error_message: str,
+) -> dict[str, Any]:
+    now_iso = datetime.now(UTC).isoformat()
+    return {
+        "type": "TELEMETRY_ERROR",
+        "status": "ERROR",
+        "tenant_id": str(tenant_id),
+        "router_id": str(router_id),
+        "error": error_message,
+        "timestamp": now_iso,
+        "timestamp_iso": now_iso,
+    }
+
+
+async def _fetch_telemetry_with_auth_reload(
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+    client: MikrotikRestClient,
+) -> tuple[MikrotikRestClient, dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    try:
+        res, health, ifaces_raw = await _fetch_raw_telemetry(client)
+        return client, res, health, ifaces_raw
+    except MikrotikAuthFailedError:
+        logger.info("HTTP 401 en telemetría para router %s; recargando credenciales desde Vault", router_id)
+        reloaded = await _resolve_router_client(tenant_id, router_id)
+        if reloaded is None:
+            raise
+        await client.close()
+        res, health, ifaces_raw = await _fetch_raw_telemetry(reloaded)
+        return reloaded, res, health, ifaces_raw
 
 
 async def _poll_loop(tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
@@ -209,11 +252,17 @@ async def _poll_loop(tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
             prev_time, prev_snap = _LAST_SNAPSHOTS.get(poller_key, (now - 2.0, {}))
             dt = max(0.5, now - prev_time)
 
-            res, health, ifaces_raw = await _fetch_raw_telemetry(client)
-            ifaces_metrics, new_snap = _process_interfaces(ifaces_raw, prev_snap, dt)
-            _LAST_SNAPSHOTS[poller_key] = (now, new_snap)
+            try:
+                client, res, health, ifaces_raw = await _fetch_telemetry_with_auth_reload(tenant_id, router_id, client)
+                ifaces_metrics, new_snap = _process_interfaces(ifaces_raw, prev_snap, dt)
+                _LAST_SNAPSHOTS[poller_key] = (now, new_snap)
+                frame = _build_telemetry_frame(router_id, res, health, ifaces_metrics)
+            except asyncio.CancelledError:
+                raise
+            except Exception as probe_exc:
+                logger.warning("Error sondeando telemetría del router %s: %s", router_id, probe_exc)
+                frame = _build_telemetry_error_frame(tenant_id, router_id, str(probe_exc))
 
-            frame = _build_telemetry_frame(router_id, res, health, ifaces_metrics)
             await redis.publish(channel, json.dumps(frame))
             await asyncio.sleep(2.0)
     except asyncio.CancelledError:

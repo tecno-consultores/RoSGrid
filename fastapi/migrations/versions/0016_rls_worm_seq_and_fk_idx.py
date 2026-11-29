@@ -132,6 +132,21 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        sa.text(
+            """
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rosgrid_app') THEN
+                    REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM rosgrid_app;
+                    REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM rosgrid_app;
+                    REVOKE USAGE ON SCHEMA public FROM rosgrid_app;
+                END IF;
+            END
+            $$;
+            """
+        )
+    )
     op.execute(sa.text("DROP FUNCTION IF EXISTS fn_resolve_tenant_by_slug(VARCHAR);"))
     op.execute(sa.text("DROP INDEX IF EXISTS idx_bulk_jobs_approval_id;"))
     op.execute(sa.text("DROP INDEX IF EXISTS idx_field_orders_cs_id;"))

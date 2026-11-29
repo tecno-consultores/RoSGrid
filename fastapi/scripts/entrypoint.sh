@@ -32,6 +32,11 @@ if not DB_DSN:
     print("[ERROR] Variable ROSGRID_SYNC_DATABASE_URL no definida.", file=sys.stderr)
     sys.exit(1)
 
+for prefix in ("postgresql+psycopg://", "postgresql+asyncpg://", "postgres+psycopg://"):
+    if DB_DSN.startswith(prefix):
+        DB_DSN = "postgresql://" + DB_DSN[len(prefix) :]
+        break
+
 for attempt in range(1, 31):
     try:
         with psycopg.connect(DB_DSN, autocommit=True) as conn:
@@ -62,4 +67,4 @@ exec uvicorn src.main:app \
     --loop uvloop \
     --http httptools \
     --proxy-headers \
-    --forwarded-allow-ips="${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+    --forwarded-allow-ips="${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"

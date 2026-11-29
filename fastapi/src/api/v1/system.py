@@ -74,7 +74,6 @@ async def get_beacon_status() -> dict[str, Any]:
     summary="Disparo Manual de Latido de Telemetría",
     description="Fuerza un envío inmediato fail-silent del latido anónimo hacia rosgrid-web (solo Superadmin Global).",
     dependencies=[
-        Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
         Depends(require_action("TENANT_MANAGEMENT")),
     ],
 )
@@ -224,7 +223,6 @@ async def read_version_check_status() -> VersionCheckStatusResponse:
     summary="Forzar Comprobación de Nuevas Versiones en GitHub",
     description="Consulta GitHub Releases bajo rate limit y actualiza el caché en KeyDB (solo Superadmin Global).",
     dependencies=[
-        Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
         Depends(require_action("TENANT_MANAGEMENT")),
     ],
 )

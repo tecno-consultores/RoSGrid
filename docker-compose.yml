@@ -4,7 +4,7 @@
 services:
   rosgrid-db:
     image: postgres:17.2-alpine
-    container_name: rosgrid_db
+    container_name: rosgrid_db_dev
     hostname: rosgrid_db
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
@@ -27,7 +27,7 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:-rosgrid_user}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Debes definir POSTGRES_PASSWORD en .env}"
     volumes:
-      - rosgrid_pg_data:/var/lib/postgresql/data
+      - rosgrid_pg_data_dev:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-rosgrid_user} -d $${POSTGRES_DB:-rosgrid}"]
       interval: 5s
@@ -38,11 +38,14 @@ services:
 
   rosgrid-redis:
     image: eqalpha/keydb:alpine
-    container_name: rosgrid_redis
+    container_name: rosgrid_redis_dev
     hostname: rosgrid_redis
     user: "999:1000"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -54,37 +57,29 @@ services:
       TZ: "${TZDATA:-America/Caracas}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
     command:
-      - keydb-server
-      - --server-threads
-      - "2"
-      - --appendonly
-      - "no"
-      - --save
-      - ""
-      - --maxmemory
-      - 512mb
-      - --maxmemory-policy
-      - volatile-lru
-      - --protected-mode
-      - "yes"
-      - --tcp-keepalive
-      - "300"
-      - --rename-command
-      - FLUSHALL
-      - ""
-      - --rename-command
-      - FLUSHDB
-      - ""
-      - --rename-command
-      - CONFIG
-      - ""
-      - --rename-command
-      - DEBUG
-      - ""
-      - --requirepass
-      - "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en .env}"
+      - sh
+      - -c
+      - |
+        rm -f /tmp/keydb.conf
+        umask 077
+        escaped_pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'requirepass "%s"\n' "$$escaped_pw" > /tmp/keydb.conf
+        chmod 0400 /tmp/keydb.conf
+        exec keydb-server /tmp/keydb.conf \
+          --dir /tmp \
+          --server-threads 2 \
+          --appendonly no \
+          --save "" \
+          --maxmemory 384mb \
+          --maxmemory-policy volatile-lru \
+          --protected-mode yes \
+          --tcp-keepalive 300 \
+          --rename-command FLUSHALL "" \
+          --rename-command FLUSHDB "" \
+          --rename-command CONFIG "" \
+          --rename-command DEBUG ""
     volumes:
-      - rosgrid_redis_data:/data
+      - rosgrid_redis_data_dev:/data
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" keydb-cli ping | grep -q PONG"]
       interval: 5s
@@ -109,28 +104,31 @@ services:
     mem_limit: 128m
     cpus: 0.25
     volumes:
-      - rosgrid_uv_cache:/tmp/uv-cache
-      - rosgrid_backups_storage:/var/lib/rosgrid/backups
-      - rosgrid_pnpm_store:/pnpm
-      - rosgrid_ui_dist:/app/dist
+      - rosgrid_uv_cache_dev:/tmp/uv-cache
+      - rosgrid_pnpm_store_dev:/pnpm
+      - rosgrid_ui_dist_dev:/app/dist
     command:
       - sh
       - -c
       - >-
-        mkdir -p /tmp/uv-cache/.init /var/lib/rosgrid/backups /pnpm/store /app/dist &&
-        chown -R ${QA_UID:-1000}:${QA_GID:-1000} /tmp/uv-cache /var/lib/rosgrid/backups /pnpm /app/dist &&
-        chmod 0750 /tmp/uv-cache /var/lib/rosgrid/backups /pnpm &&
+        mkdir -p /tmp/uv-cache/.init /pnpm/store /app/dist &&
+        chown -R ${QA_UID:-1000}:${QA_GID:-1000} /tmp/uv-cache /pnpm /app/dist &&
+        chmod 0750 /tmp/uv-cache /pnpm &&
         chmod 0755 /app/dist
     networks:
       - rosgrid_internal_net
 
   rosgrid-api:
     image: sinfallas/base-python-uv:3.15
-    container_name: rosgrid_api
+    container_name: rosgrid_api_dev
     hostname: rosgrid_api
     user: "${QA_UID:-1000}:${QA_GID:-1000}"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
+      - /tmp/venv:size=512M,mode=1777,nosuid,nodev
     depends_on:
       rosgrid-volumes-init:
         condition: service_completed_successfully
@@ -144,7 +142,7 @@ services:
       UV_CACHE_DIR: "/tmp/uv-cache"
       UV_PROJECT_ENVIRONMENT: "/tmp/venv"
       PATH: "/tmp/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-      ROSGRID_ENV: "${ROSGRID_ENV:-production}"
+      ROSGRID_ENV: "${ROSGRID_ENV:-development}"
       ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
@@ -196,25 +194,29 @@ services:
     cpus: 1.5
     volumes:
       - ./fastapi:/app
-      - rosgrid_uv_cache:/tmp/uv-cache
-      - rosgrid_backups_storage:/var/lib/rosgrid/backups
+      - rosgrid_uv_cache_dev:/tmp/uv-cache
     working_dir: /app
     command: ["bash", "/app/scripts/entrypoint.sh"]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
       interval: 10s
       timeout: 5s
+      start_period: 60s
       retries: 5
     networks:
       - rosgrid_internal_net
 
   rosgrid-worker:
     image: sinfallas/base-python-uv:3.15
-    container_name: rosgrid_worker
+    container_name: rosgrid_worker_dev
     hostname: rosgrid_worker
     user: "${QA_UID:-1000}:${QA_GID:-1000}"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777,noexec,nosuid,nodev
+      - /tmp/venv:size=512M,mode=1777,nosuid,nodev
     depends_on:
       rosgrid-volumes-init:
         condition: service_completed_successfully
@@ -225,7 +227,7 @@ services:
       TZ: "${TZDATA:-America/Caracas}"
       UV_CACHE_DIR: "/tmp/uv-cache"
       UV_PROJECT_ENVIRONMENT: "/tmp/venv"
-      ROSGRID_ENV: "${ROSGRID_ENV:-production}"
+      ROSGRID_ENV: "${ROSGRID_ENV:-development}"
       ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
@@ -269,8 +271,7 @@ services:
     cpus: 1.0
     volumes:
       - ./fastapi:/app
-      - rosgrid_uv_cache:/tmp/uv-cache
-      - rosgrid_backups_storage:/var/lib/rosgrid/backups
+      - rosgrid_uv_cache_dev:/tmp/uv-cache
     working_dir: /app
     ports:
       - "${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp"
@@ -279,13 +280,14 @@ services:
       test: ["CMD-SHELL", "find /tmp/worker_heartbeat -mmin -2 | grep -q worker_heartbeat || exit 1"]
       interval: 15s
       timeout: 5s
+      start_period: 60s
       retries: 3
     networks:
       - rosgrid_internal_net
 
   rosgrid-ui-builder:
     image: sinfallas/base-node-ionic:26
-    container_name: rosgrid_ui_builder
+    container_name: rosgrid_ui_builder_dev
     hostname: rosgrid_ui_builder
     user: "${QA_UID:-1000}:${QA_GID:-1000}"
     pull_policy: if_not_present
@@ -306,8 +308,8 @@ services:
       pnpm_config_store_dir: "/pnpm"
     volumes:
       - ./vue3:/app
-      - rosgrid_pnpm_store:/pnpm
-      - rosgrid_ui_dist:/app/dist
+      - rosgrid_pnpm_store_dev:/pnpm
+      - rosgrid_ui_dist_dev:/app/dist
     working_dir: /app
     command: ["bash", "-c", "pnpm install --frozen-lockfile && pnpm run build"]
     networks:
@@ -315,11 +317,12 @@ services:
 
   rosgrid-ui:
     image: nginx:1.27-alpine
-    container_name: rosgrid_ui
+    container_name: rosgrid_ui_dev
     hostname: rosgrid_ui
     user: "101:101"
     pull_policy: if_not_present
     restart: "${restart:-unless-stopped}"
+    read_only: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -336,13 +339,13 @@ services:
       TZ: "${TZDATA:-America/Caracas}"
       VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
     tmpfs:
-      - /tmp:mode=1777,noexec,nosuid,nodev
-      - /etc/nginx/conf.d:mode=1777,noexec,nosuid,nodev
-      - /var/cache/nginx:mode=1777,noexec,nosuid,nodev
-      - /var/run:mode=1777,noexec,nosuid,nodev
-      - /var/log/nginx:mode=1777,noexec,nosuid,nodev
+      - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
+      - /etc/nginx/conf.d:size=8M,mode=1777,noexec,nosuid,nodev
+      - /var/cache/nginx:size=32M,mode=1777,noexec,nosuid,nodev
+      - /var/run:size=8M,mode=1777,noexec,nosuid,nodev
+      - /var/log/nginx:size=32M,mode=1777,noexec,nosuid,nodev
     volumes:
-      - rosgrid_ui_dist:/usr/share/nginx/html:ro
+      - rosgrid_ui_dist_dev:/usr/share/nginx/html:ro
       - ./vue3/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./vue3/nginx/templates/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./vue3/nginx/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
@@ -362,17 +365,13 @@ networks:
     driver: bridge
 
 volumes:
-  rosgrid_pg_data:
-    name: rosgrid_pg_data
-  rosgrid_redis_data:
-    name: rosgrid_redis_data
-  rosgrid_uv_cache:
-    name: fastapi_uv_cache
-  rosgrid_pnpm_store:
-    name: vue3_pnpm_store_cache
-  rosgrid_ui_dist:
-    name: rosgrid_ui_dist
-  rosgrid_backups_storage:
-    name: rosgrid_backups_storage
-  rosgrid_nginx_logs:
-    name: rosgrid_nginx_logs
+  rosgrid_pg_data_dev:
+    name: rosgrid_pg_data_dev
+  rosgrid_redis_data_dev:
+    name: rosgrid_redis_data_dev
+  rosgrid_uv_cache_dev:
+    name: fastapi_uv_cache_dev
+  rosgrid_pnpm_store_dev:
+    name: vue3_pnpm_store_cache_dev
+  rosgrid_ui_dist_dev:
+    name: rosgrid_ui_dist_dev

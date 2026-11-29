@@ -299,7 +299,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/addresses/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -425,7 +425,7 @@
   async function handleMakeLeaseStatic(lease: WebFigDynamic) {
     try {
       const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}/make-static`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${encodeURIComponent(String(lease.id || lease['.id'] || ''))}/make-static`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -453,7 +453,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${lease.id || lease['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${encodeURIComponent(String(lease.id || lease['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -499,7 +499,7 @@
     if (!confirm(t('webfig.ip_dhcp.confirm_delete_srv', { name: String(item.name || '') }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_srv_deleted');
@@ -543,7 +543,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_net_deleted');
@@ -712,7 +712,7 @@
   async function handleRenewClient(item: WebFigDynamic) {
     try {
       const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/renew`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}/renew`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -733,7 +733,7 @@
   async function handleReleaseClient(item: WebFigDynamic) {
     try {
       const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}/release`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}/release`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -756,7 +756,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${item.id || item['.id']}`,
+        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_cli_deleted');

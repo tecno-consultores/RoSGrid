@@ -3,7 +3,7 @@
 
 <script setup lang="ts" generic="T extends object = Record<string, unknown>">
   /* eslint-disable security/detect-object-injection, sonarjs/no-duplicate-string */
-  import { computed, onMounted, ref, useSlots } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, useSlots } from 'vue';
   import { useThemeAndLayoutStore } from '@/stores/useThemeAndLayoutStore';
   import { useI18n } from '@/composables/useI18n';
   import type { TableColumn, TableRowFlags } from '@/types';
@@ -74,13 +74,83 @@
   const containerHeight = ref<number>(480);
   const expandedRowKeys = ref<Set<string>>(new Set());
 
-  const isVirtualActive = computed(() => props.rows.length > 100);
+  const sortKey = ref<string | null>(null);
+  const sortDirection = ref<'ascending' | 'descending' | 'none'>('none');
+
+  function toggleColumnSort(col: TableColumn<T> | TableColumn): void {
+    if (!col.sortable) return;
+    if (sortKey.value !== col.key) {
+      sortKey.value = col.key;
+      sortDirection.value = 'ascending';
+      return;
+    }
+    if (sortDirection.value === 'ascending') {
+      sortDirection.value = 'descending';
+    } else if (sortDirection.value === 'descending') {
+      sortDirection.value = 'none';
+      sortKey.value = null;
+    } else {
+      sortDirection.value = 'ascending';
+    }
+  }
+
+  function isAsciiDigitsOnly(part: string): boolean {
+    if (part.length === 0) return false;
+    for (let i = 0; i < part.length; i++) {
+      const code = part.charCodeAt(i);
+      if (code < 48 || code > 57) return false;
+    }
+    return true;
+  }
+
+  function isPlainDecimalString(str: string): boolean {
+    const unsigned = str.startsWith('-') ? str.slice(1) : str;
+    if (unsigned === '') return false;
+    const dotIndex = unsigned.indexOf('.');
+    if (dotIndex === -1) {
+      return isAsciiDigitsOnly(unsigned);
+    }
+    return (
+      isAsciiDigitsOnly(unsigned.slice(0, dotIndex)) &&
+      isAsciiDigitsOnly(unsigned.slice(dotIndex + 1))
+    );
+  }
+
+  function resolveSortableValue(row: T, key: string): string | number {
+    const rec = row as Record<string, unknown>;
+    const raw = rec[key];
+    if (raw === null || raw === undefined) return '';
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'boolean') return raw ? 1 : 0;
+    const str = String(raw).trim();
+    if (isPlainDecimalString(str)) {
+      const parsed = Number(str);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return str.toLowerCase();
+  }
+
+  const sortedRows = computed<T[]>(() => {
+    const key = sortKey.value;
+    if (!key || sortDirection.value === 'none') return props.rows;
+    const factor = sortDirection.value === 'ascending' ? 1 : -1;
+    return [...props.rows].sort((a, b) => {
+      const va = resolveSortableValue(a, key);
+      const vb = resolveSortableValue(b, key);
+      if (typeof va === 'number' && typeof vb === 'number') {
+        return (va - vb) * factor;
+      }
+      return String(va).localeCompare(String(vb), undefined, { numeric: true }) * factor;
+    });
+  });
+
+  const isVirtualActive = computed(() => sortedRows.value.length > 100);
 
   const rowHeight = computed(() => {
     return themeStore.effectiveTableDensity === 'compact' ? 32 : 44;
   });
 
-  const totalRows = computed(() => props.rows.length);
+  const totalRows = computed(() => sortedRows.value.length);
 
   const visibleRange = computed(() => {
     if (!isVirtualActive.value) {
@@ -105,9 +175,9 @@
 
   const visibleRows = computed(() => {
     if (!isVirtualActive.value) {
-      return props.rows;
+      return sortedRows.value;
     }
-    return props.rows.slice(visibleRange.value.start, visibleRange.value.end);
+    return sortedRows.value.slice(visibleRange.value.start, visibleRange.value.end);
   });
 
   function handleScroll(e: Event): void {
@@ -115,9 +185,27 @@
     scrollTop.value = target.scrollTop;
   }
 
+  let scrollResizeObserver: ResizeObserver | null = null;
+
   onMounted(() => {
-    if (scrollContainerRef.value) {
-      containerHeight.value = scrollContainerRef.value.clientHeight || 480;
+    const el = scrollContainerRef.value;
+    if (!el) return;
+    containerHeight.value = el.clientHeight || 480;
+    if (typeof ResizeObserver !== 'undefined') {
+      scrollResizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const h = entry.contentRect.height || el.clientHeight;
+          if (h > 0) containerHeight.value = h;
+        }
+      });
+      scrollResizeObserver.observe(el);
+    }
+  });
+
+  onBeforeUnmount(() => {
+    if (scrollResizeObserver) {
+      scrollResizeObserver.disconnect();
+      scrollResizeObserver = null;
     }
   });
 
@@ -176,6 +264,10 @@
     }
   }
 
+  function isRosTruthy(val: unknown): boolean {
+    return val === true || val === 'true' || val === 'yes';
+  }
+
   // Banderas / Flags nativas RouterOS ([D], [X], [I], [R])
   function getRowFlags(row: T): TableRowFlags {
     const rec = row as Record<string, unknown>;
@@ -183,11 +275,11 @@
     if (flags) return flags;
 
     return {
-      dynamic: Boolean(rec.dynamic || rec['.dynamic']),
-      disabled: Boolean(rec.disabled || rec['.disabled']),
-      invalid: Boolean(rec.invalid || rec['.invalid']),
+      dynamic: isRosTruthy(rec.dynamic) || isRosTruthy(rec['.dynamic']),
+      disabled: isRosTruthy(rec.disabled) || isRosTruthy(rec['.disabled']),
+      invalid: isRosTruthy(rec.invalid) || isRosTruthy(rec['.invalid']),
       invalidReason: String(rec.invalidReason || rec['comment'] || ''),
-      running: Boolean(rec.running || rec.is_reachable),
+      running: isRosTruthy(rec.running) || isRosTruthy(rec.is_reachable),
     };
   }
 
@@ -307,10 +399,31 @@
               v-for="col in dataColumns"
               :key="col.key"
               scope="col"
-              :class="{ 'num-col': col.align === 'right' }"
+              :class="{
+                'num-col': col.align === 'right',
+                'col-sortable': col.sortable,
+              }"
               :style="{ width: col.width, textAlign: col.align || 'left' }"
+              :aria-sort="col.sortable ? (sortKey === col.key ? sortDirection : 'none') : undefined"
             >
-              {{ col.label }}
+              <button
+                v-if="col.sortable"
+                type="button"
+                class="rg-sort-btn"
+                @click="toggleColumnSort(col)"
+              >
+                <span>{{ col.label }}</span>
+                <span class="rg-sort-indicator" aria-hidden="true">{{
+                  sortKey === col.key
+                    ? sortDirection === 'ascending'
+                      ? '▲'
+                      : sortDirection === 'descending'
+                        ? '▼'
+                        : '⇅'
+                    : '⇅'
+                }}</span>
+              </button>
+              <template v-else>{{ col.label }}</template>
             </th>
             <th v-if="$slots.actions" class="col-custom-actions" scope="col">
               {{ t('data_table.actions_col', 'Acciones') }}
@@ -539,6 +652,28 @@
   .rg-density-toggle:hover {
     border-color: var(--rg-accent-cyan);
     color: var(--rg-accent-cyan);
+  }
+
+  .rg-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    font-weight: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .rg-sort-btn:hover {
+    color: var(--rg-accent-cyan);
+  }
+
+  .rg-sort-indicator {
+    font-size: 0.7em;
+    opacity: 0.8;
   }
 
   .rg-table-scroll {

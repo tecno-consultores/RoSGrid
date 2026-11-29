@@ -186,8 +186,9 @@ describe('RgFirewallRuleModal.vue — Creación y Edición de Reglas de Firewall
     await wrapper.find('.btn-close').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
 
-    await wrapper.find('.modal-backdrop').trigger('keydown', { key: 'Escape' });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(wrapper.emitted('close')?.length).toBe(2);
+    wrapper.unmount();
   });
 
   it('soporta tablas mangle/raw, protocolo ipv6, place_before y rol Maker-Checker', async () => {

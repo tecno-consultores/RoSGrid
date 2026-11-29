@@ -54,6 +54,7 @@ from src.schemas.ipam import (
     IPAMPrefixResponse,
     IPAMVrfCreate,
     IPAMVrfResponse,
+    resolve_customer_endpoint_fallback,
 )
 
 logger = logging.getLogger(__name__)
@@ -645,6 +646,11 @@ async def create_customer_service(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router de acceso no encontrado en el tenant")
 
     endpoint_val = payload.endpoint_identifier or payload.pppoe_username
+    if not endpoint_val and payload.customer_name:
+        try:
+            endpoint_val = resolve_customer_endpoint_fallback(payload.customer_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     # Si tiene endpoint/username, validar que no esté duplicado en el mismo router
     if endpoint_val:
         stmt_check = select(CustomerService).where(

@@ -5,9 +5,11 @@
 
 import asyncio
 import logging
+import time
 import unicodedata
+from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
 
@@ -42,7 +44,7 @@ class MikrotikAuthFailedError(MikrotikClientError):
 class MikrotikApiError(MikrotikClientError):
     """Error devuelto por la REST API de RouterOS (códigos 4xx/5xx)."""
 
-    def __init__(self, status_code: int, message: str, detail: Any = None):
+    def __init__(self, status_code: int, message: str, detail: Any = None) -> None:
         self.status_code = status_code
         self.message = message
         self.detail = detail
@@ -97,10 +99,14 @@ class _PooledTargetClient:
     client: httpx.AsyncClient
     semaphore: asyncio.Semaphore
     expected_fp: str | None = None
+    created_at: float = field(default_factory=time.monotonic)
+    last_used_at: float = field(default_factory=time.monotonic)
 
 
-_SHARED_CLIENT_POOL: dict[tuple[int, str, str], _PooledTargetClient] = {}
+_SHARED_CLIENT_POOL: OrderedDict[tuple[int, str, str], _PooledTargetClient] = OrderedDict()
 _PER_TARGET_CONCURRENCY = 4
+_CLIENT_POOL_MAX_SIZE = 256
+_CLIENT_POOL_TTL_SECONDS = 300.0
 
 
 def _verify_der_against_fingerprint(der_cert: bytes, expected_fp: str | None) -> None:
@@ -113,16 +119,48 @@ def _verify_der_against_fingerprint(der_cert: bytes, expected_fp: str | None) ->
     )
 
 
-def _prune_stale_pool_entries(current_loop: asyncio.AbstractEventLoop) -> None:
+def _is_entry_expired(entry: _PooledTargetClient, now: float) -> bool:
+    return (now - entry.last_used_at) > _CLIENT_POOL_TTL_SECONDS
+
+
+def _collect_evictable_client(
+    entry: _PooledTargetClient,
+    current_loop: asyncio.AbstractEventLoop,
+    evicted: list[httpx.AsyncClient],
+) -> None:
+    if entry.loop is current_loop and not entry.loop.is_closed() and not entry.client.is_closed:
+        evicted.append(entry.client)
+
+
+def _prune_stale_pool_entries(current_loop: asyncio.AbstractEventLoop) -> list[httpx.AsyncClient]:
+    now = time.monotonic()
+    evicted: list[httpx.AsyncClient] = []
     stale_keys = [
         key
-        for key, entry in _SHARED_CLIENT_POOL.items()
-        if entry.loop.is_closed() or entry.client.is_closed or entry.loop is not current_loop
+        for key, entry in list(_SHARED_CLIENT_POOL.items())
+        if entry.loop.is_closed() or entry.client.is_closed or _is_entry_expired(entry, now)
     ]
     for key in stale_keys:
-        entry = _SHARED_CLIENT_POOL.get(key)
-        if entry and (entry.loop.is_closed() or entry.client.is_closed):
-            _SHARED_CLIENT_POOL.pop(key, None)
+        entry = _SHARED_CLIENT_POOL.pop(key, None)
+        if entry is not None:
+            _collect_evictable_client(entry, current_loop, evicted)
+    return evicted
+
+
+def _evict_lru_if_full(current_loop: asyncio.AbstractEventLoop, evicted: list[httpx.AsyncClient]) -> None:
+    while len(_SHARED_CLIENT_POOL) >= _CLIENT_POOL_MAX_SIZE:
+        lru_key = next(iter(_SHARED_CLIENT_POOL))
+        entry = _SHARED_CLIENT_POOL.pop(lru_key, None)
+        if entry is not None:
+            _collect_evictable_client(entry, current_loop, evicted)
+
+
+async def _close_evicted_clients(clients: list[httpx.AsyncClient]) -> None:
+    for client in clients:
+        try:
+            await client.aclose()
+        except Exception as exc:
+            logger.debug("Error cerrando cliente HTTP expulsado del pool: %s", exc)
 
 
 class MikrotikRestClient:
@@ -138,7 +176,7 @@ class MikrotikRestClient:
         ssl_pinned_fingerprint: str | None = None,
         timeout: float = 10.0,
         use_ssl: bool = True,
-    ):
+    ) -> None:
         self.host = host
         self.port = port
         self.username = username
@@ -228,17 +266,32 @@ class MikrotikRestClient:
             },
         )
 
-    def _get_or_create_pool_entry(self) -> _PooledTargetClient:
+    def _reuse_existing_pool_entry(
+        self,
+        pool_key: tuple[int, str, str],
+        loop: asyncio.AbstractEventLoop,
+        expected_fp: str | None,
+    ) -> _PooledTargetClient | None:
+        existing = _SHARED_CLIENT_POOL.get(pool_key)
+        if existing is None or existing.loop is not loop or existing.client.is_closed:
+            return None
+        if expected_fp and not existing.expected_fp:
+            existing.expected_fp = expected_fp
+        existing.last_used_at = time.monotonic()
+        if isinstance(_SHARED_CLIENT_POOL, OrderedDict):
+            _SHARED_CLIENT_POOL.move_to_end(pool_key)
+        return existing
+
+    def _acquire_pool_entry_with_evictions(self) -> tuple[_PooledTargetClient, list[httpx.AsyncClient]]:
         loop = asyncio.get_running_loop()
-        _prune_stale_pool_entries(loop)
+        evicted = _prune_stale_pool_entries(loop)
         verify_key = self._pool_verify_key()
         pool_key = (id(loop), self._get_base_url(), verify_key)
         expected_fp = self._observed_fingerprint or self.ssl_pinned_fingerprint
-        existing = _SHARED_CLIENT_POOL.get(pool_key)
-        if existing is not None and existing.loop is loop and not existing.client.is_closed:
-            if expected_fp and not existing.expected_fp:
-                existing.expected_fp = expected_fp
-            return existing
+        existing = self._reuse_existing_pool_entry(pool_key, loop, expected_fp)
+        if existing is not None:
+            return existing, evicted
+        _evict_lru_if_full(loop, evicted)
         entry_holder: list[_PooledTargetClient] = []
         http_client = self._build_pooled_httpx_client(entry_holder)
         entry = _PooledTargetClient(
@@ -249,13 +302,21 @@ class MikrotikRestClient:
         )
         entry_holder.append(entry)
         _SHARED_CLIENT_POOL[pool_key] = entry
+        return entry, evicted
+
+    def _get_or_create_pool_entry(self) -> _PooledTargetClient:
+        entry, _ = self._acquire_pool_entry_with_evictions()
         return entry
 
     async def _get_client_and_semaphore(self) -> tuple[httpx.AsyncClient, asyncio.Semaphore | None]:
         if self._client is not None and not self._client.is_closed:
+            if self._pool_entry is not None:
+                self._pool_entry.last_used_at = time.monotonic()
             sem = self._pool_entry.semaphore if self._pool_entry is not None else None
             return self._client, sem
-        entry = self._get_or_create_pool_entry()
+        entry, evicted = self._acquire_pool_entry_with_evictions()
+        if evicted:
+            await _close_evicted_clients(evicted)
         self._client = entry.client
         self._pool_entry = entry
         self._owns_client = False
@@ -308,8 +369,7 @@ class MikrotikRestClient:
         json_data: Any = None,
         timeout: float | None = None,
     ) -> httpx.Response:
-        if self.use_ssl and (self._client is None or self._client.is_closed):
-            self._ssl_verified = False
+        if self.use_ssl and not self._ssl_verified:
             await self.ensure_ssl_verified()
         client, sem = await self._get_client_and_semaphore()
         auth = httpx.BasicAuth(username=self.username, password=password)

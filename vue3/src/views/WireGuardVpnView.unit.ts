@@ -23,6 +23,7 @@ vi.mock('vue-router', () => ({
 
 describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () => {
   beforeEach(() => {
+    globalThis.localStorage?.clear?.();
     setActivePinia(createPinia());
     vi.restoreAllMocks();
     useI18n().setLocale('es');
@@ -146,7 +147,7 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
 
   it('maneja intercepción Maker-Checker HTTP 202 y limpia listener en KeepAlive onDeactivated', async () => {
     const webFigStore = useWebFigStore();
-    const spyMc = vi.spyOn(webFigStore, 'handleMutationResponse');
+    const spyMc = vi.spyOn(webFigStore, 'notifyMakerCheckerPending');
 
     const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
       status: 200,
@@ -228,6 +229,54 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
     expect(wrapper.text()).toContain('Tunnel Interfaces');
     expect(wrapper.text()).toContain('Peers & Public Keys');
     expect(wrapper.text()).toContain('+ Create WireGuard Interface');
+    wrapper.unmount();
+  });
+
+  it('conserva Safe Mode ante error 422 y oculta botones de escritura para AUDITOR', async () => {
+    const webFigStore = useWebFigStore();
+    webFigStore.startSafeModeCountdown(55);
+    const stopSpy = vi.spyOn(webFigStore, 'stopSafeMode');
+
+    const { useAuthStore } = await import('@/stores/useAuthStore');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-l2',
+      username: 'ops_l2',
+      email: 'ops@rosgrid.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+    });
+
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: [], headers: new Headers() });
+    vi.spyOn(http, 'post').mockRejectedValueOnce({ status: 422, detail: 'Puerto inválido' });
+
+    const wrapper = mount(WireGuardVpnView);
+    await flushPromises();
+
+    const createBtn = wrapper.findAll('button').find((b) => b.text().includes('Crear'));
+    expect(createBtn).toBeDefined();
+    await createBtn!.trigger('click');
+    await wrapper.find('#wg-name').setValue('wg-bad');
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(webFigStore.isSafeModeActive).toBe(true);
+    expect(wrapper.text()).toContain('Puerto inválido');
+
+    authStore.setAuth({
+      id: 'u-aud',
+      username: 'auditor',
+      email: 'aud@rosgrid.local',
+      role: 'AUDITOR',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: false,
+    });
+    await flushPromises();
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Crear'))).toBe(false);
     wrapper.unmount();
   });
 });

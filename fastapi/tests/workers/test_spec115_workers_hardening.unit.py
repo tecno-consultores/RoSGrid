@@ -278,7 +278,7 @@ async def test_syslog_collector_cross_tenant_exclusion_cap_and_critical_counter(
         proto.datagram_received(b"<131>system,error,critical login failure", ("10.90.0.5", 514))
         mock_ct.assert_not_called()
 
-    # Incremento de métrica crítica en rg:{tid}:router:{rid}:state
+    # Incremento de métrica crítica en rg:{tid}:router:{rid}:syslog_stats (separado de router:state)
     from src.schemas.syslog import SyslogEvent
 
     ev = SyslogEvent(
@@ -292,8 +292,9 @@ async def test_syslog_collector_cross_tenant_exclusion_cap_and_critical_counter(
     )
     with patch("src.workers.syslog_collector.get_redis_client", return_value=fake_redis):
         await push_event_to_ringbuffer(t1, r3, ev)
-    state = await fake_redis.hgetall(f"rg:{t1}:router:{r3}:state")
-    assert state["syslog_critical_events_total"] == "1"
+    syslog_stats = await fake_redis.hgetall(f"rg:{t1}:router:{r3}:syslog_stats")
+    assert syslog_stats["syslog_critical_events_total"] == "1"
+    assert await fake_redis.hgetall(f"rg:{t1}:router:{r3}:state") == {}
 
 
 @pytest.mark.asyncio

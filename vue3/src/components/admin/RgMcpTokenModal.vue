@@ -5,9 +5,11 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { UserManagementItem, McpTokenResponse } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   export type McpClientId =
     'claude-desktop' | 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'hermes';
@@ -189,7 +191,7 @@
         await navigator.clipboard.writeText(generatedTokenData.value.token);
       }
       isCopied.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isCopied.value = false;
       }, 3000);
     } catch {
@@ -203,34 +205,51 @@
       const res = await http.get<string>('/api/v1/mcp/skill');
       const skillText = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(skillText);
+        await navigator.clipboard.writeText(skillText).catch(() => {});
       }
       isSkillCopied.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isSkillCopied.value = false;
       }, 3000);
     } catch {
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(`${window.location.origin}/api/v1/mcp/skill`);
+        await navigator.clipboard
+          .writeText(`${window.location.origin}/api/v1/mcp/skill`)
+          .catch(() => {});
       }
       isSkillCopied.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isSkillCopied.value = false;
       }, 3000);
     }
   }
 
-  function handleDownloadSkill() {
+  async function handleDownloadSkill() {
     isDownloadingSkill.value = true;
+    errorMessage.value = '';
     try {
+      const res = await http.get<Blob>('/api/v1/mcp/skill', { responseType: 'blob' });
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '')], {
+              type: 'text/markdown;charset=utf-8',
+            });
+      const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = '/api/v1/mcp/skill';
+      link.href = objectUrl;
+      link.download = 'SKILL.md';
       link.setAttribute('download', 'SKILL.md');
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setManagedTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, 1000);
+    } catch (err: unknown) {
+      errorMessage.value = extractApiErrorMessage(err, 'Error al descargar SKILL.md.');
     } finally {
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isDownloadingSkill.value = false;
       }, 1000);
     }

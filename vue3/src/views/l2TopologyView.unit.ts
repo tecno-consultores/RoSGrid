@@ -198,5 +198,22 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
     await canvas.trigger('wheel', { deltaY: -100 });
 
     expect(canvas.exists()).toBe(true);
+    expect(canvas.attributes('role')).toBe('img');
+    expect(canvas.attributes('aria-label')).toBeTruthy();
+
+    await wrapper.find('.btn-reset-view').trigger('click');
+    wrapper.unmount();
+  });
+
+  it('muestra estado vacío accesible cuando no existen nodos Layer 2', async () => {
+    vi.spyOn(http, 'get').mockResolvedValueOnce({
+      status: 200,
+      data: { nodes: [], edges: [], total_nodes: 0, total_edges: 0 },
+      headers: new Headers(),
+    });
+    const wrapper = mount(L2TopologyView);
+    await flushPromises();
+    expect(wrapper.find('.topo-empty-state').exists()).toBe(true);
+    wrapper.unmount();
   });
 });

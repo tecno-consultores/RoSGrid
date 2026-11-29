@@ -696,4 +696,40 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
     );
     expect(fetchSpy).toHaveBeenCalled();
   });
+
+  it('countActiveModules lee flags planos, oculta beacon a TENANT_ADMIN y emite rosgrid:tenants-changed', async () => {
+    const authStore = useAuthStore();
+    authStore.currentRole = 'TENANT_ADMIN';
+
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: {
+        items: [
+          {
+            id: 't-flat',
+            slug: 'flat-isp',
+            name: 'Flat ISP',
+            status: 'ACTIVE',
+            max_routers_quota: 25,
+            max_users_quota: 10,
+            active_routers_count: 1,
+            active_users_count: 1,
+            default_safemode_seconds: 60,
+            isp_module_enabled: true,
+            cis_audit_enabled: true,
+            l2_topology_enabled: true,
+          },
+        ],
+      },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(TenantsManagementView);
+    await flushPromises();
+
+    expect(wrapper.find('.beacon-card').exists()).toBe(false);
+    expect(getSpy.mock.calls.some((c) => String(c[0]).includes('telemetry-beacon'))).toBe(false);
+    expect(wrapper.find('.badge-modules-count').text()).toBe('3');
+    wrapper.unmount();
+  });
 });

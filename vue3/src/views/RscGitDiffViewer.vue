@@ -4,14 +4,25 @@
 <script setup lang="ts">
   /* eslint-disable security/detect-object-injection */
   import type { WebFigDynamic } from '@/types';
-  import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, watch } from 'vue';
+  import {
+    ref,
+    computed,
+    nextTick,
+    onMounted,
+    onActivated,
+    onDeactivated,
+    onUnmounted,
+    watch,
+  } from 'vue';
   import { useRoute } from 'vue-router';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { http } from '@/api/httpClient';
   import type { BackupItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   interface DiffLine {
     type: 'same' | 'added' | 'removed';
@@ -134,6 +145,7 @@
   // Contenido de los scripts para el comparador
   const baseContent = ref<string>('');
   const targetContent = ref<string>('');
+  const unifiedDiffText = ref<string>('');
 
   async function loadBackups() {
     if (!routerId.value) return;
@@ -203,7 +215,7 @@
         'Error al solicitar generación de respaldo en el router.';
     } finally {
       creatingBackup.value = false;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         backupSuccessMsg.value = null;
       }, 5000);
     }
@@ -211,10 +223,12 @@
 
   async function compareDiff() {
     diffLoading.value = true;
+    currentDiffIndex.value = 0;
     try {
       if (backups.value.length === 0 || !selectedBaseId.value) {
         baseContent.value = '';
         targetContent.value = '';
+        unifiedDiffText.value = '';
         return;
       }
       const targetParam = selectedTargetId.value || 'LIVE';
@@ -230,53 +244,162 @@
       if (res.data) {
         baseContent.value = res.data.base_content || '';
         targetContent.value = res.data.target_content || '';
+        unifiedDiffText.value = res.data.unified_diff_text || '';
       }
     } catch {
       baseContent.value = '';
       targetContent.value = '';
+      unifiedDiffText.value = '';
     } finally {
       diffLoading.value = false;
     }
   }
 
-  // Algoritmo de diff línea a línea
-  const diffLines = computed<DiffLine[]>(() => {
-    const oldLines = baseContent.value.split('\n');
-    const newLines = targetContent.value.split('\n');
-    const result: DiffLine[] = [];
+  function readAsciiDigitsEnd(str: string, start: number): number {
+    let i = start;
+    while (i < str.length) {
+      const code = str.charCodeAt(i);
+      if (code < 48 || code > 57) break;
+      i++;
+    }
+    return i;
+  }
 
-    let i = 0;
-    let j = 0;
+  function parseHunkCoordinate(
+    raw: string,
+    start: number,
+    sign: '-' | '+',
+  ): { value: number; nextIndex: number } | null {
+    if (!raw.startsWith(sign, start)) return null;
+    const numStart = start + 1;
+    const numEnd = readAsciiDigitsEnd(raw, numStart);
+    if (numEnd === numStart) return null;
+    const value = Number(raw.slice(numStart, numEnd));
+    if (!raw.startsWith(',', numEnd)) {
+      return { value, nextIndex: numEnd };
+    }
+    const countEnd = readAsciiDigitsEnd(raw, numEnd + 1);
+    if (countEnd === numEnd + 1) return null;
+    return { value, nextIndex: countEnd };
+  }
+
+  function parseUnifiedHunkHeader(raw: string): { lineOld: number; lineNew: number } | null {
+    if (!raw.startsWith('@@ ')) return null;
+    const oldCoord = parseHunkCoordinate(raw, 3, '-');
+    if (!oldCoord || !raw.startsWith(' ', oldCoord.nextIndex)) return null;
+    const newCoord = parseHunkCoordinate(raw, oldCoord.nextIndex + 1, '+');
+    if (!newCoord || !raw.startsWith(' @@', newCoord.nextIndex)) return null;
+    return { lineOld: oldCoord.value, lineNew: newCoord.value };
+  }
+
+  function isDiffFileHeader(raw: string): boolean {
+    return raw.startsWith('--- ') || raw.startsWith('+++ ');
+  }
+
+  function buildUnifiedBodyLine(raw: string, lineOld: number, lineNew: number): DiffLine {
+    if (raw.startsWith('-')) {
+      return { type: 'removed', lineOld, text: raw.slice(1) };
+    }
+    if (raw.startsWith('+')) {
+      return { type: 'added', lineNew, text: raw.slice(1) };
+    }
+    const text = raw.startsWith(' ') ? raw.slice(1) : raw;
+    return { type: 'same', lineOld, lineNew, text };
+  }
+
+  function parseUnifiedDiff(diffText: string): DiffLine[] {
+    const parsed: DiffLine[] = [];
     let lineOld = 1;
     let lineNew = 1;
+    for (const raw of diffText.split('\n')) {
+      if (isDiffFileHeader(raw)) continue;
+      if (raw.startsWith('@@')) {
+        const coords = parseUnifiedHunkHeader(raw);
+        lineOld = coords?.lineOld ?? lineOld;
+        lineNew = coords?.lineNew ?? lineNew;
+        continue;
+      }
+      if (raw.length === 0 && parsed.length === 0) continue;
+      const item = buildUnifiedBodyLine(raw, lineOld, lineNew);
+      if (item.lineOld !== undefined) lineOld++;
+      if (item.lineNew !== undefined) lineNew++;
+      parsed.push(item);
+    }
+    return parsed;
+  }
 
-    while (i < oldLines.length || j < newLines.length) {
-      if (i < oldLines.length && j < newLines.length && oldLines[i] === newLines[j]) {
-        result.push({
-          type: 'same',
-          lineOld: lineOld++,
-          lineNew: lineNew++,
-          text: oldLines[i],
-        });
-        i++;
-        j++;
-      } else if (i < oldLines.length && (j >= newLines.length || !newLines.includes(oldLines[i]))) {
-        result.push({
-          type: 'removed',
-          lineOld: lineOld++,
-          text: oldLines[i],
-        });
-        i++;
-      } else if (j < newLines.length) {
-        result.push({
-          type: 'added',
-          lineNew: lineNew++,
-          text: newLines[j],
-        });
-        j++;
+  function buildLcsTable(oldSlice: string[], newSlice: string[]): number[][] {
+    const rows = oldSlice.length;
+    const cols = newSlice.length;
+    const makeZeroRow = () => new Array<number>(cols + 1).fill(0);
+    const dp: number[][] = Array.from({ length: rows + 1 }, makeZeroRow);
+    for (let i = rows - 1; i >= 0; i--) {
+      for (let j = cols - 1; j >= 0; j--) {
+        if (oldSlice[i] === newSlice[j]) {
+          dp[i][j] = dp[i + 1][j + 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
       }
     }
+    return dp;
+  }
+
+  function computeMyersLcsDiff(oldLines: string[], newLines: string[]): DiffLine[] {
+    const result: DiffLine[] = [];
+    let prefix = 0;
+    const minLen = Math.min(oldLines.length, newLines.length);
+    while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+      const lineNum = prefix + 1;
+      result.push({ type: 'same', lineOld: lineNum, lineNew: lineNum, text: oldLines[prefix] });
+      prefix++;
+    }
+    let oldEnd = oldLines.length - 1;
+    let newEnd = newLines.length - 1;
+    while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] === newLines[newEnd]) {
+      oldEnd--;
+      newEnd--;
+    }
+    const oldMid = oldLines.slice(prefix, oldEnd + 1);
+    const newMid = newLines.slice(prefix, newEnd + 1);
+    const dp = buildLcsTable(oldMid, newMid);
+    let i = 0;
+    let j = 0;
+    let lineOld = prefix + 1;
+    let lineNew = prefix + 1;
+    while (i < oldMid.length && j < newMid.length) {
+      if (oldMid[i] === newMid[j]) {
+        result.push({ type: 'same', lineOld: lineOld++, lineNew: lineNew++, text: oldMid[i] });
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        result.push({ type: 'removed', lineOld: lineOld++, text: oldMid[i++] });
+      } else {
+        result.push({ type: 'added', lineNew: lineNew++, text: newMid[j++] });
+      }
+    }
+    while (i < oldMid.length) {
+      result.push({ type: 'removed', lineOld: lineOld++, text: oldMid[i++] });
+    }
+    while (j < newMid.length) {
+      result.push({ type: 'added', lineNew: lineNew++, text: newMid[j++] });
+    }
+    for (let s = oldEnd + 1; s < oldLines.length; s++) {
+      const suffixLineNew = s - oldLines.length + newLines.length + 1;
+      result.push({ type: 'same', lineOld: s + 1, lineNew: suffixLineNew, text: oldLines[s] });
+    }
     return result;
+  }
+
+  // Algoritmo de diff línea a línea (preferencia a unified_diff_text del backend o Myers/LCS)
+  const diffLines = computed<DiffLine[]>(() => {
+    const rawUnified = unifiedDiffText.value.trim();
+    if (rawUnified.length > 0 && /(?:^|\n)(?:@@|\+|-)/.test(rawUnified)) {
+      const parsed = parseUnifiedDiff(unifiedDiffText.value);
+      if (parsed.length > 0) return parsed;
+    }
+    if (!baseContent.value && !targetContent.value) return [];
+    return computeMyersLcsDiff(baseContent.value.split('\n'), targetContent.value.split('\n'));
   });
 
   const diffSummary = computed(() => {
@@ -339,6 +462,40 @@
     return rows;
   });
 
+  const diffChangeLineIndices = computed<number[]>(() => {
+    return diffLines.value.reduce<number[]>((acc, line, idx) => {
+      if (line.type !== 'same') acc.push(idx);
+      return acc;
+    }, []);
+  });
+
+  const splitChangeRowIndices = computed<number[]>(() => {
+    return splitRows.value.reduce<number[]>((acc, row, idx) => {
+      if (row.oldType === 'removed' || row.newType === 'added') acc.push(idx);
+      return acc;
+    }, []);
+  });
+
+  const activeUnifiedLineIdx = computed<number>(() => {
+    if (diffChangeLineIndices.value.length === 0) return -1;
+    const bounded = Math.min(currentDiffIndex.value, diffChangeLineIndices.value.length - 1);
+    return diffChangeLineIndices.value[bounded] ?? -1;
+  });
+
+  const activeSplitRowIdx = computed<number>(() => {
+    if (splitChangeRowIndices.value.length === 0) return -1;
+    const bounded = Math.min(currentDiffIndex.value, splitChangeRowIndices.value.length - 1);
+    return splitChangeRowIndices.value[bounded] ?? -1;
+  });
+
+  function scrollActiveDiffIntoView() {
+    if (typeof document === 'undefined') return;
+    const activeRow = document.querySelector('.diff-row--active');
+    if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+      activeRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }
+
   // Atajos de teclado para navegación rápida de diffs (n: next, p: prev)
   function handleKeydown(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -350,11 +507,19 @@
   }
 
   function nextDiff() {
-    currentDiffIndex.value++;
+    const isSplit = viewMode.value === 'split';
+    const indices = isSplit ? splitChangeRowIndices.value : diffChangeLineIndices.value;
+    const total = indices.length;
+    if (total === 0) return;
+    currentDiffIndex.value = Math.min(total - 1, currentDiffIndex.value + 1);
+    void nextTick(scrollActiveDiffIntoView);
   }
 
   function prevDiff() {
-    if (currentDiffIndex.value > 0) currentDiffIndex.value--;
+    if (currentDiffIndex.value > 0) {
+      currentDiffIndex.value--;
+      void nextTick(scrollActiveDiffIntoView);
+    }
   }
 
   function selectCardAsBase(id: string) {
@@ -367,16 +532,29 @@
     compareDiff();
   }
 
-  function downloadBackup(id: string, format: 'rsc' | 'backup') {
-    const endpoint = `/api/v1/routers/${routerId.value}/backups/${id}/download?format=${format}`;
-    const filename = `rosgrid-backup-${routerId.value.slice(0, 8)}-${id.slice(0, 8)}.${format}`;
-    const a = document.createElement('a');
-    a.href = endpoint;
-    a.download = filename;
-    a.setAttribute('download', filename);
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  async function downloadBackup(id: string, format: 'rsc' | 'backup') {
+    const rid = routerId.value;
+    const encodedId = encodeURIComponent(id);
+    const endpoint = `/api/v1/routers/${rid}/backups/${encodedId}/download?format=${format}`;
+    const filename = `rosgrid-backup-${rid.slice(0, 8)}-${id.slice(0, 8)}.${format}`;
+    try {
+      const res = await http.get<Blob>(endpoint, { responseType: 'blob' });
+      const blob = res.data instanceof Blob ? res.data : new Blob([String(res.data ?? '')]);
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      a.setAttribute('download', filename);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setManagedTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, 1000);
+    } catch (err: unknown) {
+      const e = err as { detail?: string; message?: string };
+      error.value = e.detail || e.message || 'Error al descargar el respaldo seleccionado.';
+    }
   }
 
   watch(
@@ -631,6 +809,9 @@
 
       <!-- Columna Derecha: Comparador Visual Diff -->
       <section class="diff-viewer-panel" aria-labelledby="diff-viewer-title">
+        <h2 id="diff-viewer-title" class="sr-only">
+          {{ t('backups_diff.panel_title', 'Comparador visual de diferencias') }}
+        </h2>
         <!-- Barra de herramientas del comparador -->
         <div class="diff-toolbar">
           <div class="diff-selectors">
@@ -729,6 +910,7 @@
                   :class="{
                     'diff-row--removed': row.oldType === 'removed',
                     'diff-row--empty': !row.oldText && row.oldText !== '',
+                    'diff-row--active': idx === activeSplitRowIdx,
                   }"
                 >
                   <td class="line-num">{{ row.oldLine || '' }}</td>
@@ -753,6 +935,7 @@
                   :class="{
                     'diff-row--added': row.newType === 'added',
                     'diff-row--empty': !row.newText && row.newText !== '',
+                    'diff-row--active': idx === activeSplitRowIdx,
                   }"
                 >
                   <td class="line-num">{{ row.newLine || '' }}</td>
@@ -789,6 +972,7 @@
                 :class="{
                   'diff-row--added': line.type === 'added',
                   'diff-row--removed': line.type === 'removed',
+                  'diff-row--active': idx === activeUnifiedLineIdx,
                 }"
               >
                 <td class="line-num">{{ line.lineOld || '' }}</td>
@@ -1426,6 +1610,23 @@
 
   .diff-row--empty {
     background-color: rgba(15, 23, 42, 0.4);
+  }
+
+  .diff-row--active {
+    outline: 1px solid #38bdf8;
+    background-color: rgba(56, 189, 248, 0.16);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .line-num {

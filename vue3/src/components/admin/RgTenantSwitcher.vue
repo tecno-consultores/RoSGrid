@@ -26,7 +26,9 @@
   const isSwitching = ref(false);
   const searchQuery = ref('');
   const activeIndex = ref(0);
+  const TENANTS_CACHE_TTL_MS = 30000;
   const tenantsList = ref<TenantSummary[]>([]);
+  const lastFetchedAt = ref(0);
   const containerRef = ref<HTMLElement | null>(null);
   const triggerBtnRef = ref<HTMLButtonElement | null>(null);
   const searchInputRef = ref<HTMLInputElement | null>(null);
@@ -47,11 +49,16 @@
     try {
       const res = await http.get<TenantSummary[]>('/api/v1/tenants');
       tenantsList.value = (res.data || []).filter((t) => t.status === 'ACTIVE');
+      lastFetchedAt.value = Date.now();
     } catch {
       // Ignora errores si no hay permisos o fallo de red
     } finally {
       isLoading.value = false;
     }
+  }
+
+  function invalidateTenantsCache(): void {
+    lastFetchedAt.value = 0;
   }
 
   watch(searchQuery, () => {
@@ -61,7 +68,8 @@
   function toggleDropdown(): void {
     if (!isSuperAdmin.value) return;
     isOpen.value = !isOpen.value;
-    if (isOpen.value && tenantsList.value.length === 0) {
+    const isCacheStale = Date.now() - lastFetchedAt.value > TENANTS_CACHE_TTL_MS;
+    if (isOpen.value && (tenantsList.value.length === 0 || isCacheStale)) {
       fetchTenants();
     }
     if (isOpen.value) {
@@ -96,7 +104,7 @@
       }
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const target = filteredTenants.value[activeIndex.value];
+      const target = filteredTenants.value.at(activeIndex.value);
       if (target) {
         void handleSelectTenant(target);
       }
@@ -140,12 +148,18 @@
       document.addEventListener('click', onDocumentClick);
       document.addEventListener('keydown', onKeydown);
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('rosgrid:tenants-changed', invalidateTenantsCache);
+    }
   });
 
   onBeforeUnmount(() => {
     if (typeof document !== 'undefined') {
       document.removeEventListener('click', onDocumentClick);
       document.removeEventListener('keydown', onKeydown);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('rosgrid:tenants-changed', invalidateTenantsCache);
     }
   });
 </script>

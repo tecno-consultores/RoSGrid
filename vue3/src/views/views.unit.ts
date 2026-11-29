@@ -28,6 +28,7 @@ import DynamicLayer2ResourceView from './DynamicLayer2ResourceView.vue';
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/inventory', params: {}, query: {} }),
   useRouter: () => ({ push: vi.fn() }),
+  onBeforeRouteLeave: vi.fn(),
   RouterView: { template: '<div>ROUTER_VIEW</div>' },
   RouterLink: { template: '<a><slot /></a>' },
 }));

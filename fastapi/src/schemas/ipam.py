@@ -272,6 +272,9 @@ def _normalize_onu_mode_input(val: Any) -> Any:
 
 
 _FORBIDDEN_SUBSCRIBER_ID_CHARS: frozenset[str] = frozenset({"&", "=", '"', "$", "'", "`", ";"})
+_FORBIDDEN_CUSTOMER_ENDPOINT_CHARS: frozenset[str] = _FORBIDDEN_SUBSCRIBER_ID_CHARS | frozenset(
+    {"/", "\\", "?", "#", "%"}
+)
 
 
 def _validate_subscriber_identifier_value(val: Any, *, field_name: str) -> Optional[str]:
@@ -283,6 +286,23 @@ def _validate_subscriber_identifier_value(val: Any, *, field_name: str) -> Optio
         raise ValueError(f"Identificador {field_name} excede 64 caracteres: '{val}'")
     if cleaned.startswith(".") or any(ch in _FORBIDDEN_SUBSCRIBER_ID_CHARS for ch in cleaned):
         raise ValueError(f"Identificador {field_name} contiene caracteres prohibidos: '{val}'")
+    return cleaned
+
+
+def resolve_customer_endpoint_fallback(customer_name: Any) -> Optional[str]:
+    """Normaliza y valida customer_name como respaldo seguro de endpoint_identifier (<= 64 chars)."""
+    if not isinstance(customer_name, str):
+        return None
+    cleaned = unicodedata.normalize("NFKC", customer_name).strip()[:64].strip()
+    if not cleaned:
+        return None
+    if cleaned in {".", ".."} or ".." in cleaned or cleaned.startswith("."):
+        raise ValueError(f"Identificador customer_name inválido o sospechoso: '{customer_name}'")
+    if any(
+        ch in _FORBIDDEN_CUSTOMER_ENDPOINT_CHARS or ord(ch) < 0x20 or ord(ch) == 0x7F or (ch.isspace() and ch != " ")
+        for ch in cleaned
+    ):
+        raise ValueError(f"Identificador customer_name contiene caracteres prohibidos: '{customer_name}'")
     return cleaned
 
 

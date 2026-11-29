@@ -6,6 +6,7 @@ import { defineStore } from 'pinia';
 import { ref, shallowRef, triggerRef } from 'vue';
 import type { NocEventItem } from '@/types';
 import { formatEventMessage } from '@/utils/eventFormatter';
+import { resolveWsUrl } from '@/api/httpClient';
 import { useAuthStore } from './useAuthStore';
 import { registerTenantResetHandler } from './sessionResetRegistry';
 
@@ -160,8 +161,7 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
       return;
     }
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const targetUrl = wsUrl || `${protocol}//${window.location.host}/ws/v1/tenant/events`;
+    const targetUrl = wsUrl || resolveWsUrl('/ws/v1/tenant/events');
 
     try {
       socket = new WebSocket(targetUrl);

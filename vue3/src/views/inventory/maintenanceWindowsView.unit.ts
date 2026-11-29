@@ -385,4 +385,53 @@ describe('MaintenanceWindowsView.vue — Ventanas de Mantenimiento Programadas',
     setLocale('es');
     wrapper.unmount();
   });
+
+  it('oculta Cancelar Mantenimiento para INVENTORY_MANAGER pero lo permite a SUPERVISOR', async () => {
+    const { useAuthStore } = await import('@/stores/useAuthStore');
+    const authStore = useAuthStore();
+    const activeWindow = {
+      id: 'mw-active-rbac',
+      tenant_id: 't-1',
+      router_id: 'r-01',
+      title: 'Ventana Activa',
+      reason: 'Pruebas RBAC',
+      starts_at: new Date(Date.now() - 60000).toISOString(),
+      ends_at: new Date(Date.now() + 600000).toISOString(),
+      suppress_alerts: true,
+      is_cancelled: false,
+    };
+    vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: [activeWindow],
+      headers: new Headers(),
+    });
+
+    authStore.setAuth({
+      id: 'u-inv',
+      username: 'inv_mgr',
+      email: 'inv@rosgrid.local',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      role: 'INVENTORY_MANAGER',
+      totp_enabled: false,
+    });
+    const invWrapper = mount(MaintenanceWindowsView);
+    await flushPromises();
+    expect(invWrapper.find('.btn-cancel-window').exists()).toBe(false);
+    invWrapper.unmount();
+
+    authStore.setAuth({
+      id: 'u-sup',
+      username: 'sup_op',
+      email: 'sup@rosgrid.local',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      role: 'SUPERVISOR',
+      totp_enabled: true,
+    });
+    const supWrapper = mount(MaintenanceWindowsView);
+    await flushPromises();
+    expect(supWrapper.find('.btn-cancel-window').exists()).toBe(true);
+    supWrapper.unmount();
+  });
 });

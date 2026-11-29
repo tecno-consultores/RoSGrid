@@ -1057,3 +1057,64 @@ async def test_optical_boxes_bulk_csv_template_dry_run_and_upsert_commit(
         assert res_commit_noc.status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_subscribers_create_device_customer_name_fallback_before_sub_uuid(
+    async_client: AsyncClient, subscriber_auth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_audit = make_asserting_audit_mock()
+    monkeypatch.setattr("src.api.v1.subscribers.write_audit_log", mock_audit)
+
+    tid = subscriber_auth["tenant_id"]
+    headers = subscriber_auth["headers"]
+    mock_db = MockSubscribersDbSession(tid)
+    app.dependency_overrides[get_tenant_db_session] = lambda: mock_db
+
+    try:
+        router_id = mock_db.routers[0].id
+
+        # 1. Alta STATIC sin endpoint_identifier usa customer_name limpio
+        res_static = await async_client.post(
+            "/api/v1/subscriber-devices",
+            json={
+                "router_id": str(router_id),
+                "customer_name": "E2E Real Static 9988",
+                "service_type": "STATIC",
+                "onu_mac_address": "AA:BB:CC:11:22:33",
+            },
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_static.status_code == 201
+        static_data = res_static.json()
+        assert static_data["endpoint_identifier"] == "E2E Real Static 9988"
+        assert static_data["customer_name"] == "E2E Real Static 9988"
+
+        # 2. Alta DHCP con customer_name vacío cae al autogenerado SUB-<UUID>
+        res_dhcp_blank = await async_client.post(
+            "/api/v1/subscriber-devices",
+            json={
+                "router_id": str(router_id),
+                "customer_name": "   ",
+                "service_type": "DHCP",
+            },
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_dhcp_blank.status_code == 201
+        blank_data = res_dhcp_blank.json()
+        assert blank_data["endpoint_identifier"].startswith("SUB-")
+
+        # 3. Caracteres prohibidos en fallback customer_name son rechazados con 422
+        res_bad = await async_client.post(
+            "/api/v1/subscriber-devices",
+            json={
+                "router_id": str(router_id),
+                "customer_name": "../bad-sub",
+                "service_type": "DHCP",
+            },
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res_bad.status_code == 422
+        mock_audit.assert_awaited()
+    finally:
+        app.dependency_overrides.clear()

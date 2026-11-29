@@ -141,6 +141,10 @@ export const useWebFigStore = defineStore('webfig', () => {
     }
   }
 
+  async function loadHttpClient() {
+    return import('@/api/httpClient');
+  }
+
   async function confirmSafeModeChanges(): Promise<void> {
     const rid = currentRouter.value?.id;
     isSafeModeBusy.value = true;
@@ -148,13 +152,13 @@ export const useWebFigStore = defineStore('webfig', () => {
     isConfirmingSafeMode = true;
     try {
       if (rid) {
-        const { http } = await import('@/api/httpClient');
+        const { http } = await loadHttpClient();
         await http.post(`/api/v1/routers/${rid}/webfig/system/safemode/confirm`);
       }
       stopSafeMode();
       emitWebFigForceRefresh();
     } catch (err: unknown) {
-      const httpMod = await import('@/api/httpClient');
+      const httpMod = await loadHttpClient();
       const extractor = (httpMod as { extractApiErrorMessage?: (e: unknown, fb: string) => string })
         .extractApiErrorMessage;
       const fallback = 'No se pudieron confirmar los cambios de Safe Mode.';
@@ -182,7 +186,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     isSafeModeBusy.value = true;
     try {
       if (rid) {
-        const { http } = await import('@/api/httpClient');
+        const { http } = await loadHttpClient();
         await http.post(`/api/v1/routers/${rid}/webfig/system/safemode/rollback`);
       }
     } catch {
@@ -204,7 +208,7 @@ export const useWebFigStore = defineStore('webfig', () => {
     isSafeModeBusy.value = true;
     safeModeError.value = null;
     try {
-      const { http } = await import('@/api/httpClient');
+      const { http } = await loadHttpClient();
       const res = await http.post<{
         verified?: boolean;
         latency_ms?: number;
@@ -220,7 +224,7 @@ export const useWebFigStore = defineStore('webfig', () => {
       emitWebFigForceRefresh();
     } catch (err: unknown) {
       safeModeLiveVerified.value = false;
-      const httpMod = await import('@/api/httpClient');
+      const httpMod = await loadHttpClient();
       const extractor = (httpMod as { extractApiErrorMessage?: (e: unknown, fb: string) => string })
         .extractApiErrorMessage;
       const fallback = 'No se pudo verificar el estado de Safe Mode en el router.';
@@ -273,7 +277,8 @@ export const useWebFigStore = defineStore('webfig', () => {
     const isIntercepted =
       r?.status === 202 ||
       r?.isMakerCheckerIntercepted === true ||
-      r?.data?.status === 'INTERCEPTED_FOR_APPROVAL';
+      r?.data?.status === 'INTERCEPTED_FOR_APPROVAL' ||
+      r?.data?.status === 'AWAITING_APPROVAL';
 
     if (isIntercepted) {
       notifyMakerCheckerPending(r?.data?.detail, r?.data?.approval_request_id);

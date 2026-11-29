@@ -6,9 +6,11 @@
   import { ref, computed, onMounted } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { AuditLogItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const loading = ref(false);
   const verifying = ref(false);
@@ -147,14 +149,14 @@
       document.body.appendChild(a);
     }
     a.click();
-    setTimeout(() => {
+    setManagedTimeout(() => {
       if (a.parentNode) {
         a.parentNode.removeChild(a);
       }
       if (typeof URL.revokeObjectURL === 'function') {
         URL.revokeObjectURL(url);
       }
-    }, 15000);
+    }, 1000);
   }
 
   async function exportReport(format: 'json' | 'csv') {

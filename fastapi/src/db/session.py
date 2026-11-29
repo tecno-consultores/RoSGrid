@@ -105,6 +105,9 @@ def _resolve_request_rls_state(request: Request) -> tuple[uuid.UUID | None, bool
                 request.state.tenant_id = parsed_tid
                 request.state.is_superadmin_global = role_sa
                 return parsed_tid, role_sa
+            if role_sa:
+                request.state.is_superadmin_global = True
+                return None, True
         except Exception:
             pass
 

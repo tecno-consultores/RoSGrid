@@ -5,11 +5,13 @@ import asyncio
 import ipaddress
 import json
 import logging
+import os
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, cast
 
+from src.core.config import is_dev_environment
 from src.core.ssrf import extract_host_from_target
 from src.redis_layer.client import get_redis_client
 from src.schemas.syslog import SyslogEvent
@@ -20,6 +22,8 @@ SYSLOG_RINGBUFFER_MAXLEN = 500
 SYSLOG_KEY_TTL_SECONDS = 86400  # 24 horas de auto-limpieza en RAM ante inactividad
 _SYSLOG_MAX_CONCURRENT_TASKS = 64
 _SYSLOG_TASK_SEMAPHORE = asyncio.Semaphore(_SYSLOG_MAX_CONCURRENT_TASKS)
+_ROUTER_DISPLAY_NAMES: dict[uuid.UUID, str] = {}
+_TENANT_NAT_WHITELISTS: dict[uuid.UUID, tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]] = {}
 
 CRITICAL_PATTERNS = [
     re.compile(r"interface,warning.*link down", re.IGNORECASE),
@@ -97,21 +101,23 @@ def parse_syslog_message(raw_text: str) -> SyslogEvent:
 
 
 async def _increment_syslog_critical_counter(redis: Any, tenant_id: uuid.UUID, router_id: uuid.UUID) -> None:
-    """Incrementa el contador de eventos críticos Syslog en rg:{tenant_id}:router:{router_id}:state."""
-    state_key = f"rg:{tenant_id}:router:{router_id}:state"
+    """Incrementa el contador de eventos críticos Syslog en rg:{tenant_id}:router:{router_id}:syslog_stats."""
+    stats_key = f"rg:{tenant_id}:router:{router_id}:syslog_stats"
     if hasattr(redis, "hincrby"):
-        await redis.hincrby(state_key, "syslog_critical_events_total", 1)
+        await redis.hincrby(stats_key, "syslog_critical_events_total", 1)
     else:
-        cur_raw = await redis.hget(state_key, "syslog_critical_events_total")
+        cur_raw = await redis.hget(stats_key, "syslog_critical_events_total")
         cur_val = int(cur_raw) if cur_raw is not None else 0
-        await redis.hset(state_key, "syslog_critical_events_total", str(cur_val + 1))
-    await redis.expire(state_key, SYSLOG_KEY_TTL_SECONDS)
+        await redis.hset(stats_key, "syslog_critical_events_total", str(cur_val + 1))
+    await redis.expire(stats_key, SYSLOG_KEY_TTL_SECONDS)
 
 
 async def push_event_to_ringbuffer(
     tenant_id: uuid.UUID,
     router_id: uuid.UUID,
     event: SyslogEvent,
+    *,
+    router_display_name: str | None = None,
 ) -> None:
     """Inserta el evento en el RingBuffer en memoria de KeyDB con límite estricto de 500 elementos."""
     async with _SYSLOG_TASK_SEMAPHORE:
@@ -131,16 +137,28 @@ async def push_event_to_ringbuffer(
             pipeline.set(f"rg:{tenant_id}:router:{router_id}:syslog:heartbeat", "1", ex=90)
 
             if event.is_critical:
+                resolved_name = (
+                    router_display_name or _ROUTER_DISPLAY_NAMES.get(router_id) or f"Router-{str(router_id)[:8]}"
+                ).strip()
+                ts_iso = event.timestamp.isoformat()
+                inner_alert = {
+                    "event_name": "SYSLOG_CRITICAL_EVENT",
+                    "tenant_id": str(tenant_id),
+                    "router_id": str(router_id),
+                    "router_display_name": resolved_name,
+                    "severity": event.severity,
+                    "message": event.message,
+                    "operational_status": "DEGRADED",
+                    "timestamp_iso": ts_iso,
+                }
                 alert_payload = json.dumps(
                     {
-                        "event_name": "SYSLOG_CRITICAL_EVENT",
+                        "type": "SYSLOG_CRITICAL_EVENT",
                         "tenant_id": str(tenant_id),
                         "router_id": str(router_id),
-                        "router_display_name": f"Router-{str(router_id)[:8]}",
-                        "severity": event.severity,
-                        "message": event.message,
-                        "operational_status": "DEGRADED",
-                        "timestamp_iso": event.timestamp.isoformat(),
+                        "timestamp": ts_iso,
+                        "payload": dict(inner_alert),
+                        **inner_alert,
                     }
                 )
                 pipeline.publish(f"rg:pubsub:alerts:{tenant_id}", alert_payload)
@@ -176,10 +194,14 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
         ip_router_map: dict[str, tuple[uuid.UUID, uuid.UUID]],
         name_router_map: dict[str, tuple[uuid.UUID, uuid.UUID]] | None = None,
         ip_tenant_map: dict[tuple[str, uuid.UUID], uuid.UUID] | None = None,
+        router_name_map: dict[uuid.UUID, str] | None = None,
+        tenant_nat_whitelist: dict[uuid.UUID, tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]] | None = None,
     ) -> None:
         self.ip_router_map = ip_router_map
         self.name_router_map = name_router_map or {}
         self.ip_tenant_map = ip_tenant_map if ip_tenant_map is not None else self._build_ip_tenant_index(ip_router_map)
+        self.router_name_map = router_name_map if router_name_map is not None else _ROUTER_DISPLAY_NAMES
+        self.tenant_nat_whitelist = tenant_nat_whitelist if tenant_nat_whitelist is not None else _TENANT_NAT_WHITELISTS
         self.transport: asyncio.DatagramTransport | None = None
         self._bg_tasks: set[asyncio.Task[None]] = set()
 
@@ -201,23 +223,32 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
         except ValueError:
             return False
 
+    def _is_ip_in_tenant_nat_whitelist(self, src_ip: str, tenant_id: uuid.UUID) -> bool:
+        nets = self.tenant_nat_whitelist.get(tenant_id, ())
+        if not nets:
+            return False
+        try:
+            ip_obj = ipaddress.ip_address(src_ip)
+        except ValueError:
+            return False
+        return any(ip_obj in net for net in nets)
+
+    def _is_authorized_for_tenant(self, src_ip: str, tenant_id: uuid.UUID) -> bool:
+        if (src_ip, tenant_id) in self.ip_tenant_map or self._is_ip_in_tenant_nat_whitelist(src_ip, tenant_id):
+            return True
+        return is_dev_environment() and (src_ip in ("127.0.0.1", "::1") or self._is_docker_bridge_ip(src_ip))
+
     def _resolve_target(self, src_ip: str, clean: str) -> tuple[uuid.UUID, uuid.UUID] | None:
-        """Resuelve (tenant_id, router_id) mediante coincidencia estricta por src_ip o (src_ip, tenant_id)."""
+        """Resuelve (tenant_id, router_id) exigiendo IP real o whitelist NAT explícita por tenant."""
         mapping = self.ip_router_map.get(src_ip)
         if mapping:
             return mapping
-        if self.name_router_map:
-            for token in re.findall(r"[a-zA-Z0-9_\-\.]+", clean[:150]):
-                candidate = self.name_router_map.get(token.lower())
-                if candidate is None:
-                    continue
-                t_id, r_id = candidate
-                if (
-                    (src_ip, t_id) in self.ip_tenant_map
-                    or src_ip in ("127.0.0.1", "::1")
-                    or self._is_docker_bridge_ip(src_ip)
-                ):
-                    return (t_id, r_id)
+        if not self.name_router_map:
+            return None
+        for token in re.findall(r"[a-zA-Z0-9_\-\.]+", clean[:150]):
+            candidate = self.name_router_map.get(token.lower())
+            if candidate is not None and self._is_authorized_for_tenant(src_ip, candidate[0]):
+                return candidate
         return None
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -239,7 +270,13 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
         tenant_id, router_id = mapping
         try:
             event = parse_syslog_message(clean)
-            task = asyncio.create_task(push_event_to_ringbuffer(tenant_id, router_id, event))
+            r_name = self.router_name_map.get(router_id)
+            coro = (
+                push_event_to_ringbuffer(tenant_id, router_id, event, router_display_name=r_name)
+                if r_name
+                else push_event_to_ringbuffer(tenant_id, router_id, event)
+            )
+            task = asyncio.create_task(coro)
             self._bg_tasks.add(task)
             task.add_done_callback(self._bg_tasks.discard)
         except Exception as exc:
@@ -260,6 +297,9 @@ def _index_syslog_row(
     name_candidates: dict[str, list[tuple[uuid.UUID, uuid.UUID]]],
 ) -> None:
     r_id, t_id, base_url, d_name, r_ident = row_fields
+    resolved_display = (d_name or r_ident or "").strip()
+    if resolved_display:
+        _ROUTER_DISPLAY_NAMES[r_id] = resolved_display
     if base_url:
         clean = extract_host_from_target(base_url).split("%", 1)[0].strip()
         if clean:
@@ -273,6 +313,43 @@ def _index_syslog_row(
             name_candidates.setdefault(label.strip().lower(), []).append((t_id, r_id))
 
 
+def _parse_tenant_cidr_tuple(
+    cidrs_raw: Any,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    if not isinstance(cidrs_raw, list):
+        return ()
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for c in cidrs_raw:
+        try:
+            nets.append(ipaddress.ip_network(str(c).strip(), strict=False))
+        except ValueError:
+            continue
+    return tuple(nets)
+
+
+def _load_tenant_nat_whitelists() -> dict[uuid.UUID, tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]]:
+    """Parsea whitelists NAT explícitas por tenant desde ROSGRID_SYSLOG_TENANT_NAT_WHITELIST (JSON)."""
+    raw_cfg = os.getenv("ROSGRID_SYSLOG_TENANT_NAT_WHITELIST", "").strip()
+    if not raw_cfg:
+        return {}
+    try:
+        parsed = json.loads(raw_cfg)
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out: dict[uuid.UUID, tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]] = {}
+    for tid_raw, cidrs_raw in parsed.items():
+        try:
+            tid_uuid = uuid.UUID(str(tid_raw))
+        except ValueError:
+            continue
+        nets = _parse_tenant_cidr_tuple(cidrs_raw)
+        if nets:
+            out[tid_uuid] = nets
+    return out
+
+
 async def load_router_syslog_maps() -> tuple[
     dict[str, tuple[uuid.UUID, uuid.UUID]],
     dict[str, tuple[uuid.UUID, uuid.UUID]],
@@ -284,6 +361,9 @@ async def load_router_syslog_maps() -> tuple[
     from src.db.session import async_session_maker, set_tenant_context
     from src.models.core import Tenant, TenantStatusEnum
     from src.models.inventory import Router, RouterAdminStateEnum
+
+    _TENANT_NAT_WHITELISTS.clear()
+    _TENANT_NAT_WHITELISTS.update(_load_tenant_nat_whitelists())
 
     ip_candidates: dict[str, dict[uuid.UUID, uuid.UUID]] = {}
     name_candidates: dict[str, list[tuple[uuid.UUID, uuid.UUID]]] = {}
@@ -335,6 +415,27 @@ async def load_ip_router_map() -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
     return ip_map
 
 
+def _refresh_protocol_maps(
+    protocol: Any,
+    new_ip_map: dict[str, tuple[uuid.UUID, uuid.UUID]],
+    new_name_map: dict[str, tuple[uuid.UUID, uuid.UUID]],
+) -> None:
+    if not (protocol and hasattr(protocol, "ip_router_map")):
+        return
+    protocol.ip_router_map.clear()
+    protocol.ip_router_map.update(new_ip_map)
+    if hasattr(protocol, "name_router_map"):
+        protocol.name_router_map.clear()
+        protocol.name_router_map.update(new_name_map)
+    if hasattr(protocol, "ip_tenant_map"):
+        protocol.ip_tenant_map = SyslogUdpProtocol._build_ip_tenant_index(new_ip_map)
+    if hasattr(protocol, "router_name_map"):
+        protocol.router_name_map = dict(_ROUTER_DISPLAY_NAMES)
+    if hasattr(protocol, "tenant_nat_whitelist"):
+        protocol.tenant_nat_whitelist = dict(_TENANT_NAT_WHITELISTS)
+    logger.debug("Mapas Syslog refrescados: %d IPs, %d nombres.", len(new_ip_map), len(new_name_map))
+
+
 async def syslog_collector_worker_loop() -> None:
     """Worker en segundo plano que escucha datagramas UDP 5514 y refresca el mapa de enrutadores."""
     from src.core.config import settings
@@ -360,25 +461,13 @@ async def syslog_collector_worker_loop() -> None:
         )
     except Exception as exc:
         logger.error("Error al enlazar socket UDP 0.0.0.0:%d para Syslog: %s", port, exc)
-        return
+        raise
 
     try:
         while True:
             await asyncio.sleep(60)
             new_ip_map, new_name_map = await load_router_syslog_maps()
-            if protocol and hasattr(protocol, "ip_router_map"):
-                protocol.ip_router_map.clear()
-                protocol.ip_router_map.update(new_ip_map)
-                if hasattr(protocol, "name_router_map"):
-                    protocol.name_router_map.clear()
-                    protocol.name_router_map.update(new_name_map)
-                if hasattr(protocol, "ip_tenant_map"):
-                    protocol.ip_tenant_map = SyslogUdpProtocol._build_ip_tenant_index(new_ip_map)
-                logger.debug(
-                    "Mapas Syslog refrescados: %d IPs, %d nombres.",
-                    len(new_ip_map),
-                    len(new_name_map),
-                )
+            _refresh_protocol_maps(protocol, new_ip_map, new_name_map)
     except asyncio.CancelledError:
         logger.info("Cerrando listener Syslog UDP 0.0.0.0:%d...", port)
     finally:

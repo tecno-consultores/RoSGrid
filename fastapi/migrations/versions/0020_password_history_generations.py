@@ -32,6 +32,7 @@ def upgrade() -> None:
             server_default=sa.text("'[]'::jsonb"),
         ),
     )
+    op.execute(sa.text("SET LOCAL app.is_superadmin_global = 'true';"))
     op.execute(
         sa.text(
             "UPDATE users SET password_history_hashes = jsonb_build_array(password_hash) "

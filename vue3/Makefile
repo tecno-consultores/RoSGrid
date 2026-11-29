@@ -1,4 +1,4 @@
-.PHONY: qa-lint qa-unit qa-mutation qa-perf qa-e2e qa-bdd qa-obs qa-all build-ui clean-cache
+.PHONY: qa-lint qa-unit qa-mutation qa-perf qa-e2e qa-e2e-real qa-bdd qa-obs qa-all build-ui clean-cache
 
 COMPOSE_FILE = docker-compose.qa.yml
 SERVICE_NAME = qa-vue3
@@ -28,11 +28,15 @@ qa-mutation:
 
 qa-perf: build-ui
 	@echo "⚡ Ejecutando Auditoría de Rendimiento (Lighthouse CI >= 90 / >= 95 a11y)..."
-	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(E2E_SERVICE) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && npx lhci autorun --config=./lighthouserc.cjs"'
+	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) down --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(E2E_SERVICE) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && npx lhci autorun --config=./lighthouserc.cjs"'
 
 qa-e2e: build-ui
 	@echo "🎭 Ejecutando Regresión Visual, E2E y Accesibilidad WCAG 2.1 AA (Playwright + Axe)..."
-	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) down -v --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(E2E_SERVICE) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && ./node_modules/.bin/playwright test"'
+	@bash -lc 'set -euo pipefail; cleanup() { QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) down --remove-orphans >/dev/null 2>&1 || true; }; trap cleanup EXIT; QA_UID=$(QA_UID) QA_GID=$(QA_GID) docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(E2E_SERVICE) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && ./node_modules/.bin/playwright test"'
+
+qa-e2e-real:
+	@echo "🌐 Ejecutando Suite E2E Real contra Stack Full-Stack (playwright.real.config.ts)..."
+	@$(MAKE) -C .. qa-e2e-real
 
 qa-bdd:
 	@echo "📚 Ejecutando Pruebas de Aceptación BDD (Karate UI Full-Stack)..."

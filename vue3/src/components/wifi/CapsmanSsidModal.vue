@@ -3,6 +3,7 @@
 <script setup lang="ts">
   import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
   import { http } from '@/api/httpClient';
   import type { WifiSsidProfile } from '@/types';
 
@@ -18,6 +19,7 @@
   }>();
 
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
 
   const form = ref({
     name: '',
@@ -79,36 +81,30 @@
 
     isSubmitting.value = true;
     try {
-      if (props.editItem) {
-        await http.patch(
-          `/api/v1/wifi/capsman/${props.routerId}/configurations/${encodeURIComponent(props.editItem.id)}`,
-          {
-            ssid: form.value.ssid,
-            security_profile: form.value.security_profile || undefined,
-            vlan_id: form.value.vlan_id ?? undefined,
-            client_isolation: form.value.client_isolation,
-            hide_ssid: form.value.hide_ssid,
-            disabled: form.value.disabled,
-            comment: form.value.comment,
-          },
-        );
-      } else {
-        await http.post(`/api/v1/wifi/capsman/${props.routerId}/configurations`, form.value);
-      }
+      await runGovernedMutation({
+        execute: () =>
+          props.editItem
+            ? http.patch(
+                `/api/v1/wifi/capsman/${props.routerId}/configurations/${encodeURIComponent(props.editItem.id)}`,
+                {
+                  ssid: form.value.ssid,
+                  security_profile: form.value.security_profile || undefined,
+                  vlan_id: form.value.vlan_id ?? undefined,
+                  client_isolation: form.value.client_isolation,
+                  hide_ssid: form.value.hide_ssid,
+                  disabled: form.value.disabled,
+                  comment: form.value.comment,
+                },
+              )
+            : http.post(`/api/v1/wifi/capsman/${props.routerId}/configurations`, form.value),
+      });
       emit('saved');
       emit('close');
     } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMsg.value =
-        err.detail ||
-        err.response?.data?.detail ||
-        err.message ||
-        t('wifi.save_error', 'Error al guardar configuración SSID.');
+      errorMsg.value = extractGovernanceError(
+        rawErr,
+        t('wifi.save_error', 'Error al guardar configuración SSID.'),
+      );
     } finally {
       isSubmitting.value = false;
     }

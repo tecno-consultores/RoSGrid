@@ -1929,7 +1929,8 @@ async def test_auth_governor_and_syslog_collector_missing_branches() -> None:
         patch("src.workers.syslog_collector.load_router_syslog_maps", AsyncMock(return_value=({}, {}))),
         patch("asyncio.get_running_loop", return_value=fake_loop),
     ):
-        await syslog_collector_worker_loop()
+        with pytest.raises(OSError, match="bind failed"):
+            await syslog_collector_worker_loop()
 
     fake_transport = MagicMock()
     fake_transport.is_closing.return_value = False

@@ -8,6 +8,8 @@
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { canAccessRouteName } from '@/router/rbacPolicy';
   import type { SystemRole, TenantFeatureFlags } from '@/types';
 
   const router = useRouter();
@@ -15,6 +17,7 @@
   const authStore = useAuthStore();
   const nocStore = useNocEventsStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   onMounted(() => {
     inventoryStore.fetchRouters(inventoryStore.routers.length === 0);
@@ -54,13 +57,9 @@
     return Math.round((onlineRouters.value / activePool) * 100);
   });
 
-  interface ToolActionRule {
-    action: string;
-    requireWrite?: boolean;
-  }
-
   interface ToolCard {
     id: string;
+    routeName: string;
     title: string;
     category: string;
     description: string;
@@ -68,22 +67,32 @@
     route: string;
     badge?: number | string;
     badgeType?: 'warning' | 'info' | 'success' | 'critical';
-    requiredRoles?: SystemRole[];
-    requiredFeature?: keyof TenantFeatureFlags;
-    requiredAction?: string;
-    requiredAnyActions?: string[];
-    requiredAnyActionRules?: ToolActionRule[];
-    actionBypassRoles?: SystemRole[];
   }
 
-  const TOPOLOGY_CVE_SYSLOG_ACTION = 'TOPOLOGY_L2_CVE_SYSLOG_MCP';
-  const AUDIT_ROLES: SystemRole[] = ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN', 'SUPERVISOR', 'AUDITOR'];
-
   const userRole = computed<SystemRole>(() => authStore.currentRole || 'NOC_MONITOR');
+  const effectiveDashboardAuth = computed(() =>
+    authStore.user
+      ? authStore
+      : {
+          user: { role: 'NOC_MONITOR' },
+          currentRole: 'NOC_MONITOR' as SystemRole,
+          isFeatureEnabled: (flag: keyof TenantFeatureFlags | string) =>
+            authStore.isFeatureEnabled(flag),
+          canUseUserFeature: (action: string, write = false) =>
+            action === 'VIEW_OSM_MAP_NOC_CHARTS' && !write,
+        },
+  );
+  const canAccessApprovals = computed(() =>
+    canAccessRouteName('ApprovalsInbox', effectiveDashboardAuth.value, false),
+  );
+  const canOpenWebFig = computed(() =>
+    canAccessRouteName('RouterLiveDashboard', effectiveDashboardAuth.value, false),
+  );
 
   const tools = computed<ToolCard[]>(() => [
     {
       id: 'inventory',
+      routeName: 'RouterInventory',
       title: t('dashboard.tools.inventory_title'),
       category: t('dashboard.tools.inventory_cat'),
       description: t('dashboard.tools.inventory_desc'),
@@ -92,6 +101,7 @@
     },
     {
       id: 'wallboard',
+      routeName: 'NocWallboard',
       title: t('dashboard.tools.wallboard_title'),
       category: t('dashboard.tools.wallboard_cat'),
       description: t('dashboard.tools.wallboard_desc'),
@@ -105,56 +115,52 @@
     },
     {
       id: 'cve-matrix',
+      routeName: 'FleetCveMatrix',
       title: t('dashboard.tools.cve_matrix_title'),
       category: t('dashboard.tools.cve_matrix_cat'),
       description: t('dashboard.tools.cve_matrix_desc'),
       icon: '🛡️',
       route: '/enterprise/compliance?tab=cves',
-      requiredFeature: 'cve_scanner_enabled',
-      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'subscribers-map',
+      routeName: 'SubscribersMap',
       title: t('dashboard.tools.subscribers_map_title'),
       category: t('dashboard.tools.subscribers_map_cat'),
       description: t('dashboard.tools.subscribers_map_desc'),
       icon: '📦',
       route: '/subscribers/map',
-      requiredFeature: 'isp_module_enabled',
-      requiredAction: 'SUBSCRIBERS_QOS_PROVISIONING',
     },
     {
       id: 'field-ops',
+      routeName: 'FieldTechOperations',
       title: t('dashboard.tools.field_ops_title'),
       category: t('dashboard.tools.field_ops_cat'),
       description: t('dashboard.tools.field_ops_desc'),
       icon: '📱',
       route: '/field-ops',
-      requiredFeature: 'isp_module_enabled',
-      requiredAction: 'FIELD_OPS_OPTICAL_NAP_MGMT',
     },
     {
       id: 'topology-l2',
+      routeName: 'L2Topology',
       title: t('dashboard.tools.topology_l2_title'),
       category: t('dashboard.tools.topology_l2_cat'),
       description: t('dashboard.tools.topology_l2_desc'),
       icon: '🕸️',
       route: '/topology/l2',
-      requiredFeature: 'l2_topology_enabled',
-      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'syslog',
+      routeName: 'RouterSyslogLive',
       title: t('dashboard.tools.syslog_title'),
       category: t('dashboard.tools.syslog_cat'),
       description: t('dashboard.tools.syslog_desc'),
       icon: '📡',
       route: '/routers/syslog',
-      requiredFeature: 'syslog_collector_enabled',
-      requiredAction: TOPOLOGY_CVE_SYSLOG_ACTION,
     },
     {
       id: 'maker-checker',
+      routeName: 'ApprovalsInbox',
       title: t('dashboard.tools.maker_checker_title'),
       category: t('dashboard.tools.maker_checker_cat'),
       description: t('dashboard.tools.maker_checker_desc'),
@@ -167,61 +173,28 @@
             })
           : undefined,
       badgeType: 'warning',
-      requiredFeature: 'enforce_maker_checker',
-      requiredAnyActionRules: [
-        { action: 'APPROVE_MAKER_CHECKER', requireWrite: false },
-        { action: 'CONFIG_STANDARD_L1', requireWrite: true },
-        { action: 'REBOOT_SHUTDOWN', requireWrite: true },
-      ],
-      actionBypassRoles: ['AUDITOR'],
-      requiredRoles: [
-        'SUPERADMIN_GLOBAL',
-        'TENANT_ADMIN',
-        'SUPERVISOR',
-        'SUPPORT_L3',
-        'SUPPORT_L2',
-        'SUPPORT_L1',
-        'FIELD_TECH',
-        'AUDITOR',
-      ],
     },
     {
       id: 'backups',
+      routeName: 'RscGitDiff',
       title: t('dashboard.tools.backups_title'),
       category: t('dashboard.tools.backups_cat'),
       description: t('dashboard.tools.backups_desc'),
       icon: '📦',
       route: '/backups',
-      requiredFeature: 'nightly_backups_enabled',
-      requiredAction: 'MANUAL_BACKUP_DIFF_GIT',
-      requiredRoles: [
-        'SUPERADMIN_GLOBAL',
-        'TENANT_ADMIN',
-        'SUPERVISOR',
-        'SUPPORT_L3',
-        'SUPPORT_L2',
-        'INVENTORY_MANAGER',
-        'AUDITOR',
-      ],
     },
     {
       id: 'bulk-ops',
+      routeName: 'BulkOperations',
       title: t('dashboard.tools.bulk_ops_title'),
       category: t('dashboard.tools.bulk_ops_cat'),
       description: t('dashboard.tools.bulk_ops_desc'),
       icon: '⚡',
       route: '/bulk-ops',
-      requiredAction: 'BULK_ACTIONS_UPGRADE_ROS',
-      requiredRoles: [
-        'SUPERADMIN_GLOBAL',
-        'TENANT_ADMIN',
-        'SUPERVISOR',
-        'SUPPORT_L3',
-        'SUPPORT_L2',
-      ],
     },
     {
       id: 'compliance',
+      routeName: 'EnterpriseCompliance',
       title: t('dashboard.tools.compliance_title', 'Flota & Seguridad'),
       category: t('dashboard.tools.compliance_cat', 'Gobernanza'),
       description: t(
@@ -230,43 +203,33 @@
       ),
       icon: '🛡️',
       route: '/enterprise/compliance',
-      requiredAnyActions: [
-        'ENTERPRISE_CIS_DRIFT_COMPLIANCE',
-        'ENTERPRISE_SDWAN_SLA_ROGUEDHCP',
-        TOPOLOGY_CVE_SYSLOG_ACTION,
-        'AUDIT_LOGS_QUERY',
-        'WIFI_CAPSMAN_PROVISIONING',
-      ],
     },
     {
       id: 'sessions',
+      routeName: 'ActiveSessionsKillSwitch',
       title: t('dashboard.tools.sessions_title'),
       category: t('dashboard.tools.sessions_cat'),
       description: t('dashboard.tools.sessions_desc'),
       icon: '🛑',
       route: '/users?tab=sessions',
-      requiredAction: 'VIEW_ACTIVE_SESSIONS_KILLSWITCH',
-      requiredRoles: AUDIT_ROLES,
     },
     {
       id: 'users',
+      routeName: 'UsersAndPermissions',
       title: t('dashboard.tools.users_title'),
       category: t('dashboard.tools.users_cat'),
       description: t('dashboard.tools.users_desc'),
       icon: '👥',
       route: '/users',
-      requiredAction: 'USER_MANAGEMENT',
-      requiredRoles: ['SUPERADMIN_GLOBAL', 'TENANT_ADMIN'],
     },
     {
       id: 'audit',
+      routeName: 'ImmutableAuditLogs',
       title: t('dashboard.tools.audit_title'),
       category: t('dashboard.tools.audit_cat'),
       description: t('dashboard.tools.audit_desc'),
       icon: '📜',
       route: '/enterprise/compliance?tab=audit',
-      requiredAction: 'AUDIT_LOGS_QUERY',
-      requiredRoles: AUDIT_ROLES,
     },
   ]);
 
@@ -274,35 +237,9 @@
     if (authStore.currentRole === 'SERVICE_ACCOUNT') {
       return [];
     }
-    return tools.value.filter((tool) => {
-      // 1. Filtrar por rol RBAC
-      if (tool.requiredRoles && !tool.requiredRoles.includes(userRole.value)) {
-        return false;
-      }
-      // 2. Filtrar por Feature Flags del Tenant (dinámico según empresa/ISP)
-      if (tool.requiredFeature && !authStore.isFeatureEnabled(tool.requiredFeature)) {
-        return false;
-      }
-      if (tool.actionBypassRoles?.includes(userRole.value)) {
-        return true;
-      }
-      // 3. Filtrar por Política de Acción RBAC del operador (POLICY_MATRIX + overrides)
-      if (tool.requiredAction && !authStore.canUseUserFeature(tool.requiredAction, false)) {
-        return false;
-      }
-      if (
-        tool.requiredAnyActionRules &&
-        !tool.requiredAnyActionRules.some((rule) =>
-          authStore.canUseUserFeature(rule.action, Boolean(rule.requireWrite)),
-        )
-      ) {
-        return false;
-      }
-      return (
-        !tool.requiredAnyActions ||
-        tool.requiredAnyActions.some((action) => authStore.canUseUserFeature(action, false))
-      );
-    });
+    return tools.value.filter((tool) =>
+      canAccessRouteName(tool.routeName, effectiveDashboardAuth.value, false),
+    );
   });
 
   function navigateTo(path: string) {
@@ -335,7 +272,7 @@
       }
       await Promise.allSettled(promises);
       isFleetUpdated.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isFleetUpdated.value = false;
       }, 3500);
     } finally {
@@ -484,6 +421,7 @@
       </div>
 
       <div
+        v-if="canAccessApprovals"
         class="kpi-card"
         role="button"
         tabindex="0"
@@ -626,6 +564,7 @@
             </div>
 
             <button
+              v-if="canOpenWebFig"
               type="button"
               class="btn-open-webfig"
               title="Abrir consola WebFig táctica"

@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { computed, onMounted, watch } from 'vue';
+  import { computed, onMounted, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
@@ -18,9 +18,11 @@
 
   useTabLifecycleCoordinator();
 
+  const onboardingDismissed = ref(false);
   const isLoginRoute = computed(() => route.path === '/login');
 
   const shouldShowOnboarding = computed(() => {
+    if (onboardingDismissed.value) return false;
     if (isLoginRoute.value) return false;
     if (!authStore.isAuthenticated) return false;
     const role = authStore.currentRole;
@@ -41,9 +43,11 @@
     () => authStore.isAuthenticated,
     (isAuth) => {
       if (isAuth) {
+        onboardingDismissed.value = false;
         nocStore.connectEventsWebSocket();
         authStore.fetchTenantFeatures();
       } else {
+        onboardingDismissed.value = false;
         nocStore.disconnectEventsWebSocket();
       }
     },
@@ -56,7 +60,10 @@
     <RgResponsiveShell v-else>
       <router-view v-slot="{ Component, route: currentRoute }">
         <transition name="rg-page-fade" mode="out-in">
-          <component :is="Component" :key="currentRoute.matched[0]?.path || currentRoute.path" />
+          <component
+            :is="Component"
+            :key="`${authStore.tenantSlug || 'default'}:${currentRoute.matched[0]?.path || currentRoute.path}`"
+          />
         </transition>
       </router-view>
     </RgResponsiveShell>
@@ -65,6 +72,7 @@
     <TenantOnboardingModal
       v-if="shouldShowOnboarding"
       @completed="authStore.fetchTenantFeatures()"
+      @close="onboardingDismissed = true"
     />
   </div>
 </template>

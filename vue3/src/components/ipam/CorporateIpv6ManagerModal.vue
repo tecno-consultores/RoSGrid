@@ -174,9 +174,13 @@
     if (!corpForm.value.clientName.trim() || !calculatedPrefixPreview.value) return;
 
     try {
-      const vrfId = ipamStore.vrfs.length > 0 ? ipamStore.vrfs[0].id : '';
+      const targetSupernetId = corpForm.value.baseSupernetId;
+      const selectedSupernet = ipamStore.prefixes.find((p) => p.id === targetSupernetId);
+      const fallbackVrfId = ipamStore.vrfs.length > 0 ? ipamStore.vrfs[0].id : '';
+      const vrfId = selectedSupernet?.vrf_id || fallbackVrfId;
       await ipamStore.createPrefix({
         vrf_id: vrfId,
+        parent_id: targetSupernetId || undefined,
         prefix: calculatedPrefixPreview.value,
         ip_family: 'IPv6',
         role: 'CUSTOMER_CORPORATE',

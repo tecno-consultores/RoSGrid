@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_action, require_feature, require_roles
+from src.api.deps import get_current_user_claims, require_action, require_feature
 from src.api.v1.webfig_common import (
     _audit_webfig_mutation,
     cached_mikrotik_get,
@@ -21,7 +21,6 @@ from src.api.v1.webfig_common import (
 )
 from src.core.dispatch_security import validate_ros_item_id
 from src.db.session import get_tenant_db_session
-from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
 from src.schemas.webfig_l1_net import (
@@ -132,16 +131,7 @@ async def update_interface(
     router_id: uuid.UUID,
     item_id: str,
     payload: UpdateInterfaceRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica MTU, comentario o estado disabled de una interfaz bajo Safe Mode o Maker-Checker."""
@@ -242,18 +232,7 @@ async def sfp_monitor(
 async def cable_test(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.INVENTORY_MANAGER,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-            SystemRoleEnum.FIELD_TECH,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("LIVE_DIAGNOSTICS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CableTestResponse:
     """Ejecuta prueba TDR de integridad de pares de cable de cobre."""
@@ -284,16 +263,7 @@ async def list_vlans(
 async def create_vlan(
     router_id: uuid.UUID,
     payload: VlanCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una nueva VLAN 802.1Q con protección Safe Mode o interceptación Maker-Checker."""
@@ -352,16 +322,7 @@ async def update_vlan(
     router_id: uuid.UUID,
     item_id: str,
     payload: VlanUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica parámetros de una VLAN existente protegida por Safe Mode o Maker-Checker."""
@@ -431,16 +392,7 @@ async def update_vlan(
 async def delete_vlan(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una VLAN bajo Safe Mode con deshabilitación preventiva o Maker-Checker."""
@@ -507,16 +459,7 @@ async def list_bridges(
 async def create_bridge(
     router_id: uuid.UUID,
     payload: BridgeCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea un nuevo Bridge bajo Safe Mode o Maker-Checker."""
@@ -580,16 +523,7 @@ async def update_bridge(
     router_id: uuid.UUID,
     item_id: str,
     payload: BridgeUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica parámetros de un Bridge bajo Safe Mode o Maker-Checker (ej. activar vlan-filtering)."""
@@ -659,16 +593,7 @@ async def update_bridge(
 async def delete_bridge(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz Bridge bajo Safe Mode o Maker-Checker."""
@@ -739,16 +664,7 @@ async def list_bridge_ports(
 async def create_bridge_port(
     router_id: uuid.UUID,
     payload: BridgePortCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Agrega un puerto a un Bridge bajo Safe Mode o Maker-Checker."""
@@ -810,16 +726,7 @@ async def update_bridge_port(
     router_id: uuid.UUID,
     item_id: str,
     payload: BridgePortUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica opciones de un puerto miembro del Bridge (PVID, frame-types, ingress-filtering, bridge)."""
@@ -895,16 +802,7 @@ async def update_bridge_port(
 async def delete_bridge_port(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Saca/desvincula un puerto miembro de un Bridge bajo Safe Mode o Maker-Checker."""
@@ -975,16 +873,7 @@ async def list_bridge_vlans(
 async def create_bridge_vlan(
     router_id: uuid.UUID,
     payload: BridgeVlanCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una entrada en la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
@@ -1049,16 +938,7 @@ async def update_bridge_vlan(
     router_id: uuid.UUID,
     item_id: str,
     payload: BridgeVlanUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una entrada en la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
@@ -1128,16 +1008,7 @@ async def update_bridge_vlan(
 async def delete_bridge_vlan(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una entrada de la tabla de VLANs del Bridge bajo Safe Mode o Maker-Checker."""
@@ -1223,16 +1094,7 @@ async def list_wireguard(
 async def create_wireguard(
     router_id: uuid.UUID,
     payload: WireGuardCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Crea una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
@@ -1291,16 +1153,7 @@ async def update_wireguard(
     router_id: uuid.UUID,
     item_id: str,
     payload: WireGuardUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
@@ -1368,16 +1221,7 @@ async def update_wireguard(
 async def delete_wireguard(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina una interfaz túnel WireGuard bajo Safe Mode o Maker-Checker."""
@@ -1448,16 +1292,7 @@ async def list_wireguard_peers(
 async def create_wireguard_peer(
     router_id: uuid.UUID,
     payload: WireGuardPeerCreateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Registra un nuevo Peer WireGuard bajo Safe Mode o Maker-Checker."""
@@ -1525,16 +1360,7 @@ async def update_wireguard_peer(
     router_id: uuid.UUID,
     item_id: str,
     payload: WireGuardPeerUpdateRequest,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Modifica un Peer WireGuard existente bajo Safe Mode o Maker-Checker."""
@@ -1609,16 +1435,7 @@ async def update_wireguard_peer(
 async def delete_wireguard_peer(
     router_id: uuid.UUID,
     item_id: str,
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.SUPPORT_L3,
-            SystemRoleEnum.SUPPORT_L2,
-            SystemRoleEnum.SUPPORT_L1,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("L1_OPERATIONS")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> Any:
     """Elimina un Peer WireGuard bajo Safe Mode o Maker-Checker."""

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_current_user_claims, require_action, require_roles
+from src.api.deps import get_current_user_claims, require_action
 from src.api.v1.bulk_and_updates import execute_bulk_job_on_fleet
 from src.api.v1.webfig_common import (
     decrypt_approval_payload_secrets,
@@ -22,7 +22,7 @@ from src.api.v1.webfig_common import (
     publish_maker_checker_event,
     scrub_approval_payload,
 )
-from src.core.audit import sanitize_sensitive_data, write_audit_log
+from src.core.audit import extract_client_ip, sanitize_sensitive_data, write_audit_log
 from src.core.dispatch_security import (
     DEFERRED_OP_KEY,
     DISPATCH_SIG_KEY,
@@ -62,13 +62,6 @@ _GLOBAL_VIEW_ROLES = {
     SystemRoleEnum.SUPPORT_L3.value,
     SystemRoleEnum.AUDITOR.value,
 }
-
-_CHECKER_APPROVE_ROLES = (
-    SystemRoleEnum.SUPERADMIN_GLOBAL,
-    SystemRoleEnum.TENANT_ADMIN,
-    SystemRoleEnum.SUPERVISOR,
-    SystemRoleEnum.SUPPORT_L3,
-)
 
 
 def _filter_approvals_by_role(claims: dict[str, Any], stmt: Any) -> Any:
@@ -152,7 +145,10 @@ async def _execute_deferred_operation(
     method = approval.ros_rest_method.upper()
     path = _validate_deferred_rest_path(approval.ros_rest_path)
     payload = _decrypt_approval_payload(approval)
-    keep_dot_id = method == "POST" and (path.endswith(("/remove", "/run", "/enable", "/disable")) or "/remove" in path)
+    keep_dot_id = method == "POST" and (
+        path.endswith(("/remove", "/run", "/enable", "/disable", "/move", "/set", "/reset-counters"))
+        or "/remove" in path
+    )
     stripped = strip_reserved_internal_keys(payload)
     clean_payload = (
         stripped if keep_dot_id else {k: v for k, v in stripped.items() if k.strip().lower() not in {".id", "id"}}
@@ -164,6 +160,9 @@ async def _execute_deferred_operation(
 
     menu_path, inferred_id, target_path = _resolve_deferred_target(method, path, dot_id)
 
+    if method == "POST" and path == "system/reboot":
+        return await client.post(f"/{target_path}")
+
     async def _action() -> Any:
         if method == "PUT":
             return await client.put(f"/{target_path}", clean_payload)
@@ -172,8 +171,6 @@ async def _execute_deferred_operation(
         if method == "DELETE":
             return await client.delete(f"/{target_path}")
         if method == "POST":
-            if path == "system/reboot":
-                return await client.post(f"/{target_path}")
             return await client.post(f"/{target_path}", clean_payload)
         raise ValueError(f"Método REST no soportado: {method}")
 
@@ -185,6 +182,9 @@ async def _execute_deferred_operation(
         coro_fn=_action,
         item_id=inferred_id,
         before_state=approval.previous_state_snapshot,
+        router_id=approval.router_id,
+        tenant_id=approval.tenant_id,
+        keep_alive_for_confirmation=False,
     )
 
 
@@ -319,6 +319,7 @@ async def _execute_deferred_pppoe_reconnect(
             item_id=live_id,
             router_id=approval.router_id,
             summary=f"Reconectar sesión PPPoE {username}",
+            keep_alive_for_confirmation=False,
         )
         return {"status": "RECONNECTED", "pppoe_username": username, "removed_session_id": live_id}
     finally:
@@ -930,7 +931,8 @@ async def _execute_approval_lifecycle(
     except Exception as exc:
         logger.error("Error al ejecutar cambio diferido aprobado: %s", exc)
         approval.status = ApprovalStatusEnum.APPROVED_EXECUTION_FAILED
-        approval.execution_result = {"error": str(exc)}
+        err_detail = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        approval.execution_result = {"error": err_detail}
         return "MAKER_CHECKER_EXECUTION_FAILED", 500
 
 
@@ -955,7 +957,7 @@ async def _log_approval_audit(
         tenant_id=tenant_id,
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "checker"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="MAKER_CHECKER",
         event_action=event_action,
         actor_user_id=checker_user_id,
@@ -972,26 +974,17 @@ async def _log_approval_audit(
         status_code=stat_code,
         error_message=err_msg,
     )
-    await publish_maker_checker_event(
-        tenant_id=tenant_id,
-        event_name="MAKER_CHECKER_RESOLVED",
-        approval_id=approval.id,
-        summary=approval.summary,
-        router_id=approval.router_id,
-        resolution_status=approval.status.value if hasattr(approval.status, "value") else str(approval.status),
-    )
 
 
 @router.post(
     "/{approval_id}/approve",
     response_model=ApprovalRequestResponse,
-    dependencies=[Depends(require_action("APPROVE_MAKER_CHECKER"))],
 )
 async def approve_request(
     approval_id: uuid.UUID,
     payload: ApproveRequestPayload,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(*_CHECKER_APPROVE_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("APPROVE_MAKER_CHECKER")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> ApprovalRequestResponse:
     """Aprobación Checker: Aplica el cambio diferido en el MikroTik con Safe Mode."""
@@ -1011,7 +1004,8 @@ async def approve_request(
     elif payload.totp_code:
         await _verify_admin_totp(db, tenant_id, checker_user_id, payload.totp_code)
 
-    if isinstance(db, AsyncSession):
+    is_real_session = isinstance(db, AsyncSession)
+    if is_real_session:
         stmt_lock = (
             select(ApprovalRequest)
             .where(ApprovalRequest.id == approval_id, ApprovalRequest.tenant_id == tenant_id)
@@ -1061,26 +1055,33 @@ async def approve_request(
             detail="Solicitud BULK_MULTI_ROUTER_EXECUTION con origen o método REST no autorizado",
         )
 
+    # Transición atómica PENDING -> EXECUTING + commit corto para liberar SELECT FOR UPDATE antes de I/O HTTP
+    if is_real_session:
+        approval.status = ApprovalStatusEnum.EXECUTING
+        await db.commit()
+
     client: MikrotikRestClient | None = None
     router_name: str | None = None
-    if approval.router_id:
-        r_obj, client = await get_router_and_client(approval.router_id, claims, db, require_write=True)
-        router_name = r_obj.display_name
-
     now_utc = datetime.now(UTC)
-    approval.reviewed_by = None if approval.requested_by == checker_user_id else checker_user_id
-    approval.reviewed_at = now_utc
-    approval.review_comment = payload.review_comment
+    final_status = ApprovalStatusEnum.APPROVED_EXECUTION_FAILED
+    final_result: dict[str, Any] | None = None
+    final_executed_at: datetime | None = None
+    event_action = "MAKER_CHECKER_EXECUTION_FAILED"
+    stat_code = 500
 
     try:
+        if approval.router_id:
+            r_obj, client = await get_router_and_client(approval.router_id, claims, db, require_write=True)
+            router_name = r_obj.display_name
+
         if is_valid_bulk_job:
             stmt_job = select(BulkJob).where(BulkJob.approval_request_id == approval.id)
             job_obj = (await db.execute(stmt_job)).scalar_one_or_none()
             if job_obj:
                 job_obj = await execute_bulk_job_on_fleet(job_obj, db, claims)
                 if job_obj.status in (BulkJobStatusEnum.COMPLETED, BulkJobStatusEnum.PARTIAL_FAILURE):
-                    approval.status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
-                    approval.execution_result = {
+                    final_status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
+                    final_result = {
                         "succeeded_count": job_obj.succeeded_count,
                         "failed_count": job_obj.failed_count,
                         "total_routers": job_obj.total_routers,
@@ -1089,8 +1090,8 @@ async def approve_request(
                     event_action = "MAKER_CHECKER_APPROVED_AND_EXECUTED"
                     stat_code = 200
                 else:
-                    approval.status = ApprovalStatusEnum.APPROVED_EXECUTION_FAILED
-                    approval.execution_result = {
+                    final_status = ApprovalStatusEnum.APPROVED_EXECUTION_FAILED
+                    final_result = {
                         "succeeded_count": job_obj.succeeded_count,
                         "failed_count": job_obj.failed_count,
                         "job_status": job_obj.status.value,
@@ -1099,24 +1100,59 @@ async def approve_request(
                     event_action = "MAKER_CHECKER_EXECUTION_FAILED"
                     stat_code = 500
             else:
-                approval.status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
-                approval.execution_result = {"status": "NO_BULK_JOB_ATTACHED"}
+                final_status = ApprovalStatusEnum.APPROVED_AND_EXECUTED
+                final_result = {"status": "NO_BULK_JOB_ATTACHED"}
                 event_action = "MAKER_CHECKER_APPROVED_AND_EXECUTED"
                 stat_code = 200
-            approval.executed_at = now_utc
+            final_executed_at = now_utc
         else:
             event_action, stat_code = await _execute_approval_lifecycle(
                 client, approval, now_utc, claims=claims, db=db, tenant_id=tenant_id, checker_user_id=checker_user_id
             )
+            final_status = approval.status
+            final_result = approval.execution_result
+            final_executed_at = approval.executed_at
+    except HTTPException as http_exc:
+        if is_real_session:
+            approval.status = ApprovalStatusEnum.APPROVED_EXECUTION_FAILED
+            approval.reviewed_by = checker_user_id
+            approval.reviewed_at = now_utc
+            approval.review_comment = payload.review_comment
+            approval.execution_result = {"error": str(http_exc.detail)}
+            await db.commit()
+        raise
     finally:
         if client is not None:
             await client.close()
 
-    await _log_approval_audit(
-        db, tenant_id, claims, request, checker_user_id, approval, router_name, event_action, stat_code
-    )
+    async def _finalize_approval() -> None:
+        approval.reviewed_by = checker_user_id
+        approval.reviewed_at = now_utc
+        approval.review_comment = payload.review_comment
+        approval.status = final_status
+        approval.execution_result = final_result
+        approval.executed_at = final_executed_at
+        await _log_approval_audit(
+            db, tenant_id, claims, request, checker_user_id, approval, router_name, event_action, stat_code
+        )
+
+    if is_real_session:
+        async with db.begin_nested():
+            await _finalize_approval()
+    else:
+        await _finalize_approval()
+
     await db.commit()
     await db.refresh(approval)
+
+    await publish_maker_checker_event(
+        tenant_id=tenant_id,
+        event_name="MAKER_CHECKER_RESOLVED",
+        approval_id=approval.id,
+        summary=approval.summary,
+        router_id=approval.router_id,
+        resolution_status=approval.status.value if hasattr(approval.status, "value") else str(approval.status),
+    )
 
     if approval.router_id and approval.ros_rest_path:
         try:
@@ -1162,13 +1198,12 @@ async def approve_request(
 @router.post(
     "/{approval_id}/reject",
     response_model=ApprovalRequestResponse,
-    dependencies=[Depends(require_action("APPROVE_MAKER_CHECKER"))],
 )
 async def reject_request(
     approval_id: uuid.UUID,
     payload: RejectRequestPayload,
     request: Request,
-    claims: dict[str, Any] = Depends(require_roles(*_CHECKER_APPROVE_ROLES)),
+    claims: dict[str, Any] = Depends(require_action("APPROVE_MAKER_CHECKER")),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> ApprovalRequestResponse:
     """Rechaza una solicitud de cambio pendiente."""
@@ -1214,23 +1249,40 @@ async def reject_request(
         )
 
     now_utc = datetime.now(UTC)
-    approval.status = ApprovalStatusEnum.REJECTED
-    approval.reviewed_by = None if approval.requested_by == checker_user_id else checker_user_id
-    approval.reviewed_at = now_utc
-    approval.review_comment = payload.review_comment
 
-    await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_username=str(claims.get("preferred_username") or claims.get("username") or "checker"),
-        actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
-        event_category="MAKER_CHECKER",
-        event_action="MAKER_CHECKER_REJECTED",
-        actor_user_id=checker_user_id,
-        router_id=approval.router_id,
-        status_code=200,
-    )
+    async def _apply_reject() -> None:
+        approval.status = ApprovalStatusEnum.REJECTED
+        approval.reviewed_by = checker_user_id
+        approval.reviewed_at = now_utc
+        approval.review_comment = payload.review_comment
+
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_username=str(claims.get("preferred_username") or claims.get("username") or "checker"),
+            actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
+            actor_ip=extract_client_ip(request),
+            event_category="MAKER_CHECKER",
+            event_action="MAKER_CHECKER_REJECTED",
+            actor_user_id=checker_user_id,
+            router_id=approval.router_id,
+            status_code=200,
+        )
+        if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION:
+            stmt_job = select(BulkJob).where(BulkJob.approval_request_id == approval.id)
+            job_obj = (await db.execute(stmt_job)).scalar_one_or_none()
+            if job_obj:
+                job_obj.status = BulkJobStatusEnum.FAILED
+
+    if isinstance(db, AsyncSession):
+        async with db.begin_nested():
+            await _apply_reject()
+    else:
+        await _apply_reject()
+
+    await db.commit()
+    await db.refresh(approval)
+
     await publish_maker_checker_event(
         tenant_id=tenant_id,
         event_name="MAKER_CHECKER_RESOLVED",
@@ -1239,14 +1291,6 @@ async def reject_request(
         router_id=approval.router_id,
         resolution_status="REJECTED",
     )
-    if approval.action_type == CriticalActionTypeEnum.BULK_MULTI_ROUTER_EXECUTION:
-        stmt_job = select(BulkJob).where(BulkJob.approval_request_id == approval.id)
-        job_obj = (await db.execute(stmt_job)).scalar_one_or_none()
-        if job_obj:
-            job_obj.status = BulkJobStatusEnum.FAILED
-
-    await db.commit()
-    await db.refresh(approval)
 
     return ApprovalRequestResponse(
         id=approval.id,

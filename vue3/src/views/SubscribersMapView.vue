@@ -5,6 +5,7 @@
   import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
   import UnifiedNetworkMap from '@/components/network/UnifiedNetworkMap.vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useFieldOpsStore } from '@/stores/useFieldOpsStore';
   import { http, ApiError, extractApiErrorMessage } from '@/api/httpClient';
@@ -12,6 +13,7 @@
   import type { OpticalBoxDetailItem, SubscriberDeviceItem, RouterItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const authStore = useAuthStore();
   const fieldStore = useFieldOpsStore();
 
@@ -430,7 +432,9 @@
       a.href = url;
       a.download = 'rosgrid-clientes-plantilla.csv';
       a.click();
-      URL.revokeObjectURL(url);
+      setManagedTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
     } catch {
       feedbackType.value = 'error';
       feedbackMessage.value = 'Error al descargar la plantilla CSV de clientes.';
@@ -531,7 +535,9 @@
       a.href = url;
       a.download = 'rosgrid-cajas-nap-plantilla.csv';
       a.click();
-      URL.revokeObjectURL(url);
+      setManagedTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
     } catch {
       const msg = 'Error al descargar la plantilla CSV de Cajas NAP.';
       boxesCsvModalError.value = msg;

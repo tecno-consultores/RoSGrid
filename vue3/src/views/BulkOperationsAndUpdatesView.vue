@@ -16,6 +16,8 @@
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import ConfigTemplateEditorModal, {
@@ -24,7 +26,11 @@
   } from '@/components/operations/ConfigTemplateEditorModal.vue';
 
   const { t } = useI18n();
+  const TPL_ROS_UPGRADE = 'ACTUALIZACION_ROUTEROS_Y_FIRMWARE';
+
   const route = useRoute();
+  const { runGovernedMutation } = useMutationGovernance();
+  const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
 
   interface FleetRouter {
     id: string;
@@ -66,7 +72,7 @@
     id: string;
     router_id: string;
     identity: string;
-    status: 'RUNNING' | 'SUCCESS' | 'ROLLED_BACK' | 'FAILED';
+    status: 'RUNNING' | 'SUCCESS' | 'ROLLED_BACK' | 'FAILED' | 'AWAITING_APPROVAL';
     progress: number;
     details: string;
   }
@@ -323,16 +329,14 @@
 
   const bannerMessage = ref('');
   const bannerType = ref<'success' | 'error'>('success');
-  let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+  let bannerTimer: ManagedTimerHandle | null = null;
 
   function setBanner(msg: string, type: 'success' | 'error' = 'success', durationMs = 5000) {
-    if (bannerTimer) {
-      clearTimeout(bannerTimer);
-    }
+    clearManagedTimeout(bannerTimer);
     bannerMessage.value = msg;
     bannerType.value = type;
     if (type === 'success') {
-      bannerTimer = setTimeout(() => {
+      bannerTimer = setManagedTimeout(() => {
         bannerMessage.value = '';
         bannerTimer = null;
       }, durationMs);
@@ -503,7 +507,7 @@
 
     const selectedRouters = fleetRouters.value.filter((r) => r.selected);
     const isAllChr = selectedRouters.length > 0 && selectedRouters.every((r) => r.is_chr);
-    if (tpl.name === 'ACTUALIZACION_ROUTEROS_Y_FIRMWARE' && isAllChr) {
+    if (tpl.name === TPL_ROS_UPGRADE && isAllChr) {
       renderedSteps = renderedSteps.filter(
         (st) => !String(st.endpoint).toLowerCase().startsWith('system/routerboard'),
       );
@@ -523,7 +527,7 @@
       comandos_routeros_v7: legacyCmd ? legacyCmd.split('\n') : cliCommands,
       pasos_rest_api: renderedSteps,
     };
-    if (tpl.name === 'ACTUALIZACION_ROUTEROS_Y_FIRMWARE' && isAllChr) {
+    if (tpl.name === TPL_ROS_UPGRADE && isAllChr) {
       previewObj.modo_hardware_detectado = 'CHR_SOLO_SISTEMA_OPERATIVO';
     }
 
@@ -552,21 +556,33 @@
 
     const tpl = templates.value.find((t) => t.id === selectedTemplateId.value);
     try {
-      await http.post('/api/v1/operations/bulk-jobs', {
-        job_type: 'TEMPLATE_ROLLOUT',
-        title: t('bulk_ops.bulk_job_title_prefix', {
-          name: tpl?.name || t('bulk_ops.default_template_label'),
-        }),
-        template_id: selectedTemplateId.value,
-        execution_parameters: { variables: templateVars.value },
-        target_router_ids: selected.map((r) => r.id),
+      const outcome = await runGovernedMutation({
+        enableSafeMode: tpl?.requires_safemode !== false,
+        execute: () =>
+          http.post('/api/v1/operations/bulk-jobs', {
+            job_type: 'TEMPLATE_ROLLOUT',
+            title: t('bulk_ops.bulk_job_title_prefix', {
+              name: tpl?.name || t('bulk_ops.default_template_label'),
+            }),
+            template_id: selectedTemplateId.value,
+            execution_parameters: { variables: templateVars.value },
+            target_router_ids: selected.map((r) => r.id),
+          }),
       });
       progressPercent.value = 100;
-      executionResults.value.forEach((job) => {
-        job.status = 'SUCCESS';
-        job.details = t('bulk_ops.job_enqueued');
-        job.progress = 100;
-      });
+      if (outcome.intercepted) {
+        executionResults.value.forEach((job) => {
+          job.status = 'AWAITING_APPROVAL';
+          job.details = outcome.message;
+          job.progress = 100;
+        });
+      } else {
+        executionResults.value.forEach((job) => {
+          job.status = 'SUCCESS';
+          job.details = t('bulk_ops.job_enqueued');
+          job.progress = 100;
+        });
+      }
     } catch (err: unknown) {
       const errorObj = err as {
         detail?: string;
@@ -633,13 +649,11 @@
   const isUpdateStepUpOpen = ref(false);
   const updateStepUpError = ref('');
   const pendingUpdateRequest = ref<PendingRosUpdateRequest | null>(null);
-  let updateBannerTimer: ReturnType<typeof setTimeout> | null = null;
+  let updateBannerTimer: ManagedTimerHandle | null = null;
 
   function scheduleClearUpdateBanner(delayMs: number) {
-    if (updateBannerTimer) {
-      clearTimeout(updateBannerTimer);
-    }
-    updateBannerTimer = setTimeout(() => {
+    clearManagedTimeout(updateBannerTimer);
+    updateBannerTimer = setManagedTimeout(() => {
       updateSuccess.value = null;
       updateBannerTimer = null;
     }, delayMs);
@@ -1424,7 +1438,8 @@
                     class="badge"
                     :class="{
                       'badge--success': res.status === 'SUCCESS',
-                      'badge--warning': res.status === 'ROLLED_BACK',
+                      'badge--warning':
+                        res.status === 'ROLLED_BACK' || res.status === 'AWAITING_APPROVAL',
                       'badge--info': res.status === 'RUNNING',
                     }"
                   >

@@ -67,6 +67,7 @@ def upgrade() -> None:
                 ) AND EXISTS (
                     SELECT 1 FROM pg_trigger WHERE tgname = 'trg_immutable_audit_logs'
                 ) THEN
+                    PERFORM set_config('app.is_superadmin_global', 'true', true);
                     ALTER TABLE audit_logs DISABLE TRIGGER trg_immutable_audit_logs;
                     UPDATE audit_logs SET seq_num = nextval('audit_logs_seq_num_seq') WHERE seq_num = 0;
                     ALTER TABLE audit_logs ENABLE TRIGGER trg_immutable_audit_logs;
@@ -85,8 +86,30 @@ def downgrade() -> None:
             DO $$
             BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rosgrid_app') THEN
+                    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM rosgrid_app;
+                    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE USAGE, SELECT ON SEQUENCES FROM rosgrid_app;
                     GRANT UPDATE, DELETE ON TABLE audit_logs TO rosgrid_app;
                     GRANT INSERT, UPDATE, DELETE ON TABLE alembic_version TO rosgrid_app;
+                END IF;
+            END
+            $$;
+            """
+        )
+    )
+    op.execute(
+        sa.text(
+            """
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'tenants') THEN
+                    CREATE OR REPLACE FUNCTION fn_resolve_tenant_by_slug(p_slug VARCHAR)
+                    RETURNS TABLE(id UUID, slug VARCHAR, status tenant_status_enum)
+                    LANGUAGE sql
+                    SECURITY DEFINER
+                    SET search_path = public
+                    AS $fn$
+                        SELECT t.id, t.slug, t.status FROM tenants t WHERE t.slug = p_slug LIMIT 1;
+                    $fn$;
                 END IF;
             END
             $$;

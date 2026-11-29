@@ -40,12 +40,14 @@ from src.mikrotik.client import (
 from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.redis_layer.client import close_redis_client, get_redis_client
 from src.redis_layer.idempotency import IdempotencyMiddleware
+from src.services.diagnostics_and_siem import ensure_diagnostic_log_handler
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    ensure_diagnostic_log_handler()
     try:
         yield
     finally:

@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useI18n } from '@/composables/useI18n';
 
 const T_ID = '00000000-0000-0000-0000-000000000001';
+const BTN_CONFIRM = '#btn-confirm-onboarding';
 
 describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
   beforeEach(() => {
@@ -17,13 +18,14 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
     vi.restoreAllMocks();
 
     const authStore = useAuthStore();
+    authStore.currentRole = 'SUPERADMIN_GLOBAL';
     authStore.user = {
       id: 'u-admin',
       email: 'admin@fibertel.net',
       username: 'admin_isp',
       tenant_id: T_ID,
       tenant_slug: 'fibertel-corp',
-      role: 'TENANT_ADMIN',
+      role: 'SUPERADMIN_GLOBAL',
       totp_enabled: true,
       features: {},
     };
@@ -44,7 +46,7 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
     await ispBtn.trigger('click');
 
     expect(ispBtn.classes()).toContain('is-selected');
-    const submitBtn = wrapper.find('#btn-confirm-onboarding');
+    const submitBtn = wrapper.find(BTN_CONFIRM);
     expect(submitBtn.text()).toContain('Comenzar con Perfil ISP');
   });
 
@@ -74,7 +76,7 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
       },
     } as never);
 
-    const submitBtn = wrapper.find('#btn-confirm-onboarding');
+    const submitBtn = wrapper.find(BTN_CONFIRM);
     await submitBtn.trigger('click');
 
     expect(http.patch).toHaveBeenCalledWith(
@@ -100,5 +102,45 @@ describe('TenantOnboardingModal.vue — Onboarding de Feature Flags', () => {
     expect(wrapper.text()).toContain('Corporate / Enterprise');
 
     setLocale('es');
+  });
+
+  it('oculta los 19 módulos licenciables para TENANT_ADMIN (D7), soporta lat=0/lng=0 y emite close con Escape', async () => {
+    const authStore = useAuthStore();
+    authStore.currentRole = 'TENANT_ADMIN';
+    if (authStore.user) {
+      authStore.user.role = 'TENANT_ADMIN';
+    }
+
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValueOnce({
+      data: { onboarding_completed: true },
+    } as never);
+
+    const wrapper = mount(TenantOnboardingModal);
+    expect(wrapper.find('.archetype-section').exists()).toBe(false);
+    expect(wrapper.find('.custom-flags-section').exists()).toBe(false);
+    expect(wrapper.find('.tenant-ops-section').exists()).toBe(true);
+
+    await wrapper.find('#onb-cpu-warn').setValue(72);
+    await wrapper.find('#onb-cpu-crit').setValue(88);
+    await wrapper.find('#onb-cpu-cycles').setValue(4);
+    await wrapper.find('#onb-hq-lat').setValue(0);
+    await wrapper.find('#onb-hq-lng').setValue(0);
+    await wrapper.find('#onb-default-locale').setValue('en');
+
+    await wrapper.find(BTN_CONFIRM).trigger('click');
+
+    expect(patchSpy).toHaveBeenCalledTimes(1);
+    const sentPayload = patchSpy.mock.calls[0][1] as Record<string, unknown>;
+    expect(sentPayload.onboarding_completed).toBe(true);
+    expect(sentPayload.cpu_warning_threshold_pct).toBe(72);
+    expect(sentPayload.cpu_critical_threshold_pct).toBe(88);
+    expect(sentPayload.hq_latitude).toBe(0);
+    expect(sentPayload.hq_longitude).toBe(0);
+    expect(sentPayload.default_locale).toBe('en');
+    expect('isp_module_enabled' in sentPayload).toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(wrapper.emitted('close')).toBeTruthy();
+    wrapper.unmount();
   });
 });

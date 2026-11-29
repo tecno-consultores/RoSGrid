@@ -7,6 +7,7 @@
   import { useIpamStore } from '@/stores/useIpamStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import IpamPrefixTable from '@/components/ipam/IpamPrefixTable.vue';
   import IpamIpGridModal from '@/components/ipam/IpamIpGridModal.vue';
   import CorporateIpv6ManagerModal from '@/components/ipam/CorporateIpv6ManagerModal.vue';
@@ -16,6 +17,7 @@
   import { http } from '@/api/httpClient';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const ipamStore = useIpamStore();
   const inventoryStore = useInventoryStore();
@@ -127,10 +129,10 @@
 
   function copyGeneratedScript() {
     if (typeof window !== 'undefined' && window.navigator?.clipboard) {
-      window.navigator.clipboard.writeText(generatedScript.value);
+      window.navigator.clipboard.writeText(generatedScript.value).catch(() => {});
       scriptCopied.value = true;
       setStatusMessage(t('ipam.msg_script_copied'));
-      setTimeout(() => {
+      setManagedTimeout(() => {
         scriptCopied.value = false;
       }, 3000);
     }
@@ -263,6 +265,9 @@
     pairErrorMsg.value = '';
     pairSuccessMsg.value = '';
     try {
+      const existingEndpoint = selectedSubForPair.value.endpoint_identifier?.trim();
+      const safeExistingEndpoint =
+        existingEndpoint && !/\s/.test(existingEndpoint) ? existingEndpoint : undefined;
       await ipamStore.pairSubscriberNetwork(selectedSubForPair.value.id, {
         bng_router_id: pairForm.value.bng_router_id || undefined,
         provision_on_router: pairForm.value.provision_on_router,
@@ -271,8 +276,7 @@
         endpoint_identifier:
           pairForm.value.service_type === 'PPPOE' && pairForm.value.pppoe_username.trim()
             ? pairForm.value.pppoe_username.trim()
-            : selectedSubForPair.value.endpoint_identifier ||
-              selectedSubForPair.value.customer_name,
+            : safeExistingEndpoint,
         pppoe_password:
           pairForm.value.service_type === 'PPPOE' && pairForm.value.pppoe_password.trim()
             ? pairForm.value.pppoe_password.trim()
@@ -570,6 +574,9 @@
 
   function openNewSubscriberModal() {
     modalErrorMessage.value = '';
+    if (!newSubscriber.value.router_id && inventoryStore.routers.length > 0) {
+      newSubscriber.value.router_id = inventoryStore.routers[0].id;
+    }
     newSubscriberModalOpen.value = true;
   }
 
@@ -578,10 +585,15 @@
     modalErrorMessage.value = '';
     try {
       const trimmedPppoe = newSubscriber.value.pppoe_username?.trim();
+      const trimmedName = newSubscriber.value.customer_name.trim();
+      const trimmedEndpoint = newSubscriber.value.endpoint_identifier?.trim();
+      const resolvedPppoe =
+        newSubscriber.value.service_type === 'PPPOE' && trimmedPppoe ? trimmedPppoe : undefined;
       const payload: Partial<CustomerService> = {
         ...newSubscriber.value,
-        pppoe_username:
-          newSubscriber.value.service_type === 'PPPOE' && trimmedPppoe ? trimmedPppoe : undefined,
+        customer_name: trimmedName,
+        endpoint_identifier: trimmedEndpoint || resolvedPppoe || undefined,
+        pppoe_username: resolvedPppoe,
         assigned_ipv4: newSubscriber.value.assigned_ipv4?.trim() || undefined,
       };
       await ipamStore.createCustomerService(payload);
@@ -643,7 +655,7 @@
     const router = inventoryStore.routers.find(
       (r) => r.id === selectedSubForLocation.value?.router_id,
     );
-    if (router && router.latitude && router.longitude) {
+    if (router && router.latitude != null && router.longitude != null) {
       editLocation.value.latitude = Number(router.latitude);
       editLocation.value.longitude = Number(router.longitude);
       locationSuccessMsg.value = t('ipam.msg_location_inherited', { name: router.display_name });
@@ -846,7 +858,7 @@
               </td>
               <td>
                 <span
-                  v-if="sub.latitude && sub.longitude"
+                  v-if="sub.latitude != null && sub.longitude != null"
                   class="geo-badge geo-badge--ok font-mono"
                   :title="t('ipam.coords_title', { lat: sub.latitude, lng: sub.longitude })"
                 >

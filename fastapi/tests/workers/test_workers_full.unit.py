@@ -180,7 +180,8 @@ async def test_health_monitor_publish_and_evaluate() -> None:
         assert router_obj.is_reachable is True
         assert router_obj.ssl_trust_status.value == "TRUSTED_PINNED"
         assert router_obj.ssl_sha256_fingerprint == "aabbcc112233"
-        assert redis.hset.await_count == 1
+        assert redis.hset.await_count == 2
+        assert redis.expire.await_count == 2
         assert mock_pub.await_count >= 1
 
 
@@ -600,10 +601,10 @@ async def test_nightly_backup_purge() -> None:
     b_expired_old = RouterBackup(id=uuid.uuid4(), router_id=r_id, created_at=now - timedelta(days=40))
     b_expired_latest = RouterBackup(id=uuid.uuid4(), router_id=r_id, created_at=now - timedelta(days=31))
 
-    # First query returns expired backups
+    # First query returns expired backups, second returns latest per router in batch
     session.execute.side_effect = [
         MockDbResult([b_expired_latest, b_expired_old]),
-        MockDbResult(single=b_expired_latest.id),  # latest check for b_expired_latest
+        MockDbResult([b_expired_latest]),
     ]
 
     purged = await _purge_expired_backups(session)
@@ -672,7 +673,10 @@ async def test_nightly_backup_single_router_and_cycle() -> None:
         await run_nightly_backup_cycle()
 
     # Case 3: Loop cancellation and exception handling
-    with patch("src.workers.nightly_backup_worker.run_nightly_backup_cycle", side_effect=asyncio.CancelledError):
+    with (
+        patch("src.workers.nightly_backup_worker.run_nightly_backup_cycle", side_effect=asyncio.CancelledError),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
         await nightly_backup_worker_loop()
 
     with (

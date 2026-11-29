@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import { http } from '@/api/httpClient';
+import { useAuthStore } from '@/stores/useAuthStore';
 import NocWallboardView from './NocWallboardView.vue';
 
 vi.mock('vue-router', () => ({
@@ -25,6 +26,7 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
   let pinia: ReturnType<typeof createPinia>;
 
   beforeEach(() => {
+    globalThis.localStorage?.clear?.();
     pinia = createPinia();
     setActivePinia(pinia);
     vi.restoreAllMocks();
@@ -262,5 +264,70 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
     resetIdleGuardState();
     wrapper.unmount();
     vi.useRealTimers();
+  });
+
+  it('omite endpoints DENY para NOC_MONITOR, aplica umbrales CPU reales y vacía lista con []', async () => {
+    const { http } = await import('@/api/httpClient');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'noc-1',
+      username: 'noc_op',
+      email: 'noc@rosgrid.local',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      role: 'NOC_MONITOR',
+      totp_enabled: false,
+      tenant_feature_flags: {
+        isp_module_enabled: true,
+        cpu_warning_threshold_pct: 70,
+        cpu_critical_threshold_pct: 85,
+        mass_outage_threshold: 2,
+      },
+    });
+
+    const getSpy = vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/inventory/routers')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: 'r-1',
+              display_name: 'Core-1',
+              ip_address: '10.0.0.1',
+              is_reachable: true,
+              admin_state: 'PRODUCTION',
+              cpu_load_percent: 78,
+            },
+          ],
+          headers: new Headers(),
+        } as never;
+      }
+      return { status: 200, data: [], headers: new Headers() } as never;
+    });
+
+    const wrapper = mount(NocWallboardView, {
+      global: {
+        plugins: [pinia],
+        stubs: { UnifiedNetworkMap: true, L2TopologyView: true },
+      },
+    });
+    await flushPromises();
+
+    const calledUrls = getSpy.mock.calls.map((c) => String(c[0]));
+    expect(calledUrls.some((u) => u.includes('/api/v1/optical-boxes'))).toBe(false);
+    expect(calledUrls.some((u) => u.includes('/api/v1/subscriber-devices'))).toBe(false);
+    expect(calledUrls.some((u) => u.includes('/api/v1/audit/logs'))).toBe(false);
+    expect(wrapper.find('.kpi-value.text-yellow').text()).toBe('1');
+
+    getSpy.mockResolvedValue({
+      status: 200,
+      data: [],
+      headers: new Headers(),
+    } as never);
+    await wrapper.find('#btn-wallboard-refresh').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.kpi-value.text-cyan').text()).toBe('0');
+
+    wrapper.unmount();
   });
 });

@@ -57,7 +57,7 @@ async def send_signed_webhook_payload(
     timeout: float = 10.0,
 ) -> bool:
     """Envía un webhook HTTP POST firmado con HMAC-SHA256 según estándar RoSGrid."""
-    if not await is_safe_outbound_url_async(webhook_url, allow_private_cidrs=[]):
+    if not await is_safe_outbound_url_async(webhook_url, allow_private_cidrs=None):
         logger.warning("Webhook saliente rechazado por validación anti-SSRF: %s", webhook_url)
         return False
     body_data = {

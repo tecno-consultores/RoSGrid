@@ -2,12 +2,13 @@
 <!-- Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores) -->
 
 <script setup lang="ts">
-  import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
+  import { ref, computed, onMounted, nextTick } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import QRCode from 'qrcode';
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { validateStigPassword } from '@/utils/passwordPolicy';
   import RgBrandLogo from '@/components/common/RgBrandLogo.vue';
   import type { UserInfo } from '@/types';
@@ -16,6 +17,7 @@
   const router = useRouter();
   const authStore = useAuthStore();
   const { t } = useI18n();
+  const { setManagedTimeout, setManagedInterval, clearManagedInterval } = useManagedTimers();
 
   // Estados de etapas de Login
   type LoginStep = 'CREDENTIALS' | 'ENROLL_2FA' | 'VERIFY_2FA' | 'BOOTSTRAP' | 'REGISTER';
@@ -59,7 +61,7 @@
   const backupCodes = ref<string[]>([]);
   const qrCanvasRef = ref<HTMLCanvasElement | null>(null);
   const challengeCountdown = ref(180);
-  let countdownTimer: ReturnType<typeof setInterval> | null = null;
+  let countdownTimerId: ReturnType<typeof setInterval> | null = null;
 
   // Banner accesible de redirección
   const redirectReason = computed(() => {
@@ -73,7 +75,12 @@
         'Tu sesión autenticada ha sido cerrada de forma segura y el almacenamiento temporal fue limpiado.',
       );
     }
-    if (reason === 'session_revoked' || reason === 'killed_by_admin') {
+    if (
+      reason === 'session_revoked' ||
+      reason === 'killed_by_admin' ||
+      reason === 'SESSION_KILLED' ||
+      reason === 'session_killed'
+    ) {
       return t(
         'login.reason_revoked',
         'Tu sesión fue revocada por un Administrador o por la activación del Kill-Switch.',
@@ -114,7 +121,7 @@
   function startCountdown(seconds = 180) {
     stopCountdown();
     challengeCountdown.value = seconds;
-    countdownTimer = setInterval(() => {
+    countdownTimerId = setManagedInterval(() => {
       if (challengeCountdown.value > 0) {
         challengeCountdown.value--;
       } else {
@@ -129,15 +136,11 @@
   }
 
   function stopCountdown() {
-    if (countdownTimer) {
-      clearInterval(countdownTimer);
-      countdownTimer = null;
+    if (countdownTimerId !== null) {
+      clearManagedInterval(countdownTimerId);
+      countdownTimerId = null;
     }
   }
-
-  onBeforeUnmount(() => {
-    stopCountdown();
-  });
 
   // Renderizar QR local con librería qrcode
   async function renderQrCode(uri: string) {
@@ -174,7 +177,7 @@
       document.body.appendChild(link);
     }
     link.click();
-    setTimeout(() => {
+    setManagedTimeout(() => {
       if (link.parentNode) {
         link.parentNode.removeChild(link);
       }
@@ -186,6 +189,7 @@
 
   // Etapa 1: Enviar credenciales
   async function handleCredentialsSubmit() {
+    if (isLoading.value) return;
     errorMessage.value = '';
     if (!tenantSlug.value.trim() || !usernameOrEmail.value.trim() || !password.value) {
       errorMessage.value = t('login.err_all_required', 'Todos los campos son obligatorios.');
@@ -219,7 +223,7 @@
         secretKey.value = data.totp_secret || '';
         backupCodes.value = data.backup_codes || [];
         await renderQrCode(provisioningUri.value);
-        startCountdown(300);
+        startCountdown(180);
       } else if (data.next_step === 'VERIFY_2FA_TOTP') {
         currentStep.value = 'VERIFY_2FA';
         challengeId.value = data.challenge_id || '';
@@ -240,6 +244,7 @@
 
   // Etapa 2A: Confirmar Enrolamiento 2FA
   async function handleEnrollConfirm() {
+    if (isLoading.value) return;
     errorMessage.value = '';
     if (totpCode.value.length !== 6) {
       errorMessage.value = t(
@@ -273,6 +278,7 @@
 
   // Etapa 2B: Verificar Desafío 2FA
   async function handleVerifySubmit() {
+    if (isLoading.value) return;
     errorMessage.value = '';
     if (isUsingBackupCode.value) {
       if (totpCode.value.length !== 8) {
@@ -351,6 +357,7 @@
   }
 
   async function handleBootstrapSubmit() {
+    if (isLoading.value) return;
     errorMessage.value = '';
     if (
       !bootstrapTenantName.value.trim() ||
@@ -402,7 +409,7 @@
 
       currentStep.value = 'ENROLL_2FA';
       await renderQrCode(provisioningUri.value);
-      startCountdown(300);
+      startCountdown(180);
     } catch (err: unknown) {
       const error = err as { detail?: string };
       errorMessage.value =
@@ -414,6 +421,7 @@
   }
 
   async function handleRegisterSubmit() {
+    if (isLoading.value) return;
     errorMessage.value = '';
     registerSuccess.value = '';
     if (

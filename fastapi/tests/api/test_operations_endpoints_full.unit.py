@@ -1278,8 +1278,8 @@ async def test_backups_filtered_file_query_with_pcap_and_corrupt_purge(fake_op_c
 
     res_list = await api_backups.list_backups(ctx["router_id"], claims=claims, db=db)
     assert len(res_list.items) == 0
-    db.delete.assert_awaited_once_with(corrupt_bk)
-    db.commit.assert_awaited()
+    db.delete.assert_not_awaited()
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1344,3 +1344,206 @@ async def test_batch_backups_trigger_flow(fake_op_context: dict[str, Any]) -> No
         assert res_map[str(r_id_2)].display_name == "Edge-MikroTik-02"
         assert res_map[str(r_id_3)].status == "FAILED"
         assert "Conexión rechazada" in res_map[str(r_id_3)].message
+
+
+@pytest.mark.asyncio
+async def test_approve_request_releases_safemode_lock_and_surfaces_execution_failed(
+    fake_redis: Any,
+) -> None:
+    """Certifica liberación de safemode_lock tras approve_request y contrato de error APPROVED_EXECUTION_FAILED."""
+    from src.api.v1.webfig_common import execute_safe_mutation
+    from src.mikrotik.client import MikrotikApiError
+
+    tid = uuid.uuid4()
+    rid = uuid.uuid4()
+    maker_id = uuid.uuid4()
+    checker_id = uuid.uuid4()
+    next_op_id = uuid.uuid4()
+    now_utc = datetime.now(UTC)
+
+    router_obj = Router(
+        id=rid,
+        tenant_id=tid,
+        display_name="Core-E2E-01",
+        api_base_url="https://mikrotik-mock-1:443",
+        ros_version="7.16",
+    )
+
+    # 1. Aprobación exitosa ejecuta execute_safe_mutation(keep_alive_for_confirmation=False) y libera el lock
+    app_ok = ApprovalRequest(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        router_id=rid,
+        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        status=ApprovalStatusEnum.PENDING,
+        summary="Permitir puerto 8443",
+        requester_justification="Regla Flow 3",
+        ros_rest_method="PUT",
+        ros_rest_path="/ip/firewall/filter",
+        request_payload={"chain": "forward", "action": "accept", "dst-port": "8443"},
+        requested_by=maker_id,
+        created_at=now_utc,
+        expires_at=now_utc + timedelta(hours=1),
+    )
+
+    db_ok = AsyncMock()
+    db_ok.get = AsyncMock(return_value=app_ok)
+    db_ok.refresh = AsyncMock()
+
+    client_ok = AsyncMock()
+    client_ok.host = "mikrotik-mock-1"
+    client_ok.tenant_id = tid
+    client_ok.router_id = rid
+    client_ok.user_id = checker_id
+    client_ok.get = AsyncMock(
+        side_effect=[
+            {"date": "2026-11-29", "time": "03:00:00"},
+            {"name": "Core-E2E-01"},
+            [{".id": "*sched1", "name": "job-mc-ok"}],
+            [{".id": "*script1", "name": "job-mc-ok"}],
+        ]
+    )
+    client_ok.put = AsyncMock(
+        side_effect=[
+            {".id": "*sched1"},
+            {".id": "*script1"},
+            {".id": "*fw1", "comment": "E2E-MC"},
+        ]
+    )
+    client_ok.delete = AsyncMock(return_value={})
+    client_ok.close = AsyncMock()
+
+    req_http = MagicMock()
+    req_http.client.host = "10.10.0.10"
+    req_http.headers = {}
+    checker_claims = {
+        "tid": str(tid),
+        "sub": str(checker_id),
+        "rol": SystemRoleEnum.SUPERVISOR.value,
+        "preferred_username": "e2e_supervisor",
+    }
+
+    with (
+        patch("src.api.v1.approvals.get_router_and_client", AsyncMock(return_value=(router_obj, client_ok))),
+        patch("src.api.v1.approvals.get_redis_client", return_value=fake_redis),
+        patch("src.redis_layer.client.get_redis_client", return_value=fake_redis),
+        patch("src.mikrotik.safemode.generate_safemode_job_name", return_value="job-mc-ok"),
+        patch("src.api.v1.approvals.publish_maker_checker_event", AsyncMock()),
+        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_audit_ok,
+    ):
+        res_ok = await api_approvals.approve_request(
+            app_ok.id,
+            ApproveRequestPayload(review_comment="Aprobado"),
+            req_http,
+            claims=checker_claims,
+            db=db_ok,
+        )
+
+    assert res_ok.status == ApprovalStatusEnum.APPROVED_AND_EXECUTED.value
+    assert client_ok.delete.await_count == 2
+    assert await fake_redis.get(f"rg:{tid}:safemode_lock:{rid}") is None
+    assert await fake_redis.get(f"rg:{tid}:safemode:router:{rid}") is None
+    mock_audit_ok.assert_awaited_once()
+    assert mock_audit_ok.await_args is not None
+    assert mock_audit_ok.await_args.kwargs["event_action"] == "MAKER_CHECKER_APPROVED_AND_EXECUTED"
+    assert mock_audit_ok.await_args.kwargs["status_code"] == 200
+
+    # Segundo operador puede iniciar Safe Mode interactivo inmediatamente en el mismo router sin 409 Conflict
+    client_op2 = AsyncMock()
+    client_op2.host = "mikrotik-mock-1"
+    client_op2.tenant_id = tid
+    client_op2.router_id = rid
+    client_op2.user_id = next_op_id
+    client_op2.get = AsyncMock(side_effect=[{"date": "2026-11-29", "time": "03:00:05"}, {"name": "Core-E2E-01"}])
+    client_op2.put = AsyncMock(side_effect=[{".id": "*sched2"}, {".id": "*script2"}])
+
+    with (
+        patch("src.redis_layer.client.get_redis_client", return_value=fake_redis),
+        patch("src.mikrotik.safemode.generate_safemode_job_name", return_value="job-op2"),
+    ):
+        sm_res = await execute_safe_mutation(
+            client=client_op2,
+            menu="routing/bgp/connection",
+            action="set",
+            item_id="*1",
+            before_state={"disabled": False},
+            coro_fn=AsyncMock(return_value={".id": "*1", "disabled": True}),
+            keep_alive_for_confirmation=True,
+        )
+    assert sm_res["_safemode"]["job_name"] == "job-op2"
+    assert await fake_redis.get(f"rg:{tid}:safemode_lock:{rid}") == str(next_op_id)
+    await fake_redis.delete(f"rg:{tid}:safemode_lock:{rid}")
+
+    # 2. Fallo de ejecución en router -> APPROVED_EXECUTION_FAILED con detalle limpio, auditoría 500 y lock liberado
+    app_fail = ApprovalRequest(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        router_id=rid,
+        action_type=CriticalActionTypeEnum.FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE,
+        status=ApprovalStatusEnum.PENDING,
+        summary="Regla fallida",
+        requester_justification="Prueba fallo ejecución",
+        ros_rest_method="PUT",
+        ros_rest_path="/ip/firewall/filter",
+        request_payload={"chain": "input", "action": "drop"},
+        requested_by=maker_id,
+        created_at=now_utc,
+        expires_at=now_utc + timedelta(hours=1),
+    )
+
+    db_fail = AsyncMock()
+    db_fail.get = AsyncMock(return_value=app_fail)
+    db_fail.refresh = AsyncMock()
+
+    client_fail = AsyncMock()
+    client_fail.host = "mikrotik-mock-1"
+    client_fail.tenant_id = tid
+    client_fail.router_id = rid
+    client_fail.user_id = checker_id
+    client_fail.get = AsyncMock(
+        side_effect=[
+            {"date": "2026-11-29", "time": "03:00:10"},
+            [{".id": "*sched3", "name": "job-mc-fail"}],
+            [{".id": "*script3", "name": "job-mc-fail"}],
+        ]
+    )
+    client_fail.put = AsyncMock(
+        side_effect=[
+            {".id": "*sched3"},
+            {".id": "*script3"},
+            MikrotikApiError(400, "invalid dst-port value"),
+        ]
+    )
+    client_fail.delete = AsyncMock(return_value={})
+    client_fail.close = AsyncMock()
+
+    pub_spy = AsyncMock()
+    with (
+        patch("src.api.v1.approvals.get_router_and_client", AsyncMock(return_value=(router_obj, client_fail))),
+        patch("src.api.v1.approvals.get_redis_client", return_value=fake_redis),
+        patch("src.redis_layer.client.get_redis_client", return_value=fake_redis),
+        patch("src.mikrotik.safemode.generate_safemode_job_name", return_value="job-mc-fail"),
+        patch("src.api.v1.approvals.publish_maker_checker_event", pub_spy),
+        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_audit_fail,
+    ):
+        res_fail = await api_approvals.approve_request(
+            app_fail.id,
+            ApproveRequestPayload(review_comment="Aprobar fallo"),
+            req_http,
+            claims=checker_claims,
+            db=db_fail,
+        )
+
+    assert res_fail.status == ApprovalStatusEnum.APPROVED_EXECUTION_FAILED.value
+    assert res_fail.execution_result is not None
+    assert "invalid dst-port value" in str(res_fail.execution_result.get("error", ""))
+    assert not str(res_fail.execution_result.get("error", "")).startswith("502:")
+    assert await fake_redis.get(f"rg:{tid}:safemode_lock:{rid}") is None
+    mock_audit_fail.assert_awaited_once()
+    assert mock_audit_fail.await_args is not None
+    assert mock_audit_fail.await_args.kwargs["event_action"] == "MAKER_CHECKER_EXECUTION_FAILED"
+    assert mock_audit_fail.await_args.kwargs["status_code"] == 500
+    assert mock_audit_fail.await_args.kwargs["error_message"] == res_fail.execution_result["error"]
+    pub_spy.assert_awaited_once()
+    assert pub_spy.await_args is not None
+    assert pub_spy.await_args.kwargs["resolution_status"] == ApprovalStatusEnum.APPROVED_EXECUTION_FAILED.value

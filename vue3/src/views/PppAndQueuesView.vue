@@ -8,6 +8,7 @@
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import type { TableColumn, PppActiveSessionItem, SimpleQueueItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
@@ -51,6 +52,7 @@
 
   const route = useRoute();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const routerId = computed(() => String(route.params.routerId || ''));
   const webFigStore = useWebFigStore();
 
@@ -436,7 +438,7 @@
       return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/queues/tree/${tree.id || tree['.id'] || tree.name}`,
+        `/api/v1/routers/${routerId.value}/webfig/queues/tree/${encodeURIComponent(String(tree.id || tree['.id'] || tree.name))}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -452,14 +454,14 @@
   async function handleReconnectPpp(session: PppActiveSessionItem) {
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/active/${session.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/ppp/active/${encodeURIComponent(session.id)}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
         ? (res?.data as { detail?: string } | undefined)?.detail ||
           t('webfig.ppp_queues.msg_maker_checker')
         : t('webfig.ppp_queues.msg_session_reset', { name: session.name });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       loadPppData(true);
@@ -470,9 +472,9 @@
         status?: number;
         response?: { status?: number; data?: { detail?: string; message?: string } };
       };
-      actionMessage.value = err?.detail || err?.message || t('webfig.ppp_queues.err_reset_session');
-      setTimeout(() => {
-        actionMessage.value = '';
+      errorMessage.value = err?.detail || err?.message || t('webfig.ppp_queues.err_reset_session');
+      setManagedTimeout(() => {
+        errorMessage.value = '';
       }, 4000);
     }
   }
@@ -601,7 +603,7 @@
     try {
       if (isEditingQueue.value && selectedQueue.value?.id) {
         const res = await http.patch(
-          `/api/v1/routers/${routerId.value}/webfig/queues/simple/${selectedQueue.value.id}`,
+          `/api/v1/routers/${routerId.value}/webfig/queues/simple/${encodeURIComponent(selectedQueue.value.id)}`,
           payload,
         );
         const intercepted = webFigStore.handleMutationResponse(res, 60);
@@ -630,7 +632,7 @@
   async function handleToggleQueue(queue: SimpleQueueItem) {
     try {
       const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${encodeURIComponent(queue.id)}`,
         { disabled: !queue.disabled },
       );
       if (webFigStore.handleMutationResponse(res, 60)) {
@@ -648,7 +650,7 @@
     if (!confirm(t('webfig.ppp_queues.confirm_delete_queue', { name: queue.name }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${queue.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${encodeURIComponent(queue.id)}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -664,7 +666,7 @@
   async function handleToggleSecret(secret: PppSecretItem) {
     try {
       const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${encodeURIComponent(secret.id)}`,
         { disabled: !secret.disabled },
       );
       if (webFigStore.handleMutationResponse(res, 60)) {
@@ -682,7 +684,7 @@
     if (!confirm(t('webfig.ppp_queues.confirm_delete_secret', { name: secret.name }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${secret.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${encodeURIComponent(secret.id)}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted
@@ -863,7 +865,7 @@
     if (!confirm(t('webfig.ppp_queues.confirm_delete_profile', { name: profile.name }))) return;
     try {
       const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${profile.id}`,
+        `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${encodeURIComponent(profile.id)}`,
       );
       const intercepted = webFigStore.handleMutationResponse(res, 60);
       actionMessage.value = intercepted

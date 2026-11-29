@@ -10,6 +10,7 @@
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { useVersionCheckStore } from '@/stores/useVersionCheckStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { formatEventMessage, parseRawAuditString } from '@/utils/eventFormatter';
 
   export interface TacticalNotificationItem {
@@ -72,7 +73,7 @@
   const nowTickMs = ref<number>(Date.now());
 
   let syncChannel: BroadcastChannel | null = null;
-  let clockInterval: ReturnType<typeof setInterval> | null = null;
+  const { setManagedInterval } = useManagedTimers();
   const baseDocumentTitle = ref<string>(
     typeof document !== 'undefined' ? document.title.replace(/^\(\d+\)\s*🔔\s*/, '') : 'RoSGrid',
   );
@@ -91,11 +92,15 @@
 
   const isCheckerAuthorized = computed(() => {
     const role = authStore.currentRole || authStore.user?.role;
-    return (
+    const roleMatches =
       role === 'SUPERADMIN_GLOBAL' ||
       role === 'TENANT_ADMIN' ||
       role === 'SUPERVISOR' ||
-      role === 'SUPPORT_L3'
+      role === 'SUPPORT_L3';
+    return (
+      roleMatches &&
+      authStore.isFeatureEnabled('enforce_maker_checker') &&
+      authStore.canUseUserFeature('APPROVE_MAKER_CHECKER', false)
     );
   });
 
@@ -465,9 +470,15 @@
     if (a.requiresAction !== b.requiresAction) {
       return a.requiresAction ? -1 : 1;
     }
-    const prioOrder = { P1: 0, P2: 1, P3: 2 };
-    if (prioOrder[a.priority] !== prioOrder[b.priority]) {
-      return prioOrder[a.priority] - prioOrder[b.priority];
+    const prioOrder = new Map<'P1' | 'P2' | 'P3', number>([
+      ['P1', 0],
+      ['P2', 1],
+      ['P3', 2],
+    ]);
+    const orderA = prioOrder.get(a.priority) ?? 99;
+    const orderB = prioOrder.get(b.priority) ?? 99;
+    if (orderA !== orderB) {
+      return orderA - orderB;
     }
     return b.timestamp.localeCompare(a.timestamp);
   }
@@ -723,7 +734,7 @@
   onMounted(() => {
     loadPersistedPrefs();
     fetchPendingApprovalsIfAllowed();
-    clockInterval = setInterval(() => {
+    setManagedInterval(() => {
       nowTickMs.value = Date.now();
     }, 30000);
 
@@ -749,9 +760,6 @@
   });
 
   onBeforeUnmount(() => {
-    if (clockInterval) {
-      clearInterval(clockInterval);
-    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('click', onDocumentClick);
       document.removeEventListener('keydown', onGlobalKeydown);

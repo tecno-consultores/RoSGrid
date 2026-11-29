@@ -993,8 +993,9 @@ async def test_syslog_collector_worker_loop_bind_error():
         mock_loop.create_datagram_endpoint = AsyncMock(side_effect=OSError("Address already in use"))
         mock_get_loop.return_value = mock_loop
 
-        # Should log and return cleanly without crashing
-        await syslog_collector_worker_loop()
+        # Must propagate bind error so runner.py activates exponential backoff
+        with pytest.raises(OSError, match="Address already in use"):
+            await syslog_collector_worker_loop()
         mock_loop.create_datagram_endpoint.assert_awaited_once()
 
 

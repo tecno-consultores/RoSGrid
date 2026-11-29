@@ -3,6 +3,7 @@
 <script setup lang="ts">
   import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
   import { http } from '@/api/httpClient';
   import type { WifiSecurityProfileItem } from '@/types';
 
@@ -17,10 +18,12 @@
   }>();
 
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
 
   const profiles = ref<WifiSecurityProfileItem[]>([]);
   const isLoading = ref(false);
   const errorMsg = ref('');
+  const statusMsg = ref('');
 
   // Formulario nuevo perfil
   const showAddForm = ref(false);
@@ -89,8 +92,15 @@
     }
 
     isCreating.value = true;
+    statusMsg.value = '';
     try {
-      await http.post(`/api/v1/wifi/capsman/${props.routerId}/security-profiles`, newProfile.value);
+      const outcome = await runGovernedMutation({
+        execute: () =>
+          http.post(`/api/v1/wifi/capsman/${props.routerId}/security-profiles`, newProfile.value),
+      });
+      if (outcome.intercepted) {
+        statusMsg.value = outcome.message;
+      }
       showAddForm.value = false;
       newProfile.value = {
         name: '',
@@ -103,7 +113,10 @@
       await fetchProfiles();
       emit('updated');
     } catch (rawErr: unknown) {
-      errorMsg.value = extractSecError(rawErr, t('wifi.create_sec_error', 'Error creando perfil.'));
+      errorMsg.value = extractGovernanceError(
+        rawErr,
+        t('wifi.create_sec_error', 'Error creando perfil.'),
+      );
     } finally {
       isCreating.value = false;
     }
@@ -111,14 +124,22 @@
 
   async function handleDeleteProfile(secId: string) {
     if (!confirm(t('wifi.confirm_delete_profile', '¿Eliminar este perfil de seguridad?'))) return;
+    errorMsg.value = '';
+    statusMsg.value = '';
     try {
-      await http.delete(
-        `/api/v1/wifi/capsman/${props.routerId}/security-profiles/${encodeURIComponent(secId)}`,
-      );
+      const outcome = await runGovernedMutation({
+        execute: () =>
+          http.delete(
+            `/api/v1/wifi/capsman/${props.routerId}/security-profiles/${encodeURIComponent(secId)}`,
+          ),
+      });
+      if (outcome.intercepted) {
+        statusMsg.value = outcome.message;
+      }
       await fetchProfiles();
       emit('updated');
     } catch (rawErr: unknown) {
-      errorMsg.value = extractSecError(
+      errorMsg.value = extractGovernanceError(
         rawErr,
         t('wifi.delete_sec_error', 'Error eliminando perfil.'),
       );
@@ -183,6 +204,9 @@
       <div class="rg-modal-body">
         <div v-if="errorMsg" class="rg-alert-danger" role="alert">
           {{ errorMsg }}
+        </div>
+        <div v-if="statusMsg" class="rg-safe-mode-badge" role="status">
+          {{ statusMsg }}
         </div>
 
         <div class="rg-toolbar">

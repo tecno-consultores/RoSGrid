@@ -56,5 +56,22 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        sa.text(
+            """
+            ALTER TABLE routers
+            ALTER COLUMN network_role TYPE router_network_role_enum
+            USING (
+                CASE
+                    WHEN network_role IN (
+                        'CORE', 'EDGE_BGP', 'WAN_BALANCER', 'BRAS_PPPOE',
+                        'DISTRIBUTION_SWITCH', 'TOWER_AP', 'CORPORATE_CPE'
+                    ) THEN network_role
+                    ELSE 'CORE'
+                END
+            )::router_network_role_enum;
+            """
+        )
+    )
     op.execute("DROP POLICY IF EXISTS tenant_isolation_custom_roles ON tenant_custom_roles;")
     op.drop_table("tenant_custom_roles")

@@ -762,6 +762,13 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
 
   @tier1 @f6 @requires_mikrotik_mock
   Scenario: T1-F6-05 GET /compliance/config-drift/{id} detects diff against Golden Template
+    * configure ssl = true
+    Given url 'https://mikrotik-mock-1:8443/__mock/reset'
+    And request { host: 'mikrotik-mock-1' }
+    When method post
+    Then status 200
+    * url baseUrl
+
     * def tenant = call read('r1_r2_helpers.feature@create_tenant') { features: { config_drift_monitoring_enabled: true, onboarding_completed: true } }
     * def adm = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'TENANT_ADMIN' }
     * def rtr = call read('r1_r2_helpers.feature@create_mock_router') { cookieHeader: '#(adm.cookieHeader)', csrfToken: '#(adm.csrfToken)', networkRole: 'CORE' }
@@ -1983,10 +1990,10 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
     Then status 404
 
   @tier2 @f8 @qa_bdd_safe
-  Scenario: T2-F8-05 NOC_MONITOR and INVENTORY_MANAGER rejected on verify_subscriber_live and certify
+  Scenario: T2-F8-05 NOC_MONITOR and AUDITOR rejected on verify_subscriber_live and certify
     * def tenant = call read('r1_r2_helpers.feature@create_tenant') { features: { isp_module_enabled: true, onboarding_completed: true } }
     * def noc = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'NOC_MONITOR' }
-    * def inv = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'INVENTORY_MANAGER' }
+    * def aud = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'AUDITOR' }
     * def sid = uuid()
 
     Given path '/api/v1/field-ops/verify/' + sid
@@ -1998,8 +2005,8 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
     Then status 403
 
     Given path '/api/v1/field-ops/certify'
-    And header Cookie = inv.cookieHeader
-    And header X-CSRF-Token = inv.csrfToken
+    And header Cookie = aud.cookieHeader
+    And header X-CSRF-Token = aud.csrfToken
     And header Idempotency-Key = uuid()
     And request { customer_service_id: '#(sid)', onu_scanned_serial: 'HWTC-DENY' }
     When method post
@@ -2783,6 +2790,13 @@ Feature: Auditoría E2E Caja Negra de la API REST de RoSGrid (Tiers 1–4)
     When method get
     Then status 200
     And match response.items[0].actor_username == l3.username
+
+    * configure ssl = true
+    Given url 'https://mikrotik-mock-1:8443/__mock/reset'
+    And request { host: 'mikrotik-mock-1' }
+    When method post
+    Then status 200
+    * url baseUrl
 
   @tier4 @requires_mikrotik_mock
   Scenario: T4-03 AI NOC Operator MCP Autonomous Diagnosis and Maker-Checker Loop

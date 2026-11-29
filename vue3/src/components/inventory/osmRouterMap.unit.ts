@@ -94,7 +94,7 @@ describe('OsmRouterMap.vue — Mapa Interactivo Leaflet & OpenStreetMap', () => 
         const btn = content.querySelector('.btn-popup-webfig') as HTMLButtonElement;
         if (btn) {
           btn.click();
-          expect(wrapper.emitted('open-webfig')).toBeTruthy();
+          expect(wrapper.emitted('open-webfig')).toHaveLength(1);
         }
       }
     }
@@ -132,19 +132,31 @@ describe('OsmRouterMap.vue — Mapa Interactivo Leaflet & OpenStreetMap', () => 
     });
   });
 
-  it('renderiza vista determinista cuando navigator.webdriver es true', () => {
+  it('renderiza vista determinista solo cuando ?mockMap=1 o VITE_FORCE_MOCK_MAP es explícito', () => {
     Object.defineProperty(navigator, 'webdriver', {
       value: true,
       configurable: true,
     });
 
-    const wrapper = mount(OsmRouterMap, {
+    const realLeafletWrapper = mount(OsmRouterMap, {
+      props: {
+        routers: sampleRouters,
+      },
+    });
+    expect(realLeafletWrapper.find('.osm-map-container').exists()).toBe(true);
+    expect(realLeafletWrapper.find('.deterministic-grid-placeholder').exists()).toBe(false);
+    realLeafletWrapper.unmount();
+
+    const prevUrl = window.location.href;
+    window.history.replaceState({}, '', '/inventory?mockMap=1');
+    const mockWrapper = mount(OsmRouterMap, {
       props: {
         routers: sampleRouters,
       },
     });
 
-    expect(wrapper.find('.deterministic-grid-placeholder').exists()).toBe(true);
+    expect(mockWrapper.find('.deterministic-grid-placeholder').exists()).toBe(true);
+    window.history.replaceState({}, '', prevUrl);
   });
 
   it('responde al cambio de selectedRouterId y coordenadas', async () => {
@@ -332,6 +344,100 @@ describe('OsmRouterMap.vue — Mapa Interactivo Leaflet & OpenStreetMap', () => 
     btnEl.element.dispatchEvent(spaceEv);
     expect(spaceEv.defaultPrevented).toBe(true);
     expect(wrapper.emitted('select-router')).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it('auto-encuadra una sola vez usando fitBounds e invalidateSize sin animación', async () => {
+    let capturedMap: L.Map | null = null;
+    const origMap = L.map;
+
+    vi.spyOn(L, 'map').mockImplementation((el, opts) => {
+      const instance = origMap(el, opts);
+      vi.spyOn(instance, 'invalidateSize');
+      vi.spyOn(instance, 'fitBounds');
+      capturedMap = instance;
+      return instance;
+    });
+
+    const wrapper = mount(OsmRouterMap, {
+      props: {
+        routers: sampleRouters,
+      },
+    });
+
+    expect(capturedMap).not.toBeNull();
+    if (capturedMap) {
+      const mapRef = capturedMap as L.Map;
+      expect(mapRef.invalidateSize).toHaveBeenCalledWith({ animate: false, pan: false });
+      expect(mapRef.fitBounds).toHaveBeenCalledTimes(1);
+      expect(mapRef.fitBounds).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ padding: [50, 50], maxZoom: 15, animate: false }),
+      );
+
+      await wrapper.setProps({
+        routers: [
+          ...sampleRouters,
+          {
+            id: 'r-extra',
+            tenant_id: 't-1',
+            display_name: 'RB5009-Maracay',
+            ip_address: '10.0.0.5',
+            api_port: 8728,
+            ros_version: '7.18',
+            admin_state: 'PRODUCTION',
+            is_reachable: true,
+            latitude: 10.2469,
+            longitude: -67.5958,
+          },
+        ],
+      });
+
+      expect(mapRef.fitBounds).toHaveBeenCalledTimes(1);
+    }
+    wrapper.unmount();
+  });
+
+  it('omite flyTo en clic interno y ejecuta flyTo en selección externa', async () => {
+    let capturedMap: L.Map | null = null;
+    const createdMarkers: L.Marker[] = [];
+    const origMap = L.map;
+    const origMarker = L.marker;
+
+    vi.spyOn(L, 'map').mockImplementation((el, opts) => {
+      const instance = origMap(el, opts);
+      vi.spyOn(instance, 'flyTo');
+      capturedMap = instance;
+      return instance;
+    });
+
+    vi.spyOn(L, 'marker').mockImplementation((coords, opts) => {
+      const m = origMarker(coords, opts);
+      createdMarkers.push(m);
+      return m;
+    });
+
+    const wrapper = mount(OsmRouterMap, {
+      props: {
+        routers: sampleRouters,
+        selectedRouterId: null,
+      },
+    });
+
+    expect(capturedMap).not.toBeNull();
+    expect(createdMarkers.length).toBe(2);
+    createdMarkers[0].fire('click');
+    expect(wrapper.emitted('select-router')).toEqual([['r-1']]);
+
+    if (capturedMap) {
+      const mapRef = capturedMap as L.Map;
+      await wrapper.setProps({ selectedRouterId: 'r-1' });
+      expect(mapRef.flyTo).not.toHaveBeenCalled();
+
+      await wrapper.setProps({ selectedRouterId: 'r-2' });
+      expect(mapRef.flyTo).toHaveBeenCalledTimes(1);
+      expect(mapRef.flyTo).toHaveBeenCalledWith([10.162, -68.0077], 15, { duration: 1 });
+    }
     wrapper.unmount();
   });
 });

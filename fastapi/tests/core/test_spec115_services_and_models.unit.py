@@ -37,12 +37,13 @@ from src.mikrotik.ssl_tofu import (
 )
 from src.mikrotik.vault_client import MissingRouterVaultError, create_client_from_vault
 from src.models import (
+    ApprovalStatusEnum,
     BandwidthProfile,
     Router,
     RouterCredentialsVault,
     SubscriberDevice,
-    SubscriberDeviceStatusEnum,
     TenantCustomRole,
+    TenantRbacRoleOverride,
 )
 from src.models.ipam import FiberCutIncident, IPAMAddress, IPAMPrefix, IPAMVrf, OpticalBox
 from src.redis_layer.zero_metrics_monitor import write_monitoring_state_pipeline
@@ -443,7 +444,7 @@ async def test_diagnostics_siem_tenant_isolation_ssrf_crlf_and_aes_gcm(fake_redi
         patch("src.services.diagnostics_and_siem._validate_siem_socket_ssrf", AsyncMock()),
         patch(
             "src.services.diagnostics_and_siem._send_tcp_syslog_frame",
-            side_effect=lambda _h, _p, data: sent_payloads.append(data),
+            side_effect=lambda _h, _p, data, _use_tls=False: sent_payloads.append(data),
         ),
     ):
         await _dispatch_syslog("SYSLOG_TCP", "siem.example.com", 5514, "stream\r\nx", "ERROR", "api", "msg\n\x00y")
@@ -455,9 +456,10 @@ async def test_diagnostics_siem_tenant_isolation_ssrf_crlf_and_aes_gcm(fake_redi
 async def test_models_exports_utc_onupdate_zero_metrics_and_migration_0019(fake_redis: FakeAsyncRedis) -> None:
     """Certifica exports de modelos, onupdate UTC-aware, métricas router:state y migración 0019."""
     assert TenantCustomRole.__tablename__ == "tenant_custom_roles"
+    assert TenantRbacRoleOverride.__tablename__ == "tenant_rbac_role_overrides"
     assert BandwidthProfile.__tablename__ == "bandwidth_profiles"
     assert SubscriberDevice.__tablename__ == "subscriber_devices"
-    assert SubscriberDeviceStatusEnum.ACTIVE.value == "ACTIVE"
+    assert ApprovalStatusEnum.EXECUTING.value == "EXECUTING"
 
     for model_cls in (
         IPAMVrf,

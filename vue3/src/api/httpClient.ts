@@ -7,6 +7,7 @@ export interface RequestOptions extends RequestInit {
   skipAuthRefresh?: boolean;
   csrfToken?: string | null;
   passivePoll?: boolean;
+  responseType?: 'json' | 'text' | 'blob';
 }
 
 export interface ApiResponse<T = unknown> {
@@ -189,14 +190,15 @@ function isMutableMethod(method?: string): boolean {
 
 const IDEMPOTENCY_HEADER = 'Idempotency-Key';
 const CSRF_HEADER = 'X-CSRF-Token';
+const MIME_JSON = 'application/json';
 
 function buildHeaders(method: string, options: RequestOptions, csrfToken?: string | null): Headers {
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json');
+    headers.set('Content-Type', MIME_JSON);
   }
   if (!headers.has('Accept')) {
-    headers.set('Accept', 'application/json');
+    headers.set('Accept', MIME_JSON);
   }
   if (options.passivePoll) {
     headers.set('X-RoSGrid-Passive-Poll', '1');
@@ -254,6 +256,20 @@ export function resolveUrl(path: string): string {
   return `${baseUrl}${normalizedPath}`;
 }
 
+export function resolveWsUrl(wsPath: string): string {
+  const normalizedPath = wsPath.startsWith('/') ? wsPath : `/${wsPath}`;
+  const baseUrl = getBaseUrl();
+  if (baseUrl && (baseUrl.startsWith('http://') || baseUrl.startsWith('https://'))) {
+    const wsBase = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+    return `${wsBase}${normalizedPath}`;
+  }
+  if (typeof window !== 'undefined') {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}${normalizedPath}`;
+  }
+  return normalizedPath;
+}
+
 interface RefreshRotationResult {
   ok: boolean;
   csrfToken: string | null;
@@ -264,7 +280,7 @@ let refreshPromiseSingleton: Promise<RefreshRotationResult> | null = null;
 async function executeRefreshTokenRotation(): Promise<RefreshRotationResult> {
   try {
     const csrfToken = readCsrfCookie() || readStoredCsrfToken();
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { Accept: MIME_JSON };
     if (csrfToken) {
       headers[CSRF_HEADER] = csrfToken;
     }
@@ -421,18 +437,21 @@ export async function request<T = unknown>(
   const contentType = response.headers.get('content-type') || '';
   if (response.status === 204 || response.headers.get('content-length') === '0') {
     data = undefined as unknown as T;
-  } else if (contentType.includes('application/json')) {
+  } else if (options.responseType === 'blob') {
+    data = (await response.blob()) as unknown as T;
+  } else if (contentType.includes(MIME_JSON)) {
     data = (await response.json()) as T;
   } else {
     data = (await response.text()) as unknown as T;
   }
 
   // Interceptor 4: HTTP 202 Accepted (Maker-Checker)
+  const payloadStatus =
+    typeof data === 'object' && data !== null ? (data as Record<string, unknown>).status : null;
   const isIntercepted =
     response.status === 202 ||
-    (typeof data === 'object' &&
-      data !== null &&
-      (data as Record<string, unknown>).status === 'INTERCEPTED_FOR_APPROVAL');
+    payloadStatus === 'INTERCEPTED_FOR_APPROVAL' ||
+    payloadStatus === 'AWAITING_APPROVAL';
 
   if (isIntercepted) {
     notifyMakerChecker(data);

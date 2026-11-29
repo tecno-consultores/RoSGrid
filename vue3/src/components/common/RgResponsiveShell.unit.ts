@@ -31,6 +31,7 @@ vi.mock('vue-router', () => ({
 
 describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () => {
   beforeEach(() => {
+    globalThis.localStorage?.clear?.();
     setActivePinia(createPinia());
     pushMock.mockClear();
     const { setLocale } = useI18n();
@@ -1167,6 +1168,67 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
     const idleModal = wrapper.findComponent({ name: 'RgIdleTimeoutModal' });
     expect(idleModal.exists()).toBe(true);
     expect(idleModal.props('isOpen')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('alinea los 4 enlaces móviles de NOC_MONITOR con ROLE_POLICY_MATRIX y usa :key por tenantSlug', async () => {
+    const themeStore = useThemeAndLayoutStore();
+    themeStore.windowWidth = 375;
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'usr-noc',
+      username: 'noc_monitor',
+      email: 'noc@rosgrid.local',
+      role: 'NOC_MONITOR',
+      tenant_id: 't-1',
+      tenant_slug: 'tenant-noc',
+      totp_enabled: false,
+    });
+
+    const wrapper = mount(RgResponsiveShell, {
+      global: {
+        stubs: {
+          RouterLink: {
+            props: ['to'],
+            template: '<a :href="to"><slot /></a>',
+          },
+          RouterView: true,
+          RgCommandPalette: true,
+          RgSafeModeBanner: true,
+          ChangePasswordModal: true,
+          RgStepUp2FAModal: true,
+          RgNotificationCenterBell: true,
+        },
+      },
+    });
+
+    const nocLinks = wrapper.findAll('nav.rg-mobile-bottom-bar a');
+    expect(nocLinks.map((a) => a.attributes('href'))).toEqual(['/noc-wallboard']);
+
+    const firstMainEl = wrapper.find('.rg-main-content').element;
+    authStore.setAuth({
+      id: 'usr-admin-mob',
+      username: 'admin_mob',
+      email: 'admin@rosgrid.local',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-2',
+      tenant_slug: 'tenant-admin',
+      totp_enabled: false,
+      tenant_feature_flags: {
+        enforce_maker_checker: true,
+        nightly_backups_enabled: true,
+      },
+    });
+    await wrapper.vm.$nextTick();
+
+    const adminLinks = wrapper.findAll('nav.rg-mobile-bottom-bar a');
+    expect(adminLinks.map((a) => a.attributes('href'))).toEqual([
+      '/noc-wallboard',
+      '/inventory',
+      '/approvals',
+      '/backups',
+    ]);
+    expect(wrapper.find('.rg-main-content').element).not.toBe(firstMainEl);
     wrapper.unmount();
   });
 });

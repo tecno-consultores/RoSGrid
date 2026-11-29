@@ -37,16 +37,48 @@
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { canAccessRouteName, canWriteWebFig } from '@/router/rbacPolicy';
 
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
   const { t } = useI18n();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWriteConfig = computed(() => canWriteWebFig('CONFIG_STANDARD_L1', authStore, true));
+  const canReboot = computed(() => canWriteWebFig('REBOOT_SHUTDOWN', authStore, true));
 
   const selectedIface = ref('all-interfaces');
   const availableInterfaces = ref<string[]>(['all-interfaces']);
 
+  function mergeInterfaceOptions(names: readonly string[]) {
+    const merged = new Set<string>(availableInterfaces.value);
+    for (const name of names) {
+      if (name) merged.add(name);
+    }
+    availableInterfaces.value = Array.from(merged);
+  }
+
+  function resolvePointTraffic(pt: TelemetryPoint | null | undefined): {
+    rxBps: number;
+    txBps: number;
+  } {
+    if (!pt) return { rxBps: 0, txBps: 0 };
+    if (selectedIface.value === 'all-interfaces') {
+      return { rxBps: pt.rxBps ?? 0, txBps: pt.txBps ?? 0 };
+    }
+    const perIfaceMap = pt.interfacesTraffic;
+    if (perIfaceMap && Object.prototype.hasOwnProperty.call(perIfaceMap, selectedIface.value)) {
+      const stats = perIfaceMap[selectedIface.value];
+      return { rxBps: stats?.rxBps ?? 0, txBps: stats?.txBps ?? 0 };
+    }
+    return { rxBps: 0, txBps: 0 };
+  }
+
+  const currentRxBps = computed(() => resolvePointTraffic(ringBuffer.latestPoint.value).rxBps);
+  const currentTxBps = computed(() => resolvePointTraffic(ringBuffer.latestPoint.value).txBps);
+
   async function loadRealInterfaces() {
-    if (!routerId.value) return;
+    if (!routerId.value || !canAccessRouteName('InterfacesAndSfp', authStore, true)) return;
     try {
       const res = await http.get<{ name?: string }[] | { items: { name?: string }[] }>(
         `/api/v1/routers/${routerId.value}/webfig/interfaces`,
@@ -54,7 +86,7 @@
       const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
       const names = raw.map((i) => i.name).filter(Boolean) as string[];
       if (names.length > 0) {
-        availableInterfaces.value = ['all-interfaces', ...names];
+        mergeInterfaceOptions(names);
       }
     } catch {
       // Mantiene solo 'all-interfaces' sin inventar interfaces simuladas
@@ -70,6 +102,9 @@
     (newPoint) => {
       if (newPoint) {
         ringBuffer.addPoint(newPoint);
+        if (newPoint.interfacesTraffic) {
+          mergeInterfaceOptions(Object.keys(newPoint.interfacesTraffic));
+        }
       } else {
         ringBuffer.clearBuffer();
       }
@@ -78,6 +113,12 @@
       }
     },
   );
+
+  watch(selectedIface, () => {
+    if (isDashboardMounted) {
+      drawCanvasCharts();
+    }
+  });
 
   watch(
     () => themeStore.theme,
@@ -104,15 +145,36 @@
     drawCanvasCharts();
   }
 
+  function getDevicePixelRatio(): number {
+    return typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number'
+      ? Math.max(1, window.devicePixelRatio)
+      : 1;
+  }
+
+  function resizeSingleCanvas(canvas: HTMLCanvasElement | null, logicalHeight = 200) {
+    if (!canvas) return;
+    const dpr = getDevicePixelRatio();
+    const cssWidth = canvas.parentElement?.clientWidth || 600;
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(logicalHeight * dpr);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${logicalHeight}px`;
+  }
+
+  function getLogicalCanvasSize(canvas: HTMLCanvasElement): {
+    width: number;
+    height: number;
+    dpr: number;
+  } {
+    const dpr = getDevicePixelRatio();
+    const cssWidth = canvas.parentElement?.clientWidth || Math.round(canvas.width / dpr) || 600;
+    const cssHeight = Math.round(canvas.height / dpr) || 200;
+    return { width: cssWidth, height: cssHeight, dpr };
+  }
+
   function resizeChartsToParent() {
-    if (cpuCanvasRef.value) {
-      cpuCanvasRef.value.width = cpuCanvasRef.value.parentElement?.clientWidth || 600;
-      cpuCanvasRef.value.height = 200;
-    }
-    if (trafficCanvasRef.value) {
-      trafficCanvasRef.value.width = trafficCanvasRef.value.parentElement?.clientWidth || 600;
-      trafficCanvasRef.value.height = 200;
-    }
+    resizeSingleCanvas(cpuCanvasRef.value, 200);
+    resizeSingleCanvas(trafficCanvasRef.value, 200);
   }
 
   const activeRouterSnapshot = computed<RouterItem | null>(() => getActiveRouterSnapshot());
@@ -172,10 +234,14 @@
       const canvas = cpuCanvasRef.value;
       const ctx = canvas.getContext('2d');
       if (ctx) {
+        const { width, height, dpr } = getLogicalCanvasSize(canvas);
+        if (typeof ctx.setTransform === 'function') {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
         drawAreaChart(
           ctx,
-          canvas.width,
-          canvas.height,
+          width,
+          height,
           pts,
           'cpuLoadPct',
           '#22D3EE',
@@ -184,7 +250,7 @@
           windowCapacity,
           windowKey,
         );
-        drawCpuThresholdLine(ctx, canvas.width, canvas.height, effectiveCpuCriticalPct.value);
+        drawCpuThresholdLine(ctx, width, height, effectiveCpuCriticalPct.value);
       }
     }
 
@@ -193,7 +259,11 @@
       const canvas = trafficCanvasRef.value;
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        drawTrafficChart(ctx, canvas.width, canvas.height, pts, windowCapacity, windowKey);
+        const { width, height, dpr } = getLogicalCanvasSize(canvas);
+        if (typeof ctx.setTransform === 'function') {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        drawTrafficChart(ctx, width, height, pts, windowCapacity, windowKey);
       }
     }
   }
@@ -319,8 +389,9 @@
   ) {
     ctx.clearRect(0, 0, width, height);
 
-    const peakRx = points.length > 0 ? Math.max(...points.map((p) => p.rxBps || 0), 0) : 0;
-    const peakTx = points.length > 0 ? Math.max(...points.map((p) => p.txBps || 0), 0) : 0;
+    const series = points.map((pt) => resolvePointTraffic(pt));
+    const peakRx = series.length > 0 ? Math.max(...series.map((p) => p.rxBps), 0) : 0;
+    const peakTx = series.length > 0 ? Math.max(...series.map((p) => p.txBps), 0) : 0;
     const maxVal = Math.max(peakRx, peakTx, 1000);
     currentTrafficScaleLabel.value = formatBps(maxVal);
 
@@ -334,7 +405,12 @@
       '0 bps',
     );
 
-    if (points.length < 2) return;
+    if (points.length < 2) {
+      ctx.fillStyle = getThemeToken('--rg-text-muted', '#64748B');
+      ctx.font = '12px monospace';
+      ctx.fillText('Esperando telemetría en vivo...', width / 2 - 80, height / 2);
+      return;
+    }
 
     const effectiveCapacity = Math.max(2, windowCapacity, points.length);
     const stepX = width / (effectiveCapacity - 1);
@@ -344,9 +420,9 @@
     ctx.beginPath();
     ctx.strokeStyle = '#06B6D4';
     ctx.lineWidth = 2;
-    points.forEach((pt, i) => {
+    series.forEach((pt, i) => {
       const x = (startSlot + i) * stepX;
-      const y = height - ((pt.rxBps || 0) / maxVal) * height;
+      const y = height - (pt.rxBps / maxVal) * height;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -356,9 +432,9 @@
     ctx.beginPath();
     ctx.strokeStyle = '#10B981';
     ctx.lineWidth = 2;
-    points.forEach((pt, i) => {
+    series.forEach((pt, i) => {
       const x = (startSlot + i) * stepX;
-      const y = height - ((pt.txBps || 0) / maxVal) * height;
+      const y = height - (pt.txBps / maxVal) * height;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -420,10 +496,7 @@
 
   onMounted(() => {
     isDashboardMounted = true;
-    ringBuffer.clearBuffer();
-    if (liveStore.telemetryPoints && liveStore.telemetryPoints.length > 0) {
-      liveStore.telemetryPoints.forEach((pt) => ringBuffer.addPoint(pt));
-    }
+    ringBuffer.loadBatch(liveStore.telemetryPoints || []);
     resizeChartsToParent();
     attachResizeObserver();
     attachRefreshListener();
@@ -494,23 +567,27 @@
     actionBannerMsg.value = '';
     actionBannerError.value = '';
     try {
-      const res = await http.patch<{
-        name?: string;
-        ros_identity?: string;
-        display_name?: string;
-      }>(`/api/v1/routers/${routerId.value}/webfig/system/identity`, {
-        name: trimmed,
-        sync_display_name: syncDisplayName.value,
-      });
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      if (intercepted) {
-        isIdentityModalOpen.value = false;
-        actionBannerMsg.value = t(
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t(
           'webfig.maker_checker_pending',
           'Operación enviada a Maker-Checker (HTTP 202) para aprobación.',
-        );
+        ),
+        execute: () =>
+          http.patch<{
+            name?: string;
+            ros_identity?: string;
+            display_name?: string;
+          }>(`/api/v1/routers/${routerId.value}/webfig/system/identity`, {
+            name: trimmed,
+            sync_display_name: syncDisplayName.value,
+          }),
+      });
+      if (outcome.intercepted) {
+        isIdentityModalOpen.value = false;
+        actionBannerMsg.value = outcome.message;
         return;
       }
+      const res = outcome.response;
       const updatedIdentity = res.data?.ros_identity || res.data?.name || trimmed;
       const cur = getActiveRouterSnapshot();
       const updatedDisplayName =
@@ -583,23 +660,20 @@
     actionBannerMsg.value = '';
     actionBannerError.value = '';
     try {
-      const res = await http.post(`/api/v1/routers/${routerId.value}/webfig/system/reboot`, {
-        reason: 'Reinicio manual desde Dashboard WebFig Live',
+      const outcome = await runGovernedMutation({
+        enableSafeMode: false,
+        makerCheckerFallbackMessage:
+          'Solicitud de reinicio enviada a la bandeja de aprobación Maker-Checker.',
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/system/reboot`, {
+            reason: 'Reinicio manual desde Dashboard WebFig Live',
+          }),
       });
-      if (
-        res.status === 202 ||
-        (res.data as { status?: string })?.status === 'INTERCEPTED_FOR_APPROVAL'
-      ) {
-        webFigStore.handleMutationResponse(res, 60);
-        actionBannerMsg.value =
-          (res.data as { detail?: string })?.detail ||
-          'Solicitud de reinicio enviada a la bandeja de aprobación Maker-Checker.';
-      } else {
-        actionBannerMsg.value = 'Orden de reinicio enviada exitosamente al router MikroTik.';
-      }
+      actionBannerMsg.value = outcome.intercepted
+        ? outcome.message
+        : 'Orden de reinicio enviada exitosamente al router MikroTik.';
     } catch (err: unknown) {
-      const e = err as { detail?: string; message?: string };
-      actionBannerError.value = e.detail || e.message || 'Error al enviar comando de reinicio.';
+      actionBannerError.value = extractGovernanceError(err, 'Error al enviar comando de reinicio.');
     } finally {
       isRebooting.value = false;
     }
@@ -651,6 +725,7 @@
             ↻ Refrescar
           </button>
           <button
+            v-if="canWriteConfig"
             id="btn-change-identity"
             type="button"
             class="btn-rg btn-rg--secondary btn-sm"
@@ -660,6 +735,7 @@
             ✏️ Identidad
           </button>
           <button
+            v-if="canWriteConfig"
             id="btn-sync-discovery"
             type="button"
             class="btn-rg btn-rg--cyan btn-sm"
@@ -670,6 +746,7 @@
             {{ isSyncingDiscovery ? 'Sincronizando...' : '🔄 Sincronizar Datos' }}
           </button>
           <button
+            v-if="canReboot"
             id="btn-reboot-router"
             type="button"
             class="btn-rg btn-rg--red btn-sm"
@@ -756,14 +833,14 @@
 
       <div class="kpi-card">
         <span class="kpi-title">{{ t('webfig.kpi_rx_traffic') }}</span>
-        <div class="kpi-value text-cyan">{{ formatBps(ringBuffer.latestPoint.value?.rxBps) }}</div>
+        <div class="kpi-value text-cyan">{{ formatBps(currentRxBps) }}</div>
         <span class="kpi-sub">{{ t('webfig.kpi_download_iface') }}</span>
       </div>
 
       <div class="kpi-card">
         <span class="kpi-title">{{ t('webfig.kpi_tx_traffic') }}</span>
         <div class="kpi-value text-emerald">
-          {{ formatBps(ringBuffer.latestPoint.value?.txBps) }}
+          {{ formatBps(currentTxBps) }}
         </div>
         <span class="kpi-sub">{{ t('webfig.kpi_upload_iface') }}</span>
       </div>
@@ -771,7 +848,11 @@
       <div class="kpi-card">
         <span class="kpi-title">{{ t('webfig.kpi_temperature') }}</span>
         <div class="kpi-value text-amber">
-          {{ ringBuffer.latestPoint.value?.temperatureC ?? 40 }}°C
+          {{
+            ringBuffer.latestPoint.value?.temperatureC != null
+              ? `${ringBuffer.latestPoint.value.temperatureC}°C`
+              : 'N/D'
+          }}
         </div>
         <span class="kpi-sub">{{ t('webfig.kpi_thermal_health') }}</span>
       </div>
@@ -1265,19 +1346,19 @@
   .cpu-sev-badge--normal {
     background: rgba(16, 185, 129, 0.16);
     border: 1px solid rgba(16, 185, 129, 0.45);
-    color: #10b981;
+    color: var(--rg-status-online-text, #6ee7b7);
   }
 
   .cpu-sev-badge--warning {
     background: rgba(245, 158, 11, 0.16);
     border: 1px solid rgba(245, 158, 11, 0.5);
-    color: #f59e0b;
+    color: var(--rg-status-warning-text, #fde68a);
   }
 
   .cpu-sev-badge--critical {
     background: rgba(239, 68, 68, 0.18);
     border: 1px solid rgba(239, 68, 68, 0.55);
-    color: #ef4444;
+    color: var(--rg-status-critical-text, #fca5a5);
   }
 
   .text-danger {

@@ -6,16 +6,18 @@
 import json
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.deps import get_client_ip, require_action, require_roles
+from src.api.deps import get_client_ip, require_action
 from src.core.audit import write_audit_log
 from src.db.session import get_db_session, set_tenant_context
-from src.models.core import SystemRoleEnum
+from src.models.core import SystemRoleEnum, TenantRbacRoleOverride
 from src.rbac.policy_matrix import ALLOW, DENY, MAKER_CHECKER, POLICY_MATRIX, READ_ONLY
 from src.redis_layer.client import get_redis_client
 
@@ -296,7 +298,11 @@ class UpdateRolePermissionsRequest(BaseModel):
     )
 
 
-async def _get_tenant_role_overrides(tenant_id: str, role_value: str) -> dict[str, str] | None:
+async def _get_tenant_role_overrides(
+    tenant_id: str,
+    role_value: str,
+    db: AsyncSession | None = None,
+) -> dict[str, str] | None:
     try:
         redis = get_redis_client()
         raw = await redis.get(f"rg:{tenant_id}:rbac:{role_value}")
@@ -306,22 +312,29 @@ async def _get_tenant_role_overrides(tenant_id: str, role_value: str) -> dict[st
             return cast(dict[str, str], json.loads(raw))
     except Exception as exc:
         logger.warning("Fallo al leer overrides de RBAC en KeyDB: %s", exc)
+
+    if db is not None and hasattr(db, "execute"):
+        try:
+            stmt = select(TenantRbacRoleOverride.permissions_json).where(
+                TenantRbacRoleOverride.tenant_id == uuid.UUID(tenant_id),
+                TenantRbacRoleOverride.role_name == role_value,
+            )
+            pg_perms = (await db.execute(stmt)).scalar_one_or_none()
+            if isinstance(pg_perms, dict):
+                normalized = {str(k): str(v) for k, v in pg_perms.items()}
+                try:
+                    await get_redis_client().set(f"rg:{tenant_id}:rbac:{role_value}", json.dumps(normalized))
+                except Exception as cache_exc:
+                    logger.debug("No se pudo calentar caché L2 RBAC en KeyDB: %s", cache_exc)
+                return normalized
+        except Exception as db_exc:
+            logger.warning("Fallo al consultar overrides RBAC en PostgreSQL: %s", db_exc)
     return None
 
 
-@router.get(
-    "/roles",
-    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
-)
+@router.get("/roles")
 async def list_roles_and_permissions(
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.AUDITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT", allow_read_only=True)),
     db: AsyncSession = Depends(get_db_session),
 ) -> list[dict[str, Any]]:
     """Devuelve los 11 roles del sistema con sus metadatos, descripciones y matriz de permisos."""
@@ -334,8 +347,8 @@ async def list_roles_and_permissions(
         meta = ROLE_METADATA.get(role_enum, {})
         base_perms = dict(POLICY_MATRIX.get(role_enum, {}))
 
-        # Comprobar si existen modificaciones personalizadas guardadas para este tenant
-        overrides = await _get_tenant_role_overrides(tenant_id, role_enum.value)
+        # PostgreSQL es la fuente de verdad con caché L2 en KeyDB
+        overrides = await _get_tenant_role_overrides(tenant_id, role_enum.value, db=db)
         effective_perms = {**base_perms, **(overrides or {})}
 
         result.append(
@@ -355,38 +368,20 @@ async def list_roles_and_permissions(
     return result
 
 
-@router.get(
-    "/actions",
-    dependencies=[Depends(require_action("USER_MANAGEMENT", allow_read_only=True))],
-)
+@router.get("/actions")
 async def list_actions_metadata(
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-            SystemRoleEnum.SUPERVISOR,
-            SystemRoleEnum.AUDITOR,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT", allow_read_only=True)),
 ) -> list[dict[str, Any]]:
     """Devuelve el catálogo de 30 acciones auditables y configurables."""
     return ACTIONS_METADATA
 
 
-@router.put(
-    "/roles/{role_name}/permissions",
-    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
-)
+@router.put("/roles/{role_name}/permissions")
 async def update_role_permissions(
     role_name: str,
     payload: UpdateRolePermissionsRequest,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Define o modifica la matriz de permisos para un rol específico en el tenant."""
@@ -402,7 +397,7 @@ async def update_role_permissions(
         )
 
     valid_levels = {ALLOW, MAKER_CHECKER, READ_ONLY, DENY}
-    sanitized_perms = {}
+    sanitized_perms: dict[str, str] = {}
     valid_action_keys = {a["key"] for a in ACTIONS_METADATA}
 
     for action_key, level in payload.permissions.items():
@@ -414,26 +409,59 @@ async def update_role_permissions(
                 )
             sanitized_perms[action_key] = level
 
-    tenant_id = str(claims["tid"])
-    redis = get_redis_client()
-    key = f"rg:{tenant_id}:rbac:{target_role.value}"
-    await redis.set(key, json.dumps(sanitized_perms))
-    if hasattr(redis, "delete"):
-        await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
+    actor_role = str(claims.get("rol") or "")
+    if (
+        actor_role != SystemRoleEnum.SUPERADMIN_GLOBAL.value
+        and "TENANT_MANAGEMENT" in sanitized_perms
+        and sanitized_perms["TENANT_MANAGEMENT"] != DENY
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Solo SUPERADMIN_GLOBAL puede asignar o habilitar el permiso TENANT_MANAGEMENT",
+        )
 
+    tenant_id = str(claims["tid"])
+    tenant_uuid = uuid.UUID(tenant_id)
     if db is not None and hasattr(db, "add"):
+        is_sa = actor_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
         if hasattr(db, "execute"):
-            is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
-            await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
+            await set_tenant_context(db, tenant_uuid, is_superadmin=is_sa)
+            existing_override = (
+                await db.execute(
+                    select(TenantRbacRoleOverride).where(
+                        TenantRbacRoleOverride.tenant_id == tenant_uuid,
+                        TenantRbacRoleOverride.role_name == target_role.value,
+                    )
+                )
+            ).scalar_one_or_none()
+        else:
+            existing_override = None
+
         actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None
+
+        if existing_override is not None:
+            existing_override.permissions_json = sanitized_perms
+            existing_override.updated_by = actor_uid
+            existing_override.updated_at = datetime.now(UTC)
+        else:
+            db.add(
+                TenantRbacRoleOverride(
+                    tenant_id=tenant_uuid,
+                    role_name=target_role.value,
+                    permissions_json=sanitized_perms,
+                    updated_by=actor_uid,
+                    updated_at=datetime.now(UTC),
+                )
+            )
+
         await write_audit_log(
             session=db,
-            tenant_id=uuid.UUID(tenant_id),
+            tenant_id=tenant_uuid,
             actor_user_id=actor_uid,
             actor_username=actor_username,
-            actor_role=str(claims.get("rol") or ""),
+            actor_role=actor_role,
             actor_ip=get_client_ip(request),
             event_category="SECURITY",
             event_action="RBAC_ROLE_PERMISSIONS_UPDATED",
@@ -441,6 +469,12 @@ async def update_role_permissions(
             status_code=200,
         )
         await db.commit()
+
+    redis = get_redis_client()
+    key = f"rg:{tenant_id}:rbac:{target_role.value}"
+    await redis.set(key, json.dumps(sanitized_perms))
+    if hasattr(redis, "delete"):
+        await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
 
     logger.info(
         "Permisos del rol %s actualizados por operador %s en tenant %s",
@@ -457,19 +491,11 @@ async def update_role_permissions(
     }
 
 
-@router.post(
-    "/roles/{role_name}/reset",
-    dependencies=[Depends(require_action("USER_MANAGEMENT"))],
-)
+@router.post("/roles/{role_name}/reset")
 async def reset_role_permissions(
     role_name: str,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(
-        require_roles(
-            SystemRoleEnum.SUPERADMIN_GLOBAL,
-            SystemRoleEnum.TENANT_ADMIN,
-        )
-    ),
+    claims: dict[str, Any] = Depends(require_action("USER_MANAGEMENT")),
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Restaura los permisos de un rol a la matriz predeterminada de fábrica."""
@@ -485,23 +511,27 @@ async def reset_role_permissions(
         )
 
     tenant_id = str(claims["tid"])
-    redis = get_redis_client()
-    await redis.delete(f"rg:{tenant_id}:rbac:{target_role.value}")
-    await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
-
+    tenant_uuid = uuid.UUID(tenant_id)
     if db is not None and hasattr(db, "add"):
+        actor_role = str(claims.get("rol") or "")
+        is_sa = actor_role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
         if hasattr(db, "execute"):
-            is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
-            await set_tenant_context(db, uuid.UUID(tenant_id), is_superadmin=is_sa)
+            await set_tenant_context(db, tenant_uuid, is_superadmin=is_sa)
+            await db.execute(
+                delete(TenantRbacRoleOverride).where(
+                    TenantRbacRoleOverride.tenant_id == tenant_uuid,
+                    TenantRbacRoleOverride.role_name == target_role.value,
+                )
+            )
         actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
         sub_val = claims.get("sub")
         actor_uid = uuid.UUID(str(sub_val)) if sub_val else None
         await write_audit_log(
             session=db,
-            tenant_id=uuid.UUID(tenant_id),
+            tenant_id=tenant_uuid,
             actor_user_id=actor_uid,
             actor_username=actor_username,
-            actor_role=str(claims.get("rol") or ""),
+            actor_role=actor_role,
             actor_ip=get_client_ip(request),
             event_category="SECURITY",
             event_action="RBAC_ROLE_PERMISSIONS_RESET",
@@ -509,6 +539,10 @@ async def reset_role_permissions(
             status_code=200,
         )
         await db.commit()
+
+    redis = get_redis_client()
+    await redis.delete(f"rg:{tenant_id}:rbac:{target_role.value}")
+    await redis.delete(f"rosgrid:{tenant_id}:rbac:{target_role.value}")
 
     default_perms = POLICY_MATRIX.get(target_role, {})
 

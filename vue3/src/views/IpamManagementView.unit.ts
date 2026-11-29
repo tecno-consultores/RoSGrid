@@ -282,6 +282,8 @@ describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes
     expect(createSubSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         service_type: 'STATIC',
+        customer_name: 'Cliente Estatico',
+        endpoint_identifier: undefined,
         pppoe_username: undefined,
       }),
     );
@@ -300,7 +302,81 @@ describe('IpamManagementView.vue — Centro de Mando IPAM y Gestión de Clientes
     expect(createSubSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         service_type: 'PPPOE',
+        endpoint_identifier: 'usr_pppoe_01',
         pppoe_username: 'usr_pppoe_01',
+      }),
+    );
+  });
+
+  it('inicializa router_id en openNewSubscriberModal y omite endpoint_identifier con espacios al emparejar STATIC/DHCP', async () => {
+    const ipamStore = useIpamStore();
+    const invStore = useInventoryStore();
+    const SUB_SPACE_ID = 'sub-space-01';
+
+    vi.spyOn(ipamStore, 'fetchVrfs').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchPrefixes').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchCustomerServices').mockImplementation(async () => {
+      ipamStore.customerServices = [
+        {
+          ...mockSubscriber,
+          id: SUB_SPACE_ID,
+          customer_name: 'E2E Real Static 999',
+          endpoint_identifier: 'E2E Real Static 999',
+          service_type: 'STATIC',
+        },
+      ];
+    });
+    vi.spyOn(invStore, 'fetchRouters').mockResolvedValue();
+    vi.spyOn(ipamStore, 'fetchSubscriberLiveCandidates').mockResolvedValue({
+      device_id: SUB_SPACE_ID,
+      router_id: 'r-init-1',
+      router_name: 'Core-Init',
+      auto_switched_bng: false,
+      dhcp_leases: [],
+      pppoe_sessions: [],
+      ipam_addresses: [],
+    });
+    const pairSpy = vi
+      .spyOn(ipamStore, 'pairSubscriberNetwork')
+      .mockResolvedValue({ ...mockSubscriber, id: SUB_SPACE_ID });
+
+    const wrapper = mount(IpamManagementView);
+    await flushPromises();
+
+    // Poblar routers después del mount para validar fallback en openNewSubscriberModal()
+    invStore.routers = [
+      {
+        id: 'r-init-1',
+        tenant_id: 't-1',
+        display_name: 'Core-Init',
+        ip_address: '10.0.0.10',
+        network_role: 'BNG',
+        is_reachable: true,
+      } as never,
+    ];
+
+    await wrapper.findAll(TAB_BTN_CLS)[1].trigger('click');
+    const regBtn = wrapper.findAll('button').find((b) => b.text().includes('Registrar'));
+    await regBtn!.trigger('click');
+    await flushPromises();
+
+    expect((wrapper.find('#sub-r').element as HTMLSelectElement).value).toBe('r-init-1');
+    await wrapper.find('.rg-modal .btn-close').trigger('click');
+    await flushPromises();
+
+    await wrapper.find(`#btn-pair-subscriber-${SUB_SPACE_ID}`).trigger('click');
+    await flushPromises();
+    await wrapper.find('#pair-assigned-ipv4').setValue('10.250.99.88');
+    await wrapper.find('#pair-onu-mac').setValue('AA:BB:CC:11:22:33');
+    await wrapper.find('#modal-pair-subscriber form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(pairSpy).toHaveBeenCalledWith(
+      SUB_SPACE_ID,
+      expect.objectContaining({
+        service_type: 'STATIC',
+        endpoint_identifier: undefined,
+        assigned_ipv4: '10.250.99.88',
       }),
     );
   });

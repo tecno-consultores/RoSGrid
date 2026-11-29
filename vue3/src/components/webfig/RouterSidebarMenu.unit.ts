@@ -126,4 +126,45 @@ describe('RouterSidebarMenu.vue — Navegación WebFig Capa 1/2 y RBAC', () => {
     await flushPromises();
     expect(wrapperFallback.text()).toContain('MPLS Interfaces');
   });
+
+  it('recarga el catálogo L2 al cambiar la prop routerId y oculta L1/L2 a NOC_MONITOR', async () => {
+    const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
+      status: 200,
+      data: { menu_tree: [] },
+      headers: new Headers(),
+    });
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'u-admin',
+      username: 'admin',
+      email: 'admin@example.com',
+      role: 'TENANT_ADMIN',
+      tenant_id: 't-1',
+      tenant_slug: 'tenant-1',
+      totp_enabled: false,
+    });
+
+    const wrapper = mount(RouterSidebarMenu, {
+      props: { routerId: 'r-10', isOpenMobile: false },
+    });
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/routers/r-10/webfig/layer2/catalog');
+
+    await wrapper.setProps({ routerId: 'r-20' });
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/routers/r-20/webfig/layer2/catalog');
+
+    authStore.setAuth({
+      id: 'u-noc',
+      username: 'noc',
+      email: 'noc@example.com',
+      role: 'NOC_MONITOR',
+      tenant_id: 't-1',
+      tenant_slug: 'tenant-1',
+      totp_enabled: false,
+    });
+    await flushPromises();
+    expect(wrapper.findAll('.nav-item').some((b) => b.text().includes('WireGuard'))).toBe(false);
+    wrapper.unmount();
+  });
 });

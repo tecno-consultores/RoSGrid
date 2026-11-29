@@ -6,9 +6,11 @@
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { validateStigPassword } from '@/utils/passwordPolicy';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const props = defineProps<{
     isOpen: boolean;
@@ -104,7 +106,7 @@
       await http.post('/api/v1/users/change-password', payload);
 
       successMessage.value = t('users_mgmt.change_password_modal.msg_updated');
-      setTimeout(() => {
+      setManagedTimeout(() => {
         emit('password-changed');
         emit('close');
       }, 1200);
@@ -138,13 +140,7 @@
 </script>
 
 <template>
-  <div
-    v-if="isOpen"
-    class="rg-modal-backdrop"
-    role="presentation"
-    @click.self="emit('close')"
-    @keydown="handleKeydown"
-  >
+  <div v-if="isOpen" class="rg-modal-backdrop" role="presentation" @click.self="emit('close')">
     <div class="rg-modal" role="dialog" aria-modal="true" aria-labelledby="change-pass-title">
       <header class="modal-header">
         <h2 id="change-pass-title" class="modal-title">

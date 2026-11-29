@@ -8,7 +8,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -20,7 +20,7 @@ from src.mikrotik.client import MikrotikRestClient
 from src.mikrotik.discovery import discover_hardware, inspect_router_syslog_config
 from src.mikrotik.ssl_tofu import MikrotikSSLFingerprintMismatchError
 from src.mikrotik.vault_client import create_client_from_vault as _create_client_from_vault
-from src.models.core import Tenant
+from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import MaintenanceWindow, Router, RouterAdminStateEnum, RouterTag, SSLTrustStatusEnum
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.zero_metrics_monitor import (
@@ -150,19 +150,43 @@ async def _publish_alert_and_event(
         payload["cpu_load_pct"] = cpu_load_pct
     if cpu_threshold_pct is not None:
         payload["cpu_threshold_pct"] = cpu_threshold_pct
-    await redis.publish(f"rg:pubsub:alerts:{tenant_id}", json.dumps(payload))
+    alert_envelope = {
+        "type": alert_name,
+        "tenant_id": str(tenant_id),
+        "router_id": str(router_id),
+        "timestamp": now_iso,
+        "payload": dict(payload),
+        **payload,
+    }
+    await redis.publish(f"rg:pubsub:alerts:{tenant_id}", json.dumps(alert_envelope))
     await redis.publish(
         f"rg:pubsub:events:{tenant_id}",
         json.dumps(
             {
                 "type": "ROUTER_STATE_CHANGED",
                 "tenant_id": str(tenant_id),
+                "router_id": str(router_id),
+                "timestamp": now_iso,
                 "timestamp_iso": now_iso,
                 "event_name": alert_name,
+                "event": alert_name,
                 "payload": payload,
             }
         ),
     )
+
+
+_DISCOVERY_RESYNC_INTERVAL = timedelta(hours=24)
+
+
+def _needs_hardware_discovery(r: Router, now_utc: datetime) -> bool:
+    if not r.ros_version or not r.ros_identity:
+        return True
+    last_sync = getattr(r, "last_discovery_sync_at", None)
+    if not isinstance(last_sync, datetime):
+        return True
+    aware_sync = last_sync.replace(tzinfo=UTC) if last_sync.tzinfo is None else last_sync
+    return (now_utc - aware_sync) >= _DISCOVERY_RESYNC_INTERVAL
 
 
 async def _sync_ssl_and_discovery(client: MikrotikRestClient, r: Router) -> None:
@@ -180,10 +204,11 @@ async def _sync_ssl_and_discovery(client: MikrotikRestClient, r: Router) -> None
             r.ssl_trust_status = SSLTrustStatusEnum.TRUSTED_PINNED
             r.ssl_pinned_at = datetime.now(UTC)
             logger.info("Auto-pinning TOFU exitoso en monitor de salud para router %s: %s", r.display_name, fp)
-    if not r.ros_version or not r.ros_identity:
+    now_utc = datetime.now(UTC)
+    if _needs_hardware_discovery(r, now_utc):
         try:
             await discover_hardware(client, r)
-            r.last_discovery_sync_at = datetime.now(UTC)
+            r.last_discovery_sync_at = now_utc
         except Exception as d_exc:
             logger.debug("Fallo en autodescubrimiento durante monitor de salud para %s: %s", r.display_name, d_exc)
 
@@ -392,6 +417,92 @@ async def _persist_router_eval_delta(
         await w_session.commit()
 
 
+_HEALTH_PERSIST_BATCH_SIZE = 50
+
+
+def _window_matches_router(
+    w: MaintenanceWindow,
+    r_id: uuid.UUID,
+    t_id: uuid.UUID,
+    router_tags: set[str],
+) -> bool:
+    if getattr(w, "tenant_id", None) != t_id or getattr(w, "suppress_alerts", True) is False:
+        return False
+    if getattr(w, "router_id", None) == r_id:
+        return True
+    return getattr(w, "router_id", None) is None and getattr(w, "target_tag", None) in router_tags
+
+
+async def _load_router_eval_contexts_batch(
+    router_targets: list[tuple[uuid.UUID, uuid.UUID, Router]],
+) -> dict[uuid.UUID, tuple[Router, bool, dict[str, Any], tuple[int, int, int]]]:
+    """Carga en lote contextos de evaluación sin mantener sesión abierta durante I/O HTTP."""
+    from src.db.session import set_tenant_context
+
+    r_ids = [r_id for r_id, _, _ in router_targets]
+    t_ids = list({t_id for _, t_id, _ in router_targets})
+    now_utc = datetime.now(UTC)
+
+    async with async_session_maker() as r_session:
+        if isinstance(r_session, AsyncSession):
+            await set_tenant_context(r_session, None, is_superadmin=True)
+        stmt_r = select(Router).options(selectinload(Router.vault)).where(Router.id.in_(r_ids))
+        reloaded_rows = (await r_session.execute(stmt_r)).scalars().all()
+        routers_by_id = {row.id: row for row in reloaded_rows if isinstance(row, Router)}
+        tenants_rows = (await r_session.execute(select(Tenant).where(Tenant.id.in_(t_ids)))).scalars().all()
+        cpu_by_tenant = {t.id: _extract_tenant_cpu_settings(t) for t in tenants_rows if isinstance(t, Tenant)}
+        stmt_mw = select(MaintenanceWindow).where(
+            MaintenanceWindow.tenant_id.in_(t_ids),
+            MaintenanceWindow.is_cancelled.is_(False),
+            MaintenanceWindow.starts_at <= now_utc,
+            MaintenanceWindow.ends_at >= now_utc,
+        )
+        mw_rows = (await r_session.execute(stmt_mw)).scalars().all()
+        tag_rows = (await r_session.execute(select(RouterTag).where(RouterTag.router_id.in_(r_ids)))).scalars().all()
+        tags_by_router: dict[uuid.UUID, set[str]] = {}
+        for tg in tag_rows:
+            if isinstance(tg, RouterTag):
+                tags_by_router.setdefault(tg.router_id, set()).add(tg.tag_name)
+        if isinstance(r_session, AsyncSession):
+            r_session.expunge_all()
+
+    contexts: dict[uuid.UUID, tuple[Router, bool, dict[str, Any], tuple[int, int, int]]] = {}
+    for r_id, t_id, fallback_r in router_targets:
+        r_target = routers_by_id.get(r_id, fallback_r)
+        r_tags = tags_by_router.get(r_id, set())
+        in_maint = any(_window_matches_router(w, r_id, t_id, r_tags) for w in mw_rows)
+        contexts[r_id] = (
+            r_target,
+            in_maint,
+            _snapshot_router_sync_fields(r_target),
+            cpu_by_tenant.get(t_id, (75, 90, 4)),
+        )
+    return contexts
+
+
+async def _persist_router_eval_deltas_batch(
+    deltas: list[tuple[uuid.UUID, uuid.UUID, dict[str, Any]]],
+) -> None:
+    """Persiste cambios de estado de routers agrupados por lote (1 commit por lote)."""
+    from src.db.session import set_tenant_context
+
+    non_empty = [(r_id, t_id, d) for r_id, t_id, d in deltas if d]
+    if not non_empty:
+        return
+    for idx in range(0, len(non_empty), _HEALTH_PERSIST_BATCH_SIZE):
+        chunk = non_empty[idx : idx + _HEALTH_PERSIST_BATCH_SIZE]
+        r_ids = [r_id for r_id, _, _ in chunk]
+        delta_by_id = {r_id: d for r_id, _, d in chunk}
+        async with async_session_maker() as w_session:
+            if isinstance(w_session, AsyncSession):
+                await set_tenant_context(w_session, None, is_superadmin=True)
+            rows = (await w_session.execute(select(Router).where(Router.id.in_(r_ids)))).scalars().all()
+            for row in rows:
+                for field, val in delta_by_id.get(row.id, {}).items():
+                    setattr(row, field, val)
+            await w_session.commit()
+
+
 async def run_health_monitor_cycle() -> None:
     """Ejecuta una ronda de sondeo de salud sin retener conexiones PostgreSQL durante el I/O a MikroTik."""
     from src.db.session import set_tenant_context
@@ -403,7 +514,11 @@ async def run_health_monitor_cycle() -> None:
         stmt = (
             select(Router)
             .options(selectinload(Router.vault))
-            .where(Router.admin_state == RouterAdminStateEnum.PRODUCTION)
+            .join(Tenant, Router.tenant_id == Tenant.id)
+            .where(
+                Router.admin_state == RouterAdminStateEnum.PRODUCTION,
+                Tenant.status == TenantStatusEnum.ACTIVE,
+            )
         )
         routers = (await session.execute(stmt)).scalars().all()
         router_targets = [(r.id, r.tenant_id, r) for r in routers]
@@ -413,14 +528,17 @@ async def run_health_monitor_cycle() -> None:
         except Exception as m_exc:
             logger.error("Error al purgar ventanas de mantenimiento expiradas: %s", m_exc)
 
-    sem = asyncio.Semaphore(10)
+    if not router_targets:
+        return
 
-    async def _eval_with_sem(r_id: uuid.UUID, t_id: uuid.UUID, fallback_r: Router) -> None:
+    contexts = await _load_router_eval_contexts_batch(router_targets)
+    sem = asyncio.Semaphore(10)
+    pending_deltas: list[tuple[uuid.UUID, uuid.UUID, dict[str, Any]]] = []
+
+    async def _eval_with_sem(r_id: uuid.UUID, t_id: uuid.UUID) -> None:
         async with sem:
             try:
-                r_target, in_maint, before_snapshot, (t_warn, t_crit, t_cycles) = await _load_router_eval_context(
-                    r_id, t_id, fallback_r
-                )
+                r_target, in_maint, before_snapshot, (t_warn, t_crit, t_cycles) = contexts[r_id]
                 await _evaluate_single_router(
                     None,
                     redis,
@@ -431,12 +549,13 @@ async def run_health_monitor_cycle() -> None:
                     required_high_cpu_cycles=t_cycles,
                 )
                 delta = _compute_router_delta(r_target, before_snapshot)
-                await _persist_router_eval_delta(r_id, t_id, delta)
+                if delta:
+                    pending_deltas.append((r_id, t_id, delta))
             except Exception as exc:
                 logger.error("Error al monitorear router %s: %s", r_id, exc)
 
-    if router_targets:
-        await asyncio.gather(*[_eval_with_sem(r_id, t_id, r_obj) for r_id, t_id, r_obj in router_targets])
+    await asyncio.gather(*[_eval_with_sem(r_id, t_id) for r_id, t_id, _ in router_targets])
+    await _persist_router_eval_deltas_batch(pending_deltas)
 
 
 async def health_monitor_worker_loop() -> None:

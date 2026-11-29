@@ -27,6 +27,17 @@ def _extract_host_from_base_url(api_base_url: str) -> str:
     return raw.replace("https://", "").replace("http://", "").split("/")[0].strip("[]")
 
 
+def _resolve_use_ssl(router_obj: Any) -> bool:
+    """Determina si el cliente REST debe usar TLS según atributo explícito o esquema de api_base_url."""
+    explicit = getattr(router_obj, "use_ssl", None)
+    if isinstance(explicit, bool):
+        return explicit
+    raw_url = str(getattr(router_obj, "api_base_url", "") or "").strip().lower()
+    if raw_url.startswith("http://"):
+        return False
+    return True
+
+
 def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikRestClient:
     """Construye un MikrotikRestClient descifrando credenciales de bóveda con AAD multi-tenant."""
     vault = getattr(router_obj, "vault", None)
@@ -59,4 +70,5 @@ def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikR
         previous_password=prev_pass,
         ssl_pinned_fingerprint=router_obj.ssl_sha256_fingerprint,
         timeout=float(settings.ROSGRID_MIKROTIK_TIMEOUT_SECONDS),
+        use_ssl=_resolve_use_ssl(router_obj),
     )

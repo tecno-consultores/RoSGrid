@@ -6,11 +6,17 @@
   import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute } from 'vue-router';
   import { http } from '@/api/httpClient';
+  import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn, SfpOpticalDdmInfo } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
 
   const { t } = useI18n();
+  const authStore = useAuthStore();
+  const { runGovernedMutation, extractGovernanceError } = useMutationGovernance();
+  const canWrite = computed(() => canWriteWebFig('L1_OPERATIONS', authStore, true));
 
   interface InterfaceRow extends Record<string, unknown> {
     id: string;
@@ -153,14 +159,19 @@
   }
 
   async function openSfpDdm(interfaceName: string) {
+    errorMessage.value = '';
     try {
       const res = await http.post<SfpOpticalDdmInfo>(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/ethernet/${interfaceName}/sfp-monitor`,
+        `/api/v1/routers/${routerId.value}/webfig/interfaces/ethernet/${encodeURIComponent(interfaceName)}/sfp-monitor`,
       );
       selectedSfpDdm.value = res.data;
       isDdmModalOpen.value = true;
-    } catch {
+    } catch (err: unknown) {
       selectedSfpDdm.value = null;
+      errorMessage.value = extractGovernanceError(
+        err,
+        t('webfig.interfaces.err_sfp_ddm', 'Error consultando telemetría SFP DDM.'),
+      );
     }
   }
 
@@ -170,9 +181,6 @@
     return 'health--optimal';
   }
 
-  import { useWebFigStore } from '@/stores/useWebFigStore';
-
-  const webFigStore = useWebFigStore();
   const statusMessage = ref('');
   const errorMessage = ref('');
   const isCreateVlanModalOpen = ref(false);
@@ -229,25 +237,17 @@
             comment: editIfaceForm.value.comment,
             disabled: editIfaceForm.value.disabled,
           };
-      const res = await http.patch(endpoint, payload);
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_update')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.interfaces.mc_update'),
+        execute: () => http.patch(endpoint, payload),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.interfaces.msg_updated', { name: editIfaceForm.value.name });
       isEditIfaceModalOpen.value = false;
       loadInterfaces(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.interfaces.err_update');
+      errorMessage.value = extractGovernanceError(err, t('webfig.interfaces.err_update'));
     } finally {
       isLoading.value = false;
     }
@@ -257,16 +257,16 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.patch(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/${encodeURIComponent(iface.id)}`,
-        { disabled: !iface.disabled },
-      );
-      webFigStore.handleMutationResponse(res, 60);
+      await runGovernedMutation({
+        execute: () =>
+          http.patch(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/${encodeURIComponent(iface.id)}`,
+            { disabled: !iface.disabled },
+          ),
+      });
       loadInterfaces(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as { message?: string; detail?: string };
-      errorMessage.value = error.detail || error.message || t('webfig.interfaces.err_toggle');
+      errorMessage.value = extractGovernanceError(err, t('webfig.interfaces.err_toggle'));
     } finally {
       isLoading.value = false;
     }
@@ -290,13 +290,13 @@
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const res = await http.post(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/vlan`,
-        newVlan.value,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_vlan_create')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.interfaces.mc_vlan_create'),
+        execute: () =>
+          http.post(`/api/v1/routers/${routerId.value}/webfig/interfaces/vlan`, newVlan.value),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.interfaces.msg_vlan_created', {
             name: newVlan.value.name,
             vlanId: newVlan.value.vlan_id,
@@ -311,17 +311,7 @@
       };
       loadInterfaces(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.interfaces.err_create_vlan');
+      errorMessage.value = extractGovernanceError(err, t('webfig.interfaces.err_create_vlan'));
     } finally {
       isLoading.value = false;
     }
@@ -337,26 +327,22 @@
     errorMessage.value = '';
     try {
       const subPath = isWg ? 'wireguard' : 'vlan';
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/interfaces/${subPath}/${encodeURIComponent(iface.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      statusMessage.value = intercepted
-        ? (res.data as { detail?: string })?.detail || t('webfig.interfaces.mc_delete')
+      const outcome = await runGovernedMutation({
+        makerCheckerFallbackMessage: t('webfig.interfaces.mc_delete'),
+        execute: () =>
+          http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/interfaces/${subPath}/${encodeURIComponent(iface.id)}`,
+          ),
+      });
+      statusMessage.value = outcome.intercepted
+        ? outcome.message
         : t('webfig.interfaces.msg_deleted', { type: label, name: iface.name });
       loadInterfaces(true);
     } catch (err: unknown) {
-      webFigStore.stopSafeMode?.();
-      const error = err as {
-        message?: string;
-        detail?: string;
-        response?: { data?: { detail?: string } };
-      };
-      errorMessage.value =
-        error.response?.data?.detail ||
-        error.detail ||
-        error.message ||
-        t('webfig.interfaces.err_delete', { type: label });
+      errorMessage.value = extractGovernanceError(
+        err,
+        t('webfig.interfaces.err_delete', { type: label }),
+      );
     } finally {
       isLoading.value = false;
     }
@@ -447,7 +433,7 @@
       </nav>
 
       <button
-        v-if="activeTab === 'vlan' || activeTab === 'all'"
+        v-if="canWrite && (activeTab === 'vlan' || activeTab === 'all')"
         type="button"
         class="btn-primary font-tabular"
         @click="openCreateVlanModal"
@@ -483,6 +469,7 @@
               🔍 {{ t('webfig.interfaces.btn_ddm') }}
             </button>
             <button
+              v-if="canWrite"
               type="button"
               class="btn-table-action"
               :title="t('webfig.interfaces.act_edit_title')"
@@ -492,6 +479,7 @@
               ✏️
             </button>
             <button
+              v-if="canWrite"
               type="button"
               class="btn-table-action"
               :title="
@@ -519,7 +507,7 @@
               🔌 Cable Test
             </button>
             <button
-              v-if="row.type === 'vlan' || isWireGuardType(row.type)"
+              v-if="canWrite && (row.type === 'vlan' || isWireGuardType(row.type))"
               type="button"
               class="btn-table-action btn-table-action--delete"
               :title="

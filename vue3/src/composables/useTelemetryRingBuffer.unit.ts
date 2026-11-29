@@ -184,5 +184,20 @@ describe('useTelemetryRingBuffer Composable', () => {
         '3h': 5400,
       });
     });
+
+    it('soporta loadBatch O(N) y pushBatch en RingBuffer sin degradación', () => {
+      const buf = new TelemetryRingBuffer<TelemetryPoint>(5);
+      const batch = Array.from({ length: 8 }, (_, idx) => createSamplePoint(idx));
+      buf.pushBatch(batch);
+      expect(buf.length()).toBe(5);
+      expect(buf.getPoints()).toEqual(batch.slice(3));
+
+      const wrapper = mountRingBuffer(10);
+      const vm = wrapper.vm;
+      vm.loadBatch(batch);
+      expect(vm.rawPoints).toHaveLength(8);
+      expect(vm.latestPoint).toEqual(batch[7]);
+      wrapper.unmount();
+    });
   });
 });
