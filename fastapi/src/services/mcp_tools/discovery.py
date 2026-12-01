@@ -18,6 +18,7 @@ from src.models.ipam import (
     BandwidthProfile,
     CustomerServiceStatusEnum,
     IPAMAddress,
+    OpticalBox,
     SubscriberDevice,
 )
 from src.models.operations import (
@@ -119,11 +120,18 @@ async def handle_search_subscribers(
         stmt = stmt.where(SubscriberDevice.last_reachability_status == reach)
 
     box_filter = str(args.get("optical_box") or "").strip()
+    query_str = str(args.get("query") or "").strip()
+    if box_filter or query_str:
+        stmt = stmt.outerjoin(OpticalBox, SubscriberDevice.optical_box_id == OpticalBox.id)
     if box_filter:
         pat_box = f"%{_escape_ilike(box_filter)}%"
-        stmt = stmt.where(SubscriberDevice.optical_box.ilike(pat_box, escape="\\"))
+        stmt = stmt.where(
+            or_(
+                SubscriberDevice.optical_box.ilike(pat_box, escape="\\"),
+                OpticalBox.box_code.ilike(pat_box, escape="\\"),
+            )
+        )
 
-    query_str = str(args.get("query") or "").strip()
     if query_str:
         pat = f"%{_escape_ilike(query_str)}%"
         stmt = stmt.outerjoin(IPAMAddress, SubscriberDevice.ipv4_address_id == IPAMAddress.id).where(
@@ -134,6 +142,7 @@ async def handle_search_subscribers(
                 SubscriberDevice.cpe_wifi_mac_address.ilike(pat, escape="\\"),
                 SubscriberDevice.pon_port.ilike(pat, escape="\\"),
                 SubscriberDevice.optical_box.ilike(pat, escape="\\"),
+                OpticalBox.box_code.ilike(pat, escape="\\"),
                 cast(IPAMAddress.address, String).ilike(pat, escape="\\"),
             )
         )
@@ -219,7 +228,7 @@ async def _query_approvals_context(
         stmt = stmt.where(ApprovalRequest.status == approval_status)
     if should_filter_user_routers(claims):
         allowed_sub = _allowed_routers_subquery(tenant_id, user_id)
-        stmt = stmt.where(or_(ApprovalRequest.router_id.is_(None), ApprovalRequest.router_id.in_(allowed_sub)))
+        stmt = stmt.where(or_(ApprovalRequest.router_id.in_(allowed_sub), ApprovalRequest.requested_by == user_id))
     rows = list((await db.execute(stmt.order_by(ApprovalRequest.created_at.desc()).limit(limit))).scalars().all())
     return [serialize_approval_summary(r) for r in rows]
 
@@ -268,7 +277,7 @@ async def _query_audit_context(
         stmt = stmt.where(AuditLog.router_id == router_id)
     if should_filter_user_routers(claims):
         allowed_sub = _allowed_routers_subquery(tenant_id, user_id)
-        stmt = stmt.where(or_(AuditLog.router_id.is_(None), AuditLog.router_id.in_(allowed_sub)))
+        stmt = stmt.where(or_(AuditLog.router_id.in_(allowed_sub), AuditLog.actor_user_id == user_id))
     rows = list((await db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit))).scalars().all())
     return [serialize_audit_log_summary(a) for a in rows]
 

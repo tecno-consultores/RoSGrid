@@ -71,6 +71,9 @@ async def fake_redis(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[aioredis
         "src.workers.telemetry_beacon_worker.get_redis_client",
         "src.services.diagnostics_and_siem.get_redis_client",
         "src.services.cve_matcher.get_redis_client",
+        "src.api.v1.mcp.get_redis_client",
+        "src.services.mcp_tools.security.get_redis_client",
+        "src.services.mcp_tools.tier3_diagnostics.get_redis_client",
     )
     for target in targets:
         monkeypatch.setattr(target, _get_real_client, raising=False)

@@ -716,12 +716,12 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 | **26** | `rosgrid_list_router_backups` | Discovery Forense (L1) | Lista historial de respaldos `.rsc` del router (SHA-256, fecha, tamaño) sin volcar contenido crudo. |
 | **27** | `rosgrid_get_operational_context` | Contexto Operativo (L1) | Consulta ventanas de mantenimiento, aprobaciones Maker-Checker y auditoría WORM reciente. |
 | **28** | `rosgrid_query_routeros_readonly` | Universal Read-Only (L2) | Consulta acotada (`POST /rest/<path>/print` + `.proplist`) con denylist criptográfica, anti-OOM y redacción `[REDACTED]`. |
-| **29** | `rosgrid_inspect_interfaces_and_l1` | Diagnóstico L1/L2 (L2) | Contadores Ethernet/SFP/CRC/FCS/flaps, estado PoE-Out, ARP y tabla de hosts Bridge. |
-| **30** | `rosgrid_detect_traffic_anomalies` | Anomalías / Conntrack (L2) | Analiza anomalías de tráfico + semáforo de saturación Conntrack (`tracking_usage_pct`). |
-| **31** | `rosgrid_inspect_isp_services` | Servicios ISP/L2 (L2) | Inspecciona 8 ámbitos (`dhcp_rogue`, `sdwan`, `sla`, `queues`, `nat_cgnat`, `ipv6`, `ipam`, `wifi`) con degradación CHR. |
-| **32** | `rosgrid_profile_router_performance` | Rendimiento Tier-3 (L2) | Perfila CPU (`/tool/profile` con guardia anti-saturación `>= 95%`), `/system/resource/cpu`, `/system/resource/irq` y memoria. |
-| **33** | `rosgrid_inspect_routing_deep` | Enrutamiento Profundo (L2) | Inspecciona BFD, BGP sanitizado, filtros v7, rutas inactivas v4/v6, MPLS/LDP, RADIUS sanitizado y caché DNS. |
-| **34** | `rosgrid_router_triage_snapshot` | Snapshot Compuesto (L2) | Triaje integral 1-llamada (salud, interfaces con errores, BGP/OSPF, alertas, backups, drift, CIS, CVEs y mantenimientos). |
+| **29** | `rosgrid_inspect_interfaces_and_l1` | Diagnóstico L1/L2 (L2) | Contadores Ethernet L1/L2 (CRC/FCS, drops, MTU/L2MTU, velocidad, link-downs, banderas automáticas) y muestreo `monitor-traffic`. |
+| **30** | `rosgrid_detect_traffic_anomalies` | Anomalías / Conntrack (L2) | Analiza anomalías de tráfico/DDoS + semáforo de saturación Conntrack (`conntrack.utilization_pct`). |
+| **31** | `rosgrid_inspect_isp_services` | Servicios ISP/L2 (L2) | Inspecciona 8 ámbitos (`ppp_bras`, `ipam_pools`, `qos_queues`, `sla_history`, `switching_rogue_dhcp`, `sdwan_tunnels`, `wifi_rf`, `optical_boxes`) con feature flags dinámicos y degradación CHR. |
+| **32** | `rosgrid_profile_router_performance` | Rendimiento Tier-3 (L2) | Perfila CPU por núcleo (`>= 90%`), FastPath/FastTrack, L3HW Offloading y `/tool/profile` con guardia anti-saturación `>= 95%`. |
+| **33** | `rosgrid_inspect_routing_deep` | Enrutamiento Profundo (L2) | Inspecciona BFD, BGP sanitizado, filtros v7, rutas inactivas v4/v6, MPLS/LDP/VPLS, RADIUS sanitizado y prueba opcional `/tool/dns-lookup` (RFC 1123). |
+| **34** | `rosgrid_router_triage_snapshot` | Snapshot Compuesto (L2) | Triaje integral 1-llamada (hardware/CPU por núcleo, anomalías L1, BGP/OSPF/BFD degradados, Conntrack, top 5 colas con drops, syslog crítico y contexto operativo). |
 | **35** | `rosgrid_trace_subscriber_path` | Trazado Abonado (L2) | Traza abonado + estado `AISLADOS_TECNICO` + caja NAP + vecinos (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`). |
 | **36** | `rosgrid_query_historical_metrics` | Histórico Híbrido (L2) | Combina `SlaProbeMetric` (PG), estado actual (KeyDB) y consultas opcionales anti-SSRF a Prometheus (`rosgrid_*`). |
 

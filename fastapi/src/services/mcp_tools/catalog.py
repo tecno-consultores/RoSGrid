@@ -56,551 +56,312 @@ def resolve_critical_action(category: str) -> CriticalActionTypeEnum:
 MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     {
         "name": "rosgrid_list_inventory",
-        "description": "Lista los routers MikroTik autorizados para el Tenant/Cuenta con su ID, nombre, identidad RouterOS, modelo, versión v7, estado en KeyDB y estado TOFU SSL.",
+        "description": "Lista routers MikroTik autorizados con estado operativo y TOFU SSL.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "status_filter": {
-                    "type": "string",
-                    "description": "Filtro opcional de estado (ej. ONLINE, OFFLINE, DEGRADED_HIGH_LOAD)",
-                },
-                "role_filter": {
-                    "type": "string",
-                    "description": "Filtro opcional por rol o etiqueta del router",
-                },
+                "status_filter": {"type": "string"},
+                "role_filter": {"type": "string"},
             },
             "required": [],
         },
     },
     {
         "name": "rosgrid_get_router_health",
-        "description": "Consulta el estado efímero en KeyDB y /rest/system/resource + /rest/system/health, devolviendo CPU%, RAM%, Disco, Uptime, Temperatura (°C) y Voltaje (V).",
+        "description": "Consulta CPU%, RAM, uptime, temperatura y voltaje del router.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik a consultar",
-                },
-            },
+            "properties": {"router_id": {"type": "string", "format": "uuid"}},
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_check_sfp_optical_ddm",
-        "description": "Diagnóstico óptico DDM (tx/rx dBm, temperatura, voltaje, bias, longitud de onda y clasificación OPTIMAL/WARNING_LOW_LIGHT/CRITICAL_LOW_LIGHT/WARNING_HIGH_POWER/NO_SIGNAL_OR_UNSUPPORTED). Si se omite interface_name, autodescubre puertos SFP/QSFP.",
+        "description": "Diagnóstico óptico DDM SFP/QSFP (autodescubre hasta 16 puertos si se omite interface_name).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router MikroTik"},
-                "interface_name": {
-                    "type": "string",
-                    "description": "Interfaz SFP opcional; si se omite evalúa hasta 16 puertos SFP/QSFP",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "interface_name": {"type": "string"},
             },
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_inspect_routing_bgp_ospf",
-        "description": "Devuelve el resumen de sesiones BGP v7 (estado established, prefijos recibidos, uptime) y adyacencias OSPF activas.",
+        "description": "Inspecciona sesiones BGP v7 y adyacencias OSPF activas.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
-                "protocol": {
-                    "type": "string",
-                    "enum": ["bgp", "ospf", "all"],
-                    "description": "Protocolo a inspeccionar (bgp, ospf o all)",
-                    "default": "all",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "protocol": {"type": "string", "enum": ["bgp", "ospf", "all"], "default": "all"},
             },
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_run_live_diagnostic",
-        "description": "Ejecuta ping o traceroute acotado desde MikroTik con soporte opcional de VRF, src_address, interface, tamaño MTU, DF-bit, max_hops e IPv4/IPv6, devolviendo resumen min/avg/max/jitter/loss.",
+        "description": "Ejecuta ping o traceroute acotado (VRF, src_address, interface, MTU/DF, max_hops) con resumen RTT/loss.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router MikroTik"},
-                "tool": {"type": "string", "enum": ["ping", "traceroute"], "description": "Herramienta diagnóstica"},
-                "target": {"type": "string", "description": "IP o FQDN destino"},
+                "router_id": {"type": "string", "format": "uuid"},
+                "tool": {"type": "string", "enum": ["ping", "traceroute"]},
+                "target": {"type": "string"},
                 "count": {"type": "integer", "minimum": 1, "maximum": 5, "default": 4},
-                "vrf": {"type": "string", "description": "Tabla de enrutamiento / VRF opcional"},
-                "src_address": {"type": "string", "description": "IP origen opcional"},
-                "interface": {"type": "string", "description": "Interfaz de salida opcional"},
-                "size": {
-                    "type": "integer",
-                    "minimum": 28,
-                    "maximum": 1500,
-                    "description": "Tamaño del paquete ICMP (28..1500)",
-                },
-                "do_not_fragment": {"type": "boolean", "description": "Activa DF-bit para pruebas MTU"},
-                "max_hops": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 30,
-                    "description": "Máximo de saltos en traceroute",
-                },
-                "ip_version": {"type": "string", "enum": ["ipv4", "ipv6"], "description": "Familia IP opcional"},
+                "vrf": {"type": "string"},
+                "src_address": {"type": "string"},
+                "interface": {"type": "string"},
+                "size": {"type": "integer", "minimum": 28, "maximum": 1500},
+                "do_not_fragment": {"type": "boolean"},
+                "max_hops": {"type": "integer", "minimum": 1, "maximum": 30},
+                "ip_version": {"type": "string", "enum": ["ipv4", "ipv6"]},
             },
             "required": ["router_id", "tool", "target"],
         },
     },
     {
         "name": "rosgrid_compare_config_diff",
-        "description": "Ejecuta el motor Diff estilo Git (unified_diff) sobre los respaldos .rsc para que la IA identifique qué línea exacta cambió antes de un incidente.",
+        "description": "Ejecuta diff unificado (.rsc) entre un respaldo base y otro respaldo o LIVE.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
-                "base_backup_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del respaldo base a comparar",
-                },
-                "target_backup_id": {
-                    "type": "string",
-                    "description": "UUID del respaldo objetivo o 'LIVE' para comparar contra la configuración en vivo",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "base_backup_id": {"type": "string", "format": "uuid"},
+                "target_backup_id": {"type": "string"},
             },
             "required": ["router_id", "base_backup_id"],
         },
     },
     {
         "name": "rosgrid_reconnect_pppoe_client",
-        "description": "Verifica la sesión activa en /ppp/active y registra una solicitud gobernada Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) para su reconexión autorizada.",
+        "description": "Propone Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) para reconectar una sesión PPPoE.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
-                "pppoe_username": {
-                    "type": "string",
-                    "description": "Nombre de usuario PPPoE de la sesión activa a reiniciar",
-                },
-                "reason": {
-                    "type": "string",
-                    "description": "Motivo justificado del reinicio de sesión",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "pppoe_username": {"type": "string"},
+                "reason": {"type": "string"},
             },
             "required": ["router_id", "pppoe_username", "reason"],
         },
     },
     {
         "name": "rosgrid_propose_network_change",
-        "description": "Propone una mutación de red controlada bajo freno obligatorio Maker-Checker (HTTP 202). Inserta la solicitud en approval_requests para autorización humana con Safe Mode (60s).",
+        "description": "Propone mutación controlada bajo Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
-                "category": {
-                    "type": "string",
-                    "description": "Categoría crítica de la acción (ej. FIREWALL_INPUT_OR_SERVICE_PORT_CHANGE, ROUTING_BGP_OSPF_DEFAULT_CHANGE)",
-                },
-                "ros_path": {
-                    "type": "string",
-                    "description": "Ruta REST de RouterOS (ej. /ip/firewall/filter)",
-                },
-                "http_method": {
-                    "type": "string",
-                    "enum": ["POST", "PATCH", "DELETE", "PUT"],
-                    "description": "Método HTTP para la mutación",
-                },
-                "payload": {
-                    "type": "object",
-                    "description": "Payload de configuración de RouterOS v7",
-                },
-                "justification": {
-                    "type": "string",
-                    "description": "Justificación técnica requerida para la aprobación humana",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "category": {"type": "string"},
+                "ros_path": {"type": "string"},
+                "http_method": {"type": "string", "enum": ["POST", "PATCH", "PUT", "DELETE"]},
+                "payload": {"type": "object"},
+                "justification": {"type": "string"},
             },
             "required": ["router_id", "category", "ros_path", "http_method", "payload", "justification"],
         },
     },
     {
         "name": "rosgrid_run_360_diagnostics",
-        "description": "Ejecuta suite de diagnóstico 360° en MikroTik v7: ping multi-MTU (64B, 512B, 1472B con DF-bit), análisis de /log de desconexiones y muestreo Torch de flujos activos.",
+        "description": "Diagnóstico 360° (ping multi-MTU 64/512/1472B DF, /log desconexiones y Torch dinámico).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
-                "target_ip": {
-                    "type": "string",
-                    "description": "Dirección IP del abonado o dispositivo de destino",
-                },
-                "device_serial": {
-                    "type": "string",
-                    "description": "Serial de la ONU o equipo de cliente (opcional)",
-                },
-                "interface": {
-                    "type": "string",
-                    "description": "Nombre de la interfaz para muestreo Torch (opcional, ej. ether1)",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "target_ip": {"type": "string"},
+                "device_serial": {"type": "string"},
+                "interface": {"type": "string"},
             },
             "required": ["router_id", "target_ip"],
         },
     },
     {
         "name": "rosgrid_isolate_subscriber",
-        "description": "Propone bajo freno obligatorio Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) el aislamiento técnico de un servicio de red (lista AISLADOS_TECNICO y cola 64k/64k).",
+        "description": "Propone Maker-Checker (AWAITING_APPROVAL) para aislar un abonado (AISLADOS_TECNICO + 64k/64k).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subscriber_device_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del dispositivo o servicio de abonado",
-                },
-                "reason": {
-                    "type": "string",
-                    "description": "Motivo o justificación del aislamiento técnico",
-                },
-                "idempotency_key": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional de idempotencia",
-                },
+                "subscriber_device_id": {"type": "string", "format": "uuid"},
+                "reason": {"type": "string"},
+                "idempotency_key": {"type": "string", "format": "uuid"},
             },
             "required": ["subscriber_device_id"],
         },
     },
     {
         "name": "rosgrid_restore_subscriber",
-        "description": "Propone bajo freno obligatorio Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) la restauración técnica de un servicio previamente aislado.",
+        "description": "Propone Maker-Checker (AWAITING_APPROVAL) para restaurar un abonado aislado.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subscriber_device_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del dispositivo o servicio de abonado",
-                },
-                "idempotency_key": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional de idempotencia",
-                },
+                "subscriber_device_id": {"type": "string", "format": "uuid"},
+                "idempotency_key": {"type": "string", "format": "uuid"},
             },
             "required": ["subscriber_device_id"],
         },
     },
     {
         "name": "rosgrid_change_rate_limit",
-        "description": "Propone bajo freno obligatorio Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) el cambio de perfil de ancho de banda y QoS del abonado.",
+        "description": "Propone Maker-Checker (AWAITING_APPROVAL) para cambiar el perfil QoS del abonado.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subscriber_device_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del dispositivo o servicio de abonado",
-                },
-                "bandwidth_profile_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del nuevo perfil de ancho de banda a aplicar",
-                },
-                "idempotency_key": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional de idempotencia",
-                },
+                "subscriber_device_id": {"type": "string", "format": "uuid"},
+                "bandwidth_profile_id": {"type": "string", "format": "uuid"},
+                "idempotency_key": {"type": "string", "format": "uuid"},
             },
             "required": ["subscriber_device_id", "bandwidth_profile_id"],
         },
     },
     {
         "name": "rosgrid_query_bgp_looking_glass",
-        "description": "Consulta la tabla de rutas BGP v7 o prefijos exportados a un peer en el MikroTik sin requerir acceso interactivo.",
+        "description": "Consulta rutas BGP v7 o prefijos anunciados a un peer.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik BGP",
-                },
-                "query_type": {
-                    "type": "string",
-                    "enum": ["route", "advertised"],
-                    "description": "Tipo de consulta (route o advertised)",
-                    "default": "route",
-                },
-                "prefix": {
-                    "type": "string",
-                    "description": "Prefijo o CIDR a consultar en la tabla de rutas (ej. 1.1.1.0/24)",
-                },
-                "peer_session": {
-                    "type": "string",
-                    "description": "Nombre o IP del peer BGP para consultar prefijos anunciados",
-                },
-                "refresh": {
-                    "type": "boolean",
-                    "description": "Evitar caché y consultar directamente en el router",
-                    "default": False,
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "query_type": {"type": "string", "enum": ["route", "advertised"], "default": "route"},
+                "prefix": {"type": "string"},
+                "peer_session": {"type": "string"},
+                "refresh": {"type": "boolean", "default": False},
             },
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_check_config_drift",
-        "description": "Audita la desviación de configuración (Config Drift) comparando la configuración activa contra la Golden Baseline homologada.",
+        "description": "Audita desviación de configuración (Config Drift) contra la Golden Baseline.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik a auditar",
-                },
-            },
+            "properties": {"router_id": {"type": "string", "format": "uuid"}},
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_run_cis_audit",
-        "description": "Ejecuta auditoría de seguridad CIS Benchmark para RouterOS v7 evaluando las 36 directivas del catálogo (16 Base, 10 ISP y 10 Corporativas) en vivo con evidencia granular y calculando el Security Score (0-100).",
+        "description": "Ejecuta auditoría CIS Benchmark RouterOS v7 (36 directivas con evidence[] y score 0-100).",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik a auditar",
-                },
-            },
+            "properties": {"router_id": {"type": "string", "format": "uuid"}},
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_detect_mass_outage",
-        "description": "Motor de correlación para detectar cortes de fibra óptica y caídas masivas agrupando ONUs fuera de línea por puerto PON o caja óptica.",
+        "description": "Correlaciona cortes masivos de fibra óptica agrupando ONUs offline por PON/caja NAP.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "threshold_onus": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 3,
-                    "description": "Mínimo de ONUs caídas en el mismo puerto/caja para considerar corte",
-                },
-                "tenant_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional del tenant",
-                },
+                "threshold_onus": {"type": "integer", "minimum": 1, "default": 3},
+                "tenant_id": {"type": "string", "format": "uuid"},
             },
             "required": [],
         },
     },
     {
         "name": "rosgrid_get_l2_topology",
-        "description": "Obtiene el grafo de topología física Layer 2 (nodos, interfaces, enlaces MNDP/LLDP y alimentación PoE activa) de la flota o centrado en un router.",
+        "description": "Obtiene grafo de topología física L2 (MNDP/LLDP y PoE-Out).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional de un router para filtrar adyacencias directas",
-                },
-                "refresh": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Forzar sondeo en vivo evadiendo la caché de 60s en KeyDB",
-                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "refresh": {"type": "boolean", "default": False},
             },
             "required": [],
         },
     },
     {
         "name": "rosgrid_check_fleet_cves",
-        "description": "Evalúa vulnerabilidades de seguridad CVE conocidas de MikroTik RouterOS v7 en la flota o en un router individual basándose en su versión instalada.",
+        "description": "Evalúa CVEs conocidos de RouterOS v7 en un router o en toda la flota.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID opcional de un router específico a evaluar. Si se omite, evalúa toda la flota",
-                },
-            },
+            "properties": {"router_id": {"type": "string", "format": "uuid"}},
             "required": [],
         },
     },
     {
         "name": "rosgrid_get_recent_syslog",
-        "description": "Obtiene eventos Syslog del RingBuffer KeyDB con filtros (severidad, tópico, texto, ventana) y opción de leer /rest/log local del router.",
+        "description": "Obtiene Syslog del RingBuffer KeyDB filtrable y opción de /rest/log local.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router"},
+                "router_id": {"type": "string", "format": "uuid"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50},
                 "severity_min": {"type": "string", "enum": ["debug", "info", "notice", "warning", "error", "critical"]},
-                "topic_contains": {"type": "string", "description": "Filtro por subcadena en tópicos"},
-                "search_text": {"type": "string", "description": "Filtro de texto libre en mensaje"},
+                "topic_contains": {"type": "string"},
+                "search_text": {"type": "string"},
                 "since_minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
-                "include_router_local_log": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Incluye /rest/log local",
-                },
+                "include_router_local_log": {"type": "boolean", "default": False},
             },
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_execute_poe_aware_upgrade",
-        "description": "Propone bajo freno obligatorio Maker-Checker (AWAITING_APPROVAL / Safe Mode 60s) la actualización masiva de RouterOS v7 con ordenamiento PoE-aware (DAG inverso: PD primero, PSE al final) y parada de emergencia de flota.",
+        "description": "Propone Maker-Checker (AWAITING_APPROVAL) para upgrade masivo PoE-aware (DAG inverso + Safety Stop).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_ids": {
-                    "type": "array",
-                    "items": {"type": "string", "format": "uuid"},
-                    "description": "Lista de UUIDs de los routers a actualizar",
-                },
+                "router_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}},
                 "channel": {
                     "type": "string",
                     "enum": ["stable", "long-term", "testing", "development"],
                     "default": "stable",
-                    "description": "Canal oficial de actualización de MikroTik RouterOS v7",
                 },
-                "target_version": {
-                    "type": "string",
-                    "description": "Versión específica objetivo (ej. '7.18.2'). Si se omite, instala la última del canal",
-                },
-                "auto_upgrade_firmware": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Si es True, actualiza automáticamente el firmware RouterBOOT tras reiniciar",
-                },
-                "poe_aware": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Si es True, procesa en etapas DAG evitando cortes de energía a equipos dependientes",
-                },
-                "safety_stop_threshold_percent": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 100.0,
-                    "default": 1.0,
-                    "description": "Porcentaje de fallos permitido antes de abortar la actualización del resto de la flota",
-                },
-                "safety_stop_threshold_pct": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 100.0,
-                    "description": "Alias opcional para safety_stop_threshold_percent",
-                },
-                "justification": {
-                    "type": "string",
-                    "description": "Justificación técnica obligatoria para la solicitud de cambio Maker-Checker",
-                },
+                "target_version": {"type": "string"},
+                "auto_upgrade_firmware": {"type": "boolean", "default": True},
+                "poe_aware": {"type": "boolean", "default": True},
+                "safety_stop_threshold_percent": {"type": "number", "minimum": 0.1, "maximum": 100.0, "default": 1.0},
+                "safety_stop_threshold_pct": {"type": "number", "minimum": 0.1, "maximum": 100.0},
+                "justification": {"type": "string"},
             },
             "required": ["router_ids"],
         },
     },
     {
         "name": "rosgrid_search_mikrotik_docs",
-        "description": "Busca en el índice oficial de documentación de MikroTik RouterOS v7 (https://manual.mikrotik.com/llms.txt) para validar sintaxis REST/CLI sin alucinaciones.",
+        "description": "Busca en el índice oficial MikroTik v7 (manual.mikrotik.com/llms.txt).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Término de búsqueda técnica (ej. 'routing bgp connection', 'rest api', 'firewall raw')",
-                },
-                "category": {
-                    "type": "string",
-                    "description": "Filtro opcional de categoría documental",
-                },
-                "max_results": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10,
-                    "default": 5,
-                    "description": "Cantidad máxima de resultados (1 a 10)",
-                },
+                "query": {"type": "string"},
+                "category": {"type": "string"},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
             },
             "required": ["query"],
         },
     },
     {
         "name": "rosgrid_get_mikrotik_doc_topic",
-        "description": "Recupera el contenido Markdown oficial de un tema específico de la documentación de MikroTik RouterOS v7 con protección anti-SSRF.",
+        "description": "Recupera el Markdown oficial de un tópico de manual.mikrotik.com/docs/ (anti-SSRF).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "doc_path_or_url": {
-                    "type": "string",
-                    "description": "Ruta relativa o URL oficial en manual.mikrotik.com (ej. '/docs/cli-reference/rest-api.md')",
-                },
-                "max_characters": {
-                    "type": "integer",
-                    "minimum": 256,
-                    "maximum": 32000,
-                    "default": 8000,
-                    "description": "Límite máximo de caracteres a retornar",
-                },
+                "doc_path_or_url": {"type": "string"},
+                "max_characters": {"type": "integer", "minimum": 256, "maximum": 32000, "default": 8000},
             },
             "required": ["doc_path_or_url"],
         },
     },
     {
         "name": "rosgrid_get_platform_diagnostics",
-        "description": "Obtiene un resumen estructurado y sanitizado [REDACTED] de la salud interna de la plataforma RoSGrid (KeyDB, workers, telemetría de errores UI del frontend, estado SIEM y alertas de backend) acotado estrictamente al tenant de la cuenta de servicio (Read-Only).",
+        "description": "Resumen sanitizado [REDACTED] de salud interna RoSGrid aislado por tenant.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "max_events": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 50,
-                    "default": 25,
-                    "description": "Cantidad máxima de eventos recientes de error o alerta a retornar (1 a 50)",
-                },
-                "min_level": {
-                    "type": "string",
-                    "enum": ["WARNING", "ERROR", "CRITICAL"],
-                    "default": "WARNING",
-                    "description": "Nivel mínimo de severidad a incluir para las alertas del backend",
-                },
+                "max_events": {"type": "integer", "minimum": 1, "maximum": 50, "default": 25},
+                "min_level": {"type": "string", "enum": ["WARNING", "ERROR", "CRITICAL"], "default": "WARNING"},
             },
         },
     },
     {
         "name": "rosgrid_search_subscribers",
-        "description": "Busca abonados del tenant por usuario PPPoE, IPv4, serial ONU, MAC, puerto PON o caja NAP devolviendo subscriber_device_id, router_id y perfil QoS.",
+        "description": "Busca abonados por PPPoE, IPv4, serial, MAC, PON o caja NAP resolviendo UUIDs.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Texto a buscar (PPPoE, IP, serial, MAC, PON, NAP)"},
+                "query": {"type": "string"},
                 "router_id": {"type": "string", "format": "uuid"},
                 "status": {"type": "string", "enum": ["ACTIVE", "PENDING_INSTALL", "SUSPENDED", "TERMINATED"]},
                 "reachability_status": {"type": "string", "enum": ["ONLINE", "OFFLINE", "UNKNOWN"]},
@@ -612,11 +373,11 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_list_bandwidth_profiles",
-        "description": "Lista los perfiles de ancho de banda del tenant (bandwidth_profile_id, tasas down/up, burst y prioridad) para operar cambios QoS.",
+        "description": "Lista perfiles de ancho de banda del tenant (bandwidth_profile_id, tasas, burst, prioridad).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Filtro opcional por nombre del perfil"},
+                "query": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
             },
             "required": [],
@@ -624,7 +385,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_list_router_backups",
-        "description": "Lista los respaldos .rsc válidos más recientes de un router (backup_id, fecha, versión y tamaño) para alimentar rosgrid_compare_config_diff.",
+        "description": "Lista respaldos .rsc válidos de un router para alimentar rosgrid_compare_config_diff.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -636,16 +397,13 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_get_operational_context",
-        "description": "Consolida solicitudes Maker-Checker, ventanas de mantenimiento activas/próximas (24h) y últimos eventos AuditLog WORM sanitizados.",
+        "description": "Consolida aprobaciones Maker-Checker, ventanas de mantenimiento (24h) y AuditLog WORM sanitizado.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "router_id": {"type": "string", "format": "uuid"},
                 "approval_request_id": {"type": "string", "format": "uuid"},
-                "status": {
-                    "type": "string",
-                    "description": "Estado opcional de ApprovalRequest (PENDING, REJECTED, etc.)",
-                },
+                "status": {"type": "string"},
                 "since_hours": {"type": "integer", "minimum": 1, "maximum": 168, "default": 24},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 30, "default": 15},
             },
@@ -654,21 +412,14 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_query_routeros_readonly",
-        "description": "Consulta universal solo-lectura RouterOS v7 con .query/.proplist, denylist Zero-Trust, guardia anti-OOM y redacción [REDACTED] de secretos.",
+        "description": "Consulta universal solo-lectura RouterOS v7 (.query/.proplist, denylist Zero-Trust, anti-OOM y [REDACTED]).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "router_id": {"type": "string", "format": "uuid"},
-                "ros_path": {
-                    "type": "string",
-                    "description": "Ruta RouterOS v7 (ej. ip/firewall/nat, queue/simple, routing/bgp/connection)",
-                },
-                "filters": {"type": "object", "description": "Filtros exactos {atributo: valor} compilados en .query"},
-                "proplist": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Columnas a proyectar en .proplist",
-                },
+                "ros_path": {"type": "string"},
+                "filters": {"type": "object"},
+                "proplist": {"type": "array", "items": {"type": "string"}},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
             },
             "required": ["router_id", "ros_path"],
@@ -676,7 +427,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_inspect_interfaces_and_l1",
-        "description": "Inspecciona salud física L1/L2 (CRC/FCS, drops, MTU/L2MTU, velocidad, link-downs, flags automáticas y muestreo monitor-traffic).",
+        "description": "Contadores L1/L2 (CRC/FCS, drops, MTU/L2MTU, velocidad, link-downs, flags) y monitor-traffic.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -690,7 +441,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_detect_traffic_anomalies",
-        "description": "Analiza conexiones activas para detectar DDoS/abuso (PPS y concurrencia) y evalúa saturación de /ip/firewall/connection/tracking.",
+        "description": "Detecta tráfico anómalo/DDoS (PPS/concurrencia) y saturación Conntrack (utilization_pct).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -703,7 +454,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_inspect_isp_services",
-        "description": "Inspección unificada de subsistemas ISP por scope (ppp_bras, ipam_pools, qos_queues, sla_history, switching_rogue_dhcp, sdwan_tunnels, wifi_rf, optical_boxes).",
+        "description": "Inspecciona subsistemas ISP por scope con feature-flag dinámico y degradación CHR.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -728,7 +479,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_profile_router_performance",
-        "description": "Perfilado Tier-3 de rendimiento: CPU por núcleo, detección single-core >=90%, FastPath/FastTrack, L3HW Offloading y /tool/profile con guarda CPU>=95%.",
+        "description": "Perfila CPU por núcleo (>=90%), FastPath/FastTrack, L3HW y /tool/profile (guarda CPU>=95%).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -742,15 +493,12 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_inspect_routing_deep",
-        "description": "Inspección profunda de BFD, BGP connections (sanitizado), routing filters, rutas IPv4/IPv6 inactivas, MPLS/LDP/VPLS, RADIUS y prueba DNS.",
+        "description": "Inspección profunda: BFD, BGP sanitizado, filtros v7, rutas inactivas v4/v6, MPLS/LDP/VPLS, RADIUS y DNS.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "router_id": {"type": "string", "format": "uuid"},
-                "dns_test_domain": {
-                    "type": "string",
-                    "description": "Dominio RFC opcional para probar /tool/dns-lookup",
-                },
+                "dns_test_domain": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
             },
             "required": ["router_id"],
@@ -758,18 +506,16 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_router_triage_snapshot",
-        "description": "Snapshot NOC compuesto en 1 llamada: hardware/CPU por núcleo, anomalías L1, BGP/OSPF/BFD degradados, Conntrack, top 5 colas con drops, syslog crítico y contexto operativo.",
+        "description": "Snapshot NOC 1-llamada: hardware/CPU, anomalías L1, BGP/OSPF/BFD, Conntrack, colas, syslog y ops.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "router_id": {"type": "string", "format": "uuid"},
-            },
+            "properties": {"router_id": {"type": "string", "format": "uuid"}},
             "required": ["router_id"],
         },
     },
     {
         "name": "rosgrid_trace_subscriber_path",
-        "description": "Traza extremo a extremo un abonado: IPAM -> caja NAP/PON (aislado vs posible corte) -> sesión PPPoE/DHCP+ARP -> AISLADOS_TECNICO -> cola QoS -> salud BRAS -> syslog.",
+        "description": "Traza abonado: IPAM -> NAP/PON -> PPPoE/DHCP/ARP -> AISLADOS_TECNICO -> QoS -> BRAS -> syslog.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -782,7 +528,7 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_query_historical_metrics",
-        "description": "Consulta histórico híbrido (15m/1h/6h/24h/7d): SlaProbeMetric en PostgreSQL, estado KeyDB y series Prometheus/VictoriaMetrics opcionales con allowlist rosgrid_* anti-SSRF.",
+        "description": "Histórico híbrido (15m..7d): SlaProbeMetric PG, estado KeyDB y Prometheus opcional anti-SSRF.",
         "inputSchema": {
             "type": "object",
             "properties": {

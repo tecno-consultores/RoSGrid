@@ -3,6 +3,7 @@
 
 """Herramientas MCP Tier-3 ISP profundo, snapshots compuestos e histórico (Fase 3: #32-#36)."""
 
+import ipaddress
 import logging
 import re
 import uuid
@@ -223,7 +224,7 @@ async def _fetch_inactive_routes(client: Any, path: str, limit: int) -> list[dic
         rows = await client.post(
             f"{path}/print",
             {
-                ".query": ["?active=false"],
+                ".query": ["active=false"],
                 ".proplist": ["dst-address", "gateway", "routing-table", "distance", "active", "inactive", "blackhole"],
             },
         )
@@ -397,6 +398,17 @@ def _extract_degraded_routing(bgp: Any, ospf: Any, bfd: Any) -> dict[str, Any]:
     return {"bgp_down": bgp_down, "ospf_degraded": ospf_bad, "bfd_down": bfd_down}
 
 
+async def _safe_fetch_syslog(
+    get_syslog_fn: GetSyslogFn, tenant_id: uuid.UUID, router_id: uuid.UUID, *, limit: int
+) -> list[Any]:
+    try:
+        events = await get_syslog_fn(tenant_id, router_id, limit=limit)
+        return list(events) if isinstance(events, list) else []
+    except Exception as exc:
+        logger.debug("Lectura Syslog KeyDB degradada para router %s: %s", router_id, exc)
+        return []
+
+
 async def handle_router_triage_snapshot(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -451,7 +463,7 @@ async def handle_router_triage_snapshot(
         sorted([q for q in all_queues if _parse_queue_dropped(q) > 0], key=_parse_queue_dropped, reverse=True)[:5]
     )
 
-    syslog_raw = await get_syslog_fn(tenant_id, router_id, limit=50)
+    syslog_raw = await _safe_fetch_syslog(get_syslog_fn, tenant_id, router_id, limit=50)
     critical_syslog = [
         e.model_dump(mode="json") if hasattr(e, "model_dump") else dict(e)
         for e in syslog_raw
@@ -508,6 +520,8 @@ async def handle_router_triage_snapshot(
 async def _resolve_target_subscriber(
     db: AsyncSession,
     tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    claims: dict[str, Any],
     args: dict[str, Any],
 ) -> SubscriberDevice:
     sub_id_str = args.get("subscriber_device_id")
@@ -529,12 +543,30 @@ async def _resolve_target_subscriber(
     )
     if sub_id_str:
         stmt = stmt.where(SubscriberDevice.id == uuid.UUID(str(sub_id_str)))
-    elif username:
-        stmt = stmt.where(SubscriberDevice.endpoint_identifier == username)
     else:
-        stmt = stmt.join(IPAMAddress, SubscriberDevice.ipv4_address_id == IPAMAddress.id).where(
-            or_(cast(IPAMAddress.address, String) == target_ip, cast(IPAMAddress.address, String) == f"{target_ip}/32")
-        )
+        if should_filter_user_routers(claims):
+            perm_sub = select(UserRouterPermission.router_id).where(
+                UserRouterPermission.tenant_id == tenant_id,
+                UserRouterPermission.user_id == user_id,
+                UserRouterPermission.can_read.is_(True),
+            )
+            stmt = stmt.where(SubscriberDevice.router_id.in_(perm_sub))
+        if username:
+            stmt = stmt.where(SubscriberDevice.endpoint_identifier == username)
+        else:
+            try:
+                ipaddress.ip_address(target_ip)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"target_ip inválido: {target_ip}",
+                ) from exc
+            stmt = stmt.join(IPAMAddress, SubscriberDevice.ipv4_address_id == IPAMAddress.id).where(
+                or_(
+                    cast(IPAMAddress.address, String) == target_ip,
+                    cast(IPAMAddress.address, String).like(f"{target_ip}/%"),
+                )
+            )
     found = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Abonado no encontrado en el tenant actual")
@@ -572,6 +604,19 @@ async def _correlate_nap_pon_neighbors(db: AsyncSession, tenant_id: uuid.UUID, s
         "offline_in_group": offline,
         "classification": "POSSIBLE_NAP_OR_PON_OUTAGE" if is_mass else "ISOLATED_SUBSCRIBER",
     }
+
+
+def _queue_matches_subscriber(q: dict[str, Any], ip_addr: str, uname: str) -> bool:
+    if ip_addr:
+        raw_targets = str(q.get("target") or "")
+        target_ips = {tok.split("/")[0].strip() for tok in raw_targets.split(",") if tok.strip()}
+        if ip_addr in target_ips:
+            return True
+    if uname:
+        q_name = str(q.get("name") or "").strip()
+        if q_name in {uname, f"q-{uname}", f"<pppoe-{uname}>", f"pppoe-{uname}"}:
+            return True
+    return False
 
 
 def _match_subscriber_bras_artifacts(
@@ -621,8 +666,7 @@ def _match_subscriber_bras_artifacts(
         (
             sanitize_ros_readonly_payload(q)
             for q in (queues if isinstance(queues, list) else [])
-            if isinstance(q, dict)
-            and ((ip_addr and ip_addr in str(q.get("target") or "")) or (uname and uname in str(q.get("name") or "")))
+            if isinstance(q, dict) and _queue_matches_subscriber(q, ip_addr, uname)
         ),
         None,
     )
@@ -666,7 +710,7 @@ async def handle_trace_subscriber_path(
     get_syslog_fn: GetSyslogFn,
 ) -> dict[str, Any]:
     """Tool #35: Correlación extremo a extremo de un abonado (IPAM -> NAP/PON -> BRAS -> QoS -> Syslog)."""
-    sub = await _resolve_target_subscriber(db, tenant_id, args)
+    sub = await _resolve_target_subscriber(db, tenant_id, user_id, claims, args)
     await verify_mcp_router_permission(db, tenant_id, user_id, claims, sub.router_id)
     nap_corr = await _correlate_nap_pon_neighbors(db, tenant_id, sub)
 
@@ -687,7 +731,7 @@ async def handle_trace_subscriber_path(
         for tok in (sub.endpoint_identifier, sub.assigned_ipv4, sub.device_serial)
         if tok and str(tok).strip()
     ]
-    syslog_raw = await get_syslog_fn(tenant_id, sub.router_id, limit=100)
+    syslog_raw = await _safe_fetch_syslog(get_syslog_fn, tenant_id, sub.router_id, limit=100)
     matched_syslog = [
         e.model_dump(mode="json") if hasattr(e, "model_dump") else dict(e)
         for e in syslog_raw
@@ -810,6 +854,22 @@ def _summarize_prom_series(data_result: Any) -> dict[str, Any]:
     }
 
 
+def _build_prom_selector(
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID | None,
+    allowed_router_ids: list[uuid.UUID] | None,
+) -> str | None:
+    label_parts = [f'tenant_id="{tenant_id}"']
+    if router_id is not None:
+        label_parts.append(f'router_id="{router_id}"')
+    elif allowed_router_ids is not None:
+        if not allowed_router_ids:
+            return None
+        joined = "|".join(str(rid) for rid in allowed_router_ids)
+        label_parts.append(f'router_id=~"{joined}"')
+    return ",".join(label_parts)
+
+
 async def _query_prometheus_layer2(
     tenant_id: uuid.UUID,
     router_id: uuid.UUID | None,
@@ -817,6 +877,8 @@ async def _query_prometheus_layer2(
     window_seconds: int,
     step_seconds: int,
     http_client_factory: Callable[[], Any] | None,
+    *,
+    allowed_router_ids: list[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     base_url = (settings.ROSGRID_PROMETHEUS_QUERY_URL or "").strip().rstrip("/")
     if not base_url:
@@ -830,19 +892,18 @@ async def _query_prometheus_layer2(
     if not selected_keys:
         return {"status": "SKIPPED_FOR_SLA_ONLY", "series": {}}
 
+    selector = _build_prom_selector(tenant_id, router_id, allowed_router_ids)
+    if selector is None:
+        return {"status": "NO_AUTHORIZED_ROUTERS", "series": {}}
+
     now_epoch = int(datetime.now(UTC).timestamp())
     start_epoch = now_epoch - window_seconds
     headers: dict[str, str] = {}
     if settings.ROSGRID_PROMETHEUS_QUERY_TOKEN:
         headers["Authorization"] = f"Bearer {settings.ROSGRID_PROMETHEUS_QUERY_TOKEN}"
 
-    label_parts = [f'tenant_id="{tenant_id}"']
-    if router_id is not None:
-        label_parts.append(f'router_id="{router_id}"')
-    selector = ",".join(label_parts)
-
     series_out: dict[str, Any] = {}
-    client_cm = http_client_factory() if http_client_factory else httpx.AsyncClient(timeout=5.0)
+    client_cm = http_client_factory() if http_client_factory else httpx.AsyncClient(timeout=5.0, follow_redirects=False)
     try:
         async with client_cm as client:
             for key in selected_keys:
@@ -860,6 +921,21 @@ async def _query_prometheus_layer2(
         logger.debug("Consulta opcional Prometheus degradada: %s", exc)
         return {"status": "UNAVAILABLE", "series": series_out}
     return {"status": "OK", "series": series_out}
+
+
+async def _load_authorized_router_ids_for_prom(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], router_id: uuid.UUID | None
+) -> list[uuid.UUID] | None:
+    if router_id is not None or not should_filter_user_routers(claims):
+        return None
+    if not (settings.ROSGRID_PROMETHEUS_QUERY_URL or "").strip():
+        return None
+    stmt = select(UserRouterPermission.router_id).where(
+        UserRouterPermission.tenant_id == tenant_id,
+        UserRouterPermission.user_id == user_id,
+        UserRouterPermission.can_read.is_(True),
+    )
+    return list((await db.execute(stmt)).scalars().all())
 
 
 async def handle_query_historical_metrics(
@@ -896,8 +972,15 @@ async def handle_query_historical_metrics(
 
     sla_history = await _query_sla_history_layer1(db, tenant_id, user_id, claims, router_id, cutoff)
     keydb_state = await _fetch_keydb_current_state(tenant_id, router_id, redis_factory)
+    allowed_prom_rids = await _load_authorized_router_ids_for_prom(db, tenant_id, user_id, claims, router_id)
     prometheus_data = await _query_prometheus_layer2(
-        tenant_id, router_id, metric, window_secs, step_secs, http_client_factory
+        tenant_id,
+        router_id,
+        metric,
+        window_secs,
+        step_secs,
+        http_client_factory,
+        allowed_router_ids=allowed_prom_rids,
     )
     return {
         "router_id": str(router_id) if router_id else None,

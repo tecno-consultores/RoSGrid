@@ -16,6 +16,9 @@ MCP_FORBIDDEN_ROS_PATHS: tuple[str, ...] = (
     "user",
     "certificate",
     "file",
+    "snmp/community",
+    "container/envs",
+    "ip/ipsec/key",
     "system/script",
     "system/scheduler",
     "system/license",
@@ -25,12 +28,20 @@ MCP_FORBIDDEN_ROS_PATHS: tuple[str, ...] = (
     "system/backup",
     "system/package",
     "system/routerboard/settings",
+    "disk/format-drive",
     "ip/ssh",
     "ip/cloud",
     "ip/service",
     "tool/fetch",
     "tool/sniffer",
     "tool/e-mail",
+    "tool/user-manager",
+    "tool/sms",
+    "tool/bandwidth-test",
+    "tool/flood-ping",
+    "tool/traffic-generator",
+    "tool/mac-scan",
+    "tool/ping-speed",
     "import",
     "export",
     "console",
@@ -68,7 +79,39 @@ _FORBIDDEN_ACTION_SEGMENTS: frozenset[str] = frozenset(
         "downgrade",
         "reboot",
         "shutdown",
+        "flush",
+        "clear",
+        "start",
+        "stop",
+        "kill",
+        "disconnect",
+        "reconnect",
+        "send",
+        "sign",
+        "release",
+        "renew",
+        "cancel",
+        "make-static",
+        "reset-counters",
+        "force-update",
+        "check-for-updates",
+        "format-drive",
     }
+)
+
+_FORBIDDEN_ACTION_PREFIXES: tuple[str, ...] = (
+    "add-",
+    "set-",
+    "remove-",
+    "delete-",
+    "reset-",
+    "clear-",
+    "flush-",
+    "enable-",
+    "disable-",
+    "format-",
+    "import-",
+    "export-",
 )
 
 _ROS_PATH_REGEX = re.compile(r"^[a-z0-9-]+(?:/[a-z0-9-]+)*$")
@@ -79,25 +122,23 @@ _ROS_SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
     "password",
     "passphrase",
     "secret",
-    "private-key",
     "private_key",
-    "preshared-key",
     "preshared_key",
-    "pre-shared-key",
-    "tcp-md5-key",
+    "pre_shared_key",
     "tcp_md5_key",
-    "auth-key",
     "auth_key",
-    "encryption-key",
     "encryption_key",
-    "wpa-pre-shared-key",
-    "wpa2-pre-shared-key",
-    "wpa-key",
+    "wpa_pre_shared_key",
+    "wpa2_pre_shared_key",
     "wpa_key",
-    "api-key",
     "api_key",
-    "master-key",
     "master_key",
+    "shared_key",
+    "signing_key",
+    "md5_key",
+    "hmac_key",
+    "tls_key",
+    "ssh_key",
     "psk",
     "token",
     "community",
@@ -108,7 +149,7 @@ _ROS_SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
 
 def is_ros_sensitive_key(key: str) -> bool:
     """Detecta claves RouterOS v7 (con guion o guion bajo) que contienen credenciales o secretos."""
-    norm = unicodedata.normalize("NFKC", str(key)).strip().lower()
+    norm = unicodedata.normalize("NFKC", str(key)).strip().lower().replace("-", "_")
     return any(sub in norm for sub in _ROS_SENSITIVE_SUBSTRINGS)
 
 
@@ -150,6 +191,10 @@ def _is_forbidden_ros_path(clean_path: str) -> bool:
     return False
 
 
+def _has_forbidden_action_segment(segments: list[str]) -> bool:
+    return any(seg in _FORBIDDEN_ACTION_SEGMENTS or seg.startswith(_FORBIDDEN_ACTION_PREFIXES) for seg in segments)
+
+
 def validate_mcp_readonly_ros_path(raw_path: str) -> str:
     """Valida y normaliza una ruta RouterOS v7 de solo lectura bloqueando traversal y rutas prohibidas."""
     clean = _decode_and_normalize_path(raw_path)
@@ -161,7 +206,7 @@ def validate_mcp_readonly_ros_path(raw_path: str) -> str:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="ros_path no debe incluir prefijo 'rest/'",
         )
-    if segments[-1] == "print" and len(segments) > 1:
+    while len(segments) > 1 and segments[-1] == "print":
         segments = segments[:-1]
     normalized = "/".join(segments)
     if not _ROS_PATH_REGEX.fullmatch(normalized):
@@ -169,7 +214,7 @@ def validate_mcp_readonly_ros_path(raw_path: str) -> str:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="ros_path solo admite segmentos ASCII alfanuméricos minúsculos y guiones",
         )
-    if segments[-1] in _FORBIDDEN_ACTION_SEGMENTS or _is_forbidden_ros_path(normalized):
+    if _has_forbidden_action_segment(segments) or _is_forbidden_ros_path(normalized):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Ruta RouterOS prohibida por política Zero-Trust MCP: /{normalized}",
@@ -193,7 +238,12 @@ def validate_proplist(raw_proplist: Any) -> list[str] | None:
         )
     cleaned: list[str] = []
     for raw_token in raw_proplist:
-        token = unicodedata.normalize("NFKC", str(raw_token)).strip()
+        if not isinstance(raw_token, str):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cada atributo .proplist debe ser una cadena de texto",
+            )
+        token = unicodedata.normalize("NFKC", raw_token).strip()
         if not _PROPLIST_TOKEN_REGEX.fullmatch(token):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -219,11 +269,11 @@ def _validate_filter_pair(raw_key: Any, raw_val: Any) -> str:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Valor de filtro inválido para '{key}'",
         )
-    return f"?{key}={val_str}"
+    return f"{key}={val_str}"
 
 
 def build_ros_print_query(filters: Any) -> list[str]:
-    """Construye el arreglo .query de RouterOS /print a partir de un dict de filtros seguros."""
+    """Construye la pila RPN .query compatible con POST /rest/<path>/print de RouterOS v7."""
     if filters is None:
         return []
     if not isinstance(filters, dict):
@@ -239,7 +289,7 @@ def build_ros_print_query(filters: Any) -> list[str]:
     terms = [_validate_filter_pair(k, v) for k, v in filters.items()]
     if len(terms) > 1:
         for _ in range(len(terms) - 1):
-            terms.append("?#&")
+            terms.append("#&")
     return terms
 
 
@@ -247,6 +297,11 @@ def clamp_readonly_limit(raw_limit: Any, *, default: int = 50, maximum: int = 10
     """Valida y acota el parámetro limit para evitar respuestas masivas."""
     if raw_limit is None:
         return default
+    if isinstance(raw_limit, bool):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="limit debe ser un número entero",
+        )
     try:
         parsed = int(raw_limit)
     except (ValueError, TypeError) as exc:

@@ -3,6 +3,7 @@
 
 """Endpoint MCP Protegido (/api/v1/mcp JSON-RPC 2.0 Streamable HTTP) para agentes IA."""
 
+import ipaddress
 import logging
 import uuid
 from typing import Any
@@ -302,7 +303,11 @@ async def _handle_check_sfp(
         results = [await _monitor_single_sfp(client, name) for name in sfp_names]
     finally:
         await client.close()
-    alerts = [r for r in results if r["optical_status"] not in {"OPTIMAL"}]
+    alerts = [
+        r
+        for r in results
+        if r["optical_status"] != "OPTIMAL" or r.get("sfp_rx_loss") is True or r.get("sfp_tx_fault") is True
+    ]
     return {
         "router_id": str(router_id),
         "auto_discovered": True,
@@ -335,22 +340,60 @@ async def _handle_inspect_routing(
     }
 
 
+def _validate_ros_diag_token(raw_val: Any, field_name: str) -> str:
+    clean = str(raw_val).strip()
+    if not clean or len(clean) > 64 or any(ch in clean for ch in ("\x00", "\r", "\n", " ", "\t")):
+        raise HTTPException(status_code=422, detail=f"{field_name} inválido")
+    return clean
+
+
+def _validate_ip_family_consistency(target: str, src_addr: str | None, ip_ver: str | None) -> None:
+    if ip_ver is None:
+        return
+    expected_version = 4 if ip_ver == "ipv4" else 6
+    for label, candidate in (("target", target), ("src_address", src_addr)):
+        if not candidate:
+            continue
+        try:
+            ip_obj = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if ip_obj.version != expected_version:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{label} '{candidate}' no coincide con ip_version='{ip_ver}'",
+            )
+
+
 def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[str, Any]) -> dict[str, Any]:
     body: dict[str, Any] = {"address": target, "count": str(cnt)}
     if args.get("vrf"):
-        body["routing-table"] = str(args["vrf"]).strip()
+        body["vrf"] = _validate_ros_diag_token(args["vrf"], "vrf")
+    src_addr: str | None = None
     if args.get("src_address"):
-        body["src-address"] = str(args["src_address"]).strip()
+        src_addr = str(args["src_address"]).strip()
+        try:
+            ipaddress.ip_address(src_addr)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"src_address inválido: {src_addr}") from exc
+        body["src-address"] = src_addr
     if args.get("interface"):
-        body["interface"] = str(args["interface"]).strip()
+        body["interface"] = _validate_ros_diag_token(args["interface"], "interface")
     if args.get("size") is not None:
+        if isinstance(args["size"], bool):
+            raise HTTPException(status_code=422, detail="size debe ser un número entero")
         size = int(args["size"])
         if size < 28 or size > 1500:
             raise HTTPException(status_code=422, detail="size debe estar entre 28 y 1500 bytes")
         body["size"] = str(size)
     if args.get("do_not_fragment") is not None:
-        body["do-not-fragment"] = "yes" if bool(args["do_not_fragment"]) else "no"
+        if bool(args["do_not_fragment"]):
+            body["do-not-fragment"] = "yes"
+        elif diag_tool == "ping":
+            body["do-not-fragment"] = "no"
     if diag_tool == "traceroute" and args.get("max_hops") is not None:
+        if isinstance(args["max_hops"], bool):
+            raise HTTPException(status_code=422, detail="max_hops debe ser un número entero")
         max_hops = int(args["max_hops"])
         if max_hops < 1 or max_hops > 30:
             raise HTTPException(status_code=422, detail="max_hops debe estar entre 1 y 30")
@@ -359,7 +402,7 @@ def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[s
         ip_ver = str(args["ip_version"]).strip().lower()
         if ip_ver not in {"ipv4", "ipv6"}:
             raise HTTPException(status_code=422, detail="ip_version debe ser 'ipv4' o 'ipv6'")
-        body["ip-version"] = ip_ver
+        _validate_ip_family_consistency(target, src_addr, ip_ver)
     return body
 
 
@@ -626,21 +669,30 @@ async def _handle_get_recent_syslog(
         "events": filtered,
     }
     if include_local:
-        _, client = await get_router_and_client(rid, claims, db)
         try:
-            raw_local = await client.get("/log") or []
-        finally:
-            await client.close()
-        local_norm = _normalize_router_local_log(raw_local, limit=limit)
-        local_filtered = _filter_syslog_events(
-            local_norm,
-            severity_min=str(severity_min) if severity_min else None,
-            topic_contains=str(topic_contains) if topic_contains else None,
-            search_text=str(search_text) if search_text else None,
-            since_minutes=None,
-        )
-        response["router_local_events_count"] = len(local_filtered)
-        response["router_local_events"] = local_filtered
+            _, client = await get_router_and_client(rid, claims, db)
+            try:
+                raw_local = await client.get("/log") or []
+            finally:
+                await client.close()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.debug("Lectura /rest/log degradada en router %s: %s", rid, exc)
+            response["router_local_events_count"] = 0
+            response["router_local_events"] = []
+            response["router_local_log_error"] = "Router inaccesible para lectura de /rest/log"
+        else:
+            local_norm = _normalize_router_local_log(raw_local, limit=limit)
+            local_filtered = _filter_syslog_events(
+                local_norm,
+                severity_min=str(severity_min) if severity_min else None,
+                topic_contains=str(topic_contains) if topic_contains else None,
+                search_text=str(search_text) if search_text else None,
+                since_minutes=None,
+            )
+            response["router_local_events_count"] = len(local_filtered)
+            response["router_local_events"] = local_filtered
     return response
 
 
@@ -812,6 +864,7 @@ async def _handle_query_historical_metrics(
 async def _load_resource_l2_topology(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any]
 ) -> dict[str, Any]:
+    await verify_mcp_feature_flag(db, tenant_id, "l2_topology_enabled")
     return await _handle_get_l2_topology(db, tenant_id, user_id, claims, {"refresh": False})
 
 

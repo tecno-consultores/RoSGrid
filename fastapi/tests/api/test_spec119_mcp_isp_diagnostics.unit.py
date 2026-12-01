@@ -305,7 +305,9 @@ async def test_phase1_sfp_autodiscovery_live_diag_vrf_and_syslog_local(spec119_c
                 "ip_version": "ipv4",
             },
         )
-    assert ping_res["parameters"]["routing-table"] == "vrf-isp"
+    assert ping_res["parameters"]["vrf"] == "vrf-isp"
+    assert "routing-table" not in ping_res["parameters"]
+    assert "ip-version" not in ping_res["parameters"]
     assert ping_res["parameters"]["do-not-fragment"] == "yes"
     assert ping_res["summary"]["received"] == 2
 
@@ -564,16 +566,20 @@ def test_phase2_readonly_zero_trust_path_guard_and_redaction() -> None:
     audit_sanitized = sanitize_sensitive_data({"tcp-md5-key": "sec1", "passphrase": "sec2", "preshared-key": "sec3"})
     assert audit_sanitized == {"tcp-md5-key": "[REDACTED]", "passphrase": "[REDACTED]", "preshared-key": "[REDACTED]"}
 
-    # Proplist & query builders
+    # Proplist & query builders (sintaxis REST RouterOS v7 sin prefijo '?')
     assert validate_proplist(["name", "dst-address"]) == ["name", "dst-address"]
     assert build_ros_print_query({"active": True, "routing-table": "main"}) == [
-        "?active=true",
-        "?routing-table=main",
-        "?#&",
+        "active=true",
+        "routing-table=main",
+        "#&",
     ]
     assert clamp_readonly_limit(None, default=50, maximum=100) == 50
     with pytest.raises(HTTPException):
         validate_proplist(["bad;token"])
+    with pytest.raises(HTTPException):
+        validate_proplist([123])
+    with pytest.raises(HTTPException):
+        clamp_readonly_limit(True, default=50, maximum=100)
     with pytest.raises(HTTPException):
         clamp_readonly_limit(500, default=50, maximum=100)
 
@@ -750,7 +756,11 @@ async def test_phase2_tools_28_to_31_execution_and_negative_invariants(spec119_c
         routing_protocol="OSPF",
         status="ACTIVE",
     )
-    db.execute.side_effect = [_make_scalars_result([tenant_ok], tenant_ok), _make_scalars_result([tun])]
+    db.execute.side_effect = [
+        _make_scalars_result([tenant_ok], tenant_ok),
+        _make_scalars_result([spec119_ctx["router"]], spec119_ctx["router"]),
+        _make_scalars_result([tun]),
+    ]
     client.get.side_effect = [[{"public-key": "pub", "preshared-key": "wg_psk"}], [{"remote-address": "1.2.3.4"}]]
     with patch("src.api.v1.mcp.get_router_and_client", return_value=(spec119_ctx["router"], client)):
         sdwan_res = await api_mcp._handle_inspect_isp_services(
@@ -1133,6 +1143,9 @@ async def test_phase4_prompts_resources_audit_and_rate_limit(spec119_ctx: dict[s
             return _make_scalars_result([spec119_ctx["router"]])
         if "FROM maintenance_windows" in stmt_text:
             return _make_scalars_result([])
+        if "FROM tenants" in stmt_text:
+            tenant_enabled = Tenant(id=tid, name="ISP", slug="isp", l2_topology_enabled=True)
+            return _make_scalars_result([tenant_enabled], tenant_enabled)
         return _make_scalars_result([spec119_ctx["user"]], spec119_ctx["user"])
 
     db.execute.side_effect = _route_db_execute
@@ -1409,3 +1422,369 @@ async def test_spec119_additional_edge_and_rls_branches(spec119_ctx: dict[str, A
     assert inv_res is not None
     topo_default = await read_mcp_resource(RESOURCE_URI_TOPOLOGY, db, tid, uid, restricted_claims)
     assert topo_default is not None
+
+
+@pytest.mark.asyncio
+async def test_spec119_review_regressions_ros7_security_and_rbac(spec119_ctx: dict[str, Any]) -> None:
+    """Regresiones críticas de auditoría: REST .query/.proplist, vrf v7, RTT compuesto, RBAC y anti-fugas."""
+    tid, uid, rid = spec119_ctx["tid"], spec119_ctx["uid"], spec119_ctx["rid"]
+    restricted_claims = {**spec119_ctx["claims"], "all_r": False}
+
+    # 1. Catálogo compacto en wire JSON (Re-plan if #3: ~13.9 KB vs 23.3 KB previos)
+    catalog_wire_bytes = len(
+        json.dumps(api_mcp.MCP_TOOLS_CATALOG, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
+    assert len(api_mcp.MCP_TOOLS_CATALOG) == 36
+    assert catalog_wire_bytes < 14500, f"Catálogo MCP excede presupuesto compacto wire JSON: {catalog_wire_bytes} B"
+
+    # 2. RouterOS v7 REST .query sin '?' y .proplist realmente enviados en execute_readonly_ros_query
+    client = AsyncMock()
+    client.post.return_value = [
+        {"name": "nat1", "chain": "dstnat", "pre_shared_key": "sec", "wpa2_pre_shared_key": "s2"}
+    ]
+    q_res = await execute_readonly_ros_query(
+        client,
+        "ip/firewall/nat",
+        filters={"chain": "dstnat", "action": "accept"},
+        proplist=["name", "chain"],
+        limit=10,
+    )
+    client.post.assert_awaited_once_with(
+        "ip/firewall/nat/print",
+        {".query": ["chain=dstnat", "action=accept", "#&"], ".proplist": ["name", "chain"]},
+    )
+    assert q_res["items"][0]["pre_shared_key"] == "[REDACTED]"
+    assert q_res["items"][0]["wpa2_pre_shared_key"] == "[REDACTED]"
+
+    # 3. Denylist ampliada (secret stores / DoS tools / multi-print / verbos mutantes) + NFKC/double-encoding
+    for forbidden_path in (
+        "snmp/community",
+        "container/envs",
+        "ip/ipsec/key",
+        "tool/user-manager",
+        "tool/sms",
+        "tool/bandwidth-test",
+        "tool/flood-ping",
+        "tool/traffic-generator",
+        "ip/firewall/filter/add/print/print",
+        "ip/firewall/filter/reset-counters",
+        "ip/dhcp-server/lease/make-static",
+        "ip/dns/cache/flush",
+        "\uff55\uff53\uff45\uff52",  # fullwidth 'user'
+    ):
+        with pytest.raises(HTTPException) as exc_forb:
+            validate_mcp_readonly_ros_path(forbidden_path)
+        assert exc_forb.value.status_code == 403, f"No bloqueó {forbidden_path}"
+
+    for bad_enc in ("%252e%252e/user", ""):
+        with pytest.raises(HTTPException) as exc_enc:
+            validate_mcp_readonly_ros_path(bad_enc)
+        assert exc_enc.value.status_code in (400, 422)
+
+    # Paridad audit.py con community, psk y guiones bajos
+    audit_redacted = sanitize_sensitive_data(
+        {"community": "secret-ro", "psk": "abc", "tcp_md5_key": "k1", "pre_shared_key": "k2"}
+    )
+    assert audit_redacted == {
+        "community": "[REDACTED]",
+        "psk": "[REDACTED]",
+        "tcp_md5_key": "[REDACTED]",
+        "pre_shared_key": "[REDACTED]",
+    }
+
+    # 4. RTT compuesto RouterOS v7 ('1ms234us', '<1ms', '1s250ms') + pings acumulativos con fallos y NaN óptico
+    assert parse_ros_rtt_ms("1ms234us") == 1.234
+    assert parse_ros_rtt_ms("12ms450us") == 12.45
+    assert parse_ros_rtt_ms("1s250ms") == 1250.0
+    assert parse_ros_rtt_ms("<1ms") == 1.0
+    assert parse_ros_rtt_ms(float("nan")) is None
+    assert parse_ros_rtt_ms(float("inf")) is None
+    assert classify_optical_rx(float("nan")) == "NO_SIGNAL_OR_UNSUPPORTED"
+    assert classify_optical_rx(float("inf")) == "NO_SIGNAL_OR_UNSUPPORTED"
+    assert parse_sfp_monitor_entry("sfp1", {"sfp-rx-power": "NaN", "sfp-temperature": "inf"})["optical_status"] == (
+        "NO_SIGNAL_OR_UNSUPPORTED"
+    )
+
+    real_ros7_ping = [
+        {"seq": "0", "time": "12ms345us", "sent": "1", "received": "1", "avg-rtt": "12ms345us"},
+        {"seq": "1", "status": "timeout", "sent": "2", "received": "1", "avg-rtt": "12ms345us"},
+        {"seq": "2", "status": "fragmentation needed and DF set", "sent": "3", "received": "1", "avg-rtt": "12ms345us"},
+    ]
+    ping_sum = summarize_ping_results(real_ros7_ping, sent_expected=3)
+    assert ping_sum["sent"] == 3
+    assert ping_sum["received"] == 1
+    assert ping_sum["packet_loss_pct"] == 66.67
+    assert ping_sum["min_rtt_ms"] == 12.345
+    assert ping_sum["avg_rtt_ms"] == 12.345
+    assert ping_sum["max_rtt_ms"] == 12.345
+
+    # SFP alerts_count detecta sfp_rx_loss=True aunque optical_status sea OPTIMAL
+    db = AsyncMock()
+    client.get.return_value = [{"name": "sfp1"}]
+    client.post.side_effect = [[{"sfp-rx-power": "-15.0 dBm", "sfp-rx-loss": "true"}]]
+    with patch("src.api.v1.mcp.get_router_and_client", return_value=(spec119_ctx["router"], client)):
+        sfp_los = await api_mcp._handle_check_sfp(db, tid, uid, spec119_ctx["claims"], {"router_id": str(rid)})
+    assert sfp_los["alerts_count"] == 1
+
+    # 5. Live diagnostic validaciones: src_address inválido, vrf CRLF, mismatch ipv4/ipv6, bool size
+    for bad_diag in (
+        {"router_id": str(rid), "tool": "ping", "target": "1.1.1.1", "src_address": "not-an-ip"},
+        {"router_id": str(rid), "tool": "ping", "target": "1.1.1.1", "vrf": "vrf bad\n"},
+        {"router_id": str(rid), "tool": "ping", "target": "1.1.1.1", "ip_version": "ipv6"},
+        {"router_id": str(rid), "tool": "ping", "target": "1.1.1.1", "size": True},
+        {"router_id": str(rid), "tool": "traceroute", "target": "1.1.1.1", "max_hops": True},
+    ):
+        with pytest.raises(HTTPException) as exc_ld:
+            await api_mcp._handle_live_diagnostic(db, tid, uid, spec119_ctx["claims"], bad_diag)
+        assert exc_ld.value.status_code == 422
+
+    # 6. Syslog con include_router_local_log=True degrada limpiamente si router está caído
+    db.execute.return_value = _make_scalars_result([spec119_ctx["router"]], spec119_ctx["router"])
+    ring_ev = SyslogEvent(
+        timestamp=datetime.now(UTC),
+        facility="daemon",
+        severity="error",
+        topics="bgp,error",
+        message="BGP peer lost",
+        is_critical=True,
+        raw="raw",
+    )
+    with (
+        patch("src.api.v1.mcp.get_router_syslog_events", AsyncMock(return_value=[ring_ev])),
+        patch("src.api.v1.mcp.get_router_and_client", AsyncMock(side_effect=RuntimeError("router offline"))),
+    ):
+        sys_deg = await api_mcp._handle_get_recent_syslog(
+            db, tid, uid, spec119_ctx["claims"], {"router_id": str(rid), "include_router_local_log": True}
+        )
+    assert sys_deg["total_events"] == 1
+    assert sys_deg["router_local_events"] == []
+    assert "router_local_log_error" in sys_deg
+
+    # 7. Resource rosgrid://tenant/topology/l2 exige l2_topology_enabled (403 si deshabilitado)
+    tenant_no_l2 = Tenant(id=tid, name="NoL2", slug="nol2", l2_topology_enabled=False)
+    db.execute.return_value = _make_scalars_result([tenant_no_l2], tenant_no_l2)
+    with pytest.raises(HTTPException) as exc_l2_res:
+        await api_mcp._load_resource_l2_topology(db, tid, uid, spec119_ctx["claims"])
+    assert exc_l2_res.value.status_code == 403
+
+    # 8. SD-WAN scope con all_r=False y router_id=None aplica filtro UserRouterPermission en SQL
+    executed_sql: list[str] = []
+
+    async def _capture_exec(stmt: Any, *_a: Any, **_kw: Any) -> MagicMock:
+        executed_sql.append(str(stmt))
+        if "FROM tenants" in str(stmt):
+            t_ok = Tenant(id=tid, name="ISP", slug="isp", sdwan_orchestrator_enabled=True)
+            return _make_scalars_result([t_ok], t_ok)
+        return _make_scalars_result([])
+
+    db.execute.side_effect = _capture_exec
+    await api_mcp._handle_inspect_isp_services(db, tid, uid, restricted_claims, {"scope": "sdwan_tunnels"})
+    assert any("user_router_permissions" in sql for sql in executed_sql)
+
+    # 9. #35 Queue matching exacto (10.0.0.1 NO debe coincidir con 10.0.0.100/32 ni q-juan.perez)
+    from src.services.mcp_tools.tier3_diagnostics import _match_subscriber_bras_artifacts
+
+    sub_exact = SubscriberDevice(id=uuid.uuid4(), tenant_id=tid, router_id=rid, endpoint_identifier="juan")
+    sub_exact.assigned_ipv4 = "10.0.0.1"
+    bras_exact = _match_subscriber_bras_artifacts(
+        sub_exact,
+        ppp_active=[],
+        dhcp_leases=[],
+        arp_entries=[],
+        addr_list=[],
+        queues=[
+            {"name": "q-juan.perez", "target": "10.0.0.100/32", "dropped": "99/0"},
+            {"name": "q-juan", "target": "10.0.0.1/32", "dropped": "0/0"},
+        ],
+    )
+    assert bras_exact["qos_queue"] is not None
+    assert bras_exact["qos_queue"]["name"] == "q-juan"
+
+    # #35 target_ip inválido -> 422
+    with pytest.raises(HTTPException) as exc_bad_ip:
+        await api_mcp._handle_trace_subscriber_path(db, tid, uid, spec119_ctx["claims"], {"target_ip": "not-an-ip"})
+    assert exc_bad_ip.value.status_code == 422
+
+    # 10. #36 Prometheus con all_r=False y router_id=None filtra por router_id=~"..." o NO_AUTHORIZED_ROUTERS
+    captured_prom_queries: list[str] = []
+    fake_prom_resp = MagicMock()
+    fake_prom_resp.status_code = 200
+    fake_prom_resp.json.return_value = {"data": {"result": [{"values": [[1700000000, "25"]]}]}}
+
+    async def _prom_get(_url: str, *, params: dict[str, Any], headers: dict[str, str]) -> MagicMock:
+        captured_prom_queries.append(str(params["query"]))
+        assert headers.get("Authorization") == "Bearer prom-tok-123"
+        return fake_prom_resp
+
+    fake_prom_cm = AsyncMock()
+    fake_prom_cm.__aenter__.return_value.get.side_effect = _prom_get
+
+    db.execute.side_effect = [_make_scalars_result([]), _make_scalars_result([rid])]
+    with (
+        patch.object(settings, "ROSGRID_PROMETHEUS_QUERY_URL", "https://prom.example.net"),
+        patch.object(settings, "ROSGRID_PROMETHEUS_QUERY_TOKEN", "prom-tok-123"),
+        patch("src.services.mcp_tools.tier3_diagnostics.is_safe_outbound_url_async", AsyncMock(return_value=True)),
+    ):
+        hist_scoped = await handle_query_historical_metrics(
+            db,
+            tid,
+            uid,
+            restricted_claims,
+            {"window": "1h", "metric": "cpu"},
+            http_client_factory=lambda: fake_prom_cm,
+        )
+    assert hist_scoped["prometheus"]["status"] == "OK"
+    assert f'router_id=~"{rid}"' in captured_prom_queries[0]
+
+    # Sin routers autorizados -> NO_AUTHORIZED_ROUTERS sin invocar Prometheus
+    db.execute.side_effect = [_make_scalars_result([]), _make_scalars_result([])]
+    with (
+        patch.object(settings, "ROSGRID_PROMETHEUS_QUERY_URL", "https://prom.example.net"),
+        patch("src.services.mcp_tools.tier3_diagnostics.is_safe_outbound_url_async", AsyncMock(return_value=True)),
+    ):
+        hist_none = await handle_query_historical_metrics(
+            db, tid, uid, restricted_claims, {"window": "1h", "metric": "cpu"}
+        )
+    assert hist_none["prometheus"]["status"] == "NO_AUTHORIZED_ROUTERS"
+
+
+@pytest.mark.asyncio
+async def test_spec119_tier3_degradation_and_branch_coverage(spec119_ctx: dict[str, Any]) -> None:
+    """Cubre ramas defensivas y degradaciones parciales de tier3_diagnostics.py."""
+    from src.services.mcp_tools.tier3_diagnostics import (
+        _build_subscriber_diagnosis,
+        _collect_triage_findings,
+        _correlate_nap_pon_neighbors,
+        _decode_redis_hash,
+        _fetch_inactive_routes,
+        _fetch_keydb_current_state,
+        _fetch_radius_health,
+        _parse_cpu_cores,
+        _parse_profile_usage,
+        _run_bounded_tool_profile,
+        _run_optional_dns_lookup,
+        _summarize_prom_series,
+    )
+
+    tid, rid = spec119_ctx["tid"], spec119_ctx["rid"]
+
+    cores, max_c, sat = _parse_cpu_cores(["bad", {"cpu": "cpu0", "load": 45, "irq": 3}])
+    assert len(cores) == 1 and max_c == 45 and sat is False
+    assert _parse_profile_usage({"usage": "not-a-float"}) == 0.0
+
+    bad_client = AsyncMock()
+    bad_client.post.side_effect = RuntimeError("ros err")
+    top, reason = await _run_bounded_tool_profile(
+        bad_client, cpu_load=20, include_profile=True, duration_seconds=2, force_on_high_cpu=False
+    )
+    assert top == [] and reason == "TOOL_PROFILE_UNAVAILABLE"
+
+    assert await _fetch_inactive_routes(bad_client, "ip/route", 10) == []
+    bad_client.post.side_effect = None
+    bad_client.post.return_value = {"unexpected": "dict"}
+    assert await _fetch_inactive_routes(bad_client, "ip/route", 10) == []
+
+    # _fetch_inactive_routes envía ".query": ["active=false"] (sin '?')
+    bad_client.post.return_value = [{"dst-address": "0.0.0.0/0", "active": "false"}]
+    inact = await _fetch_inactive_routes(bad_client, "ip/route", 10)
+    assert len(inact) == 1
+    assert bad_client.post.call_args.args[1][".query"] == ["active=false"]
+
+    # RADIUS monitor dict + excepción
+    rad_client = AsyncMock()
+    rad_client.get.return_value = [{".id": "*1", "secret": "s"}]
+    rad_client.post.return_value = {"timeouts": "3", "bad-replies": "1"}
+    r_dict = await _fetch_radius_health(rad_client)
+    assert r_dict["total_timeouts"] == 3 and r_dict["total_bad_replies"] == 1
+    rad_client.post.side_effect = RuntimeError("no monitor")
+    r_err = await _fetch_radius_health(rad_client)
+    assert r_err["monitor_stats"] == []
+
+    # DNS lookup error y dominio inválido
+    dns_err = await _run_optional_dns_lookup(rad_client, "example.com")
+    assert dns_err is not None and dns_err["resolved"] is False
+    with pytest.raises(HTTPException):
+        await _run_optional_dns_lookup(rad_client, "bad domain!")
+
+    # _collect_triage_findings WARNING y CRITICAL branches
+    sev_cpu_w, f_w = _collect_triage_findings(
+        80,
+        False,
+        [],
+        {"bgp_down": [], "ospf_degraded": [], "bfd_down": []},
+        {"status": "OPTIMAL", "utilization_pct": 10},
+        [],
+    )
+    assert sev_cpu_w == "WARNING" and f_w
+    sev_ct_c, _ = _collect_triage_findings(
+        20,
+        False,
+        [],
+        {"bgp_down": [], "ospf_degraded": [], "bfd_down": []},
+        {"status": "CRITICAL", "utilization_pct": 95},
+        [],
+    )
+    assert sev_ct_c == "CRITICAL"
+    sev_ct_w, _ = _collect_triage_findings(
+        20,
+        False,
+        [{"name": "e1"}],
+        {"bgp_down": [], "ospf_degraded": [], "bfd_down": []},
+        {"status": "WARNING", "utilization_pct": 80},
+        [{"name": "q1"}],
+    )
+    assert sev_ct_w == "WARNING"
+    sev_q_w, _ = _collect_triage_findings(
+        20,
+        False,
+        [],
+        {"bgp_down": [], "ospf_degraded": [], "bfd_down": []},
+        {"status": "OPTIMAL", "utilization_pct": 10},
+        [{"name": "q1"}],
+    )
+    assert sev_q_w == "WARNING"
+
+    # _correlate_nap_pon_neighbors ramas optical_box str, pon_port y NONE
+    db = AsyncMock()
+    db.execute.return_value = _make_scalars_result(
+        [SubscriberDevice(id=uuid.uuid4(), tenant_id=tid, router_id=rid, last_reachability_status="ONLINE")]
+    )
+    sub_box_str = SubscriberDevice(
+        id=uuid.uuid4(), tenant_id=tid, router_id=rid, optical_box="NAP-STR", last_reachability_status="ONLINE"
+    )
+    c_box = await _correlate_nap_pon_neighbors(db, tid, sub_box_str)
+    assert c_box["correlation_scope"] == "optical_box:NAP-STR"
+    sub_pon = SubscriberDevice(
+        id=uuid.uuid4(), tenant_id=tid, router_id=rid, pon_port="gpon-1/1", last_reachability_status="ONLINE"
+    )
+    c_pon = await _correlate_nap_pon_neighbors(db, tid, sub_pon)
+    assert c_pon["correlation_scope"] == "pon_port:gpon-1/1"
+    sub_none = SubscriberDevice(id=uuid.uuid4(), tenant_id=tid, router_id=rid, last_reachability_status="ONLINE")
+    c_none = await _correlate_nap_pon_neighbors(db, tid, sub_none)
+    assert c_none["correlation_scope"] == "NONE"
+
+    diag_ok = _build_subscriber_diagnosis(
+        sub_none,
+        {"classification": "ISOLATED_SUBSCRIBER"},
+        {"is_quarantined_aislados_tecnico": False, "ppp_session": {"name": "u"}, "dhcp_lease": None, "qos_queue": None},
+    )
+    assert diag_ok["status"] == "ONLINE_NOMINAL"
+
+    # KeyDB & Prometheus helpers edge cases
+    assert _decode_redis_hash("not-a-dict") == {}
+    bad_redis = AsyncMock()
+    bad_redis.hgetall.side_effect = RuntimeError("redis down")
+    assert await _fetch_keydb_current_state(tid, rid, lambda: bad_redis) == {}
+    assert _summarize_prom_series([])["points_count"] == 0
+    assert _summarize_prom_series(["not-dict", {"values": [[1, "bad"]]}])["points_count"] == 0
+
+    # SLA-only skip cuando Prometheus está configurado
+    db.execute.return_value = _make_scalars_result([])
+    with (
+        patch.object(settings, "ROSGRID_PROMETHEUS_QUERY_URL", "https://prom.example.net"),
+        patch("src.services.mcp_tools.tier3_diagnostics.is_safe_outbound_url_async", AsyncMock(return_value=True)),
+    ):
+        hist_sla = await handle_query_historical_metrics(
+            db, tid, spec119_ctx["uid"], spec119_ctx["claims"], {"window": "1h", "metric": "sla"}
+        )
+    assert hist_sla["prometheus"]["status"] == "SKIPPED_FOR_SLA_ONLY"

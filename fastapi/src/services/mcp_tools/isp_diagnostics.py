@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.models.core import UserRouterPermission
+from src.models.inventory import Router
 from src.models.ipam import IPAMPrefix, OpticalBox
 from src.models.operations import SdwanSpokeTunnel, SlaProbeMetric
 from src.services.mcp_tools.helpers import parse_bool_flag, should_filter_user_routers
@@ -24,7 +25,10 @@ from src.services.mcp_tools.readonly_query import (
     sanitize_ros_readonly_payload,
     validate_mcp_readonly_ros_path,
 )
-from src.services.mcp_tools.security import verify_mcp_router_permission
+from src.services.mcp_tools.security import (
+    verify_mcp_router_permission,
+    verify_tenant_resource_ownership,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -499,9 +503,19 @@ async def _inspect_scope_sdwan_tunnels(
 ) -> dict[str, Any]:
     stmt = select(SdwanSpokeTunnel).where(SdwanSpokeTunnel.tenant_id == tenant_id)
     if router_id is not None:
+        await verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
         await verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
         stmt = stmt.where(
             (SdwanSpokeTunnel.hub_router_id == router_id) | (SdwanSpokeTunnel.spoke_router_id == router_id)
+        )
+    elif should_filter_user_routers(claims):
+        perm_sub = select(UserRouterPermission.router_id).where(
+            UserRouterPermission.tenant_id == tenant_id,
+            UserRouterPermission.user_id == user_id,
+            UserRouterPermission.can_read.is_(True),
+        )
+        stmt = stmt.where(
+            (SdwanSpokeTunnel.hub_router_id.in_(perm_sub)) | (SdwanSpokeTunnel.spoke_router_id.in_(perm_sub))
         )
     tunnels = list((await db.execute(stmt.limit(limit))).scalars().all())
     result: dict[str, Any] = {

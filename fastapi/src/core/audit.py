@@ -29,31 +29,29 @@ _SENSITIVE_FIELD_SUBSTRINGS = (
     "jwt",
     "authorization",
     "api_key",
-    "api-key",
     "private_key",
-    "private-key",
     "secret_key",
-    "secret-key",
     "encryption_key",
-    "encryption-key",
     "master_key",
-    "master-key",
     "preshared_key",
-    "preshared-key",
-    "pre-shared-key",
-    "tcp-md5-key",
+    "pre_shared_key",
+    "tcp_md5_key",
     "wpa_key",
-    "wpa-key",
-    "wpa-pre-shared-key",
-    "wpa2-pre-shared-key",
+    "wpa_pre_shared_key",
+    "wpa2_pre_shared_key",
     "auth_key",
-    "auth-key",
+    "shared_key",
+    "signing_key",
+    "md5_key",
+    "hmac_key",
+    "community",
+    "psk",
     "private",
 )
 
 
 def _is_sensitive_key(key: str) -> bool:
-    lower_k = key.lower()
+    lower_k = key.lower().replace("-", "_")
     return any(sub in lower_k for sub in _SENSITIVE_FIELD_SUBSTRINGS)
 
 

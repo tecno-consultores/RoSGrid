@@ -3,6 +3,7 @@
 
 """Helpers puros de parseo, serialización y formateo para herramientas MCP."""
 
+import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -32,13 +33,16 @@ _SYSLOG_SEVERITY_RANK: dict[str, int] = {
     "emerg": 7,
 }
 
-_RTT_UNIT_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(us|ms|s)?\s*$", re.IGNORECASE)
+_RTT_UNIT_RE = re.compile(r"^\s*<?\s*([0-9]+(?:\.[0-9]+)?)\s*(us|ms|s)?\s*$", re.IGNORECASE)
+_RTT_COMPOUND_FULL_RE = re.compile(r"^\s*<?\s*(?:[0-9]+(?:\.[0-9]+)?\s*(?:us|ms|s)\s*)+$", re.IGNORECASE)
+_RTT_COMPOUND_PART_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(us|ms|s)", re.IGNORECASE)
 _RTT_CLOCK_RE = re.compile(r"^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$")
+_PING_OK_STATUSES: frozenset[str] = frozenset({"", "ok", "received"})
 
 
 def classify_optical_rx(rx_power: float | None) -> str:
     """Clasifica el nivel de recepción óptica SFP en dBm alineado con SOP-1."""
-    if rx_power is None:
+    if rx_power is None or not math.isfinite(rx_power):
         return "NO_SIGNAL_OR_UNSUPPORTED"
     if rx_power < -27.0:
         return "CRITICAL_LOW_LIGHT"
@@ -50,17 +54,18 @@ def classify_optical_rx(rx_power: float | None) -> str:
 
 
 def parse_rx_power(val: Any) -> float | None:
-    """Convierte lecturas ópticas ('-22.5 dBm') a float."""
-    if val is None:
+    """Convierte lecturas ópticas ('-22.5 dBm') a float finito."""
+    if val is None or isinstance(val, bool):
         return None
     try:
-        return float(str(val).replace("dBm", "").strip())
+        parsed = float(str(val).replace("dBm", "").strip())
     except ValueError:
         return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def parse_float_metric(val: Any, suffixes: tuple[str, ...] = ()) -> float | None:
-    """Convierte valores numéricos RouterOS con unidades ('42C', '3.3V', '14mA', '1310nm') a float."""
+    """Convierte valores numéricos RouterOS con unidades ('42C', '3.3V', '14mA', '1310nm') a float finito."""
     if val is None or isinstance(val, bool):
         return None
     raw = str(val).strip()
@@ -68,9 +73,10 @@ def parse_float_metric(val: Any, suffixes: tuple[str, ...] = ()) -> float | None
         if raw.lower().endswith(suf.lower()):
             raw = raw[: -len(suf)].strip()
     try:
-        return float(raw)
+        parsed = float(raw)
     except ValueError:
         return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def parse_bool_flag(val: Any) -> bool | None:
@@ -118,24 +124,31 @@ def parse_sfp_monitor_entry(ifname: str, data: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _unit_to_ms(num: float, unit: str) -> float:
+    low = unit.lower()
+    if low == "us":
+        return num / 1000.0
+    if low == "s":
+        return num * 1000.0
+    return num
+
+
 def parse_ros_rtt_ms(raw_rtt: Any) -> float | None:
-    """Convierte tiempos RTT de RouterOS ('2ms', '450us', '1.2ms', '00:00:00.012') a milisegundos."""
+    """Convierte tiempos RTT de RouterOS ('2ms', '1ms234us', '450us', '<1ms', '00:00:00.012') a milisegundos."""
     if raw_rtt is None or isinstance(raw_rtt, bool):
         return None
     if isinstance(raw_rtt, (int, float)):
-        return float(raw_rtt)
+        val = float(raw_rtt)
+        return round(val, 3) if math.isfinite(val) else None
     text = str(raw_rtt).strip()
     if not text:
         return None
+    if _RTT_COMPOUND_FULL_RE.match(text):
+        total_ms = sum(_unit_to_ms(float(n), u) for n, u in _RTT_COMPOUND_PART_RE.findall(text))
+        return round(total_ms, 3)
     unit_match = _RTT_UNIT_RE.match(text)
     if unit_match:
-        num = float(unit_match.group(1))
-        unit = (unit_match.group(2) or "ms").lower()
-        if unit == "us":
-            return round(num / 1000.0, 3)
-        if unit == "s":
-            return round(num * 1000.0, 3)
-        return round(num, 3)
+        return round(_unit_to_ms(float(unit_match.group(1)), unit_match.group(2) or "ms"), 3)
     clock_match = _RTT_CLOCK_RE.match(text)
     if clock_match:
         hours = int(clock_match.group(1) or 0)
@@ -145,21 +158,37 @@ def parse_ros_rtt_ms(raw_rtt: Any) -> float | None:
     return None
 
 
-def _extract_ping_entry_rtt(entry: dict[str, Any]) -> float | None:
-    for key in ("time", "avg-rtt", "rtt"):
-        parsed = parse_ros_rtt_ms(entry.get(key))
-        if parsed is not None:
-            return parsed
-    return None
+def _safe_nonneg_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(str(val).strip())
+    except ValueError:
+        return None
 
 
 def _is_ping_reply_ok(entry: dict[str, Any]) -> bool:
     status_str = str(entry.get("status") or "").strip().lower()
-    if status_str in {"timeout", "host unreachable", "net unreachable", "ttl exceeded"}:
+    if status_str not in _PING_OK_STATUSES:
         return False
-    if entry.get("received") is not None:
-        return int(entry.get("received") or 0) > 0
-    return _extract_ping_entry_rtt(entry) is not None or status_str in {"", "ok"}
+    if parse_ros_rtt_ms(entry.get("time")) is not None or parse_ros_rtt_ms(entry.get("rtt")) is not None:
+        return True
+    rec = _safe_nonneg_int(entry.get("received"))
+    if rec is not None:
+        return rec > 0
+    return status_str in {"ok", "received"} or parse_ros_rtt_ms(entry.get("avg-rtt")) is not None
+
+
+def _extract_ping_entry_rtt(entry: dict[str, Any]) -> float | None:
+    if not _is_ping_reply_ok(entry):
+        return None
+    for key in ("time", "rtt"):
+        parsed = parse_ros_rtt_ms(entry.get(key))
+        if parsed is not None:
+            return parsed
+    if entry.get("seq") is None:
+        return parse_ros_rtt_ms(entry.get("avg-rtt"))
+    return None
 
 
 def summarize_ping_results(raw: Any, sent_expected: int) -> dict[str, Any]:

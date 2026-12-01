@@ -1356,6 +1356,24 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
 
     Given path '/api/v1/mcp'
     And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z1b', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: 'snmp/community' } } }
+    When method post
+    Then status 403
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z1c', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: 'ip/firewall/filter/add/print/print' } } }
+    When method post
+    Then status 403
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z1d', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: 'ip/firewall/filter/reset-counters' } } }
+    When method post
+    Then status 403
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
     And request { jsonrpc: '2.0', id: 'z2', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: '../certificate' } } }
     When method post
     Then status 400
