@@ -119,6 +119,12 @@ from src.services.mcp_tools.helpers import (
     normalize_router_local_log as _normalize_router_local_log,
 )
 from src.services.mcp_tools.helpers import (
+    parse_bool_arg as _parse_bool_arg,
+)
+from src.services.mcp_tools.helpers import (
+    parse_int_arg as _parse_int_arg,
+)
+from src.services.mcp_tools.helpers import (
     parse_rx_power as _parse_rx_power,
 )
 from src.services.mcp_tools.helpers import (
@@ -340,17 +346,6 @@ async def _handle_inspect_routing(
     }
 
 
-def _parse_int_arg(raw_val: Any, field_name: str, default: int) -> int:
-    if raw_val is None:
-        return default
-    if isinstance(raw_val, bool):
-        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero")
-    try:
-        return int(raw_val)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero") from exc
-
-
 def _validate_ros_diag_token(raw_val: Any, field_name: str) -> str:
     clean = str(raw_val).strip()
     if not clean or len(clean) > 64 or any(ch in clean for ch in ("\x00", "\r", "\n", " ", "\t")):
@@ -396,7 +391,7 @@ def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[s
             raise HTTPException(status_code=422, detail="size debe estar entre 28 y 1500 bytes")
         body["size"] = str(size)
     if args.get("do_not_fragment") is not None:
-        if bool(args["do_not_fragment"]):
+        if _parse_bool_arg(args["do_not_fragment"], "do_not_fragment", False):
             body["do-not-fragment"] = "yes"
         elif diag_tool == "ping":
             body["do-not-fragment"] = "no"
@@ -540,7 +535,7 @@ async def _handle_query_bgp_looking_glass(
 ) -> dict[str, Any]:
     router_id = uuid.UUID(str(args["router_id"]))
     qtype = str(args.get("query_type", "route")).lower()
-    refresh = bool(args.get("refresh", False))
+    refresh = _parse_bool_arg(args.get("refresh"), "refresh", False)
     if qtype == "advertised":
         peer = str(args.get("peer_session") or args.get("peer") or "")
         return (await get_looking_glass_advertised(router_id, peer, refresh, claims, db)).model_dump(mode="json")
@@ -605,8 +600,9 @@ async def _handle_get_l2_topology(
     router_id_str = args.get("router_id")
     router_id = uuid.UUID(str(router_id_str)) if router_id_str else None
     if router_id is not None:
+        await _verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
         await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
-    topology = None if bool(args.get("refresh", False)) else await get_cached_topology(tenant_id)
+    topology = None if _parse_bool_arg(args.get("refresh"), "refresh", False) else await get_cached_topology(tenant_id)
     if not topology:
         topology = await _fetch_and_cache_live_topology(db, tenant_id)
     formatted = _format_topology_mcp_result(topology, router_id)
@@ -623,12 +619,12 @@ async def _handle_check_fleet_cves(
     router_id_str = args.get("router_id")
     if router_id_str:
         rid = uuid.UUID(str(router_id_str))
-        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
         r = (
             await db.execute(select(Router).where(Router.id == rid, Router.tenant_id == tenant_id))
         ).scalar_one_or_none()
         if not r:
             raise HTTPException(status_code=404, detail=f"Router {rid} no encontrado")
+        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
         return evaluate_router_cves(r.id, r.display_name, r.ros_version, catalog=catalog).model_dump(mode="json")
 
     fleet_stmt = select(Router).where(Router.tenant_id == tenant_id)
@@ -665,7 +661,7 @@ async def _handle_get_recent_syslog(
     severity_min = args.get("severity_min")
     topic_contains = args.get("topic_contains")
     search_text = args.get("search_text")
-    include_local = bool(args.get("include_router_local_log", False))
+    include_local = _parse_bool_arg(args.get("include_router_local_log"), "include_router_local_log", False)
 
     events = await get_router_syslog_events(tenant_id, rid, limit=limit)
     serialized = [e.model_dump(mode="json") for e in events]

@@ -1956,3 +1956,217 @@ async def test_spec119_followup_ownership_bools_dns_fallback_bras_query_and_sop_
         if agents_skill.is_file():
             assert agents_skill.read_bytes() == api_skill_bytes
             break
+
+
+@pytest.mark.asyncio
+async def test_spec119_adversarial_validation_ownership_dns_and_dynamic_pppoe_regressions() -> None:
+    """Regresiones adversariales: NaN/Inf/float/bool-string, ownership #17/#18, DNS vacío y PPPoE dinámico."""
+    import importlib.util
+    from pathlib import Path
+    from unittest.mock import patch
+
+    import src.api.v1.mcp as api_mcp
+    from src.services.mcp_tools.docs_tools import (
+        handle_get_mikrotik_doc_topic,
+        handle_get_mikrotik_doc_topic_async,
+        handle_search_mikrotik_docs,
+        handle_search_mikrotik_docs_async,
+    )
+    from src.services.mcp_tools.helpers import parse_bool_arg, parse_int_arg, parse_poe_upgrade_args
+    from src.services.mcp_tools.readonly_query import clamp_readonly_limit
+    from src.services.mcp_tools.tier3_diagnostics import (
+        _fetch_subscriber_bras_tables,
+        _is_valid_dns_payload,
+        _match_subscriber_bras_artifacts,
+        _run_optional_dns_lookup,
+        handle_profile_router_performance,
+        handle_trace_subscriber_path,
+    )
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    rid = uuid.uuid4()
+    claims_all = {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SERVICE_ACCOUNT.value, "all_r": True}
+    claims_ltd = {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SERVICE_ACCOUNT.value, "all_r": False}
+
+    # 1. parse_poe_upgrade_args rechaza NaN, Inf, no-numéricos y valida booleanos string ('false' -> False)
+    for bad_thresh in ("NaN", float("nan"), "inf", float("inf"), "not-a-number"):
+        with pytest.raises(HTTPException) as exc_nan:
+            parse_poe_upgrade_args({"router_ids": [str(rid)], "safety_stop_threshold_percent": bad_thresh})
+        assert exc_nan.value.status_code == 422
+    parsed_poe = parse_poe_upgrade_args(
+        {
+            "router_ids": [str(rid)],
+            "safety_stop_threshold_percent": None,
+            "poe_aware": "false",
+            "auto_upgrade_firmware": "no",
+        }
+    )
+    assert parsed_poe[3] is False and parsed_poe[4] is False and parsed_poe[5] == 1.0
+
+    # 2. parse_int_arg / clamp_readonly_limit rechazan float y float('inf') con 422 (nunca OverflowError 500)
+    for bad_int in (True, False, 2.9, float("inf"), float("nan"), "abc"):
+        with pytest.raises(HTTPException) as exc_i:
+            parse_int_arg(bad_int, "count", 4)
+        assert exc_i.value.status_code == 422
+        with pytest.raises(HTTPException) as exc_lim:
+            clamp_readonly_limit(bad_int, field_name="duration_seconds")
+        assert exc_lim.value.status_code == 422
+
+    # 3. docs_tools (#21/#22) rechaza bool/float y respeta None como default
+    for bad_num in (True, False, 3.5, "abc"):
+        with pytest.raises(HTTPException) as exc_d1:
+            handle_search_mikrotik_docs({"query": "bgp", "max_results": bad_num})
+        assert exc_d1.value.status_code == 422
+        with pytest.raises(HTTPException) as exc_d2:
+            handle_get_mikrotik_doc_topic(
+                {"doc_path_or_url": "/docs/cli-reference/rest-api.md", "max_characters": bad_num}
+            )
+        assert exc_d2.value.status_code == 422
+        with pytest.raises(HTTPException) as exc_d3:
+            await handle_search_mikrotik_docs_async({"query": "bgp", "max_results": bad_num})
+        assert exc_d3.value.status_code == 422
+        with pytest.raises(HTTPException) as exc_d4:
+            await handle_get_mikrotik_doc_topic_async(
+                {"doc_path_or_url": "/docs/cli-reference/rest-api.md", "max_characters": bad_num}
+            )
+        assert exc_d4.value.status_code == 422
+    assert handle_search_mikrotik_docs({"query": "bgp", "max_results": None})["total_matches"] >= 1
+    assert (
+        len(
+            handle_get_mikrotik_doc_topic(
+                {"doc_path_or_url": "/docs/cli-reference/rest-api.md", "max_characters": None}
+            )["content_markdown"]
+        )
+        > 10
+    )
+
+    # 4. parse_bool_arg impide que force_on_high_cpu="false" evada la guarda CPU>=95% en #32
+    assert parse_bool_arg("false", "flag", True) is False
+    assert parse_bool_arg("true", "flag", False) is True
+    with pytest.raises(HTTPException) as exc_bool:
+        parse_bool_arg("maybe", "force_on_high_cpu", False)
+    assert exc_bool.value.status_code == 422
+
+    prof_client = AsyncMock()
+    prof_client.get.side_effect = [
+        {"cpu-load": "98", "total-memory": "1048576", "free-memory": "524288"},
+        [],
+        {},
+        [],
+    ]
+    prof_res = await handle_profile_router_performance(
+        AsyncMock(),
+        tid,
+        uid,
+        claims_all,
+        {"router_id": str(rid), "force_on_high_cpu": "false", "include_profile": "true"},
+        get_router_and_client_fn=AsyncMock(return_value=(MagicMock(), prof_client)),
+    )
+    assert prof_res["profile_skipped_reason"] == "CPU_SATURATION_GUARD_ACTIVE"
+    prof_client.post.assert_not_awaited()
+
+    # 5. Ownership multi-tenant 404 en #17 rosgrid_get_l2_topology (all_r=True) y orden 404->403 en #18
+    db_missing = AsyncMock()
+    db_missing.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    with pytest.raises(HTTPException) as exc_l2_404:
+        await api_mcp._handle_get_l2_topology(db_missing, tid, uid, claims_all, {"router_id": str(rid)})
+    assert exc_l2_404.value.status_code == 404
+    with pytest.raises(HTTPException) as exc_cve_404:
+        await api_mcp._handle_check_fleet_cves(db_missing, tid, uid, claims_ltd, {"router_id": str(rid)})
+    assert exc_cve_404.value.status_code == 404
+
+    # 6. #33 DNS: respuesta vacía [] o dict de error de /tool/dns-lookup dispara fallback a ip/dns/cache/print
+    assert _is_valid_dns_payload([]) is False
+    assert _is_valid_dns_payload({"error": 400, "message": "Bad Request"}) is False
+    assert _is_valid_dns_payload("93.184.216.34") is True
+    assert _is_valid_dns_payload(None) is False
+
+    dns_c = AsyncMock()
+    dns_c.post.side_effect = [[], [{"name": "example.com", "type": "A", "data": "93.184.216.34"}]]
+    dns_from_empty = await _run_optional_dns_lookup(dns_c, "example.com")
+    assert dns_from_empty is not None
+    assert dns_from_empty["resolved"] is True and dns_from_empty["source"] == "ip/dns/cache"
+
+    dns_c2 = AsyncMock()
+    dns_c2.post.side_effect = [
+        {"error": 400, "detail": "no such command"},
+        {"error": 400, "message": "Bad Request"},
+    ]
+    dns_both_err = await _run_optional_dns_lookup(dns_c2, "example.org")
+    assert dns_both_err is not None
+    assert dns_both_err["resolved"] is False and dns_both_err["source"] == "ip/dns/cache"
+    assert "no such command" in dns_both_err["error"]
+
+    # 7. #35 PPPoE dinámico sin assigned_ipv4 en DB: aprende IP viva de ppp/active y detecta AISLADOS_TECNICO + QoS
+    dyn_sub = SubscriberDevice(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        router_id=rid,
+        endpoint_identifier="dyn.pppoe",
+        status=CustomerServiceStatusEnum.ACTIVE,
+        last_reachability_status="ONLINE",
+    )
+    dyn_client = AsyncMock()
+    dyn_client.post.side_effect = [
+        [{"name": "dyn.pppoe", "address": "100.64.99.5"}],
+        [],
+        [{"address": "100.64.99.5", "mac-address": "00:11:22:33:44:55"}],
+        [{"list": "AISLADOS_TECNICO", "address": "100.64.99.5"}],
+        [{"name": "q-ip-only", "target": "100.64.99.5/32", "dropped": "2/1"}],
+    ]
+    ppp_d, dhcp_d, arp_d, al_d, q_d = await _fetch_subscriber_bras_tables(dyn_client, dyn_sub)
+    assert dyn_client.post.await_count == 5
+    dyn_client.post.assert_any_await(
+        "ip/firewall/address-list/print",
+        {".query": ["list=AISLADOS_TECNICO", "address=100.64.99.5", "address=100.64.99.5/32", "#|", "#&"]},
+    )
+    bras_dyn = _match_subscriber_bras_artifacts(dyn_sub, ppp_d, dhcp_d, arp_d, al_d, q_d)
+    assert bras_dyn["is_quarantined_aislados_tecnico"] is True
+    assert bras_dyn["arp_entry"] is not None
+    assert bras_dyn["qos_queue"] is not None and bras_dyn["qos_queue"]["name"] == "q-ip-only"
+
+    # Traza completa con PPPoE dinámico correlacionando syslog por la IP viva
+    db_dyn = AsyncMock()
+    db_dyn.execute.side_effect = [
+        MagicMock(scalar_one_or_none=MagicMock(return_value=dyn_sub)),
+        MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[dyn_sub])))),
+    ]
+    dyn_client2 = AsyncMock()
+    dyn_client2.post.side_effect = [
+        [{"name": "dyn.pppoe", "address": "100.64.99.5"}],
+        [],
+        [],
+        [{"list": "AISLADOS_TECNICO", "address": "100.64.99.5"}],
+        [],
+    ]
+    dyn_client2.get.return_value = {"cpu-load": "15", "uptime": "3d"}
+    trace_dyn = await handle_trace_subscriber_path(
+        db_dyn,
+        tid,
+        uid,
+        claims_all,
+        {"pppoe_username": "dyn.pppoe"},
+        get_router_and_client_fn=AsyncMock(return_value=(MagicMock(display_name="BRAS-DYN"), dyn_client2)),
+        get_syslog_fn=AsyncMock(return_value=[{"message": "blocked 100.64.99.5 in AISLADOS_TECNICO"}]),
+    )
+    assert trace_dyn["bras_session"]["is_quarantined_aislados_tecnico"] is True
+    assert len(trace_dyn["recent_syslog"]) == 1
+
+    # 8. Evaluador RPN real de mikrotik_mock_server.py cuando el árbol raíz está montado
+    for candidate_root in (Path("/workspace"), Path(__file__).resolve().parents[3]):
+        mock_path = candidate_root / "scripts" / "e2e" / "mikrotik_mock_server.py"
+        if mock_path.is_file():
+            spec = importlib.util.spec_from_file_location("mikrotik_mock_server_rpn_test", mock_path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            with patch.dict("os.environ", {"E2E_SHARED_DIR": "/tmp"}):
+                spec.loader.exec_module(mod)
+            q_addr = ["list=AISLADOS_TECNICO", "address=100.64.20.9", "address=100.64.20.9/32", "#|", "#&"]
+            assert mod._match_query_tokens({"list": "AISLADOS_TECNICO", "address": "100.64.20.9"}, q_addr) is True
+            assert mod._match_query_tokens({"list": "AISLADOS_TECNICO", "address": "100.64.20.9/32"}, q_addr) is True
+            assert mod._match_query_tokens({"list": "OTHER_LIST", "address": "100.64.20.9"}, q_addr) is False
+            assert mod._match_query_tokens({"list": "AISLADOS_TECNICO", "address": "100.64.20.99"}, q_addr) is False
+            assert mod._match_query_tokens({"chain": "forward"}, ["chain=dstnat", "chain=srcnat", "#|!"]) is True
+            assert mod._match_query_tokens({"chain": "dstnat"}, ["chain=dstnat", "chain=srcnat", "#|!"]) is False
+            break

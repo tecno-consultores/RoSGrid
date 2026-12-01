@@ -31,6 +31,7 @@ from src.services.mcp_tools.discovery import (
 )
 from src.services.mcp_tools.helpers import (
     extract_health_metrics,
+    parse_bool_arg,
     parse_bool_flag,
     serialize_subscriber_summary,
     should_filter_user_routers,
@@ -177,9 +178,9 @@ async def handle_profile_router_performance(
 ) -> dict[str, Any]:
     """Tool #32: Perfilado de rendimiento CPU/núcleos/FastTrack/L3HW y /tool/profile con guarda >=95%."""
     router_id = uuid.UUID(str(args["router_id"]))
-    include_profile = bool(args.get("include_profile", True))
-    duration = clamp_readonly_limit(args.get("duration_seconds"), default=2, maximum=3)
-    force_on_high_cpu = bool(args.get("force_on_high_cpu", False))
+    include_profile = parse_bool_arg(args.get("include_profile"), "include_profile", True)
+    duration = clamp_readonly_limit(args.get("duration_seconds"), default=2, maximum=3, field_name="duration_seconds")
+    force_on_high_cpu = parse_bool_arg(args.get("force_on_high_cpu"), "force_on_high_cpu", False)
 
     _, client = await get_router_and_client_fn(router_id, claims, db)
     try:
@@ -277,27 +278,31 @@ async def _fetch_radius_health(client: Any) -> dict[str, Any]:
     }
 
 
+def _is_valid_dns_payload(res: Any) -> bool:
+    if isinstance(res, list):
+        return bool(res) and not all(isinstance(item, dict) and "error" in item for item in res)
+    if isinstance(res, dict):
+        return bool(res) and "error" not in res
+    if isinstance(res, str):
+        return bool(res.strip())
+    return False
+
+
 async def _fallback_dns_cache_lookup(client: Any, clean: str, primary_error: str) -> dict[str, Any]:
     try:
         cache_res = await client.post("ip/dns/cache/print", {".query": [f"name={clean}"]})
     except Exception as cache_exc:
         logger.debug("Fallback ip/dns/cache/print degradado para '%s': %s", clean, cache_exc)
         return {"domain": clean, "resolved": False, "source": "ip/dns/cache", "error": primary_error}
-    if isinstance(cache_res, list) and cache_res:
-        return {
-            "domain": clean,
-            "resolved": True,
-            "source": "ip/dns/cache",
-            "result": sanitize_ros_readonly_payload(cache_res),
-        }
-    if isinstance(cache_res, dict) and cache_res:
-        return {
-            "domain": clean,
-            "resolved": True,
-            "source": "ip/dns/cache",
-            "result": sanitize_ros_readonly_payload([cache_res]),
-        }
-    return {"domain": clean, "resolved": False, "source": "ip/dns/cache", "error": primary_error}
+    if not _is_valid_dns_payload(cache_res):
+        return {"domain": clean, "resolved": False, "source": "ip/dns/cache", "error": primary_error}
+    payload_list = cache_res if isinstance(cache_res, list) else [cache_res]
+    return {
+        "domain": clean,
+        "resolved": True,
+        "source": "ip/dns/cache",
+        "result": sanitize_ros_readonly_payload(payload_list),
+    }
 
 
 async def _run_optional_dns_lookup(client: Any, domain: str | None) -> dict[str, Any] | None:
@@ -311,14 +316,21 @@ async def _run_optional_dns_lookup(client: Any, domain: str | None) -> dict[str,
         )
     try:
         res = await client.post("tool/dns-lookup", {"name": clean})
+    except Exception as exc:
+        return await _fallback_dns_cache_lookup(client, clean, str(exc))
+    if _is_valid_dns_payload(res):
         return {
             "domain": clean,
             "resolved": True,
             "source": "tool/dns-lookup",
             "result": sanitize_ros_readonly_payload(res),
         }
-    except Exception as exc:
-        return await _fallback_dns_cache_lookup(client, clean, str(exc))
+    primary_err = (
+        str(res.get("detail") or res.get("message") or "tool/dns-lookup devolvió error")
+        if isinstance(res, dict) and "error" in res
+        else "tool/dns-lookup devolvió respuesta vacía"
+    )
+    return await _fallback_dns_cache_lookup(client, clean, primary_err)
 
 
 async def handle_inspect_routing_deep(
@@ -656,7 +668,7 @@ def _match_subscriber_bras_artifacts(
     queues: Any,
 ) -> dict[str, Any]:
     uname = str(sub.endpoint_identifier or "").strip()
-    ip_addr = str(sub.assigned_ipv4 or "").strip()
+    ip_addr = _clean_ip_token(sub.assigned_ipv4)
 
     ppp_match = next(
         (
@@ -667,6 +679,8 @@ def _match_subscriber_bras_artifacts(
         ),
         None,
     )
+    if not ip_addr and isinstance(ppp_match, dict):
+        ip_addr = _clean_ip_token(ppp_match.get("address"))
     dhcp_match = next(
         (
             sanitize_ros_readonly_payload(d)
@@ -734,6 +748,22 @@ def _clean_query_token(raw_val: Any) -> str:
     return clean
 
 
+def _clean_ip_token(raw_val: Any) -> str:
+    clean = _clean_query_token(raw_val)
+    return clean.split("/", 1)[0].strip() if clean else ""
+
+
+def _extract_live_ppp_ip(ppp_active: list[Any], uname: str) -> str:
+    if not uname:
+        return ""
+    for row in ppp_active:
+        if isinstance(row, dict) and str(row.get("name") or "").strip() == uname:
+            live_ip = _clean_ip_token(row.get("address"))
+            if live_ip:
+                return live_ip
+    return ""
+
+
 def _or_query(terms: list[str]) -> list[str]:
     if len(terms) <= 1:
         return terms
@@ -778,9 +808,12 @@ async def _fetch_subscriber_bras_tables(
     client: Any, sub: SubscriberDevice
 ) -> tuple[list[Any], list[Any], list[Any], list[Any], list[Any]]:
     uname = _clean_query_token(sub.endpoint_identifier)
-    ip_addr = _clean_query_token(sub.assigned_ipv4)
+    ip_addr = _clean_ip_token(sub.assigned_ipv4)
+    initial_queries = _build_subscriber_bras_queries(uname, ip_addr)
+    ppp_active = await _safe_query_filtered(client, "ppp/active", initial_queries["ppp/active"])
+    if not ip_addr:
+        ip_addr = _extract_live_ppp_ip(ppp_active, uname)
     queries = _build_subscriber_bras_queries(uname, ip_addr)
-    ppp_active = await _safe_query_filtered(client, "ppp/active", queries["ppp/active"])
     dhcp_leases = await _safe_query_filtered(client, "ip/dhcp-server/lease", queries["ip/dhcp-server/lease"])
     arp_entries = await _safe_query_filtered(client, "ip/arp", queries["ip/arp"])
     addr_list = await _safe_query_filtered(client, "ip/firewall/address-list", queries["ip/firewall/address-list"])
@@ -811,9 +844,12 @@ async def handle_trace_subscriber_path(
         await _close_if_needed(client)
 
     bras = _match_subscriber_bras_artifacts(sub, ppp_active, dhcp_leases, arp_entries, addr_list, queues)
+    live_ppp_ip = (
+        _clean_ip_token(bras["ppp_session"].get("address")) if isinstance(bras.get("ppp_session"), dict) else ""
+    )
     needles = [
         tok.lower()
-        for tok in (sub.endpoint_identifier, sub.assigned_ipv4, sub.device_serial)
+        for tok in (sub.endpoint_identifier, sub.assigned_ipv4 or live_ppp_ip, sub.device_serial)
         if tok and str(tok).strip()
     ]
     syslog_raw = await _safe_fetch_syslog(get_syslog_fn, tenant_id, sub.router_id, limit=100)

@@ -9,7 +9,7 @@ This document details the input parameters, schemas, and governance directives f
 ### `rosgrid_list_inventory`
 - **Description:** Lists authorized MikroTik routers for the tenant with ID, name, identity, model, RouterOS v7 version, KeyDB health status, and TOFU SSL certificate state.
 - **Parameters:**
-  - `status_filter` (string, optional): Filter by status (e.g. `ONLINE`, `OFFLINE`, `DEGRADED_HIGH_LOAD`).
+  - `status_filter` (string, optional): Filter by reachability status (`ONLINE` or `OFFLINE`).
   - `role_filter` (string, optional): Filter by label or role (e.g. `CORE_BGP`, `DISTRIBUTION`, `ACCESS_PPPOE`).
 
 ### `rosgrid_get_router_health`

@@ -1430,6 +1430,24 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     When method post
     Then status 422
 
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z11', method: 'tools/call', params: { name: 'rosgrid_get_l2_topology', arguments: { router_id: '00000000-0000-0000-0000-000000000001' } } }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z12', method: 'tools/call', params: { name: 'rosgrid_search_mikrotik_docs', arguments: { query: 'bgp', max_results: true } } }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z13', method: 'tools/call', params: { name: 'rosgrid_execute_poe_aware_upgrade', arguments: { router_ids: ['00000000-0000-0000-0000-000000000001'], safety_stop_threshold_percent: 'NaN' } } }
+    When method post
+    Then status 422
+
     * configure cookies = auth.cookies
     Given path '/api/v1/users/' + saId + '/reject'
     And header X-CSRF-Token = auth.csrfToken

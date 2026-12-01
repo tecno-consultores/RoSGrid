@@ -93,6 +93,31 @@ def parse_bool_flag(val: Any) -> bool | None:
     return None
 
 
+def parse_int_arg(raw_val: Any, field_name: str, default: int) -> int:
+    """Valida un entero estricto rechazando bool, float, NaN/Inf y cadenas no enteras con HTTP 422."""
+    if raw_val is None:
+        return default
+    if isinstance(raw_val, (bool, float)):
+        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero")
+    try:
+        return int(raw_val)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero") from exc
+
+
+def parse_bool_arg(raw_val: Any, field_name: str, default: bool) -> bool:
+    """Valida un booleano estricto evitando que cadenas como 'false' se evalúen como True."""
+    if raw_val is None:
+        return default
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, str):
+        parsed = parse_bool_flag(raw_val)
+        if parsed is not None:
+            return parsed
+    raise HTTPException(status_code=422, detail=f"{field_name} debe ser un valor booleano")
+
+
 def is_sfp_interface_entry(entry: Any) -> bool:
     """Determina si una entrada de /interface/ethernet corresponde a un puerto óptico SFP/QSFP."""
     if not isinstance(entry, dict):
@@ -281,7 +306,7 @@ def filter_syslog_events(
         min_rank = _SYSLOG_SEVERITY_RANK[key]
     cutoff_dt: datetime | None = None
     if since_minutes is not None:
-        if isinstance(since_minutes, bool) or since_minutes < 1 or since_minutes > 10080:
+        if isinstance(since_minutes, (bool, float)) or since_minutes < 1 or since_minutes > 10080:
             raise HTTPException(status_code=422, detail="since_minutes debe estar entre 1 y 10080")
         cutoff_dt = datetime.now(UTC) - timedelta(minutes=since_minutes)
     topic_needle = str(topic_contains).strip().lower() if topic_contains else None
@@ -601,16 +626,21 @@ def parse_poe_upgrade_args(args: dict[str, Any]) -> tuple[list[uuid.UUID], str, 
     raw_target = args.get("target_version")
     target_version = str(raw_target).strip() if raw_target else None
     raw_thresh = args.get("safety_stop_threshold_percent", args.get("safety_stop_threshold_pct", 1.0))
+    if raw_thresh is None:
+        raw_thresh = 1.0
     if isinstance(raw_thresh, bool):
         raise HTTPException(status_code=422, detail="safety_stop_threshold_percent debe ser un número")
-    threshold = float(raw_thresh)
-    if threshold < 0.1 or threshold > 100.0:
+    try:
+        threshold = float(raw_thresh)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail="safety_stop_threshold_percent debe ser un número") from exc
+    if not math.isfinite(threshold) or threshold < 0.1 or threshold > 100.0:
         raise HTTPException(status_code=422, detail="safety_stop_threshold_percent debe estar entre 0.1 y 100.0")
     return (
         rids,
         channel,
         target_version,
-        bool(args.get("poe_aware", True)),
-        bool(args.get("auto_upgrade_firmware", True)),
+        parse_bool_arg(args.get("poe_aware"), "poe_aware", True),
+        parse_bool_arg(args.get("auto_upgrade_firmware"), "auto_upgrade_firmware", True),
         threshold,
     )

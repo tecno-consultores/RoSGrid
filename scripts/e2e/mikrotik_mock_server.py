@@ -271,6 +271,16 @@ def _initial_tables() -> dict[str, list[dict[str, Any]]]:
                 "disabled": "false",
             }
         ],
+        "ip/dns/cache": [
+            {
+                ".id": "*1",
+                "name": "example.com",
+                "type": "A",
+                "data": "93.184.216.34",
+                "ttl": "1d",
+                "static": "false",
+            }
+        ],
         "ip/route": [
             {
                 ".id": "*1",
@@ -818,25 +828,38 @@ def _parse_proplist(raw_prop: Any) -> list[str]:
     return []
 
 
+def _apply_rpn_ops(stack: list[bool], ops: str) -> None:
+    for op in ops:
+        if op == "!" and stack:
+            stack.append(not stack.pop())
+        elif op == "|" and len(stack) >= 2:
+            right = stack.pop()
+            left = stack.pop()
+            stack.append(left or right)
+        elif op == "&" and len(stack) >= 2:
+            right = stack.pop()
+            left = stack.pop()
+            stack.append(left and right)
+
+
 def _match_query_tokens(row: dict[str, Any], tokens: list[str]) -> bool:
-    predicates: list[tuple[str, str]] = []
-    use_or = False
+    """Evalúa la pila booleana RPN .query de RouterOS v7 (#|, #&, #!, #|!, #&!)."""
+    stack: list[bool] = []
     for tok in tokens:
         s = str(tok).strip()
-        if s == "#|":
-            use_or = True
-        elif s.startswith(("?=", "?", "=")):
-            expr = s.lstrip("?=")
-            if "=" in expr:
-                k, v = expr.split("=", 1)
-                predicates.append((k.strip(), v.strip()))
-        elif "=" in s:
-            k, v = s.split("=", 1)
-            predicates.append((k.strip(), v.strip()))
-    if not predicates:
-        return True
-    matches = [str(row.get(k, "")) == v for k, v in predicates]
-    return any(matches) if use_or else all(matches)
+        if not s:
+            continue
+        if s.startswith("?#"):
+            _apply_rpn_ops(stack, s[2:])
+            continue
+        if s.startswith("#"):
+            _apply_rpn_ops(stack, s[1:])
+            continue
+        expr = s.lstrip("?=") if s.startswith(("?=", "?", "=")) else s
+        if "=" in expr:
+            k, v = expr.split("=", 1)
+            stack.append(str(row.get(k.strip(), "")) == v.strip())
+    return all(stack) if stack else True
 
 
 def _filter_rows(

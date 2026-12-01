@@ -170,7 +170,7 @@ Verificación de latencia y confirmación de sesión:
 - **Nivel de Riesgo:** Solo Lectura.
 - **Descripción:** Lista los routers MikroTik autorizados para la cuenta con su ID, nombre, identidad RouterOS, modelo, versión v7, estado de conexión y TOFU SSL.
 - **Argumentos:**
-  - `status_filter` (opcional): `"ONLINE"`, `"OFFLINE"`, `"DEGRADED_HIGH_LOAD"`.
+  - `status_filter` (opcional): `"ONLINE"` o `"OFFLINE"`.
   - `role_filter` (opcional): rol de red o etiqueta (ej. `"CORE_BGP"`, `"BRAS_PPPOE"`).
 - **Ejemplo de Invocación:**
 
@@ -472,7 +472,7 @@ Verificación de latencia y confirmación de sesión:
 - **Descripción:** Recupera el contenido Markdown oficial de una página específica de la documentación de MikroTik RouterOS v7 (`https://manual.mikrotik.com/docs/*.md`). Permite al agente inspeccionar la sintaxis exacta, ejemplos de configuración, parámetros CLI y restricciones técnicas del fabricante.
 - **Argumentos:**
   - `doc_path_or_url` (cadena requerida: URL completa o ruta relativa de la página `.md`, ej. `"/docs/cli-reference/routing/bgp/template.md"`).
-  - `max_characters` (entero opcional, por defecto 8000 caracteres para preservar la ventana de contexto).
+  - `max_characters` (entero opcional, entre `256` y `32000`, por defecto `8000` caracteres para preservar la ventana de contexto).
 - **Caché y Seguridad:** Almacenado en KeyDB (`TTL 7d`) con límite de tamaño estricto de 1 MB y validación anti-SSRF.
 
 ---

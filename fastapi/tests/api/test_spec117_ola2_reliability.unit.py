@@ -1380,6 +1380,7 @@ async def test_ola2_coverage_push_webfig_tools_routing_tenants_and_mcp() -> None
     topo_db = AsyncMock()
     topo_db.execute = AsyncMock(return_value=_FakeResult(items=[]))
     with (
+        patch("src.api.v1.mcp._verify_tenant_resource_ownership", AsyncMock()),
         patch("src.api.v1.mcp._verify_mcp_router_permission", AsyncMock()),
         patch("src.api.v1.mcp.get_cached_topology", AsyncMock(return_value=None)),
         patch("src.api.v1.mcp._collect_live_topology_data", AsyncMock(return_value=({}, {}))),

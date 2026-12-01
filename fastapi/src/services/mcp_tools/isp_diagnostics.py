@@ -18,7 +18,7 @@ from src.models.core import UserRouterPermission
 from src.models.inventory import Router
 from src.models.ipam import IPAMPrefix, OpticalBox
 from src.models.operations import SdwanSpokeTunnel, SlaProbeMetric
-from src.services.mcp_tools.helpers import parse_bool_flag, should_filter_user_routers
+from src.services.mcp_tools.helpers import parse_bool_arg, parse_bool_flag, should_filter_user_routers
 from src.services.mcp_tools.readonly_query import (
     clamp_readonly_limit,
     execute_readonly_ros_query,
@@ -194,8 +194,8 @@ async def handle_inspect_interfaces_and_l1(
     router_id = uuid.UUID(str(args["router_id"]))
     requested = args.get("interface_names")
     filter_names = {str(n).strip() for n in requested if str(n).strip()} if isinstance(requested, list) else set()
-    include_traffic = bool(args.get("include_traffic_sample", True))
-    only_anomalies = bool(args.get("only_anomalies", False))
+    include_traffic = parse_bool_arg(args.get("include_traffic_sample"), "include_traffic_sample", True)
+    only_anomalies = parse_bool_arg(args.get("only_anomalies"), "only_anomalies", False)
 
     _, client = await get_router_and_client_fn(router_id, claims, db)
     try:
@@ -258,8 +258,12 @@ async def handle_detect_traffic_anomalies(
 ) -> dict[str, Any]:
     """Tool #30: Detecta tráfico anómalo/DDoS sobre conntrack y evalúa saturación de tabla."""
     router_id = uuid.UUID(str(args["router_id"]))
-    threshold_pps = clamp_readonly_limit(args.get("threshold_pps"), default=1000, maximum=1_000_000)
-    threshold_conns = clamp_readonly_limit(args.get("threshold_conns"), default=500, maximum=100_000)
+    threshold_pps = clamp_readonly_limit(
+        args.get("threshold_pps"), default=1000, maximum=1_000_000, field_name="threshold_pps"
+    )
+    threshold_conns = clamp_readonly_limit(
+        args.get("threshold_conns"), default=500, maximum=100_000, field_name="threshold_conns"
+    )
     if threshold_pps < 100:
         raise HTTPException(status_code=422, detail="threshold_pps debe ser >= 100")
     if threshold_conns < 50:

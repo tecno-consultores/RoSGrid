@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TD
     Client["Cliente HTTP (Navegador / Agente IA / M2M)"] --> Nginx["Nginx Reverse Proxy (:8085 -> :8080)"]
-    Nginx --> RateLimit{"KeyDB Rate Limiter<br>(Ej. 30 req/min MCP)"}
+    Nginx --> RateLimit{"KeyDB Rate Limiter<br>(60 read / 15 mut req/min MCP)"}
     RateLimit -->|Excedido| HTTP429["HTTP 429 Too Many Requests"]
     RateLimit -->|Aprobado| AuthCheck{"Middleware de Autenticación"}
     
@@ -69,7 +69,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 | `409 Conflict` | Conflicto de unicidad (ej. nombre de usuario, IP de router o nombre de regla duplicado). |
 | `413 Payload Too Large` | Carga de archivo excede el límite máximo permitido (ej. CSV de inventario > 2 MB). |
 | `422 Unprocessable` | Validación fallida de esquema Pydantic v2 (en producción `ROSGRID_ENV=production` se sanitiza a un mensaje genérico para evitar fuga de estructura interna). |
-| `429 Too Many Requests` | Límite de tasa excedido en KeyDB (ej. más de 30 req/min en el endpoint MCP). |
+| `429 Too Many Requests` | Límite de tasa excedido en KeyDB (ej. más de 60 req/min en lecturas o 15 req/min en mutaciones del endpoint MCP). |
 
 ---
 

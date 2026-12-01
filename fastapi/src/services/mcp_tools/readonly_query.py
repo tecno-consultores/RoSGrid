@@ -293,26 +293,32 @@ def build_ros_print_query(filters: Any) -> list[str]:
     return terms
 
 
-def clamp_readonly_limit(raw_limit: Any, *, default: int = 50, maximum: int = 100) -> int:
-    """Valida y acota el parámetro limit para evitar respuestas masivas."""
+def clamp_readonly_limit(
+    raw_limit: Any,
+    *,
+    default: int = 50,
+    maximum: int = 100,
+    field_name: str = "limit",
+) -> int:
+    """Valida y acota el parámetro limit (u otro entero acotado) rechazando bool, float y NaN/Inf."""
     if raw_limit is None:
         return default
-    if isinstance(raw_limit, bool):
+    if isinstance(raw_limit, (bool, float)):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="limit debe ser un número entero",
+            detail=f"{field_name} debe ser un número entero",
         )
     try:
         parsed = int(raw_limit)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="limit debe ser un número entero",
+            detail=f"{field_name} debe ser un número entero",
         ) from exc
     if parsed < 1 or parsed > maximum:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"limit debe estar entre 1 y {maximum}",
+            detail=f"{field_name} debe estar entre 1 y {maximum}",
         )
     return parsed
 

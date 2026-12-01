@@ -583,6 +583,56 @@ async def test_mcp_v2_restricted_service_account_rls_and_router_isolation(
                 )
                 assert r_unauth.status_code == 403, f"{tool_name}({base_args}) devolvió {r_unauth.status_code}"
 
+            # 4c. Ownership multi-tenant estricto con all_r=True (404 para router de Tenant B y UUID inexistente)
+            sid_all, fid_all, _ = await create_session(
+                tenant_id=str(tid_a),
+                user_id=str(sa_id),
+                username=fx["sa_a_username"],
+                full_name="All-Routers SA A",
+                role=SystemRoleEnum.SERVICE_ACCOUNT.value,
+                ip_address="127.0.0.1",
+                user_agent="pytest-mcp-rls-all",
+            )
+            token_all = create_jwt_access_token(
+                user_id=str(sa_id),
+                tenant_id=str(tid_a),
+                tenant_slug=fx["slug_a"],
+                session_id=sid_all,
+                role=SystemRoleEnum.SERVICE_ACCOUNT.value,
+                all_routers=True,
+                preferred_username=fx["sa_a_username"],
+            )
+            headers_all = {"Authorization": f"Bearer {token_all}"}
+            missing_rid = str(uuid.uuid4())
+            try:
+                for target_rid in (str(r_b1.id), missing_rid):
+                    for tool_name, base_args in (
+                        ("rosgrid_check_fleet_cves", {}),
+                        ("rosgrid_get_recent_syslog", {}),
+                        ("rosgrid_search_subscribers", {}),
+                        ("rosgrid_list_router_backups", {}),
+                        ("rosgrid_get_operational_context", {}),
+                        ("rosgrid_inspect_isp_services", {"scope": "sla_history"}),
+                        ("rosgrid_inspect_isp_services", {"scope": "optical_boxes"}),
+                        ("rosgrid_inspect_isp_services", {"scope": "sdwan_tunnels"}),
+                        ("rosgrid_query_historical_metrics", {"window": "1h", "metric": "sla"}),
+                    ):
+                        r_all_404 = await client.post(
+                            "/api/v1/mcp",
+                            headers=headers_all,
+                            json={
+                                "jsonrpc": "2.0",
+                                "id": f"all404-{tool_name}-{base_args.get('scope', 'x')}",
+                                "method": "tools/call",
+                                "params": {"name": tool_name, "arguments": {**base_args, "router_id": target_rid}},
+                            },
+                        )
+                        assert r_all_404.status_code == 404, (
+                            f"all_r=True {tool_name}({base_args}, {target_rid}) devolvió {r_all_404.status_code}"
+                        )
+            finally:
+                await fake_redis.delete(f"rg:{tid_a}:rt_family:{fid_all}")
+
             # 5. #36 query_historical_metrics sin router_id: solo SlaProbeMetric de R1
             r_hist = await _rpc(
                 client,

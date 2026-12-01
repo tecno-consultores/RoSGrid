@@ -292,7 +292,7 @@ async def handle_get_operational_context(
 ) -> dict[str, Any]:
     """Tool #27: Consolida aprobaciones Maker-Checker, ventanas de mantenimiento y auditoría WORM."""
     limit = clamp_readonly_limit(args.get("limit"), default=15, maximum=30)
-    since_hours = clamp_readonly_limit(args.get("since_hours"), default=24, maximum=168)
+    since_hours = clamp_readonly_limit(args.get("since_hours"), default=24, maximum=168, field_name="since_hours")
 
     router_id: uuid.UUID | None = None
     if args.get("router_id"):

@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 
 from src.core.ssrf import is_safe_outbound_url_async
 from src.redis_layer.client import get_redis_client
+from src.services.mcp_tools.helpers import parse_int_arg
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,7 @@ def handle_search_mikrotik_docs(args: dict[str, Any]) -> dict[str, Any]:
     if not query:
         raise HTTPException(status_code=400, detail="El parámetro query es requerido")
     category_filter = str(args.get("category") or "").strip().lower()
-    max_results = min(max(int(args.get("max_results", 5)), 1), 10)
+    max_results = min(max(parse_int_arg(args.get("max_results"), "max_results", 5), 1), 10)
     tokens = [t.lower() for t in query.split() if t.strip()]
 
     scored: list[tuple[int, dict[str, str]]] = [
@@ -193,7 +194,7 @@ def normalize_mikrotik_doc_path(raw_target: str) -> str:
 def handle_get_mikrotik_doc_topic(args: dict[str, Any]) -> dict[str, Any]:
     """Devuelve el Markdown oficial de un tópico documental MikroTik."""
     norm_path = normalize_mikrotik_doc_path(str(args.get("doc_path_or_url") or ""))
-    max_chars = min(max(int(args.get("max_characters", 8000)), 256), 32000)
+    max_chars = min(max(parse_int_arg(args.get("max_characters"), "max_characters", 8000), 256), 32000)
 
     matched = next((d for d in CANONICAL_MIKROTIK_DOCS_INDEX if d["path"] == norm_path), None)
     if not matched:
@@ -298,7 +299,7 @@ async def handle_search_mikrotik_docs_async(args: dict[str, Any]) -> dict[str, A
     if not query:
         raise HTTPException(status_code=400, detail="El parámetro query es requerido")
     category_filter = str(args.get("category") or "").strip().lower()
-    max_results = min(max(int(args.get("max_results", 5)), 1), 10)
+    max_results = min(max(parse_int_arg(args.get("max_results"), "max_results", 5), 1), 10)
     tokens = [t.lower() for t in query.split() if t.strip()]
 
     live_entries = await _fetch_live_docs_index()
@@ -337,7 +338,7 @@ def _match_canonical_doc(norm_path: str) -> dict[str, str] | None:
 async def handle_get_mikrotik_doc_topic_async(args: dict[str, Any]) -> dict[str, Any]:
     """Obtiene el Markdown oficial desde KeyDB/manual.mikrotik.com con fallback determinista."""
     norm_path = normalize_mikrotik_doc_path(str(args.get("doc_path_or_url") or ""))
-    max_chars = min(max(int(args.get("max_characters", 8000)), 256), 32000)
+    max_chars = min(max(parse_int_arg(args.get("max_characters"), "max_characters", 8000), 256), 32000)
     page_hash = hashlib.sha256(norm_path.encode("utf-8")).hexdigest()
     cache_key = f"mcp:docs:mikrotik:page:{page_hash}"
     redis = get_redis_client()

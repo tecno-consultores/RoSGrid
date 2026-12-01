@@ -23,7 +23,7 @@ Este directorio implementa el estándar abierto de gobernanza para agentes autó
 ├── schemas/                                          # Esquemas JSON de gobernanza QA 11X
 │   └── session_checkpoint.schema.json                # Esquema de checkpoint de sesión (session_flight_recorder)
 ├── skills/                                           # Habilidades y Playbooks de dominio de RoSGrid (4 skills locales)
-│   ├── rosgrid-noc-operator/                         # Operador NOC vía MCP (RouterOS v7.13+, 23 tools, 6 Maker-Checker)
+│   ├── rosgrid-noc-operator/                         # Operador NOC vía MCP v2 (RouterOS v7.13+, 36 tools: 30 Read-Only + 6 Maker-Checker, 12 Prompts, 4 Resources)
 │   ├── mikrotik-webfig-safemode/                     # Reglas de dominio MikroTik v7.13+, Safe Mode 60s y RingBuffer
 │   ├── vue3-wcag-tactical-ui/                        # Arquitectura Vue 3 WinBox, WCAG 2.1 AA y Refactoring UI
 │   └── graphify-docs-api-writer/                     # Redacción y mantenimiento de manuales y API specs con Graphify AST
