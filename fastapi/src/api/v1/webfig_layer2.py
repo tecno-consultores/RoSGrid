@@ -29,7 +29,7 @@ from src.api.v1.webfig_common import (
     invalidate_webfig_cache,
     is_auto_safemode_enforced,
 )
-from src.core.audit import write_audit_log
+from src.core.audit import extract_client_ip, write_audit_log
 from src.core.crypto import decrypt_aes_gcm
 from src.core.dispatch_security import assert_no_reserved_internal_keys, validate_ros_item_id
 from src.db.session import get_tenant_db_session
@@ -921,7 +921,8 @@ async def query_resource_server_side(
         try:
             raw_res = await client.post(f"{clean_path}/print", print_body)
             items = raw_res if isinstance(raw_res, list) else []
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallback cached_mikrotik_get tras fallo en %s/print: %s", clean_path, exc)
             fallback_data = await cached_mikrotik_get(
                 redis=redis,
                 tenant_id=tenant_id,
@@ -1013,7 +1014,7 @@ async def create_resource(
         tenant_id=uuid.UUID(claims["tid"]),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_RESOURCE_CREATED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1077,7 +1078,8 @@ async def update_resource(
             async def _action_singleton() -> Any:
                 try:
                     return await client.post(f"{full_path}/set", attributes)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Fallback PATCH en %s tras fallo en /set: %s", full_path, exc)
                     return await client.patch(full_path, attributes)
 
             if effective_safemode:
@@ -1110,7 +1112,7 @@ async def update_resource(
             tenant_id=uuid.UUID(claims["tid"]),
             actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
             actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-            actor_ip=request.client.host if request.client else "127.0.0.1",
+            actor_ip=extract_client_ip(request),
             event_category="WEBFIG_L2",
             event_action="L2_SINGLETON_UPDATED",
             actor_user_id=uuid.UUID(claims["sub"]),
@@ -1170,7 +1172,7 @@ async def update_resource(
         tenant_id=uuid.UUID(claims["tid"]),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_RESOURCE_UPDATED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1235,7 +1237,8 @@ async def update_singleton_resource(
         async def _action_singleton() -> Any:
             try:
                 return await client.post(f"{clean_path}/set", attributes)
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback PATCH singleton en %s tras fallo en /set: %s", clean_path, exc)
                 return await client.patch(clean_path, attributes)
 
         if effective_safemode:
@@ -1269,7 +1272,7 @@ async def update_singleton_resource(
         tenant_id=uuid.UUID(claims["tid"]),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_SINGLETON_UPDATED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1350,7 +1353,7 @@ async def delete_resource(
         tenant_id=uuid.UUID(claims["tid"]),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_RESOURCE_DELETED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1496,7 +1499,7 @@ async def execute_bulk_operation(
         tenant_id=tenant_id,
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_BULK_MUTATION_EXECUTED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1611,7 +1614,7 @@ async def export_layer2_submenu(
         tenant_id=tenant_id,
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_SUBMENU_EXPORTED",
         actor_user_id=uuid.UUID(claims["sub"]),
@@ -1738,7 +1741,7 @@ async def execute_command(
         tenant_id=uuid.UUID(claims["tid"]),
         actor_username=str(claims.get("preferred_username") or claims.get("username") or "unknown"),
         actor_role=claims.get("rol", SystemRoleEnum.SUPPORT_L3.value),
-        actor_ip=request.client.host if request.client else "127.0.0.1",
+        actor_ip=extract_client_ip(request),
         event_category="WEBFIG_L2",
         event_action="L2_COMMAND_EXECUTED",
         actor_user_id=uuid.UUID(claims["sub"]),

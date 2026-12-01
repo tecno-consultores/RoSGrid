@@ -9,6 +9,7 @@ import { formatEventMessage } from '@/utils/eventFormatter';
 import { resolveWsUrl } from '@/api/httpClient';
 import { useAuthStore } from './useAuthStore';
 import { registerTenantResetHandler } from './sessionResetRegistry';
+import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
 
 interface RawAuditLogEntry {
   id?: string | number;
@@ -46,8 +47,9 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
     lastSeenAt?: string;
   } | null>(null);
 
+  const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
   let socket: WebSocket | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectTimer: ManagedTimerHandle | null = null;
   let reconnectAttempts = 0;
 
   function handleIncomingEvent(rawMessage: string): void {
@@ -192,9 +194,9 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
           Math.min(30000, 1000 * Math.pow(2, reconnectAttempts)) + Math.floor(Math.random() * 500);
         reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
         if (reconnectTimer) {
-          clearTimeout(reconnectTimer);
+          clearManagedTimeout(reconnectTimer);
         }
-        reconnectTimer = setTimeout(() => {
+        reconnectTimer = setManagedTimeout(() => {
           reconnectTimer = null;
           connectEventsWebSocket(wsUrl);
         }, delayMs);
@@ -214,7 +216,7 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
   function disconnectEventsWebSocket(): void {
     reconnectAttempts = 0;
     if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
+      clearManagedTimeout(reconnectTimer);
       reconnectTimer = null;
     }
     if (socket) {
@@ -283,7 +285,10 @@ export const useNocEventsStore = defineStore('nocEvents', () => {
       if (!authStore.isAuthenticated) {
         return;
       }
-      reconnectTimer = setTimeout(() => {
+      if (reconnectTimer) {
+        clearManagedTimeout(reconnectTimer);
+      }
+      reconnectTimer = setManagedTimeout(() => {
         reconnectTimer = null;
         if (useAuthStore().isAuthenticated) {
           connectEventsWebSocket();

@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 116 y 117` + Auditoría Integral Pre-Producción `M1`–`M5`/E2E + Endurecimiento Adversarial Tier 5 `G1`–`G37` + Evolución `30.46` Alertas CPU `Alembic 0001..0021` / CIS `36` Directivas / CVE CVSS `v4.0`) COMPLETADOS y Certificados al 100% en Contenedores Docker Efímeros (`978` BE `95.09%`, `765` FE `95.31%`, `82.52%` MSI Stryker, `2/2` PG17 Alembic `0021`/RLS, `17/17` UI BDD `@smoke`, `52/52` Playwright+Axe).
+**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 79–118`, Hito `30.46`, Olas 1–3 certificadas en Gates 1–3 sobre `20344cb` / `fa9da93` / `e8c989c` y Ola 4 P3 integrada sobre `e8c989c`). La compuerta final **Gate 4** (`make -C fastapi qa-all`, `make -C vue3 qa-all`, Trivy `0 HIGH/CRITICAL`, `probar-prod-local.sh`, SBOM CycloneDX, `make graphify` y `certify_task_completion.sh --strict`) se encuentra **pendiente de ejecución serializada por `qa-verifier`**.
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -36,14 +36,26 @@
 
 ## 2. Umbrales Innegociables de Aprobación ("Fail & Forbid")
 
-- **Cobertura de Pruebas Unitarias Aisladas:** `>= 95%` en Backend (`pytest-cov` con `COVERAGE_FILE=/tmp/.coverage`) y `100%` pass rate en las suites unitarias de Frontend (`Vitest >= 95%` lines/statements, `>= 78%` branches, `>= 55%` functions + `0` componentes `.vue` huérfanos).
+- **Cobertura de Pruebas Unitarias Aisladas:**
+  - Backend (`fastapi/pyproject.toml`): `>= 95%` en `pytest-cov` (`88` archivos `*.unit.py` + `tests/governance/test_agents_scripts.unit.py`, `COVERAGE_FILE=/tmp/.coverage`, `-m "not integration"`).
+  - Frontend (`vue3/vitest.config.ts`): **`lines >= 95%`**, **`statements >= 95%`**, **`branches >= 85%`** y **`functions >= 80%`** sobre `97` suites `*.unit.ts` (`0` componentes `.vue` huérfanos).
+- **Pruebas de Mutación:**
+  - Backend (`make -C fastapi qa-mutation` con `mutmut 3.8.0` acotado): configurado en `fastapi/pyproject.toml` sobre `src/rbac/*.py`, `src/redis_layer/*.py` y `src/mikrotik/safemode.py` (sin mutantes críticos sobrevivientes).
+  - Frontend (`make -C vue3 qa-mutation` / `make qa-mutation` con Stryker): **`12` targets críticos** declarados en `vue3/stryker.conf.json` (`httpClient.ts`, `useTelemetryRingBuffer.ts`, `router/index.ts`, `useAuthStore.ts`, `useLiveTelemetryStore.ts`, `useNocEventsStore.ts`, `useWebFigStore.ts`, `security.ts`, `RbacRoleMatrixPanel.vue`, `RgSafeModeBanner.vue`, `VaultRevealModal.vue`, `UnifiedNetworkMap.vue`) con umbral **`break: 80` (`>= 80%` MSI)**.
 - **Complejidad Ciclomática y Deuda Técnica:**
-  - Backend (`fastapi/`): Grado A/B prioritario en lógica de negocio central, con complejidad controlada en orquestadores de dominio (`compliance`, `mcp`, `webfig`) e índice de mantenibilidad general (Radon MI) en Grado A/B.
-  - Frontend (`vue3/`): `eslint` (`sonarjs` y `security`) y `vue-tsc --noEmit` con 0 errores.
-- **Accesibilidad y Rendimiento UI:** 0 violaciones WCAG 2.1 A/AA en `@axe-core/playwright`, un único hito `<main>` por vista, etiquetas `aria-label` y `scope="col"`, y Lighthouse CI con Performance `>= 0.90`, Accessibility `>= 0.95`, Best-Practices `>= 0.90` y SEO `>= 0.90`.
+  - Backend (`fastapi/`): Grado A/B prioritario en lógica de negocio central (`radon cc -a --total-average src/` en Grado A), `ruff check`, `ruff format --check`, `mypy --strict`, `bandit -lll` y `pip-audit`.
+  - Frontend (`vue3/`): `pnpm audit --prod`, `vue-tsc --noEmit`, `prettier --check` y `eslint` (`sonarjs` y `security`, `--max-warnings 0`) con 0 errores y 0 advertencias.
+- **Accesibilidad y Rendimiento UI (`vue3/lighthouserc.cjs` y Playwright):**
+  - `@axe-core/playwright` (`vue3/e2e/`): 0 violaciones WCAG 2.1 A/AA, un único hito `<main>` por vista, etiquetas `aria-label` y `scope="col"`.
+  - **Lighthouse CI (`7` rutas):** `/`, `/login`, `/inventory`, `/noc-wallboard`, `/enterprise/compliance`, `/ipam` y `/audit-logs` con `Performance >= 0.90`, `Accessibility >= 0.95`, `Best-Practices >= 0.90` y `SEO >= 0.90`.
+- **Integración Real, E2E Full-Stack y Caos:**
+  - **Integración PostgreSQL 17 + KeyDB + ASGI (`make -C fastapi qa-integration`, `5` archivos en `fastapi/tests/integration/`):** `alembic downgrade base && upgrade head` (`0001`–`0022`), `FORCE RLS` en `26/26` tablas multi-tenant, scripts Lua/PubSub en KeyDB real, WebSockets ASGI + `IdempotencyMiddleware` y auditoría WORM.
+  - **Playwright Real sin Mocks API/WS (`make qa-e2e-real`, `vue3/playwright.real.config.ts`):** `real_stack_workflows.e2e.ts` (`Flows 1–8` contra stack completo con `rosgrid-worker`, `mikrotik-mock` y `webhook-smtp-sink`, verificando `.leaflet-pane`, `<canvas>` no vacíos y alerta CPU → HMAC Webhook + SMTP + WS).
+  - **Karate Labs BDD (`make qa-api-e2e` / `make -C fastapi qa-bdd` y `make qa-ui` / `make qa-ui-smoke`):** `r1_r2`, `v130`, `api_test.feature` y `ui_business_flow.feature`.
+  - **Ingeniería del Caos (`make -C fastapi qa-chaos`):** Pumba + Prometheus + Locust sobre `fastapi/docker-compose.qa.yml`.
 - **Regla Cero de Host:** Cero ejecuciones de entornos en el host local; ejecución 100% encapsulada en contenedores Docker efímeros (`sinfallas/rosgrid-backend:local-test` y `sinfallas/base-node-ionic:26`).
-- **Auditoría Estática de Scripts en Bash (ShellCheck):** Cero (0) errores y cero (0) advertencias en `ShellCheck` (`koalaman/shellcheck:stable`) sobre el 100% de los scripts `.sh` del monorepo.
-- **Salud Topológica y Límites de Capas (Graphify AST):** Validación obligatoria de 0 violaciones de límites de capas arquitectónicas mediante `.agents/scripts/verify_topological_health.py`.
+- **Auditoría Estática y Funcional de Scripts Bash (`make qa-bats`):** `29` pruebas funcionales BATS (`tests/bats/*.bats` en `7` suites) + **0** errores/advertencias en `ShellCheck` (`sinfallas/base-bash-qa:latest` sobre `scripts/*.sh`, `fastapi/scripts/*.sh`, `vue3/scripts/*.sh`, `vue3/nginx/15-rosgrid-csp.envsh` y `.agents/scripts/*.sh`).
+- **Salud Topológica, Cobertura Diferencial y Gobernanza 11X:** `verify_topological_health.py` (Graphify AST), `validate_calm_architecture.sh`, `verify_alembic_orm_parity.py --exit-skipped-code 1`, `verify_no_orphan_api_endpoints.py`, `make diff-coverage`, `make blast-select`, `make release-gate` y `./.agents/scripts/certify_task_completion.sh --strict` (`10/10` sin skips).
 - **Compuerta de Validación Integral de Producción Local (`probar-prod-local.sh`):** Ejecución obligatoria de las 6 fases de validación pre-publicación (`./scripts/probar-prod-local.sh`) y de [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md).
 
 ---
@@ -53,33 +65,27 @@
 ### A. Auditoría Global de Infraestructura, Secretos, Grafos AST y Scripts en Bash
 
 ```bash
-# 1. Auditoría de Infraestructura como Código (IaC) y Vulnerabilidades en File System (Trivy)
+# 1. Auditoría de Infraestructura como Código (IaC), Vulnerabilidades y Secretos (Trivy)
 ./scripts/auditar-infra.sh
+./scripts/verificar-secretos.sh --all
 
-# 2. Auditoría Estática de Scripts en Bash (ShellCheck en Docker)
-docker run --rm -v "$(pwd):/mnt:ro" koalaman/shellcheck:stable \
-    /mnt/scripts/auditar-infra.sh \
-    /mnt/scripts/auditar-pagespeed.sh \
-    /mnt/scripts/instalar-rosgrid.sh \
-    /mnt/scripts/build.sh \
-    /mnt/scripts/generar-sbom-cyclonedx.sh \
-    /mnt/scripts/instalar-hooks.sh \
-    /mnt/scripts/limpieza.sh \
-    /mnt/scripts/make-docker.sh \
-    /mnt/scripts/probar-prod-local.sh \
-    /mnt/scripts/verificar-secretos.sh \
-    /mnt/scripts/actualizar-grafos-graphify.sh \
-    /mnt/scripts/ver-mapa-arquitectura.sh \
-    /mnt/fastapi/scripts/entrypoint.sh \
-    /mnt/.agents/scripts/certify_task_completion.sh
+# 2. Auditoría Estática ShellCheck + Suite BATS (29 pruebas en Docker sinfallas/base-bash-qa)
+make qa-bats
 
-# 3. Actualización Incremental de Grafos de Conocimiento AST (Graphify en Docker)
-./scripts/actualizar-grafos-graphify.sh
+# 3. Actualización Incremental de Grafos de Conocimiento AST (Graphify en Docker) y SBOM
+make graphify
+./scripts/generar-sbom-cyclonedx.sh
 
-# 4. Compuerta Integral de Certificación 11X (10 Etapas en Docker Efímero)
+# 4. Compuertas de Cobertura Diferencial, Radio de Impacto AST y Release Gate en Docker
+make diff-coverage
+make blast-radius
+make blast-select
+make release-gate
+
+# 5. Compuerta Integral de Certificación 11X (10 Etapas en Docker Efímero, 0 skips)
 ./.agents/scripts/certify_task_completion.sh --strict
 
-# 5. Pipeline de Validación Integral de Imágenes de Producción en Local
+# 6. Pipeline de Validación Integral de Imágenes de Producción en Local (incl. Syslog UDP 5514/5515)
 ./scripts/probar-prod-local.sh
 ```
 
@@ -91,19 +97,21 @@ docker run --rm -v "$(pwd):/mnt:ro" koalaman/shellcheck:stable \
 # Ejecutar linters y verificación de tipos en contenedores efímeros (ruff, mypy --strict, vue-tsc, eslint)
 make lint
 
-# Ejecutar suite unitaria Backend con cobertura >= 95% en contenedor efímero
+# Ejecutar suites unitarias Backend (>=95%) y Frontend (95/95/85/80) en contenedor efímero
 make test-backend
-
-# Ejecutar suite unitaria Frontend en contenedor efímero
 make test-frontend
 
-# Ejecutar ambas suites unitarias + auditoría Trivy
-make test
-make audit
+# Pipelines completos por stack (Backend: lint + unit + integration + bdd + mutmut 3.8.0; Frontend: lint + unit + Stryker 12 targets + LHCI 7 rutas + Playwright + Karate UI)
+make -C fastapi qa-all
+make -C vue3 qa-all
 
-# Ejecutar E2E Karate UI BDD full-stack (@smoke 16/16 y suite completa 134/134 via docker-compose.e2e.yml)
-./scripts/make-docker.sh qa-ui-smoke
-./scripts/make-docker.sh qa-ui
+# Pruebas de integración PG17/KeyDB/ASGI, Caos (Pumba+Locust), Karate API/UI y Playwright real (sin mocks API/WS)
+make -C fastapi qa-integration
+make -C fastapi qa-chaos
+make qa-api-e2e
+make qa-ui-smoke
+make qa-ui
+make qa-e2e-real
 ```
 
 ---
@@ -373,3 +381,31 @@ make audit
       - **Mutación Frontend (`Stryker incremental`):** **`EXIT 0` — `82.52%` MSI total / `83.13%` cubierto** (`1,465` killed, `8` timeout, `299` survived, `13` no cov, umbral `break: 80`).
       - **Karate UI BDD Full-Stack (`qa-ui-smoke` con Chromium CDP e imágenes `local-test`):** **`17/17 passed`** (`0` fallos, incluyendo Escenario `134` de umbrales CPU + semáforo Dashboard + 36 directivas CIS, junto al Escenario API `196`, ambos espejados en `docs/examples/`).
       - **Blindaje Anti-Regresión Syslog UDP `5514` (2 Capas):** Prueba de contrato IaC `test_compose_syslog_udp_bind_contract_and_db_isolation` (`41/41` en `test_hito23_cve_and_syslog.unit.py`, validando `ROSGRID_SYSLOG_BIND_IP:-0.0.0.0` y aislamiento de `5432`/`6379` en los 3 `docker-compose*.yml` y `.env.example`), `ShellCheck` `0` alertas en `scripts/probar-prod-local.sh` y sonda viva E2E UDP (`<IP_NO_LOOPBACK>:5514 -> rosgrid_worker_local -> KeyDB syslog:ring`) verificada en `./scripts/probar-prod-local.sh --skip-build` (`29/29` + `76/76` Front-Back).
+
+---
+
+## 6. Certificación del Plan Maestro Olas 1–4 (`v1.3.0` — Base `86c9d71` $\rightarrow$ `e8c989c` + Ola 4 P3)
+
+### 6.1 Compuertas Ya Certificadas en Docker Efímero (Gates 1, 2 y 3)
+
+| Compuerta | Commit Local | Alcance Verificado | Resultados Reales Certificados | Estado |
+| :--- | :---: | :--- | :--- | :---: |
+| **Gate 1 (Ola 1 — P0)** | `20344cb` | Proxy Nginx/TLS/Syslog `5514`/`5515`, seguridad FastAPI, RouterOS/SafeMode/CIS/CVE/Maker-Checker, STIG Idle + UI P0 | `make -C fastapi qa-lint`, `qa-unit` (**`95.46%`**) y `qa-integration` **PASS**; `make -C vue3 qa-lint` y `qa-unit` (**`95.95%`**) **PASS**; `make build-local` + `probar-prod-local.sh --skip-build` (`5514` y `5515`, `0` cabeceras duplicadas, `0` residuales) **PASS**; `bash -n scripts/instalar-rosgrid.sh` **PASS**. | ✅ **PASS** |
+| **Gate 2 (Ola 2 — P1)** | `fa9da93` | Contenedores, Alembic `0022` / `FORCE RLS`, `POLICY_MATRIX`, `MikrotikRestClient`, WS + 10 workers, Leaflet/Canvas reales, PG17/KeyDB/ASGI, Playwright real, Karate, Caos | `fastapi qa-lint` **PASS**; `fastapi qa-unit` (**`1044/1044`**, **`95.32%`**) **PASS**; `fastapi qa-integration` (**`17/17`**: `alembic downgrade base && upgrade head`, `26/26` tablas RLS, KeyDB Lua/PubSub, ASGI WS/Idempotency, WORM) **PASS**; `qa-api-e2e` (**`116/116` + `34/34`**) **PASS**; `qa-chaos` (**`2743` reqs, `0%` fallos**) **PASS**; `vue3 qa-lint` **PASS**; `vue3 qa-unit` (**`97` suites / `822` tests, `95.9%` Lines/Stmts, `82.16%` Branch, `67.01%` Funcs**) **PASS**; `qa-ui` (**`135/135`**) **PASS**; `qa-e2e-real` (**`8/8` Flows 1–8**: 0 mocks API/WS, `.leaflet-pane`/`.leaflet-popup`, 3 `<canvas>` con píxeles no vacíos, CPU spike $\rightarrow$ `webhook-smtp-sink` + WS) **PASS**; 6 validadores estáticos Python **PASS**. | ✅ **PASS** |
+| **Gate 3 (Ola 3 — P2)** | `e8c989c` | Hardening scripts Bash/Python, suite BATS + ShellCheck, `Spec 94` (`verify_dropped_columns_not_in_orm()`), `.qa-11x.json`, `rosgrid.calm.json`, `verify_rosgrid_docs_invariants.py`, manuales y `docs/examples/` | `ShellCheck` (**`0` warnings**) + `BATS` (**`29/29 PASS`** en `7` archivos `tests/bats/*.bats`) **PASS**; `pytest` gobernanza/auditoría (**`24/24 PASS`**: `test_agents_scripts.unit.py` `16/16` + `test_vulnerability_audit_gate.unit.py` `8/8`) **PASS**; `Graphify AST` (**`3/3` grafos**) **PASS**; `probar-prod-local.sh --skip-build` (**`19/19`** / `29/29` Front-Back / Syslog UDP `5514`) **PASS**; `certify_task_completion.sh --strict` (**`10/10` sin skips**, incl. `[8/10]` sobre `rosgrid_api_local` `read_only: true`) **PASS**. | ✅ **PASS** |
+
+### 6.2 Inventario Real de Suites Integradas para Ola 4 (`P3`, sobre `e8c989c`)
+
+- **BATS + ShellCheck (`make qa-bats`):** `7` suites en `tests/bats/` (`29` pruebas funcionales) y verificación estática `ShellCheck` sobre todos los `.sh` del repositorio.
+- **Backend FastAPI (`fastapi/tests/`):** `88` archivos `*.unit.py`, `5` archivos en `fastapi/tests/integration/` (PG17 RLS `26/26` + Alembic, KeyDB Lua/PubSub, ASGI WebSockets/Idempotency, WORM), `fastapi/tests/governance/test_agents_scripts.unit.py` (`16` pruebas), configuración **`mutmut 3.8.0` acotado** (`make -C fastapi qa-mutation` sobre `src/rbac/*.py`, `src/redis_layer/*.py`, `src/mikrotik/safemode.py`), Karate API (`fastapi/test/api_test.feature`, `fastapi/e2e/*.feature`) y `qa-chaos` (Pumba + Prometheus + Locust).
+- **Frontend Vue 3 (`vue3/`):** `97` suites `*.unit.ts` con umbrales **`lines: 95`, `statements: 95`, `branches: 85`, `functions: 80`** (`vue3/vitest.config.ts`), **Stryker incremental ampliado a `12` targets** (`vue3/stryker.conf.json`, umbral `break: 80`), **Lighthouse CI ampliado a `7` rutas** (`vue3/lighthouserc.cjs`), **`5` suites Playwright (`vue3/e2e/*.e2e.ts`)** incluyendo `real_stack_workflows.e2e.ts` (`make qa-e2e-real`, `0` mocks de API/WS) + `@axe-core/playwright`, y Karate UI (`vue3/test/ui_business_flow.feature`).
+- **Compuertas AST/Diferenciales en `Makefile`:** `make diff-coverage` (`verify_diff_coverage.py`), `make blast-radius` (`inspect_blast_radius.py`), `make blast-select` (`select_tests_by_blast_radius.py`), `make release-gate` (`release_readiness_gate.py` + `generate_pr_verdict.py`) y `./.agents/scripts/certify_task_completion.sh --strict`.
+
+### 6.3 Compuerta Final Pendiente: Gate 4 (`qa-verifier` — No Ejecutada Aún)
+
+> **Nota de Integridad:** Ninguna métrica dinámica de Gate 4 ha sido ejecutada todavía; los siguientes criterios representan exclusivamente los objetivos obligatorios que `qa-verifier` validará de forma serializada en Docker efímero antes del Commit local #4:
+
+1. `make -C fastapi qa-all`: `qa-lint`, `qa-unit` (`>= 95%`), `qa-integration`, `qa-bdd` y `qa-mutation` (`mutmut 3.8.0` sin mutantes críticos sobrevivientes).
+2. `make -C vue3 qa-all`: `qa-lint`, `qa-unit` (`lines >= 95%`, `statements >= 95%`, `branches >= 85%`, `functions >= 80%`), `qa-mutation` (Stryker `12` targets `>= 80%` MSI), `qa-perf` (LHCI `7` rutas: `Perf >= 0.90`, `A11y >= 0.95`, `BP >= 0.90`, `SEO >= 0.90`), `qa-e2e` (Playwright + Axe `0` violaciones WCAG 2.1 AA) y `qa-bdd` (Karate UI).
+3. Auditoría Shift-Left y Producción Local: `./scripts/auditar-infra.sh` y `./scripts/verificar-secretos.sh --all` (`0` Trivy HIGH/CRITICAL, `0` secretos), `make build-local && ./scripts/probar-prod-local.sh --skip-build`.
+4. Artefactos de Cierre y Certificación 11X: regeneración de `./scripts/generar-sbom-cyclonedx.sh` (`docs/sbom/rosgrid-sbom.cdx.json`), `make graphify` (`3/3` grafos AST), `./.agents/scripts/certify_task_completion.sh --strict` (`10/10` sin skips) y `make clean` (`0` contenedores residuales), seguido del Commit local #4 (sin `git push`).

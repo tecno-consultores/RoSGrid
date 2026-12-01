@@ -85,7 +85,6 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
       data: { status: 'ok' },
       headers: new Headers(),
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     const wrapper = mount(WireGuardVpnView);
     await flushPromises();
@@ -140,6 +139,15 @@ describe('WireGuardVpnView.vue — Túneles WireGuard, Peers y KeepAlive', () =>
     expect(patchSpy).toHaveBeenCalled();
 
     await wrapper.find('button[title="Eliminar Peer WireGuard"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await wrapper.find('button[title="Eliminar Peer WireGuard"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(deleteSpy).toHaveBeenCalled();
     wrapper.unmount();

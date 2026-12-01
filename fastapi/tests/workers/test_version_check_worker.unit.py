@@ -180,16 +180,23 @@ async def test_check_github_release_once_rate_limited_and_offline() -> None:
 
 @pytest.mark.asyncio
 async def test_version_check_worker_loop_graceful_shutdown() -> None:
-    """Verifica que el ciclo del worker se detenga limpiamente ante stop_event."""
+    """Verifica que el ciclo del worker se detenga limpiamente ante stop_event o deshabilitación."""
     stop_event = asyncio.Event()
     stop_event.set()
 
-    # Debe retornar de inmediato en < 10ms
-    await version_check_worker_loop(stop_event)
+    with patch("src.workers.version_check_worker.check_github_release_once", AsyncMock()) as mock_check:
+        result = await asyncio.wait_for(version_check_worker_loop(stop_event), timeout=1.0)
+        assert result is None
+        assert mock_check.await_count == 0
 
-    # Cuando está deshabilitado
-    with patch.object(settings, "ROSGRID_VERSION_CHECK_ENABLED", False):
-        await version_check_worker_loop(None)
+    # Cuando está deshabilitado no ejecuta ninguna iteración de red
+    with (
+        patch.object(settings, "ROSGRID_VERSION_CHECK_ENABLED", False),
+        patch("src.workers.version_check_worker.check_github_release_once", AsyncMock()) as mock_check_disabled,
+    ):
+        result_disabled = await asyncio.wait_for(version_check_worker_loop(None), timeout=1.0)
+        assert result_disabled is None
+        assert mock_check_disabled.await_count == 0
 
 
 @pytest.mark.asyncio
@@ -300,4 +307,7 @@ async def test_version_check_worker_loop_iteration() -> None:
         patch("src.workers.version_check_worker.check_github_release_once", AsyncMock()) as mock_check,
     ):
         await version_check_worker_loop(stop_event)
-        mock_check.assert_called_once_with(force=False)
+        assert calls == 2
+        assert mock_check.await_count == 1
+        assert mock_check.await_args is not None
+        assert mock_check.await_args.kwargs == {"force": False}

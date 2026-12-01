@@ -8,7 +8,7 @@
   "description": "Consola Web Centralizada Multi-Tenant para Flotas MikroTik RouterOS v7+ (Vue 3 + TS + Pinia)",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sinfallas/rosgrid.git"
+    "url": "https://github.com/tecno-consultores/RoSGrid.git"
   },
   "packageManager": "pnpm@9.15.4",
   "engines": {
@@ -25,6 +25,7 @@
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
     "mutate": "sh -c 'if ! command -v ps >/dev/null 2>&1; then mkdir -p /tmp/qa-bin && cp ./scripts/qa-ps-shim.sh /tmp/qa-bin/ps && chmod +x /tmp/qa-bin/ps && PATH=\"/tmp/qa-bin:$PATH\"; fi; exec stryker run \"$@\"' --",
+    "generate:api-types": "node ./scripts/generate-api-types.mjs",
     "audit:deps": "pnpm audit --prod",
     "test:e2e": "playwright test",
     "test:perf": "lhci autorun --config=./lighthouserc.cjs"

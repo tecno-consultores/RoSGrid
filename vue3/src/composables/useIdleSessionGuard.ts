@@ -4,6 +4,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { http } from '@/api/httpClient';
 import { useAuthStore } from '@/stores/useAuthStore';
+import {
+  useManagedTimers,
+  type ManagedIntervalHandle,
+  type ManagedTimerHandle,
+} from '@/composables/useManagedTimers';
 
 export const PRIVILEGED_IDLE_TIMEOUT_SECONDS = 600;
 export const STANDARD_IDLE_TIMEOUT_SECONDS = 900;
@@ -63,9 +68,11 @@ function redirectToLogin(
 
 export function useIdleSessionGuard(options: UseIdleSessionGuardOptions = {}) {
   const authStore = useAuthStore();
+  const { setManagedTimeout, clearManagedTimeout, setManagedInterval, clearManagedInterval } =
+    useManagedTimers();
 
-  let warningTimer: ReturnType<typeof setTimeout> | null = null;
-  let countdownTimer: ReturnType<typeof setInterval> | null = null;
+  let warningTimer: ManagedTimerHandle | null = null;
+  let countdownTimer: ManagedIntervalHandle | null = null;
   let activityChannel: BroadcastChannel | null = null;
   let lastThrottleAt = 0;
   let isExpiredOrLoggedOut = false;
@@ -94,11 +101,11 @@ export function useIdleSessionGuard(options: UseIdleSessionGuardOptions = {}) {
 
   function clearAllTimers(): void {
     if (warningTimer !== null) {
-      clearTimeout(warningTimer);
+      clearManagedTimeout(warningTimer);
       warningTimer = null;
     }
     if (countdownTimer !== null) {
-      clearInterval(countdownTimer);
+      clearManagedInterval(countdownTimer);
       countdownTimer = null;
     }
   }
@@ -129,7 +136,7 @@ export function useIdleSessionGuard(options: UseIdleSessionGuardOptions = {}) {
     isWarningVisible.value = true;
     remainingSeconds.value = IDLE_WARNING_LEAD_SECONDS;
 
-    countdownTimer = setInterval(() => {
+    countdownTimer = setManagedInterval(() => {
       if (remainingSeconds.value > 1) {
         remainingSeconds.value -= 1;
         return;
@@ -148,7 +155,7 @@ export function useIdleSessionGuard(options: UseIdleSessionGuardOptions = {}) {
     }
     const leadSeconds = Math.min(IDLE_WARNING_LEAD_SECONDS, idleTimeoutSeconds.value);
     const delayMs = Math.max(0, (idleTimeoutSeconds.value - leadSeconds) * 1000);
-    warningTimer = setTimeout(() => {
+    warningTimer = setManagedTimeout(() => {
       startCountdown();
     }, delayMs);
   }

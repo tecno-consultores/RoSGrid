@@ -21,7 +21,6 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
 
     // Mock Canvas getContext
     HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
@@ -196,13 +195,16 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
     await wrapper.find('#tab-btn-diagnostics').trigger('click');
 
     const canvas = wrapper.find('.signature-pad');
+    expect(wrapper.find('.signature-watermark').exists()).toBe(true);
+
     await canvas.trigger('mousedown', { clientX: 20, clientY: 20 });
     await canvas.trigger('mousemove', { clientX: 60, clientY: 60 });
     await canvas.trigger('mouseup');
+    expect(wrapper.find('.signature-watermark').exists()).toBe(false);
 
     const btnClear = wrapper.find('.sig-header button');
     await btnClear.trigger('click');
-    expect(btnClear.exists()).toBe(true);
+    expect(wrapper.find('.signature-watermark').exists()).toBe(true);
   });
 
   it('permite alternar a la pestaña de mapa de zona y renderiza la sección cartográfica', async () => {
@@ -728,6 +730,246 @@ describe('FieldTechMobileView.vue — Panel Responsive del Técnico de Campo FTT
 
     expect(moveToSpy).toHaveBeenCalledWith(120, 40);
     expect(lineToSpy).toHaveBeenCalledWith(240, 80);
+    wrapper.unmount();
+  });
+
+  it('cubre validaciones NAP/Cliente, GPS ausente/error y normalizadores', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ isp_module_enabled: false });
+
+    const blockerWrapper = mount(FieldTechMobileView);
+    await blockerWrapper.find('.non-isp-blocker button').trigger('click');
+    expect(blockerWrapper.find('.non-isp-blocker').exists()).toBe(true);
+    blockerWrapper.unmount();
+
+    authStore.updateTenantFeatures({ isp_module_enabled: true });
+    const invStore = useInventoryStore();
+    invStore.routers = [
+      {
+        id: 'r-01',
+        display_name: 'CCR-Core',
+        ip_address: '10.0.0.1',
+        latitude: 10.5,
+        longitude: -66.8,
+      } as never,
+    ];
+    const fieldStore = useFieldOpsStore();
+    fieldStore.opticalBoxes = [
+      {
+        id: 'box-1',
+        router_id: 'r-01',
+        box_code: 'NAP-01',
+        capacity_ports: 8,
+        splitter_ratio: '1:8',
+        latitude: 10.51,
+        longitude: -66.81,
+      } as never,
+    ];
+    vi.spyOn(fieldStore, 'fetchOpticalBoxDetail').mockRejectedValue(new Error('offline'));
+
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true });
+
+    const wrapper = mount(FieldTechMobileView);
+    await flushPromises();
+
+    // GPS no soportado + cerrar banner
+    await wrapper.find('#btn-global-gps').trigger('click');
+    expect(wrapper.text()).toContain('Geolocalización no soportada');
+    await wrapper.find('.btn-close-msg').trigger('click');
+    expect(wrapper.find('.feedback-banner').exists()).toBe(false);
+
+    // GPS error callback
+    Object.defineProperty(navigator, 'geolocation', {
+      value: {
+        getCurrentPosition: vi.fn((_ok, errCb) => {
+          errCb({ message: 'Permiso denegado' });
+        }),
+      },
+      configurable: true,
+    });
+    await wrapper.find('#btn-global-gps').trigger('click');
+    expect(wrapper.text()).toContain('Error GPS: Permiso denegado');
+
+    // Validaciones NAP + botones capacidad + v-model + error API
+    await wrapper.find('.capacity-buttons button').trigger('click');
+    await wrapper.find('#nap-splitter-ratio').setValue('1:2 + 1:8');
+    await wrapper.find('#nap-type-select').setValue('FACHADA');
+    await wrapper.find('#nap-pin-input').setValue(-16.2);
+    await wrapper.find('#nap-location-input').setValue('Poste 14');
+    await wrapper.find('#nap-lat-input').setValue(10.52);
+    await wrapper.find('#nap-lng-input').setValue(-66.82);
+
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.text()).toContain('Ingrese un código para la Caja NAP');
+
+    await wrapper.find('#nap-code-input').setValue('NAP-ERR');
+    await wrapper.find('#nap-router-select').setValue('');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.text()).toContain('Seleccione un Router MikroTik asignador');
+
+    await wrapper.find('#nap-router-select').setValue('r-01');
+    vi.spyOn(fieldStore, 'createOpticalBox').mockRejectedValueOnce(new Error('Error API NAP'));
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Error API NAP');
+
+    // Click en tarjeta NAP -> cambia a pestaña cliente
+    await wrapper.find('.box-mini-card').trigger('click');
+    expect(wrapper.find('#tab-btn-customer').classes()).toContain('active');
+
+    // Normalizadores vacíos y no-hex + copiar coords sin NAP
+    await wrapper.find('#btn-normalize-serial').trigger('click');
+    await wrapper.find('#btn-normalize-mac').trigger('click');
+    await wrapper.find('#cust-onu-serial').setValue('hwtc 1122 3344');
+    await wrapper.find('#btn-normalize-serial').trigger('click');
+    expect((wrapper.find('#cust-onu-serial').element as HTMLInputElement).value).toBe(
+      'HWTC11223344',
+    );
+    await wrapper.find('#cust-onu-mac').setValue('invalid-mac');
+    await wrapper.find('#btn-normalize-mac').trigger('click');
+    expect((wrapper.find('#cust-onu-mac').element as HTMLInputElement).value).toBe('INVALID-MAC');
+
+    // Validaciones registro cliente + semáforo warning/critical + copiar coords con NAP
+    await wrapper.find('#cust-nap-select').setValue('');
+    await wrapper.find('.coords-header button').trigger('click');
+    expect(wrapper.text()).toContain('Seleccione primero una Caja NAP');
+
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.text()).toContain('Ingrese el identificador de servicio');
+
+    await wrapper.find('#cust-service-id').setValue('CLI-VAL');
+    await wrapper.find('#cust-onu-mac').setValue('');
+    await wrapper.find('#cust-onu-serial').setValue('');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.text()).toContain('Ingrese la dirección MAC WAN');
+
+    await wrapper.find('#cust-onu-mac').setValue('AA:BB:CC:11:22:33');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.text()).toContain('Seleccione una Caja NAP de conexión');
+
+    await wrapper.find('#cust-nap-select').setValue('box-1');
+    await flushPromises();
+    await wrapper.find('.coords-header button').trigger('click');
+    expect(wrapper.text()).toContain('Coordenadas copiadas de NAP-01');
+
+    await wrapper.find('#cust-drop-meters').setValue(120);
+    await wrapper.find('#cust-lat-input').setValue(10.51);
+    await wrapper.find('#cust-lng-input').setValue(-66.81);
+    await wrapper.find('#cust-rx-power').setValue(-25.5);
+    expect(wrapper.find('.meter--warning').exists()).toBe(true);
+    await wrapper.find('#cust-rx-power').setValue(-29.0);
+    expect(wrapper.find('.meter--critical').exists()).toBe(true);
+    await wrapper.find('.port-btn').trigger('click');
+
+    vi.spyOn(fieldStore, 'registerSubscriberDevice').mockRejectedValueOnce(new Error('Err reg'));
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Err reg');
+
+    Object.defineProperty(navigator, 'geolocation', { value: origGeo, configurable: true });
+    wrapper.unmount();
+  });
+
+  it('cubre errores Ping/360, selección desde mapa y firma táctil touch', async () => {
+    const { http } = await import('@/api/httpClient');
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({ isp_module_enabled: true });
+
+    const fieldStore = useFieldOpsStore();
+    fieldStore.recentInstallations = [
+      {
+        id: 'sub-diag-1',
+        tenant_id: 't-1',
+        router_id: 'r-01',
+        endpoint_identifier: 'CLI-DIAG-1',
+        assigned_ipv4: '10.10.10.5',
+        device_serial: 'HWTC11112222',
+        created_at: '2026-01-01',
+        updated_at: '2026-01-01',
+      } as never,
+    ];
+
+    const wrapper = mount(FieldTechMobileView, {
+      global: {
+        stubs: {
+          UnifiedNetworkMap: {
+            name: 'UnifiedNetworkMap',
+            template: '<div class="map-stub" />',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    // Seleccionar abonado desde mapa
+    await wrapper.find('#tab-btn-map').trigger('click');
+    const mapStub = wrapper.findComponent({ name: 'UnifiedNetworkMap' });
+    mapStub.vm.$emit('select-subscriber', 'sub-diag-1');
+    await flushPromises();
+    expect(wrapper.find('#tab-btn-diagnostics').classes()).toContain('active');
+    expect(wrapper.text()).toContain('Abonado seleccionado desde mapa');
+
+    // Error Ping 1-Click + Error Endpoint 360 + Respuesta DOWN
+    vi.spyOn(fieldStore, 'pingSubscriberLive').mockRejectedValueOnce(new Error('ICMP timeout'));
+    await wrapper.find('.diag-btns-group button').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('ICMP timeout');
+
+    vi.spyOn(http, 'post')
+      .mockRejectedValueOnce(new Error('360 API Down'))
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers(),
+        data: {
+          overall_status: 'DOWN',
+          multi_mtu: {
+            ping_64: { avg_rtt_ms: 0, packet_loss_pct: 100 },
+            ping_1472: { avg_rtt_ms: 0, packet_loss_pct: 100 },
+          },
+          disconnect_analysis: { matched_logs: [] },
+        },
+      } as never);
+
+    await wrapper.find('#btn-run-diagnostics-360').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('360 API Down');
+
+    await wrapper.find('#btn-run-diagnostics-360').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('FAIL');
+
+    // Certificación sin firma -> error validación
+    const btnCertify = wrapper.find('#btn-certify-order');
+    await btnCertify.trigger('click');
+    expect(wrapper.text()).toContain('Se requiere la firma táctil');
+
+    // Eventos touchstart/touchmove/touchend/touchcancel en canvas
+    const canvas = wrapper.find('#signature-canvas');
+    await canvas.trigger('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    await canvas.trigger('touchmove', { touches: [{ clientX: 30, clientY: 30 }] });
+    await canvas.trigger('touchend');
+    await canvas.trigger('touchcancel');
+
+    // Certificación error 422 y error genérico
+    vi.spyOn(fieldStore, 'certifyInstallation')
+      .mockRejectedValueOnce({ status: 422, detail: 'Firma inválida 422' })
+      .mockRejectedValueOnce(new Error('Fallo WORM genérico'));
+
+    await btnCertify.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Firma inválida 422');
+
+    await btnCertify.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Fallo WORM genérico');
+
+    // Selección desde historial reciente por teclado
+    const recentCard = wrapper.find('.box-mini-card');
+    await recentCard.trigger('keydown.enter');
+    await recentCard.trigger('keydown.space');
+    expect(wrapper.find('#tab-btn-diagnostics').classes()).toContain('active');
+
     wrapper.unmount();
   });
 });

@@ -3,6 +3,7 @@
 
 """Pruebas unitarias de endurecimiento integral Spec 115 / Hito 30.43."""
 
+import json
 import uuid
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -593,6 +594,53 @@ async def test_deps_require_action_overrides_and_build_audit_actor() -> None:
     assert actor["actor_username"] == "operator"
     actor_named = build_audit_actor({"sub": str(uid), "tid": str(tid), "rol": "TENANT_ADMIN", "username": "alice"})
     assert actor_named["actor_username"] == "alice"
+
+
+@pytest.mark.asyncio
+async def test_deps_rbac_cold_start_fallback_rehydrates_keydb() -> None:
+    """Verifica fallback a PostgreSQL TenantRbacRoleOverride ante reinicio en frío de KeyDB y rehidratación L2."""
+    from unittest.mock import MagicMock
+
+    from src.api.deps import _load_role_overrides_from_redis, require_action
+
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    cold_redis = FakeAsyncRedis()  # KeyDB recién reiniciado: sin clave rg:{tid}:rbac:SUPPORT_L2
+
+    fake_session = AsyncMock()
+    fake_res = MagicMock()
+    fake_res.scalar_one_or_none.return_value = {"CRITICAL_NETWORK_ACTIONS": "DENY", "LIVE_DIAGNOSTICS": "ALLOW"}
+    fake_session.execute.return_value = fake_res
+
+    class _FakeDbCtx:
+        async def __aenter__(self) -> Any:
+            return fake_session
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    mock_set_ctx = AsyncMock()
+    with (
+        patch("src.api.deps.get_redis_client", return_value=cold_redis),
+        patch("src.db.session.async_session_maker", lambda: _FakeDbCtx()),
+        patch("src.db.session.set_tenant_context", mock_set_ctx),
+    ):
+        loaded = await _load_role_overrides_from_redis(str(tid), "SUPPORT_L2", fail_closed=True)
+        assert loaded == {"CRITICAL_NETWORK_ACTIONS": "DENY", "LIVE_DIAGNOSTICS": "ALLOW"}
+        mock_set_ctx.assert_awaited_once_with(fake_session, tid, is_superadmin=False)
+        rehydrated_raw = await cold_redis.get(f"rg:{tid}:rbac:SUPPORT_L2")
+        assert rehydrated_raw is not None
+        assert json.loads(rehydrated_raw) == loaded
+
+        # La segunda evaluación de require_action bloquea CRITICAL_NETWORK_ACTIONS por DENY rehidratado
+        post_req = MagicMock()
+        post_req.method = "POST"
+        with pytest.raises(HTTPException) as exc_403:
+            await require_action("CRITICAL_NETWORK_ACTIONS")(
+                request=post_req,
+                claims={"sub": str(uid), "tid": str(tid), "rol": "SUPPORT_L2"},
+            )
+        assert exc_403.value.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -1355,16 +1403,22 @@ async def test_websockets_cswsh_kill_switch_and_session_liveness(monkeypatch: py
     q_missing: list[object | None] = [None]
     monkeypatch.setattr(ws_mod, "async_session_maker", lambda: _FakePermSession(q_missing))
     with pytest.raises(PermissionError):
-        await ws_mod._verify_ws_router_permission({"tid": str(tid), "sub": str(uid), "rol": "OPERATOR"}, rid)
+        await ws_mod._verify_ws_router_permission(
+            {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SUPPORT_L2.value}, rid
+        )
 
     q_denied: list[object | None] = [rid, None]
     monkeypatch.setattr(ws_mod, "async_session_maker", lambda: _FakePermSession(q_denied))
     with pytest.raises(PermissionError):
-        await ws_mod._verify_ws_router_permission({"tid": str(tid), "sub": str(uid), "rol": "OPERATOR"}, rid)
+        await ws_mod._verify_ws_router_permission(
+            {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SUPPORT_L2.value}, rid
+        )
 
     q_allowed: list[object | None] = [rid, object()]
     monkeypatch.setattr(ws_mod, "async_session_maker", lambda: _FakePermSession(q_allowed))
-    await ws_mod._verify_ws_router_permission({"tid": str(tid), "sub": str(uid), "rol": "OPERATOR"}, rid)
+    await ws_mod._verify_ws_router_permission(
+        {"tid": str(tid), "sub": str(uid), "rol": SystemRoleEnum.SUPPORT_L2.value}, rid
+    )
 
 
 def test_config_vault_key_validation_and_mikrotik_stream_der() -> None:

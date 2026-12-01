@@ -4,6 +4,7 @@
 import hashlib
 import ipaddress
 import json
+import logging
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
@@ -15,6 +16,8 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session as _SyncSession
 
 from src.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 GENESIS_AUDIT_HASH = "0" * 64
 
@@ -261,8 +264,8 @@ async def _resolve_actor_username(session: Any, actor_username: str, actor_user_
         uname = getattr(user_obj, "username", None)
         if isinstance(uname, str) and uname.strip():
             return uname.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo resolver username de actor %s en sesión: %s", actor_user_id, exc)
     return actor_username
 
 
@@ -276,8 +279,8 @@ async def _resolve_router_display_name(session: Any, router_id: Any, router_disp
         rname = getattr(router_obj, "display_name", None)
         if isinstance(rname, str) and rname.strip():
             return rname.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo resolver display_name de router %s en sesión: %s", router_id, exc)
     return router_display_name
 
 

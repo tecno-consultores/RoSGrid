@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import json
 import logging
 import uuid
 from collections.abc import Callable, Coroutine
@@ -157,7 +158,8 @@ async def _read_cached_feature(cache_key: str, flag_name: str) -> bool | None:
     """Lee el flag desde la caché L2 de KeyDB. Retorna None si no existe o KeyDB no responde."""
     try:
         raw = await get_redis_client().hget(cache_key, flag_name)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo leyendo cache de feature flag '%s' en KeyDB: %s", flag_name, exc)
         return None
     if raw is None:
         return None
@@ -171,7 +173,8 @@ async def _store_cached_feature(cache_key: str, flag_name: str, enabled: bool) -
         redis = get_redis_client()
         await redis.hset(cache_key, flag_name, "1" if enabled else "0")
         await redis.expire(cache_key, FEATURE_CACHE_TTL_SECONDS)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo persistiendo cache de feature flag '%s' en KeyDB: %s", flag_name, exc)
         return
 
 
@@ -262,12 +265,60 @@ def require_feature(flag_name: str) -> Callable[..., Coroutine[Any, Any, bool]]:
 
 
 def _parse_json_str_map(raw: Any) -> dict[str, str]:
-    import json
-
     if not isinstance(raw, (str, bytes)):
         return {}
     loaded = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
     return {str(k): str(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+
+
+async def _load_role_overrides_from_db(
+    tenant_id: str,
+    role_value: str,
+    *,
+    fail_closed: bool = False,
+) -> dict[str, str]:
+    if not tenant_id:
+        return {}
+    try:
+        parsed_tid = uuid.UUID(tenant_id)
+    except ValueError:
+        return {}
+    try:
+        from src.db.session import async_session_maker, set_tenant_context
+        from src.models.core import TenantRbacRoleOverride
+
+        async with async_session_maker() as session:
+            await set_tenant_context(session, parsed_tid, is_superadmin=False)
+            stmt = select(TenantRbacRoleOverride.permissions_json).where(
+                TenantRbacRoleOverride.tenant_id == parsed_tid,
+                TenantRbacRoleOverride.role_name == role_value,
+            )
+            pg_perms = (await session.execute(stmt)).scalar_one_or_none()
+        if not isinstance(pg_perms, dict):
+            return {}
+        normalized = {str(k): str(v) for k, v in pg_perms.items() if v is not None}
+        try:
+            await get_redis_client().set(f"rg:{tenant_id}:rbac:{role_value}", json.dumps(normalized))
+        except Exception as cache_exc:
+            logger.debug(
+                "No se pudo rehidratar caché L2 RBAC en KeyDB para %s/%s: %s",
+                tenant_id,
+                role_value,
+                cache_exc,
+            )
+        return normalized
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if fail_closed:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="No se pudieron cargar las políticas RBAC del tenant (fail-closed).",
+            ) from exc
+        logger.warning(
+            "Fallo al cargar overrides RBAC en PostgreSQL para %s/%s (fallback GET): %s", tenant_id, role_value, exc
+        )
+        return {}
 
 
 async def _load_role_overrides_from_redis(
@@ -281,7 +332,6 @@ async def _load_role_overrides_from_redis(
         raw = await redis.get(f"rg:{tenant_id}:rbac:{role_value}") or await redis.get(
             f"rosgrid:{tenant_id}:rbac:{role_value}"
         )
-        return _parse_json_str_map(raw)
     except Exception as exc:
         if fail_closed:
             raise HTTPException(
@@ -292,6 +342,9 @@ async def _load_role_overrides_from_redis(
             "Fallo al cargar overrides RBAC en Redis para %s/%s (fallback GET): %s", tenant_id, role_value, exc
         )
         return {}
+    if raw is not None:
+        return _parse_json_str_map(raw)
+    return await _load_role_overrides_from_db(tenant_id, role_value, fail_closed=fail_closed)
 
 
 async def _load_user_overrides_from_db(

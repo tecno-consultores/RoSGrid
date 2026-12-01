@@ -359,8 +359,8 @@ class DiagnosticGovernor:
 
                     dt = datetime.fromisoformat(locked_at_str)
                     minutes_ago = max(0, int((datetime.now(timezone.utc) - dt).total_seconds() // 60))
-                except Exception:
-                    pass
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Timestamp locked_at inválido en lock diagnóstico (%s): %s", locked_at_str, exc)
 
             return {
                 "is_locked": True,

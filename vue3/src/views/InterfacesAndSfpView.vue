@@ -12,6 +12,7 @@
   import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn, SfpOpticalDdmInfo } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
   const authStore = useAuthStore();
@@ -317,12 +318,26 @@
     }
   }
 
-  async function handleDeleteVlan(iface: InterfaceRow) {
+  const pendingDeleteIface = ref<InterfaceRow | null>(null);
+
+  const pendingDeleteIfaceMessage = computed(() => {
+    if (!pendingDeleteIface.value) return '';
+    const label = isWireGuardType(pendingDeleteIface.value.type) ? 'WireGuard' : 'VLAN';
+    return t('webfig.interfaces.confirm_delete', {
+      type: label,
+      name: pendingDeleteIface.value.name,
+    });
+  });
+
+  function handleDeleteVlan(iface: InterfaceRow) {
+    pendingDeleteIface.value = iface;
+  }
+
+  async function confirmDeleteVlan() {
+    const iface = pendingDeleteIface.value;
+    if (!iface) return;
     const isWg = isWireGuardType(iface.type);
     const label = isWg ? 'WireGuard' : 'VLAN';
-    if (!confirm(t('webfig.interfaces.confirm_delete', { type: label, name: iface.name }))) {
-      return;
-    }
     isLoading.value = true;
     errorMessage.value = '';
     try {
@@ -337,12 +352,14 @@
       statusMessage.value = outcome.intercepted
         ? outcome.message
         : t('webfig.interfaces.msg_deleted', { type: label, name: iface.name });
+      pendingDeleteIface.value = null;
       loadInterfaces(true);
     } catch (err: unknown) {
       errorMessage.value = extractGovernanceError(
         err,
         t('webfig.interfaces.err_delete', { type: label }),
       );
+      pendingDeleteIface.value = null;
     } finally {
       isLoading.value = false;
     }
@@ -880,6 +897,16 @@
         </footer>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteIface)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="pendingDeleteIfaceMessage"
+      variant="danger"
+      :is-busy="isLoading"
+      @confirm="confirmDeleteVlan"
+      @cancel="pendingDeleteIface = null"
+    />
   </div>
 </template>
 

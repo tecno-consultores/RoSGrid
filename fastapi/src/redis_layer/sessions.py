@@ -4,6 +4,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import secrets
 import time
 from collections import OrderedDict
@@ -12,6 +13,8 @@ from typing import Any
 
 from src.core.config import settings
 from src.redis_layer.client import get_redis_client
+
+logger = logging.getLogger(__name__)
 
 SESSION_TTL_SECONDS = 28800  # 8 horas
 _PRIVILEGED_ROLES = {"SUPERADMIN_GLOBAL", "TENANT_ADMIN", "SUPERVISOR"}
@@ -635,7 +638,8 @@ async def cancel_session_closing(tenant_id: str, session_id: str) -> bool:
         if sess_exists:
             await redis.hset(sess_key, mapping={"closing_deadline_epoch": ""})
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Fallo cancelando período de gracia de sesión %s/%s: %s", tenant_id, session_id, exc)
         return False
 
 

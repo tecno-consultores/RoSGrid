@@ -4,9 +4,11 @@
 <script setup lang="ts">
   import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { Layer2ExportResponse } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const props = withDefaults(
     defineProps<{
@@ -61,7 +63,7 @@
     } catch {
       copyFeedback.value = t('webfig.modals.layer2_rsc.ready');
     }
-    setTimeout(() => {
+    setManagedTimeout(() => {
       copyFeedback.value = '';
     }, 2000);
   }

@@ -162,70 +162,80 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
       headers: new Headers(),
     });
 
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-
     const wrapper = mount(TenantsManagementView);
     await flushPromises();
 
     const actionBtn = wrapper.find('.btn-action--danger');
-    if (actionBtn.exists()) {
-      // Cancelar confirmación
-      await actionBtn.trigger('click');
-      expect(wrapper.find('.banner--success').exists()).toBe(false);
+    expect(actionBtn.exists()).toBe(true);
+    // Cancelar confirmación vía RgConfirmModal
+    await actionBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
 
-      // Confirmar pero con error con detail
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      vi.spyOn(http, 'patch').mockRejectedValueOnce({
-        detail: 'Fallo al suspender empresa',
-      });
+    // Confirmar pero con error con detail
+    vi.spyOn(http, 'patch').mockRejectedValueOnce({
+      detail: 'Fallo al suspender empresa',
+    });
 
-      await actionBtn.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.banner--error').text()).toContain('Fallo al suspender');
+    await actionBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toContain('Fallo al suspender');
 
-      // Error con message sin detail
-      vi.spyOn(http, 'patch').mockRejectedValueOnce({
-        message: 'Fallo de timeout en patch',
-      });
-      await actionBtn.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.banner--error').text()).toContain('Fallo de timeout en patch');
+    // Error con message sin detail
+    vi.spyOn(http, 'patch').mockRejectedValueOnce({
+      message: 'Fallo de timeout en patch',
+    });
+    await actionBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toContain('Fallo de timeout en patch');
 
-      // Error genérico sin detail ni message
-      vi.spyOn(http, 'patch').mockRejectedValueOnce({});
-      await actionBtn.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.banner--error').text()).toContain(
-        'Error al cambiar estado de la empresa.',
-      );
+    // Error genérico sin detail ni message
+    vi.spyOn(http, 'patch').mockRejectedValueOnce({});
+    await actionBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error').text()).toContain(
+      'Error al cambiar estado de la empresa.',
+    );
 
-      // Confirmar con éxito (suspender)
-      vi.spyOn(http, 'patch').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
+    // Confirmar con éxito (suspender)
+    vi.spyOn(http, 'patch').mockResolvedValueOnce({
+      status: 200,
+      data: { success: true },
+      headers: new Headers(),
+    });
 
-      await actionBtn.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.banner--success').exists()).toBe(true);
+    await actionBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--success').exists()).toBe(true);
 
-      // Limpiar mensaje por timer
-      vi.advanceTimersByTime(5000);
-      await flushPromises();
-      expect(wrapper.find('.banner--success').exists()).toBe(false);
+    // Limpiar mensaje por timer
+    vi.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
 
-      // Reactivar empresa suspendida
-      vi.spyOn(http, 'patch').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
+    // Reactivar empresa suspendida
+    vi.spyOn(http, 'patch').mockResolvedValueOnce({
+      status: 200,
+      data: { success: true },
+      headers: new Headers(),
+    });
 
-      await actionBtn.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.banner--success').text()).toContain('ACTIVE');
-    }
+    await actionBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--success').text()).toContain('ACTIVE');
   });
 
   it('permite navegar al estudio de Módulos & Capacidades con botón y badge de módulos activos', async () => {

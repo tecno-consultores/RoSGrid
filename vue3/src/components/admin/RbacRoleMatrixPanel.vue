@@ -7,10 +7,12 @@
   import { http } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type { RbacRoleItem, RbacActionItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const authStore = useAuthStore();
 
   const isWriteAuthorized = computed(() => {
@@ -141,7 +143,7 @@
       successMessage.value =
         res.data.message ||
         t('users_mgmt.rbac_matrix.msg_saved', { title: selectedRole.value.title });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -179,7 +181,7 @@
       successMessage.value =
         res.data.message ||
         t('users_mgmt.rbac_matrix.msg_reset', { title: selectedRole.value.title });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {

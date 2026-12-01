@@ -481,4 +481,79 @@ describe('RouterInventoryView.vue — Inventario y Modos Tabla, Mapa y Dividido'
       }),
     );
   });
+
+  it('usa RgConfirmModal para toggle de mantenimiento y eliminación de router', async () => {
+    const inventoryStore = useInventoryStore();
+    vi.spyOn(inventoryStore, 'fetchRouters').mockResolvedValue();
+    inventoryStore.setRouters([
+      {
+        id: 'r-confirm-1',
+        tenant_id: 't-corp',
+        display_name: 'Core-Confirm-01',
+        ip_address: '10.0.0.55',
+        api_port: 443,
+        ros_version: '7.18',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+
+    const putSpy = vi.spyOn(http, 'put').mockResolvedValueOnce({
+      status: 200,
+      data: { admin_state: 'MAINTENANCE' },
+      headers: new Headers(),
+    });
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValueOnce({
+      status: 200,
+      data: { success: true },
+      headers: new Headers(),
+    });
+
+    const wrapper = mount(RouterInventoryView, {
+      global: {
+        stubs: {
+          RgDataTable: {
+            name: 'RgDataTable',
+            template: `
+              <div class="rg-datatable-stub">
+                <slot name="actions" :row="rows[0]" />
+              </div>
+            `,
+            props: ['columns', 'rows'],
+          },
+          OsmRouterMap: true,
+          CsvOnboardingWizardModal: true,
+          VaultRevealModal: true,
+          ManageNetworkRolesModal: true,
+        },
+      },
+    });
+
+    // Toggle mantenimiento: cancelar no llama PUT
+    await wrapper.find('.btn-row-action--maint').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(putSpy).not.toHaveBeenCalled();
+
+    // Toggle mantenimiento: aceptar llama PUT
+    await wrapper.find('.btn-row-action--maint').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(putSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-confirm-1', {
+      admin_state: 'MAINTENANCE',
+    });
+    expect(wrapper.find('.banner--success').text()).toContain('Core-Confirm-01');
+
+    // Eliminar router: aceptar llama DELETE
+    await wrapper.find('.btn-row-action--delete').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/inventory/routers/r-confirm-1');
+    wrapper.unmount();
+  });
 });

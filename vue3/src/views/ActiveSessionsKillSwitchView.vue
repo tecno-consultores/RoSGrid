@@ -8,11 +8,13 @@
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { ActiveSessionItem, SystemRole } from '@/types';
 
   const authStore = useAuthStore();
   const nocEventsStore = useNocEventsStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const isOperator = computed(() => {
     const r = authStore.currentRole;
@@ -190,7 +192,7 @@
       }
 
       isRevokeModalOpen.value = false;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {

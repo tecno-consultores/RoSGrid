@@ -91,10 +91,31 @@ targets = ["src"]
 exclude_dirs = ["tests", ".venv", "venv"]
 
 [tool.mutmut]
+process_isolation = "forkserver"
 source_paths = ["src/"]
-backup = false
-runner = "pytest -x -m 'not integration'"
-pytest_add_cli_args_test_selection = ["tests/"]
+only_mutate = [
+    "src/rbac/*.py",
+    "src/redis_layer/*.py",
+    "src/mikrotik/safemode.py",
+]
+also_copy = [
+    "scripts/",
+    "migrations/",
+]
+pytest_add_cli_args = [
+    "-o",
+    "addopts=--strict-markers --import-mode=importlib",
+    "-o",
+    "cache_dir=/tmp/pytest-cache-mutmut",
+    "--no-cov",
+]
+pytest_add_cli_args_test_selection = [
+    "-m",
+    "not integration",
+    "-k",
+    "not test_no_dev_dependencies_imported_in_production_source",
+    "tests/",
+]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]

@@ -966,4 +966,102 @@ describe('EnterpriseComplianceView.vue — Hito 20 Suite Corporativa', () => {
     expect(wrapper.text()).toContain('Fallo al guardar políticas CIS');
     wrapper.unmount();
   });
+
+  it('alinea permisos RBAC de anomalías de tráfico con traffic_flow.py (AUDITOR bloqueado, SUPPORT_L1 solo lectura, SUPPORT_L2 mitiga)', async () => {
+    const authStore = useAuthStore();
+    authStore.updateTenantFeatures({
+      ipfix_analytics_enabled: true,
+      sla_tracker_enabled: true,
+    });
+    const getSpy = vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/traffic-flow/anomalies')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                ip_address: '198.51.100.77',
+                pps: 145000,
+                severity: 'HIGH',
+                protocol: 'UDP',
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/inventory/routers')) {
+        return {
+          status: 200,
+          data: [{ id: 'r-1', display_name: 'Core-1', ip_address: '10.0.0.1' }],
+          headers: new Headers(),
+        };
+      }
+      return { status: 200, data: [], headers: new Headers() };
+    });
+
+    // 1. AUDITOR: no debe consultar /traffic-flow/anomalies ni mostrar tarjeta de anomalías
+    authStore.setAuth({
+      id: 'u-aud',
+      username: 'auditor_ro',
+      email: 'auditor@rosgrid.local',
+      role: 'AUDITOR',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: true,
+      tenant_feature_flags: { ipfix_analytics_enabled: true, sla_tracker_enabled: true },
+    });
+    const wrapperAud = mount(EnterpriseComplianceView);
+    await flushPromises();
+    await wrapperAud.find('#tab-btn-sla').trigger('click');
+    await flushPromises();
+    expect(wrapperAud.find('.traffic-anomalies-card').exists()).toBe(false);
+    expect(getSpy.mock.calls.some((c) => String(c[0]).includes('/traffic-flow/anomalies'))).toBe(
+      false,
+    );
+    wrapperAud.unmount();
+
+    // 2. SUPPORT_L1: consulta anomalías en modo solo lectura pero sin botones de mitigación FastDrop
+    getSpy.mockClear();
+    authStore.setAuth({
+      id: 'u-l1',
+      username: 'noc_l1',
+      email: 'l1@rosgrid.local',
+      role: 'SUPPORT_L1',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: true,
+      tenant_feature_flags: { ipfix_analytics_enabled: true, sla_tracker_enabled: true },
+    });
+    const wrapperL1 = mount(EnterpriseComplianceView);
+    await flushPromises();
+    await wrapperL1.find('#tab-btn-sla').trigger('click');
+    await flushPromises();
+    expect(wrapperL1.find('.traffic-anomalies-card').exists()).toBe(true);
+    expect(getSpy.mock.calls.some((c) => String(c[0]).includes('/traffic-flow/anomalies'))).toBe(
+      true,
+    );
+    expect(wrapperL1.find('#btn-mitigate-traffic-anomaly').exists()).toBe(false);
+    wrapperL1.unmount();
+
+    // 3. SUPPORT_L2: consulta anomalías y expone botón de mitigación FastDrop
+    getSpy.mockClear();
+    authStore.setAuth({
+      id: 'u-l2',
+      username: 'noc_l2',
+      email: 'l2@rosgrid.local',
+      role: 'SUPPORT_L2',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      totp_enabled: true,
+      tenant_feature_flags: { ipfix_analytics_enabled: true, sla_tracker_enabled: true },
+    });
+    const wrapperL2 = mount(EnterpriseComplianceView);
+    await flushPromises();
+    await wrapperL2.find('#tab-btn-sla').trigger('click');
+    await flushPromises();
+    expect(wrapperL2.find('.traffic-anomalies-card').exists()).toBe(true);
+    expect(wrapperL2.find('#btn-mitigate-traffic-anomaly').exists()).toBe(true);
+    wrapperL2.unmount();
+  });
 });

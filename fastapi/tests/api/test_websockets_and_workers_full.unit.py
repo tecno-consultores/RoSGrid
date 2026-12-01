@@ -262,9 +262,12 @@ async def test_router_live_telemetry_ws_endpoint() -> None:
         patch("src.api.v1.websockets.cancel_poller_task") as mock_cancel,
     ):
         await router_live_telemetry_ws(ws, r_id)
-        ws.accept.assert_awaited_once()
-        mock_ensure.assert_called_once_with(t_id, r_id)
-        mock_cancel.assert_called_once_with(t_id, r_id)
+        assert ws.accept.await_count == 1
+        assert ws.send_text.await_count == 1
+        assert ws.send_text.await_args is not None
+        assert ws.send_text.await_args.args[0] == '{"test": 1}'
+        assert mock_ensure.call_args.args == (t_id, r_id)
+        assert mock_cancel.call_args.args == (t_id, r_id)
 
 
 @pytest.mark.asyncio
@@ -291,8 +294,11 @@ async def test_tenant_events_ws_endpoint() -> None:
         patch("src.api.v1.websockets.get_redis_client", return_value=fake_redis),
     ):
         await tenant_events_ws(ws)
-        ws.accept.assert_awaited_once()
-        ws.send_text.assert_awaited_once()
+        assert ws.accept.await_count == 1
+        assert ws.send_text.await_count == 1
+        assert ws.send_text.await_args is not None
+        sent_ev = json.loads(ws.send_text.await_args.args[0])
+        assert sent_ev["event_name"] == "TEST"
 
 
 @pytest.mark.asyncio
@@ -478,7 +484,8 @@ async def test_poll_loop_breaks_when_no_subs() -> None:
         patch("src.services.telemetry_multiplexer._resolve_router_client", return_value=mock_client),
     ):
         await _poll_loop(t_id, r_id)
-        mock_client.close.assert_awaited_once()
+        assert fake_redis.scard.await_count == 1
+        assert mock_client.close.await_count == 1
 
 
 # ============================================================================
@@ -487,7 +494,7 @@ async def test_poll_loop_breaks_when_no_subs() -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_monitor_cycle_and_loop() -> None:
+async def test_health_monitor_cycle_and_loop_ws_suite() -> None:
     session = AsyncMock()
     r = Router(
         id=uuid.uuid4(),
@@ -504,14 +511,17 @@ async def test_health_monitor_cycle_and_loop() -> None:
     ):
         mock_maker.return_value.__aenter__.return_value = session
         await run_health_monitor_cycle()
-        mock_eval.assert_awaited_once()
+        assert mock_eval.await_count == 1
+        assert mock_eval.await_args is not None
+        assert mock_eval.await_args.args[2].id == r.id
 
     # Loop iteration with CancelledError
     with (
         patch("src.workers.health_monitor_worker.run_health_monitor_cycle", side_effect=asyncio.CancelledError),
         patch("src.workers.health_monitor_worker.asyncio.sleep"),
     ):
-        await health_monitor_worker_loop()
+        res_loop = await health_monitor_worker_loop()
+        assert res_loop is None
 
 
 @pytest.mark.asyncio
@@ -536,13 +546,16 @@ async def test_alert_dispatcher_process_payload_and_loop() -> None:
     ):
         mock_maker.return_value.__aenter__.return_value = session
         await _process_alert_payload(str(t_id), alert_raw)
-        mock_disp.assert_awaited_once()
+        assert mock_disp.await_count == 1
+        assert mock_disp.await_args is not None
+        assert mock_disp.await_args.args[1].id == ch.id
 
     # Alert dispatcher loop break
     fake_redis = MagicMock()
     fake_pubsub = MagicMock()
     fake_pubsub.psubscribe = AsyncMock()
     fake_pubsub.punsubscribe = AsyncMock()
+    fake_pubsub.aclose = None
     fake_pubsub.close = AsyncMock()
     fake_redis.pubsub.return_value = fake_pubsub
     fake_pubsub.get_message = AsyncMock(side_effect=asyncio.CancelledError)
@@ -552,7 +565,9 @@ async def test_alert_dispatcher_process_payload_and_loop() -> None:
         patch("src.workers.alert_dispatcher_worker.asyncio.sleep"),
     ):
         await alert_dispatcher_worker_loop()
-        fake_pubsub.punsubscribe.assert_awaited_once()
+        assert fake_pubsub.psubscribe.await_count == 1
+        assert fake_pubsub.punsubscribe.await_count == 1
+        assert fake_pubsub.close.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -579,14 +594,17 @@ async def test_vault_rotation_cycle_and_loop() -> None:
     ):
         mock_maker.return_value.__aenter__.return_value = session
         await run_vault_rotation_cycle()
-        mock_rot.assert_awaited_once()
+        assert mock_rot.await_count == 1
+        assert mock_rot.await_args is not None
+        assert mock_rot.await_args.args[1].router_id == r.id
 
     # Loop with CancelledError
     with (
         patch("src.workers.vault_rotation_worker.run_vault_rotation_cycle", side_effect=asyncio.CancelledError),
         patch("src.workers.vault_rotation_worker.asyncio.sleep"),
     ):
-        await vault_rotation_worker_loop()
+        res_vault_loop = await vault_rotation_worker_loop()
+        assert res_vault_loop is None
 
 
 @pytest.mark.asyncio
@@ -650,11 +668,12 @@ async def test_runner_orchestrator_main() -> None:
 
         mock_setup.side_effect = lambda ev: asyncio.create_task(trigger_stop(ev))
         await main_workers_runner()
-        mock_close.assert_awaited_once()
+        assert mock_close.await_count == 1
 
     # main() entrypoint
     with (
         patch("asyncio.run", side_effect=lambda coro: coro.close()) as mock_run,
     ):
-        main()
-        mock_run.assert_called_once()
+        res_main = main()
+        assert res_main is None
+        assert mock_run.call_count == 1

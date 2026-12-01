@@ -331,7 +331,8 @@ class MikrotikRestClient:
             return None
         try:
             return response.json()
-        except Exception:
+        except (ValueError, TypeError) as exc:
+            logger.debug("Respuesta REST no-JSON desde %s (status=%s): %s", self.host, response.status_code, exc)
             return response.text
 
     def _handle_error_status(self, response: httpx.Response) -> None:
@@ -547,5 +548,5 @@ async def close_all_mikrotik_clients() -> None:
         ):
             try:
                 await entry.client.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Error cerrando cliente MikroTik del pool compartido: %s", exc)

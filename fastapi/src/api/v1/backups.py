@@ -400,6 +400,7 @@ async def trigger_batch_backups(
                 )
             )
         except Exception as exc:
+            logger.warning("Fallo exportando respaldo batch para router %s: %s", r_id, exc)
             failed_count += 1
             results.append(
                 BatchBackupRouterResult(

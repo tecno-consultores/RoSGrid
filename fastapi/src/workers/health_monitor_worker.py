@@ -82,8 +82,9 @@ async def _ping_router_resource(client: MikrotikRestClient) -> tuple[bool, int, 
                     "memory_usage_ratio": str(mem_ratio),
                     "uptime_seconds": str(_parse_uptime_seconds(res.get("uptime"))),
                 }
-            except Exception:
-                pass
+            except Exception as exc:
+                target_label = getattr(client, "router_id", None) or getattr(client, "host", "router")
+                logger.debug("Error persistiendo telemetría de recurso en cliente %s: %s", target_label, exc)
             return True, cpu, pct_free
     except MikrotikSSLFingerprintMismatchError:
         raise
@@ -100,7 +101,8 @@ async def _fetch_health_sensors(client: MikrotikRestClient) -> tuple[float, floa
         temp_c = float(health["temperature"]) if health.get("temperature") is not None else 0.0
         volt_v = float(health["voltage"]) if health.get("voltage") is not None else 0.0
         return temp_c, volt_v
-    except Exception:
+    except Exception as exc:
+        logger.debug("Sensores /system/health no disponibles: %s", exc)
         return 0.0, 0.0
 
 

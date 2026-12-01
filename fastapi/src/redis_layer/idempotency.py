@@ -232,7 +232,8 @@ def _decode_actors_from_token(token: str) -> tuple[str | None, str | None, bool]
         sub = payload.get("sub")
         is_sa = payload.get("rol") == "SUPERADMIN_GLOBAL"
         return str(tid) if tid else None, str(sub) if sub else None, is_sa
-    except Exception:
+    except (jwt.PyJWTError, TypeError, ValueError) as exc:
+        logger.debug("No se pudo decodificar actor JWT en idempotency: %s", type(exc).__name__)
         return None, None, False
 
 

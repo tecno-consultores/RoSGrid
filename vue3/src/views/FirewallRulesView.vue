@@ -163,8 +163,9 @@
       return rulesList.value;
     }
     return rulesList.value.filter((r) => {
-      if (chainFilter.value === 'all') return true;
-      return r.chain.toLowerCase() === chainFilter.value.toLowerCase();
+      const targetChain = (chainFilter.value ?? 'all').toLowerCase();
+      if (targetChain === 'all') return true;
+      return (r.chain ?? '').toLowerCase() === targetChain;
     });
   });
 

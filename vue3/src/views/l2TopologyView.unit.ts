@@ -66,13 +66,29 @@ const sampleTopology: L2TopologyResponse = {
 };
 
 describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => {
+  let mockCtx: {
+    save: ReturnType<typeof vi.fn>;
+    restore: ReturnType<typeof vi.fn>;
+    scale: ReturnType<typeof vi.fn>;
+    translate: ReturnType<typeof vi.fn>;
+    clearRect: ReturnType<typeof vi.fn>;
+    beginPath: ReturnType<typeof vi.fn>;
+    moveTo: ReturnType<typeof vi.fn>;
+    lineTo: ReturnType<typeof vi.fn>;
+    stroke: ReturnType<typeof vi.fn>;
+    fill: ReturnType<typeof vi.fn>;
+    arc: ReturnType<typeof vi.fn>;
+    fillRect: ReturnType<typeof vi.fn>;
+    strokeRect: ReturnType<typeof vi.fn>;
+    fillText: ReturnType<typeof vi.fn>;
+  };
+
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
     mockPush.mockReset();
 
-    // Mock HTML5 Canvas 2D Context
-    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+    mockCtx = {
       save: vi.fn(),
       restore: vi.fn(),
       scale: vi.fn(),
@@ -87,6 +103,13 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
       fillRect: vi.fn(),
       strokeRect: vi.fn(),
       fillText: vi.fn(),
+    };
+
+    // Mock HTML5 Canvas 2D Context y RAF síncrono para verificar transformaciones
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(mockCtx);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
     });
 
     vi.spyOn(http, 'get').mockImplementation((url: string) => {
@@ -186,22 +209,38 @@ describe('L2TopologyView.vue — Hito 23.5 Topología Física L2 Canvas', () => 
     });
 
     await canvas.trigger('mousedown', { clientX: 100, clientY: 100 });
+    await flushPromises();
+    expect(wrapper.find('aside[aria-label="Detalles del equipo seleccionado"]').text()).toContain(
+      'SW-Core',
+    );
     await canvas.trigger('mousemove', { clientX: 130, clientY: 120 });
     await canvas.trigger('mouseup', { clientX: 130, clientY: 120 });
 
     await canvas.trigger('mousedown', { clientX: 165, clientY: 160 });
     await canvas.trigger('mouseup', { clientX: 165, clientY: 160 });
+    await flushPromises();
+    expect(wrapper.find('aside[aria-label="Detalles del enlace Layer 2"]').text()).toContain(
+      'MNDP',
+    );
 
     await canvas.trigger('mousedown', { clientX: 10, clientY: 10 });
     await canvas.trigger('mousemove', { clientX: 35, clientY: 25 });
     await canvas.trigger('mouseup', { clientX: 35, clientY: 25 });
     await canvas.trigger('wheel', { deltaY: -100 });
+    await flushPromises();
 
-    expect(canvas.exists()).toBe(true);
+    expect(wrapper.find('aside[aria-label="Detalles del enlace Layer 2"]').exists()).toBe(false);
+    expect(mockCtx.translate).toHaveBeenCalledWith(25, 15);
+    expect(mockCtx.scale).toHaveBeenCalledWith(1.1, 1.1);
     expect(canvas.attributes('role')).toBe('img');
     expect(canvas.attributes('aria-label')).toBeTruthy();
 
+    mockCtx.translate.mockClear();
+    mockCtx.scale.mockClear();
     await wrapper.find('.btn-reset-view').trigger('click');
+    await flushPromises();
+    expect(mockCtx.translate).toHaveBeenCalledWith(0, 0);
+    expect(mockCtx.scale).toHaveBeenCalledWith(1, 1);
     wrapper.unmount();
   });
 

@@ -280,8 +280,8 @@ async def _fetch_live_docs_index() -> list[dict[str, str]] | None:
         if parsed_entries:
             try:
                 await redis.set(_INDEX_CACHE_KEY, json.dumps(parsed_entries), ex=_INDEX_CACHE_TTL_SECONDS)
-            except Exception:
-                pass
+            except Exception as cache_exc:
+                logger.debug("No se pudo cachear índice MikroTik docs en KeyDB: %s", cache_exc)
             return parsed_entries
     except HTTPException:
         raise
@@ -372,8 +372,8 @@ async def handle_get_mikrotik_doc_topic_async(args: dict[str, Any]) -> dict[str,
             cache_payload = {"title": first_heading, "category": "RouterOS v7 Docs", "content_markdown": md_text}
             try:
                 await redis.set(cache_key, json.dumps(cache_payload), ex=_PAGE_CACHE_TTL_SECONDS)
-            except Exception:
-                pass
+            except Exception as cache_exc:
+                logger.debug("No se pudo cachear página MikroTik docs '%s' en KeyDB: %s", norm_path, cache_exc)
             return {
                 "path": norm_path,
                 "url": remote_url,

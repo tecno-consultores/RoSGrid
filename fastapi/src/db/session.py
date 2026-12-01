@@ -108,8 +108,8 @@ def _resolve_request_rls_state(request: Request) -> tuple[uuid.UUID | None, bool
             if role_sa:
                 request.state.is_superadmin_global = True
                 return None, True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Token JWT opcional omitido al resolver estado RLS: %s", type(exc).__name__)
 
     return None, is_sa
 

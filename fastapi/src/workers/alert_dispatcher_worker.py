@@ -356,8 +356,8 @@ async def _close_pubsub_safely(pubsub: Any) -> None:
     for action in actions:
         try:
             await action()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Error al cerrar recurso pubsub en alert_dispatcher_worker: %s", exc)
 
 
 async def _consume_pubsub_alerts(pubsub: Any) -> None:

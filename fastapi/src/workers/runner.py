@@ -83,8 +83,8 @@ async def _write_keydb_heartbeat_tick() -> None:
     try:
         redis = get_redis_client()
         await redis.set(WORKER_HEARTBEAT_REDIS_KEY, str(int(time.time())), ex=60)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo publicar heartbeat de workers en KeyDB: %s", exc)
 
 
 async def _wait_backoff_or_stop(stop_event: asyncio.Event, delay_sec: float) -> bool:

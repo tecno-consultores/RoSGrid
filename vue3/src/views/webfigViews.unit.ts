@@ -3,60 +3,6 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-
-interface WebFigTestVm {
-  isRuleModalOpen: boolean;
-  isEditingRule: boolean;
-  rulesList: Array<Record<string, unknown>>;
-  activeTab: string;
-  masqueradeWan: string;
-  actionMessage: string;
-  portForward: Record<string, unknown>;
-  newRoute: Record<string, unknown>;
-  newBgp: Record<string, unknown>;
-  newTable: Record<string, unknown>;
-  newRule: Record<string, unknown>;
-  isCreateQueueModalOpen: boolean;
-  isEditingQueue: boolean;
-  editSecretForm: Record<string, unknown>;
-  editServerForm: Record<string, unknown>;
-  handleSaveRule: (payload: Record<string, unknown>) => Promise<void>;
-  openEditRuleModal: (row: Record<string, unknown>) => void;
-  handleDuplicateRule: (row: Record<string, unknown>) => void;
-  handleToggleRule: (row: Record<string, unknown>) => Promise<void>;
-  handleDeleteRule: (row: Record<string, unknown>) => Promise<void>;
-  handleExecuteMasquerade: () => Promise<void>;
-  handleExecutePortForward: () => Promise<void>;
-  handleCreateRoute: () => Promise<void>;
-  handleToggleRoute: (row: Record<string, unknown>) => Promise<void>;
-  handleDeleteRoute: (row: Record<string, unknown>) => Promise<void>;
-  handleCreateBgpConnection: () => Promise<void>;
-  handleCreateTable: () => Promise<void>;
-  handleCreateRule: () => Promise<void>;
-  openCreateQueueModal: () => void;
-  handleSaveQueue: (payload: Record<string, unknown>) => Promise<void>;
-  openEditQueueModal: (row: Record<string, unknown>) => void;
-  handleToggleQueue: (row: Record<string, unknown>) => Promise<void>;
-  handleDeleteQueue: (row: Record<string, unknown>) => Promise<void>;
-  handleToggleSecret: (row: Record<string, unknown>) => Promise<void>;
-  handleDeleteSecret: (row: Record<string, unknown>) => Promise<void>;
-  handleDeleteProfile: (row: Record<string, unknown>) => Promise<void>;
-  openEditIfaceModal: (row: Record<string, unknown>) => void;
-  handleUpdateIface: () => Promise<void>;
-  handleDeleteIface: (row: Record<string, unknown>) => Promise<void>;
-  openEditPeerModal: (row: Record<string, unknown>) => void;
-  handleUpdatePeer: () => Promise<void>;
-  handleDeletePeer: (row: Record<string, unknown>) => Promise<void>;
-  openEditPortModal: (row: Record<string, unknown>) => void;
-  handleUpdatePort: () => Promise<void>;
-  handleDeletePort: (row: Record<string, unknown>) => Promise<void>;
-  openEditSecretModal: (row: Record<string, unknown>) => void;
-  handleUpdateSecret: () => Promise<void>;
-  openEditProfileModal: (row: Record<string, unknown>) => void;
-  handleUpdateProfile: () => Promise<void>;
-  openEditServerModal: (row: Record<string, unknown>) => void;
-  handleUpdateServer: () => Promise<void>;
-}
 import { h, KeepAlive, ref, type Component, type Ref } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
@@ -288,7 +234,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       props: { routerId: 'r-01', isOpenMobile: false },
     });
     await flushPromises();
-    expect(wrapper.exists()).toBe(true);
+    expect(wrapper.find('aside').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Dashboard en Vivo');
+    expect(wrapper.text()).toContain('Interfaces & SFP');
+    expect(wrapper.findAll('button, a').length).toBeGreaterThan(3);
   });
 
   it('RouterSidebarMenu & RouterContextHeader — conmutan dinámicamente a inglés al cambiar el locale', async () => {
@@ -395,23 +344,22 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     const { useWebFigStore } = await import('@/stores/useWebFigStore');
     const webFigStore = useWebFigStore();
 
-    // Toggle safemode on (inicia 60s)
-    const header = wrapper.findComponent(RouterContextHeader);
-    if (header.exists()) {
-      header.vm.$emit('toggle-safemode');
-      await flushPromises();
-      expect(webFigStore.isSafeModeActive).toBe(true);
+    // Toggle safemode on (inicia 60s) mediante botón DOM en cabecera
+    const safemodeBtn = wrapper.find('.safemode-badge');
+    expect(safemodeBtn.exists()).toBe(true);
+    await safemodeBtn.trigger('click');
+    await flushPromises();
+    expect(webFigStore.isSafeModeActive).toBe(true);
 
-      // Toggle safemode off (confirma en backend y desactiva)
-      vi.spyOn(http, 'post').mockResolvedValueOnce({
-        status: 200,
-        data: { status: 'confirmed' },
-        headers: new Headers(),
-      });
-      header.vm.$emit('toggle-safemode');
-      await flushPromises();
-      expect(webFigStore.isSafeModeActive).toBe(false);
-    }
+    // Toggle safemode off (confirma en backend y desactiva)
+    vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: { status: 'confirmed' },
+      headers: new Headers(),
+    });
+    await safemodeBtn.trigger('click');
+    await flushPromises();
+    expect(webFigStore.isSafeModeActive).toBe(false);
 
     // Unmount para probar disconnectWebSocket y limpieza de buffers
     wrapper.unmount();
@@ -426,7 +374,9 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       global: { stubs: { RouterView: true } },
     });
     await flushPromises();
-    expect(wrapper.exists()).toBe(true);
+    expect(wrapper.find('.webfig-console-layout').exists()).toBe(true);
+    expect(wrapper.find('#webfig-main-view').attributes('role')).toBe('region');
+    expect(wrapper.find('#btn-webfig-module-help').exists()).toBe(true);
     wrapper.unmount();
     win.WebSocket = originalWS;
   });
@@ -442,7 +392,9 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       global: { stubs: { RouterView: true } },
     });
     await flushPromises();
-    expect(wrapper.exists()).toBe(true);
+    expect(wrapper.find('.webfig-console-layout').exists()).toBe(true);
+    expect(wrapper.find('.webfig-module-help-bar').exists()).toBe(true);
+    expect(wrapper.find('#btn-webfig-menu-inline').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -663,8 +615,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     wrapper.unmount();
   });
 
-  it('RouterLiveDashboardView — reinicio de router envía { reason } y gestiona diálogo de confirmación (Spec 73)', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  it('RouterLiveDashboardView — reinicio de router envía { reason } y gestiona doble confirmación RgConfirmModal (Spec 73)', async () => {
     const postSpy = vi.spyOn(http, 'post').mockResolvedValue({
       status: 200,
       data: { status: 'REBOOT_INITIATED', reason: 'Reinicio manual desde Dashboard WebFig Live' },
@@ -676,10 +627,25 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
 
     const btnReboot = wrapper.find('#btn-reboot-router');
     expect(btnReboot.exists()).toBe(true);
+
+    // Cancelar en el paso 1 no dispara POST
     await btnReboot.trigger('click');
     await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(postSpy).not.toHaveBeenCalled();
 
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    // Paso 1 -> Paso 2 -> Confirmación final
+    await btnReboot.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain('CONFIRMACIÓN FINAL');
+
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+
     expect(postSpy).toHaveBeenCalledWith(expect.stringContaining('/webfig/system/reboot'), {
       reason: 'Reinicio manual desde Dashboard WebFig Live',
     });
@@ -688,13 +654,11 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain('Orden de reinicio enviada exitosamente');
 
-    confirmSpy.mockRestore();
     postSpy.mockRestore();
     wrapper.unmount();
   });
 
   it('RouterLiveDashboardView — reinicio de router interceptado por Maker-Checker maneja HTTP 202 (Spec 73)', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const postSpy = vi.spyOn(http, 'post').mockResolvedValue({
       status: 202,
       data: {
@@ -710,12 +674,15 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     const btnReboot = wrapper.find('#btn-reboot-router');
     await btnReboot.trigger('click');
     await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
 
     const banner = wrapper.find('.banner--success');
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain('Maker-Checker');
 
-    confirmSpy.mockRestore();
     postSpy.mockRestore();
     wrapper.unmount();
   });
@@ -990,7 +957,6 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
   });
 
   it('InterfacesAndSfpView — muestra interfaces WireGuard con type="wg" nativo de RouterOS v7 y permite editarlas/eliminarlas (Spec 96)', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const getSpy = vi.spyOn(http, 'get').mockResolvedValue({
       status: 200,
       data: [
@@ -1057,15 +1023,23 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       expect.objectContaining({ name: 'miprueba', mtu: 1420 }),
     );
 
-    // Eliminar la interfaz WireGuard desde la pestaña WireGuard
+    // Eliminar la interfaz WireGuard desde la pestaña WireGuard vía RgConfirmModal
     const delBtn = wrapper.find('button[aria-label="Eliminar interfaz WireGuard"]');
     expect(delBtn.exists()).toBe(true);
     await delBtn.trigger('click');
     await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    await delBtn.trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
 
     expect(deleteSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/interfaces/wireguard/*B');
 
-    confirmSpy.mockRestore();
     getSpy.mockRestore();
     patchSpy.mockRestore();
     deleteSpy.mockRestore();
@@ -1118,7 +1092,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       headers: new Headers(),
     });
 
-    vi.spyOn(http, 'patch').mockResolvedValue({
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValue({
       status: 200,
       data: { success: true },
       headers: new Headers(),
@@ -1139,112 +1113,115 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await btn.trigger('click');
       await flushPromises();
     }
+    await tabs[0].trigger('click');
+    await flushPromises();
 
     // Filtro cadena
-    const select = wrapper.find('select');
-    if (select.exists()) {
-      await select.setValue('input');
-      await select.trigger('change');
-    }
+    const select = wrapper.find('#filter-chain-select');
+    await select.setValue('all');
+    await select.trigger('change');
 
-    // Botón + Nueva Regla
+    // Botón + Nueva Regla -> crear vía formulario modal DOM
     const btnNewRule = wrapper.find('.btn-primary-action');
-    if (btnNewRule.exists()) {
-      await btnNewRule.trigger('click');
-      expect((wrapper.vm as unknown as WebFigTestVm).isRuleModalOpen).toBe(true);
+    expect(btnNewRule.exists()).toBe(true);
+    await btnNewRule.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#rule-modal-title').exists()).toBe(true);
 
-      // Guardar regla nueva
-      await (wrapper.vm as unknown as WebFigTestVm).handleSaveRule({
-        chain: 'forward',
-        action: 'accept',
-        comment: 'Test rule',
-        disabled: false,
-      });
-      await flushPromises();
-    }
+    await wrapper.find('#rule-chain').setValue('forward');
+    await wrapper.find('#rule-action').setValue('accept');
+    await wrapper.find('#rule-comment').setValue('Test rule');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(postSpyInit).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/firewall/ip/filter',
+      expect.objectContaining({ chain: 'forward', action: 'accept', comment: 'Test rule' }),
+    );
 
-    // Editar regla existente
-    const rowSample = (wrapper.vm as unknown as WebFigTestVm).rulesList[0];
-    if (rowSample) {
-      (wrapper.vm as unknown as WebFigTestVm).openEditRuleModal(rowSample);
-      expect((wrapper.vm as unknown as WebFigTestVm).isEditingRule).toBe(true);
-      await (wrapper.vm as unknown as WebFigTestVm).handleSaveRule({
-        chain: 'forward',
-        action: 'accept',
-        comment: 'Updated comment',
-      });
-      await flushPromises();
+    // Editar regla existente vía botón de fila
+    const getFwRowBtns = () => wrapper.findAll('tbody tr .row-actions-group button');
+    expect(getFwRowBtns().length).toBeGreaterThanOrEqual(4);
+    await getFwRowBtns()[0].trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#rule-modal-title').exists()).toBe(true);
+    await wrapper.find('#rule-comment').setValue('Updated comment');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/firewall/ip/filter/*1'),
+      expect.objectContaining({ comment: 'Updated comment' }),
+    );
 
-      // Duplicar regla
-      (wrapper.vm as unknown as WebFigTestVm).handleDuplicateRule(rowSample);
-      expect((wrapper.vm as unknown as WebFigTestVm).isRuleModalOpen).toBe(true);
+    // Duplicar regla vía botón de fila y cerrar modal
+    await getFwRowBtns()[2].trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#rule-modal-title').exists()).toBe(true);
+    await wrapper.find('form.modal-form .btn-cancel').trigger('click');
+    await flushPromises();
 
-      // Toggle regla
-      await (wrapper.vm as unknown as WebFigTestVm).handleToggleRule(rowSample);
-      await flushPromises();
+    // Toggle regla vía botón de fila
+    await getFwRowBtns()[1].trigger('click');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledTimes(2);
 
-      // Eliminar regla vía RgConfirmModal (cancelar y confirmar)
-      await (wrapper.vm as unknown as WebFigTestVm).handleDeleteRule(rowSample);
-      await flushPromises();
-      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
-      expect(deleteSpy).not.toHaveBeenCalled();
+    // Eliminar regla vía botón de fila + RgConfirmModal (cancelar y confirmar)
+    await getFwRowBtns()[3].trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    expect(deleteSpy).not.toHaveBeenCalled();
 
-      await wrapper.find('.btn-confirm-cancel').trigger('click');
-      await flushPromises();
-      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
-      expect(deleteSpy).not.toHaveBeenCalled();
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(deleteSpy).not.toHaveBeenCalled();
 
-      await (wrapper.vm as unknown as WebFigTestVm).handleDeleteRule(rowSample);
-      await flushPromises();
-      await wrapper.find('.btn-confirm-accept').trigger('click');
-      await flushPromises();
-      expect(deleteSpy).toHaveBeenCalledWith(expect.stringContaining('/webfig/firewall/'));
-      expect(wrapper.find('.feedback-banner--success[role="status"]').exists()).toBe(true);
-    }
+    await getFwRowBtns()[3].trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith(expect.stringContaining('/webfig/firewall/'));
+    expect(wrapper.find('.feedback-banner--success[role="status"]').exists()).toBe(true);
 
     // Reset de contadores vía RgConfirmModal
     const btnReset = wrapper
       .findAll('.btn-secondary-action')
-      .find((b) => b.text().includes('Resetear Contadores'));
-    if (btnReset) {
-      await btnReset.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
-      await wrapper.find('.btn-confirm-accept').trigger('click');
-      await flushPromises();
-      expect(postSpyInit).toHaveBeenCalledWith(expect.stringContaining('/reset-counters'));
-      expect(wrapper.find('.feedback-banner--success[role="status"]').exists()).toBe(true);
-    }
-
-    // Reordenar mediante evento del componente tabla (éxito)
-    const dataTable = wrapper.findComponent({ name: 'RgDataTable' });
-    if (dataTable.exists()) {
-      dataTable.vm.$emit('reorder', {
-        fromIndex: 0,
-        toIndex: 1,
-        row: { id: '*1', chain: 'input', action: 'accept', bytes: 100 },
-      });
-      await flushPromises();
-
-      // Reordenar con fallo de red para cubrir catch branch
-      vi.spyOn(http, 'post').mockRejectedValueOnce(new Error('Move failed'));
-      dataTable.vm.$emit('reorder', {
-        fromIndex: 1,
-        toIndex: 0,
-        row: { id: '*2', chain: 'forward', action: 'drop', bytes: 500 },
-      });
-      await flushPromises();
-    }
-
-    // Wizards NAT (Masquerade & Port Forwarding)
-    const vmFw = wrapper.vm as unknown as WebFigTestVm;
-    const postSpyFw = vi.spyOn(http, 'post');
-    vmFw.activeTab = 'nat';
-    vmFw.masqueradeWan = 'ether1';
-    await vmFw.handleExecuteMasquerade();
+      .find((b) => b.text().includes('Reset Contadores'));
+    expect(btnReset).toBeDefined();
+    await btnReset!.trigger('click');
     await flushPromises();
-    expect(vmFw.actionMessage).toContain('Masquerade');
-    expect(postSpyFw).toHaveBeenCalledWith(
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(postSpyInit).toHaveBeenCalledWith(expect.stringContaining('/reset-counters'));
+    expect(wrapper.find('.feedback-banner--success[role="status"]').exists()).toBe(true);
+
+    // Reordenar mediante botón de flecha en RgDataTable (éxito y error fallback)
+    const downArrows = wrapper.findAll('.btn-arrow');
+    if (downArrows.length > 1) {
+      await downArrows[1].trigger('click');
+      await flushPromises();
+      expect(postSpyInit).toHaveBeenCalledWith(
+        expect.stringContaining('/move'),
+        expect.objectContaining({ numbers: '*1', destination: '1' }),
+      );
+
+      postSpyInit.mockRejectedValueOnce(new Error('Move failed'));
+      await downArrows[1].trigger('click');
+      await flushPromises();
+    }
+
+    // Wizards NAT (Masquerade & Port Forwarding) vía DOM
+    await tabs[1].trigger('click');
+    await flushPromises();
+    const wizardBtns = wrapper.findAll('.btn-wizard-action');
+    expect(wizardBtns.length).toBe(2);
+
+    await wizardBtns[0].trigger('click');
+    await wrapper.find('#masq-wan').setValue('ether1');
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
+    await flushPromises();
+    expect(wrapper.find('.feedback-banner--success').text()).toContain('Masquerade');
+    expect(postSpyInit).toHaveBeenCalledWith(
       '/api/v1/routers/r-01/webfig/firewall/ip/nat',
       expect.objectContaining({
         chain: 'srcnat',
@@ -1253,18 +1230,16 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       }),
     );
 
-    vmFw.portForward = {
-      in_interface: 'ether1',
-      protocol: 'tcp',
-      dst_port: 8080,
-      to_addresses: '192.168.88.50',
-      to_ports: 80,
-      auto_filter: true,
-    };
-    await vmFw.handleExecutePortForward();
+    await wizardBtns[1].trigger('click');
+    await wrapper.find('#pf-wan').setValue('ether1');
+    await wrapper.find('#pf-proto').setValue('tcp');
+    await wrapper.find('#pf-ext-port').setValue('8080');
+    await wrapper.find('#pf-int-ip').setValue('192.168.88.50');
+    await wrapper.find('#pf-int-port').setValue('80');
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
     await flushPromises();
-    expect(vmFw.actionMessage).toContain('Redirección de puertos');
-    expect(postSpyFw).toHaveBeenCalledWith(
+    expect(wrapper.find('.feedback-banner--success').text()).toContain('Redirección de puertos');
+    expect(postSpyInit).toHaveBeenCalledWith(
       '/api/v1/routers/r-01/webfig/firewall/ip/nat',
       expect.objectContaining({
         chain: 'dstnat',
@@ -1274,8 +1249,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       }),
     );
 
-    // Verificar intercepción HTTP 202 Maker-Checker para operadores L2
-    postSpyFw.mockResolvedValueOnce({
+    // Verificar intercepción HTTP 202 Maker-Checker para operadores L2 vía DOM
+    await tabs[0].trigger('click');
+    await flushPromises();
+    postSpyInit.mockResolvedValueOnce({
       status: 202,
       isMakerCheckerIntercepted: true,
       data: {
@@ -1284,13 +1261,13 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       },
       headers: new Headers(),
     });
-    await vmFw.handleSaveRule({
-      chain: 'input',
-      action: 'accept',
-      comment: 'L2 Maker-Checker Test',
-    });
+    await wrapper.find('.btn-primary-action').trigger('click');
+    await wrapper.find('#rule-chain').setValue('input');
+    await wrapper.find('#rule-action').setValue('accept');
+    await wrapper.find('#rule-comment').setValue('L2 Maker-Checker Test');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
     await flushPromises();
-    expect(vmFw.actionMessage).toContain('Maker-Checker');
+    expect(wrapper.find('.feedback-banner--success').text()).toContain('Maker-Checker');
   });
 
   it('FirewallRulesView — conmuta a IPv6 (#btn-fw-proto-ipv6) y permite ver, crear, editar y eliminar reglas en /webfig/firewall/ipv6/* (Spec 98)', async () => {
@@ -1339,17 +1316,14 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(getSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/firewall/ipv6/filter');
     expect(wrapper.text()).toContain('Permitir ICMPv6 NDP');
 
-    // Crear nueva regla IPv6
-    const vm = wrapper.vm as unknown as WebFigTestVm;
-    vm.isEditingRule = false;
-    await vm.handleSaveRule({
-      chain: 'forward',
-      action: 'drop',
-      protocol: 'icmpv6',
-      src_address: '2001:db8:bad::/48',
-      comment: 'Bloquear prefijo IPv6',
-      disabled: false,
-    });
+    // Crear nueva regla IPv6 vía DOM
+    await wrapper.find('.btn-primary-action').trigger('click');
+    await wrapper.find('#rule-chain').setValue('forward');
+    await wrapper.find('#rule-action').setValue('drop');
+    await wrapper.find('#rule-protocol').setValue('icmpv6');
+    await wrapper.find('#rule-src-addr').setValue('2001:db8:bad::/48');
+    await wrapper.find('#rule-comment').setValue('Bloquear prefijo IPv6');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
     await flushPromises();
 
     expect(postSpy).toHaveBeenCalledWith(
@@ -1361,14 +1335,13 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       }),
     );
 
-    // Editar regla IPv6 existente
-    const ruleRow = vm.rulesList[0];
-    vm.openEditRuleModal(ruleRow);
-    await vm.handleSaveRule({
-      chain: 'input',
-      action: 'accept',
-      comment: 'ICMPv6 Actualizado',
-    });
+    // Editar regla IPv6 existente vía botón de fila
+    const v6RowBtns = wrapper.findAll('tbody tr .row-actions-group button');
+    await v6RowBtns[0].trigger('click');
+    await wrapper.find('#rule-chain').setValue('input');
+    await wrapper.find('#rule-action').setValue('accept');
+    await wrapper.find('#rule-comment').setValue('ICMPv6 Actualizado');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
     await flushPromises();
 
     expect(patchSpy).toHaveBeenCalledWith(
@@ -1376,8 +1349,8 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       expect.objectContaining({ comment: 'ICMPv6 Actualizado' }),
     );
 
-    // Eliminar regla IPv6 vía RgConfirmModal
-    await vm.handleDeleteRule(ruleRow);
+    // Eliminar regla IPv6 vía botón de fila + RgConfirmModal
+    await v6RowBtns[3].trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
     expect(deleteSpy).not.toHaveBeenCalled();
@@ -1387,7 +1360,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
     expect(deleteSpy).not.toHaveBeenCalled();
 
-    await vm.handleDeleteRule(ruleRow);
+    await v6RowBtns[3].trigger('click');
     await flushPromises();
     await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
@@ -1466,7 +1439,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     wrapper.unmount();
   });
 
-  it('RoutingBgpOspfView — cambia entre pestañas BGP, OSPF y formatea estado', async () => {
+  it('RoutingBgpOspfView — cambia entre pestañas BGP, OSPF, Rutas y PBR operando vía DOM', async () => {
     vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
       if (url.includes('routing/ospf')) {
         return {
@@ -1481,6 +1454,26 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
                 interface: 'ether2',
                 state: 'full',
                 priority: 1,
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('ip/routes')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                id: '*r1',
+                dst_address: '10.50.0.0/16',
+                gateway: '192.168.1.254',
+                distance: 2,
+                routing_table: 'main',
+                check_gateway: 'ping',
+                active: true,
+                disabled: false,
               },
             ],
           },
@@ -1516,41 +1509,46 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       await flushPromises();
     }
 
-    const vm = wrapper.vm as unknown as WebFigTestVm;
-
-    // Rutas Estáticas
-    vm.activeTab = 'routes';
-    vm.newRoute = {
-      dst_address: '10.50.0.0/16',
-      gateway: '192.168.1.254',
-      distance: 2,
-      routing_table: 'main',
-      check_gateway: 'ping',
-      comment: 'Branch Office',
-      disabled: false,
-    };
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    // Rutas Estáticas vía DOM
+    await tabs[2].trigger('click');
+    await flushPromises();
+    await wrapper.find('.header-actions .btn-cyan').trigger('click');
+    await wrapper.find('#route-dst').setValue('10.50.0.0/16');
+    await wrapper.find('#route-gw').setValue('192.168.1.254');
+    await wrapper.find('#route-dist').setValue('2');
+    await wrapper.find('#route-check').setValue('ping');
+    await wrapper.find('#route-table').setValue('main');
+    await wrapper.find('#route-comm').setValue('Branch Office');
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { ret: '*r1' },
       headers: new Headers(),
     });
-    await vm.handleCreateRoute();
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
     await flushPromises();
-    expect(vm.actionMessage).toContain('10.50.0.0/16');
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/ip/routes',
+      expect.objectContaining({ dst_address: '10.50.0.0/16', gateway: '192.168.1.254' }),
+    );
+    expect(wrapper.find('.alert-success').text()).toContain('10.50.0.0/16');
 
-    // Toggle & Delete Route
-    vi.spyOn(http, 'patch').mockResolvedValueOnce({
+    // Toggle & Delete Route vía botones de fila y RgConfirmModal
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValueOnce({
       status: 200,
       data: {},
       headers: new Headers(),
     });
-    await vm.handleToggleRoute({ id: '*r1', dst_address: '10.50.0.0/16', disabled: false });
+    const routeBtns = wrapper.findAll('tbody tr .actions-col button');
+    await routeBtns[1].trigger('click');
     await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/ip/routes/*r1', {
+      disabled: true,
+    });
 
     const deleteRouteSpy = vi
       .spyOn(http, 'delete')
       .mockResolvedValueOnce({ status: 200, data: {}, headers: new Headers() });
-    await vm.handleDeleteRoute({ id: '*r1', dst_address: '10.50.0.0/16' });
+    await routeBtns[2].trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
     expect(deleteRouteSpy).not.toHaveBeenCalled();
@@ -1560,7 +1558,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
     expect(deleteRouteSpy).not.toHaveBeenCalled();
 
-    await vm.handleDeleteRoute({ id: '*r1', dst_address: '10.50.0.0/16' });
+    await routeBtns[2].trigger('click');
     await flushPromises();
     await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
@@ -1569,68 +1567,102 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       '10.50.0.0/16',
     );
 
-    // BGP Connection
-    vm.activeTab = 'bgp';
-    vm.newBgp = {
-      name: 'peer-upstream',
-      remote_address: '203.0.113.10',
-      remote_as: 65100,
-      local_as: 65000,
-      templates: 'default',
-      connect: true,
-      listen: true,
-    };
+    // BGP Connection vía DOM
+    await tabs[0].trigger('click');
+    await flushPromises();
+    await wrapper.find('.header-actions .btn-cyan').trigger('click');
+    await wrapper.find('#bgp-name').setValue('peer-upstream');
+    await wrapper.find('#bgp-rem-ip').setValue('203.0.113.10');
+    await wrapper.find('#bgp-rem-as').setValue('65100');
+    await wrapper.find('#bgp-loc-as').setValue('65000');
     vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { ret: '*b1' },
       headers: new Headers(),
     });
-    await vm.handleCreateBgpConnection();
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
     await flushPromises();
+    expect(wrapper.find('.alert-success').text()).toContain('peer-upstream');
 
-    // Policy Routing
-    vm.activeTab = 'policy-routing';
-    vm.newTable = { name: 'fib_wan2', fib: true };
+    // Policy Routing (Tabla + Regla PBR) vía DOM
+    await tabs[3].trigger('click');
+    await flushPromises();
+    await wrapper.find('.header-actions .btn-cyan').trigger('click');
+    await wrapper.find('#tbl-name').setValue('fib_wan2');
     vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { ret: '*t1' },
       headers: new Headers(),
     });
-    await vm.handleCreateTable();
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
     await flushPromises();
 
-    vm.newRule = {
-      src_address: '192.168.1.50/32',
-      action: 'lookup-only-in-table',
-      table: 'fib_wan2',
-    };
+    await wrapper.find('.header-actions .btn-outline').trigger('click');
+    await wrapper.find('#rul-src').setValue('192.168.1.50/32');
+    await wrapper.find('#rul-tbl').setValue('fib_wan2');
     vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { ret: '*ru1' },
       headers: new Headers(),
     });
-    await vm.handleCreateRule();
+    await wrapper.find('.modal-window form').trigger('submit.prevent');
     await flushPromises();
+    expect(wrapper.find('.alert-success').exists()).toBe(true);
   });
 
-  it('PppAndQueuesView — reconecta suscriptor PPPoE y visualiza Simple Queues', async () => {
+  it('PppAndQueuesView — reconecta suscriptor PPPoE y visualiza/gestiona Simple Queues vía DOM', async () => {
     vi.useFakeTimers();
 
-    vi.spyOn(http, 'get').mockResolvedValue({
-      status: 200,
-      data: {
-        items: [
-          {
-            id: '*1',
-            name: 'user-01@isp.net',
-            service: 'pppoe',
-            address: '10.10.10.2',
-            caller_id: '00:11:22:33:44:55',
-            uptime: '2h',
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/ppp/secrets')) {
+        return {
+          status: 200,
+          data: {
+            items: [{ id: '*s1', name: 'sec-01', service: 'pppoe', disabled: false }],
           },
-        ],
-      },
-      headers: new Headers(),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ppp/profiles')) {
+        return {
+          status: 200,
+          data: { items: [{ id: '*p1', name: 'prof-01', rate_limit: '20M/20M' }] },
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/queues/simple')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                id: '*q1',
+                name: 'queue-client-01',
+                target: '192.168.88.50/32',
+                max_limit: '50M/100M',
+                disabled: false,
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      return {
+        status: 200,
+        data: {
+          items: [
+            {
+              id: '*1',
+              name: 'user-01@isp.net',
+              service: 'pppoe',
+              address: '10.10.10.2',
+              caller_id: '00:11:22:33:44:55',
+              uptime: '2h',
+            },
+          ],
+        },
+        headers: new Headers(),
+      };
     });
 
     vi.spyOn(http, 'delete').mockResolvedValue({
@@ -1644,119 +1676,102 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
 
     // Filtros de búsqueda (por usuario, dirección y MAC)
     const searchInput = wrapper.find('.search-input');
-    if (searchInput.exists()) {
-      await searchInput.setValue('user-01');
-      await searchInput.setValue('10.10.10.2');
-      await searchInput.setValue('00:11');
-      await searchInput.setValue('');
-    }
+    expect(searchInput.exists()).toBe(true);
+    await searchInput.setValue('user-01');
+    await searchInput.setValue('10.10.10.2');
+    await searchInput.setValue('00:11');
+    await searchInput.setValue('');
 
-    // Reconectar en 1 clic (éxito)
-    const reconnectBtn = wrapper.find('.btn-reconnect');
-    if (reconnectBtn.exists()) {
-      await reconnectBtn.trigger('click');
-      await flushPromises();
+    // Reconectar en 1 clic (éxito y fallo)
+    const reconnectBtn = wrapper.find('.btn-row-action--danger');
+    expect(reconnectBtn.exists()).toBe(true);
+    await reconnectBtn.trigger('click');
+    await flushPromises();
 
-      // Reconectar con fallo para cubrir catch branch
-      vi.spyOn(http, 'delete').mockRejectedValueOnce(new Error('Reset timeout'));
-      await reconnectBtn.trigger('click');
-      await flushPromises();
-    }
+    vi.spyOn(http, 'delete').mockRejectedValueOnce(new Error('Reset timeout'));
+    await reconnectBtn.trigger('click');
+    await flushPromises();
 
-    // Avanzar temporizador simulado para limpiar mensajes de acción
     vi.advanceTimersByTime(4500);
     await flushPromises();
 
-    // Cambiar a Simple Queues
+    // Cambiar a Simple Queues (tab índice 4)
     const subtabs = wrapper.findAll('.btn-subtab');
-    if (subtabs.length > 1) {
-      await subtabs[1].trigger('click');
-      await flushPromises();
-    }
+    await subtabs[4].trigger('click');
+    await flushPromises();
 
-    // Modal de colas simples y creación
-    const vm = wrapper.vm as unknown as WebFigTestVm;
-    if (typeof vm.openCreateQueueModal === 'function') {
-      vm.openCreateQueueModal();
-      expect(vm.isCreateQueueModalOpen).toBe(true);
+    // Crear cola simple vía modal DOM
+    await wrapper.find('.header-actions .btn-primary').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#queue-modal-title').exists()).toBe(true);
+    await wrapper.find('#queue-name').setValue('queue-client-01');
+    await wrapper.find('#queue-target').setValue('192.168.88.50/32');
+    await wrapper.find('#queue-max-limit').setValue('50M/100M');
+    const postQueueSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 200,
+      data: { id: '*q1', name: 'queue-client-01' },
+      headers: new Headers(),
+    });
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(postQueueSpy).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/queues/simple',
+      expect.objectContaining({ name: 'queue-client-01' }),
+    );
 
-      vi.spyOn(http, 'post').mockResolvedValueOnce({
-        status: 200,
-        data: { id: '*q1', name: 'queue-client-01' },
-        headers: new Headers(),
-      });
-      await vm.handleSaveQueue({
-        name: 'queue-client-01',
-        target: '192.168.88.50/32',
-        max_limit: '50M/100M',
-      });
-      await flushPromises();
+    // Editar, toggle y eliminar cola simple vía botones de fila y RgConfirmModal
+    const getQueueRowBtns = () => wrapper.findAll('tbody tr .row-actions-group button');
+    await getQueueRowBtns()[0].trigger('click');
+    await wrapper.find('#queue-max-limit').setValue('100M/200M');
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValue({
+      status: 200,
+      data: { id: '*q1', max_limit: '100M/200M' },
+      headers: new Headers(),
+    });
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/queues/simple/*q1'),
+      expect.objectContaining({ max_limit: '100M/200M' }),
+    );
 
-      // Edición de cola
-      vm.openEditQueueModal({
-        id: '*q1',
-        name: 'queue-client-01',
-        target: '192.168.88.50/32',
-        max_limit: '50M/100M',
-        disabled: false,
-      });
-      expect(vm.isEditingQueue).toBe(true);
+    await getQueueRowBtns()[1].trigger('click');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledTimes(2);
 
-      vi.spyOn(http, 'patch').mockResolvedValueOnce({
-        status: 200,
-        data: { id: '*q1', max_limit: '100M/200M' },
-        headers: new Headers(),
-      });
-      await vm.handleSaveQueue({ max_limit: '100M/200M' });
-      await flushPromises();
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValue({
+      status: 200,
+      data: { success: true },
+      headers: new Headers(),
+    });
+    await getQueueRowBtns()[2].trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/queues/simple/*q1');
 
-      // Toggle queue
-      vi.spyOn(http, 'patch').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
-      await vm.handleToggleQueue({ id: '*q1', name: 'queue-client-01', disabled: false });
-      await flushPromises();
+    // Toggle & Delete secret en pestaña Secretos PPP (tab índice 1)
+    await subtabs[1].trigger('click');
+    await flushPromises();
+    const secretBtns = wrapper.findAll('tbody tr .row-actions-group button');
+    await secretBtns[1].trigger('click');
+    await flushPromises();
+    await secretBtns[2].trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/ppp/secrets/*s1');
 
-      // Delete queue (confirm mock)
-      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-      vi.spyOn(http, 'delete').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
-      await vm.handleDeleteQueue({ id: '*q1', name: 'queue-client-01' });
-      await flushPromises();
-
-      // Toggle & Delete secret
-      vi.spyOn(http, 'patch').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
-      await vm.handleToggleSecret({ id: '*s1', name: 'sec-01', disabled: false });
-      await flushPromises();
-
-      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-      vi.spyOn(http, 'delete').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
-      await vm.handleDeleteSecret({ id: '*s1', name: 'sec-01' });
-      await flushPromises();
-
-      // Delete profile
-      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-      vi.spyOn(http, 'delete').mockResolvedValueOnce({
-        status: 200,
-        data: { success: true },
-        headers: new Headers(),
-      });
-      await vm.handleDeleteProfile({ id: '*p1', name: 'prof-01' });
-      await flushPromises();
-    }
+    // Delete profile en pestaña Perfiles PPP (tab índice 2)
+    await subtabs[2].trigger('click');
+    await flushPromises();
+    const profBtns = wrapper.findAll('tbody tr .row-actions-group button');
+    await profBtns[1].trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/ppp/profiles/*p1');
 
     vi.useRealTimers();
   });
@@ -1906,15 +1921,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       }
     }
 
-    // Editar registro existente seleccionando fila (patch)
-    const dataTable = wrapper.findComponent({ name: 'RgDataTable' });
-    if (dataTable.exists()) {
-      dataTable.vm.$emit('select-row', {
-        id: '*1',
-        name: 'mpls-instance-1',
-        enabled: false,
-        mtu: 1500,
-      });
+    // Editar registro existente vía botón de acción en tabla (patch)
+    const editRowBtn = wrapper.find('tbody tr .btn-table-action');
+    if (editRowBtn.exists()) {
+      await editRowBtn.trigger('click');
       await flushPromises();
       const modalForm = wrapper.find('form.modal-body');
       if (modalForm.exists()) {
@@ -2014,17 +2024,19 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     await searchInput.setValue('router-tls-cert');
     expect(wrapperCert.text()).toContain('router-tls-cert');
 
-    // Eliminar registro por .id
+    // Eliminar registro por .id vía RgConfirmModal
     const delBtn = wrapperCert.find('.btn-table-action--delete');
-    if (delBtn.exists()) {
-      await delBtn.trigger('click');
-      await flushPromises();
-    }
+    expect(delBtn.exists()).toBe(true);
+    await delBtn.trigger('click');
+    await flushPromises();
+    expect(wrapperCert.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapperCert.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
 
     vi.useRealTimers();
   });
 
-  it('DynamicLayer2ResourceView — soporta acciones RPC, Query Builder, operaciones Bulk, exportación .rsc y Presets (Spec 54)', async () => {
+  it('DynamicLayer2ResourceView — soporta acciones RPC, Query Builder, operaciones Bulk, exportación .rsc y Presets vía DOM (Spec 54)', async () => {
     const certPath = 'certificate';
     const sampleCert = 'router-tls-cert';
     vi.spyOn(http, 'get').mockResolvedValue({
@@ -2058,9 +2070,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
         columns_schema: [
           { key: '.id', label: 'ID', type: 'string' },
           { key: 'name', label: 'Name', type: 'string', description: 'Nombre único' },
+          { key: 'common-name', label: 'Common Name', type: 'string' },
           { key: 'key-type', label: 'Key Type', type: 'enum', enum_options: ['rsa', 'prime256v1'] },
         ],
-        items: [{ '.id': '*cert1', name: sampleCert, 'key-type': 'rsa' }],
+        items: [{ id: '*cert1', '.id': '*cert1', name: sampleCert, 'key-type': 'rsa' }],
       },
       headers: new Headers(),
     });
@@ -2068,17 +2081,6 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     mockRouteParam = { routerId: 'r-01', rosPath: certPath };
     const wrapperCert = mount(DynamicLayer2ResourceView);
     await flushPromises();
-
-    interface Layer2TestVm {
-      activeRecord: Record<string, unknown>;
-      proplistActive: boolean;
-      queryFilters: Array<{ field: string; operator: string; value: string }>;
-      selectedRowIds: string[];
-      bulkCommentDraft: string;
-      handleExecuteRpcAction: (p: Record<string, unknown>) => Promise<void>;
-      handleExecuteServerQuery: () => Promise<void>;
-    }
-    const vm = wrapperCert.vm as unknown as Layer2TestVm;
 
     expect(wrapperCert.text()).toContain('/console/inspect');
 
@@ -2090,48 +2092,69 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     // Abrir modal Crear y aplicar plantilla rápida en 1 clic
     await wrapperCert.find('.btn-primary').trigger('click');
     await wrapperCert.find('#btn-preset-cert-ca-root').trigger('click');
-    expect(vm.activeRecord['common-name']).toBe('RoSGrid Root CA');
+    const commonNameEl = wrapperCert.find('#modal-field-common-name').element as HTMLInputElement;
+    expect(commonNameEl.value).toBe('RoSGrid Root CA');
     await wrapperCert.find('.btn-close').trigger('click');
 
-    // Ejecutar acción RPC de menú
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    // Ejecutar acción RPC de menú vía modal DOM
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { status: 'success', action: 'add-acme', result: {} },
       headers: new Headers(),
     });
     await wrapperCert.find('#btn-rpc-menu-add-acme').trigger('click');
-    await vm.handleExecuteRpcAction({
-      action: 'add-acme',
-      params: { 'common-name': 'noc.example.com' },
-      requires_safe_mode: true,
-    });
     await flushPromises();
+    expect(wrapperCert.find('#layer2-rpc-modal').exists()).toBe(true);
+    await wrapperCert.find('#rpc-param-common-name').setValue('noc.example.com');
+    await wrapperCert.find('#layer2-rpc-modal form.modal-body').trigger('submit.prevent');
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/layer2/command/certificate'),
+      expect.objectContaining({
+        action: 'add-acme',
+        params: expect.objectContaining({ 'common-name': 'noc.example.com' }),
+      }),
+    );
 
-    // Ejecutar consulta Server-Side (.query / .proplist)
+    // Ejecutar consulta Server-Side (.query / .proplist) vía RgLayer2QueryBuilder DOM
     await wrapperCert.find('#btn-toggle-query-builder').trigger('click');
-    vm.proplistActive = true;
-    vm.queryFilters = [{ field: 'name', operator: '=', value: sampleCert }];
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    await flushPromises();
+    await wrapperCert.find('#qb-select-field').setValue('name');
+    await wrapperCert.find('#qb-select-operator').setValue('=');
+    await wrapperCert.find('#qb-input-value').setValue(sampleCert);
+    await wrapperCert.find('#btn-add-l2-filter').trigger('click');
+    await wrapperCert.find('#chk-proplist-optimize').setValue(true);
+    postSpy.mockResolvedValueOnce({
       status: 200,
       data: {
         ros_path: certPath,
         title: 'Certificate',
         is_singleton: false,
         columns_schema: [],
-        items: [{ '.id': '*cert1', name: sampleCert }],
+        items: [{ id: '*cert1', '.id': '*cert1', name: sampleCert }],
         active_proplist: ['.id', 'name'],
         active_query: [`name=${sampleCert}`],
       },
       headers: new Headers(),
     });
-    await vm.handleExecuteServerQuery();
+    await wrapperCert.find('#btn-apply-l2-query').trigger('click');
     await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/layer2/query/certificate'),
+      expect.objectContaining({
+        filters: [expect.objectContaining({ field: 'name', operator: '=', value: sampleCert })],
+      }),
+    );
 
-    // Ejecutar operación por lote (Bulk comment)
-    vm.selectedRowIds = ['*cert1'];
-    vm.bulkCommentDraft = 'Auditado NOC';
+    // Ejecutar operación por lote (Bulk comment) seleccionando fila con checkbox DOM
+    const rowCheckbox = wrapperCert.find('.rg-checkbox-row');
+    expect(rowCheckbox.exists()).toBe(true);
+    await rowCheckbox.trigger('change');
     await flushPromises();
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    expect(wrapperCert.find('#layer2-bulk-bar').exists()).toBe(true);
+
+    await wrapperCert.find('#input-bulk-comment').setValue('Auditado NOC');
+    postSpy.mockResolvedValueOnce({
       status: 200,
       data: {
         status: 'success',
@@ -2146,9 +2169,13 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     });
     await wrapperCert.find('#btn-bulk-comment').trigger('click');
     await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/bulk'),
+      expect.objectContaining({ action: 'comment', comment: 'Auditado NOC' }),
+    );
 
     // Ejecutar exportación contextual .rsc y Diff
-    vi.spyOn(http, 'post').mockResolvedValueOnce({
+    postSpy.mockResolvedValueOnce({
       status: 200,
       data: {
         ros_path: certPath,
@@ -2247,11 +2274,46 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     }
   });
 
-  it('WireGuardVpnView — renderiza interfaces y peers y registra nuevo túnel', async () => {
-    vi.spyOn(http, 'get').mockResolvedValue({
-      status: 200,
-      data: [{ name: 'wg0', listen_port: 13231, public_key: 'abcdef1234567890=', running: true }],
-      headers: new Headers(),
+  it('WireGuardVpnView — renderiza interfaces y peers y registra/edita/elimina túnel vía DOM', async () => {
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/wireguard/peers')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: '*wgp1',
+              interface: 'wg0',
+              public_key: 'peerkey=',
+              allowed_address: '10.0.0.2/32',
+              endpoint_address: '1.2.3.4',
+              endpoint_port: 51820,
+              persistent_keepalive: '25s',
+              rx: '0',
+              tx: '0',
+              last_handshake: 'never',
+              disabled: false,
+              comment: 'Peer 1',
+            },
+          ],
+          headers: new Headers(),
+        };
+      }
+      return {
+        status: 200,
+        data: [
+          {
+            id: '*wg1',
+            name: 'wg0',
+            listen_port: 13231,
+            mtu: 1420,
+            public_key: 'abcdef1234567890=',
+            running: true,
+            disabled: false,
+            comment: 'Túnel',
+          },
+        ],
+        headers: new Headers(),
+      };
     });
     vi.spyOn(http, 'post').mockResolvedValue({
       status: 201,
@@ -2268,99 +2330,148 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     const tabs = wrapper.findAll('.tab-btn');
     expect(tabs.length).toBe(2);
 
-    // Pestaña peers
+    // Crear túnel vía DOM
+    await wrapper.find('.btn-primary').trigger('click');
+    expect(wrapper.find('.modal-card').exists()).toBe(true);
+    await wrapper.find('#wg-name').setValue('wg1');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+
+    // Editar y eliminar interfaz de túnel WireGuard vía DOM y RgConfirmModal
+    const patchSpy = vi.spyOn(http, 'patch').mockResolvedValue({
+      status: 200,
+      data: { status: 'success' },
+      headers: new Headers(),
+    });
+    const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValue({
+      status: 200,
+      data: { status: 'success' },
+      headers: new Headers(),
+    });
+
+    await wrapper.find('tbody tr .btn-table-action').trigger('click');
+    await wrapper.find('#edit-wg-comment').setValue('Túnel Editado');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/interfaces/wireguard/*wg1',
+      expect.objectContaining({ comment: 'Túnel Editado' }),
+    );
+
+    await wrapper.find('tbody tr .btn-table-action--delete').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('/api/v1/routers/r-01/webfig/interfaces/wireguard/*wg1');
+
+    // Pestaña peers: editar y eliminar peer vía DOM y RgConfirmModal
     await tabs[1].trigger('click');
     await flushPromises();
-
-    // Volver a interfaces y crear túnel
-    await tabs[0].trigger('click');
+    await wrapper.find('tbody tr .btn-table-action').trigger('click');
+    await wrapper.find('#edit-peer-comment').setValue('Peer Editado');
+    await wrapper.find('form.modal-form').trigger('submit.prevent');
     await flushPromises();
-    const btnCreate = wrapper.find('.btn-primary');
-    if (btnCreate.exists()) {
-      await btnCreate.trigger('click');
-      expect(wrapper.find('.modal-card').exists()).toBe(true);
-      const form = wrapper.find('form.modal-form');
-      if (form.exists()) {
-        await form.trigger('submit.prevent');
-        await flushPromises();
-      }
-    }
+    expect(patchSpy).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/interfaces/wireguard/peers/*wgp1',
+      expect.objectContaining({ comment: 'Peer Editado' }),
+    );
 
-    // Editar y eliminar interfaz de túnel WireGuard y Peer
-    vi.spyOn(http, 'patch').mockResolvedValue({
-      status: 200,
-      data: { status: 'success' },
-      headers: new Headers(),
-    });
-    vi.spyOn(http, 'delete').mockResolvedValue({
-      status: 200,
-      data: { status: 'success' },
-      headers: new Headers(),
-    });
-    const wgVm = wrapper.vm as unknown as WebFigTestVm;
-    wgVm.openEditIfaceModal({
-      id: '*wg1',
-      name: 'wg0',
-      listen_port: 13231,
-      mtu: 1420,
-      public_key: 'abc=',
-      running: true,
-      disabled: false,
-      comment: 'Túnel',
-    });
-    await wgVm.handleUpdateIface();
+    await wrapper.find('tbody tr .btn-table-action--delete').trigger('click');
     await flushPromises();
-
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-    await wgVm.handleDeleteIface({
-      id: '*wg1',
-      name: 'wg0',
-      listen_port: 13231,
-      mtu: 1420,
-      public_key: 'abc=',
-      running: true,
-      disabled: false,
-      comment: '',
-    });
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
-
-    wgVm.openEditPeerModal({
-      id: '*wgp1',
-      interface: 'wg0',
-      public_key: 'peerkey=',
-      allowed_address: '10.0.0.2/32',
-      endpoint_address: '1.2.3.4',
-      endpoint_port: 51820,
-      persistent_keepalive: '25s',
-      rx: '0',
-      tx: '0',
-      last_handshake: 'never',
-      disabled: false,
-      comment: 'Peer 1',
-    });
-    await wgVm.handleUpdatePeer();
-    await flushPromises();
-
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-    await wgVm.handleDeletePeer({
-      id: '*wgp1',
-      interface: 'wg0',
-      public_key: 'peerkey=',
-      allowed_address: '10.0.0.2/32',
-      endpoint_address: '1.2.3.4',
-      endpoint_port: 51820,
-      persistent_keepalive: '25s',
-      rx: '0',
-      tx: '0',
-      last_handshake: 'never',
-      disabled: false,
-      comment: 'Peer 1',
-    });
-    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith(
+      '/api/v1/routers/r-01/webfig/interfaces/wireguard/peers/*wgp1',
+    );
   });
 
-  it('BridgeView y PppAndQueuesView — permiten sacar puertos de un bridge y editar secretos/perfiles/servidores PPPoE', async () => {
-    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: [], headers: new Headers() });
+  it('BridgeView y PppAndQueuesView — permiten sacar puertos de un bridge y editar secretos/perfiles/servidores PPPoE vía DOM', async () => {
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/bridge/ports')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: '*bp1',
+              interface: 'ether2',
+              bridge: 'bridge1',
+              pvid: 10,
+              frame_types: 'admit-all',
+              ingress_filtering: true,
+              hw: true,
+              horizon: 'none',
+              role: 'designated-port',
+              disabled: false,
+              comment: 'Trunk',
+            },
+          ],
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ppp/secrets')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                id: '*sec1',
+                name: 'user1',
+                service: 'pppoe',
+                profile: 'default',
+                local_address: '10.0.0.1',
+                remote_address: '10.0.0.2',
+                caller_id: 'AA:BB:CC:11:22:33',
+                disabled: false,
+                comment: 'Cliente 1',
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ppp/profiles')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                id: '*prof1',
+                name: 'plan-100m',
+                local_address: '10.0.0.1',
+                remote_address: 'pool-pppoe',
+                rate_limit: '100M/100M',
+                dns_server: '1.1.1.1',
+                only_one: 'yes',
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ppp/pppoe-servers')) {
+        return {
+          status: 200,
+          data: {
+            items: [
+              {
+                id: '*srv1',
+                service_name: 'pppoe-isp',
+                interface: 'ether2',
+                default_profile: 'plan-100m',
+                max_mtu: 1480,
+                max_mru: 1480,
+                one_session_per_host: true,
+                keepalive_timeout: 10,
+                disabled: false,
+              },
+            ],
+          },
+          headers: new Headers(),
+        };
+      }
+      return { status: 200, data: [], headers: new Headers() };
+    });
     const patchSpy = vi
       .spyOn(http, 'patch')
       .mockResolvedValue({ status: 200, data: { status: 'success' }, headers: new Headers() });
@@ -2368,43 +2479,22 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
       .spyOn(http, 'delete')
       .mockResolvedValue({ status: 200, data: { status: 'success' }, headers: new Headers() });
 
-    // 1. BridgeView: editar puerto y sacar puerto del bridge
+    // 1. BridgeView: pestaña Puertos, editar y sacar puerto vía DOM y RgConfirmModal
     const bridgeWrapper = mount(BridgeView);
     await flushPromises();
-    const brVm = bridgeWrapper.vm as unknown as WebFigTestVm;
-    brVm.openEditPortModal({
-      id: '*bp1',
-      interface: 'ether2',
-      bridge: 'bridge1',
-      pvid: 10,
-      frame_types: 'admit-all',
-      ingress_filtering: true,
-      hw: true,
-      horizon: 'none',
-      role: 'designated-port',
-      disabled: false,
-      comment: 'Trunk',
-    });
-    await brVm.handleUpdatePort();
+    await bridgeWrapper.findAll('.tab-btn')[1].trigger('click');
+    await flushPromises();
+
+    await bridgeWrapper.find('tbody tr .btn-table-action').trigger('click');
+    await bridgeWrapper.find('#edit-port-comment').setValue('Trunk Editado');
+    await bridgeWrapper.find('form.modal-form').trigger('submit.prevent');
     await flushPromises();
     expect(patchSpy).toHaveBeenCalledWith(
       expect.stringContaining('/webfig/interfaces/bridge/ports/*bp1'),
-      expect.any(Object),
+      expect.objectContaining({ comment: 'Trunk Editado' }),
     );
 
-    await brVm.handleDeletePort({
-      id: '*bp1',
-      interface: 'ether2',
-      bridge: 'bridge1',
-      pvid: 10,
-      frame_types: 'admit-all',
-      ingress_filtering: true,
-      hw: true,
-      horizon: 'none',
-      role: 'designated-port',
-      disabled: false,
-      comment: 'Trunk',
-    });
+    await bridgeWrapper.find('tbody tr .btn-table-action--delete').trigger('click');
     await flushPromises();
     expect(bridgeWrapper.find('[role="alertdialog"]').exists()).toBe(true);
     expect(deleteSpy).not.toHaveBeenCalled();
@@ -2414,19 +2504,7 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     expect(bridgeWrapper.find('[role="alertdialog"]').exists()).toBe(false);
     expect(deleteSpy).not.toHaveBeenCalled();
 
-    await brVm.handleDeletePort({
-      id: '*bp1',
-      interface: 'ether2',
-      bridge: 'bridge1',
-      pvid: 10,
-      frame_types: 'admit-all',
-      ingress_filtering: true,
-      hw: true,
-      horizon: 'none',
-      role: 'designated-port',
-      disabled: false,
-      comment: 'Trunk',
-    });
+    await bridgeWrapper.find('tbody tr .btn-table-action--delete').trigger('click');
     await flushPromises();
     await bridgeWrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
@@ -2435,53 +2513,47 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     );
     expect(bridgeWrapper.find('.banner--success[role="status"]').exists()).toBe(true);
 
-    // 2. PppAndQueuesView: editar secreto, perfil y servidor PPPoE
+    // 2. PppAndQueuesView: editar secreto, perfil y servidor PPPoE vía DOM
     const pppWrapper = mount(PppAndQueuesView);
     await flushPromises();
-    const pppVm = pppWrapper.vm as unknown as WebFigTestVm;
+    const pppTabs = pppWrapper.findAll('.btn-subtab');
 
-    pppVm.openEditSecretModal({
-      id: '*sec1',
-      name: 'user1',
-      service: 'pppoe',
-      profile: 'default',
-      local_address: '10.0.0.1',
-      remote_address: '10.0.0.2',
-      caller_id: 'AA:BB:CC:11:22:33',
-      disabled: false,
-      comment: 'Cliente 1',
-    });
-    expect(pppVm.editSecretForm.caller_id).toBe('AA:BB:CC:11:22:33');
-    await pppVm.handleUpdateSecret();
+    await pppTabs[1].trigger('click');
     await flushPromises();
+    await pppWrapper.find('tbody tr .btn-row-action').trigger('click');
+    expect((pppWrapper.find('#edit-sec-caller-id').element as HTMLInputElement).value).toBe(
+      'AA:BB:CC:11:22:33',
+    );
+    await pppWrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/ppp/secrets/*sec1'),
+      expect.any(Object),
+    );
 
-    pppVm.openEditProfileModal({
-      id: '*prof1',
-      name: 'plan-100m',
-      local_address: '10.0.0.1',
-      remote_address: 'pool-pppoe',
-      rate_limit: '100M/100M',
-      dns_server: '1.1.1.1',
-      only_one: 'yes',
-    });
-    await pppVm.handleUpdateProfile();
+    await pppTabs[2].trigger('click');
     await flushPromises();
+    await pppWrapper.find('tbody tr .btn-row-action').trigger('click');
+    await pppWrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/ppp/profiles/*prof1'),
+      expect.any(Object),
+    );
 
-    pppVm.openEditServerModal({
-      id: '*srv1',
-      service_name: 'pppoe-isp',
-      interface: 'ether2',
-      default_profile: 'plan-100m',
-      max_mtu: 1480,
-      max_mru: 1480,
-      one_session_per_host: true,
-      keepalive_timeout: 10,
-      disabled: false,
-    });
-    expect(pppVm.editServerForm.keepalive_timeout).toBe(10);
-    expect(pppVm.editServerForm.one_session_per_host).toBe(true);
-    await pppVm.handleUpdateServer();
+    await pppTabs[3].trigger('click');
     await flushPromises();
+    await pppWrapper.find('tbody tr .btn-row-action').trigger('click');
+    expect((pppWrapper.find('#edit-srv-keepalive').element as HTMLInputElement).value).toBe('10');
+    expect((pppWrapper.find('#edit-srv-one-session').element as HTMLInputElement).checked).toBe(
+      true,
+    );
+    await pppWrapper.find('form.modal-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(patchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/webfig/ppp/pppoe-servers/*srv1'),
+      expect.any(Object),
+    );
   });
 
   it('Hito 28.17 — las vistas WebFig montan #btn-webfig-refresh y responden a rosgrid:webfig-refresh', async () => {
@@ -2655,9 +2727,10 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
     });
     await flushPromises();
 
-    // Activar Safe Mode tras clearRouterWorkspace del montaje inicial
+    // Activar Safe Mode tras clearRouterWorkspace del montaje inicial y pulsar badge DOM
     webFigStore.isSafeModeActive = true;
-    wrapper.findComponent(RouterContextHeader).vm.$emit('toggle-safemode');
+    await flushPromises();
+    await wrapper.find('.safemode-badge').trigger('click');
     await flushPromises();
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     wrapper.unmount();
@@ -2684,7 +2757,6 @@ describe('WebFig Components and Views Unit Tests (Hito 13)', () => {
 
     telStore.resetChartsBuffer();
     await flushPromises();
-    await wrapper.vm.$nextTick();
 
     expect(telStore.latestPoint).toBeNull();
     expect(wrapper.text()).toContain('0%');

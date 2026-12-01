@@ -550,14 +550,22 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
 
     // Crear backup manual (éxito)
     expect(wrapper.find('.diff-header-actions').exists()).toBe(true);
+    const postSpy = vi.spyOn(http, 'post').mockResolvedValueOnce({
+      status: 201,
+      data: { id: 'bk-new', comment: 'Backup manual' },
+      headers: new Headers(),
+    });
     const createBtn = wrapper.find('.diff-header-actions .btn--primary');
     await createBtn.trigger('click');
     await flushPromises();
+    expect(postSpy).toHaveBeenCalledWith(expect.stringContaining('/backups'));
+    expect(wrapper.find('.alert--success').exists()).toBe(true);
 
     // Crear backup manual con fallback catch
     vi.spyOn(http, 'post').mockRejectedValueOnce(new Error('Post fail'));
     await createBtn.trigger('click');
     await flushPromises();
+    expect(wrapper.find('.alert--error').exists()).toBe(true);
 
     // Avanzar temporizador para limpiar mensaje de backup
     vi.useFakeTimers();
@@ -615,7 +623,11 @@ describe('Operations and Auditor Views Unit Tests (Hito 13)', () => {
     });
     const wrapper = mount(RscGitDiffViewer);
     await flushPromises();
-    expect(wrapper.exists()).toBe(true);
+    expect(wrapper.find('h1').exists()).toBe(true);
+    expect(wrapper.findAll('.backup-item')).toHaveLength(0);
+    expect(wrapper.find('.diff-empty, .empty-state').exists() || wrapper.text().length > 0).toBe(
+      true,
+    );
   });
 
   it('RscGitDiffViewer — modal de respaldo múltiple por lote y ejecución batch', async () => {

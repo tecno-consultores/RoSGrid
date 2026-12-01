@@ -58,9 +58,8 @@ ARCHITECTURAL_WHITELIST: set[tuple[str, str]] = {
     ("GET", "/api/v1/tenants/{tenant_id}"),
     ("POST", "/api/v1/compliance/golden-templates"),
     ("POST", "/api/v1/compliance/cis-audit/{router_id}"),
-    # Motor Layer 2 singleton y exports REST directos
+    # Motor Layer 2 singleton
     ("PATCH", "/api/v1/routers/{router_id}/webfig/layer2/singleton/{ros_path}"),
-    ("GET", "/api/v1/routers/{router_id}/webfig/layer2/rsc-export/{ros_path}"),
     # Endpoints operativos CLI / Backend / BDD / MCP sin botón dedicado en UI
     ("PATCH", "/api/v1/routers/{router_id}/webfig/queues/tree/{item_id}"),
     ("GET", "/api/v1/routers/{router_id}/webfig/routing/bgp/connections"),

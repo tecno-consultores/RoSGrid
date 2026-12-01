@@ -204,7 +204,9 @@ async def test_health_monitor_cycle_and_loop() -> None:
         patch("src.workers.health_monitor_worker._evaluate_single_router", new_callable=AsyncMock) as mock_eval,
     ):
         await run_health_monitor_cycle()
-        mock_eval.assert_awaited_once()
+        assert mock_eval.await_count == 1
+        assert mock_eval.await_args is not None
+        assert mock_eval.await_args.args[2].id == router_obj.id
 
     # Router evaluation error inside cycle
     with (
@@ -212,20 +214,23 @@ async def test_health_monitor_cycle_and_loop() -> None:
         patch("src.workers.health_monitor_worker.async_session_maker", return_value=MockContextManager()),
         patch("src.workers.health_monitor_worker._evaluate_single_router", side_effect=RuntimeError("eval fail")),
     ):
-        await run_health_monitor_cycle()
+        res_err = await run_health_monitor_cycle()
+        assert res_err is None
 
     # Loop cancellation and exception handling
     with patch("src.workers.health_monitor_worker.run_health_monitor_cycle", side_effect=asyncio.CancelledError):
-        await health_monitor_worker_loop()
+        res_cancel = await health_monitor_worker_loop()
+        assert res_cancel is None
 
     with (
         patch(
             "src.workers.health_monitor_worker.run_health_monitor_cycle",
             side_effect=[RuntimeError("loop fail"), asyncio.CancelledError],
-        ),
+        ) as mock_cycle,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await health_monitor_worker_loop()
+        assert mock_cycle.await_count == 2
 
 
 # ============================================================================
@@ -379,11 +384,15 @@ async def test_alert_dispatcher_channel_selection_and_process() -> None:
 
     with patch("src.workers.alert_dispatcher_worker._dispatch_telegram", new_callable=AsyncMock) as mock_tel:
         await _dispatch_to_channel(t_id, ch, alert)
-        mock_tel.assert_awaited_once()
+        assert mock_tel.await_count == 1
+        assert mock_tel.await_args is not None
+        assert mock_tel.await_args.args[0] == conf
 
     # Unsubscribed event
     unsubscribed_alert = {"event_name": "ROUTER_UP", "router_display_name": "R1"}
-    await _dispatch_to_channel(t_id, ch, unsubscribed_alert)
+    with patch("src.workers.alert_dispatcher_worker._dispatch_telegram", new_callable=AsyncMock) as mock_skip:
+        await _dispatch_to_channel(t_id, ch, unsubscribed_alert)
+        assert mock_skip.await_count == 0
 
     # SMTP channel dispatch
     ch_smtp = NotificationChannel(
@@ -398,7 +407,9 @@ async def test_alert_dispatcher_channel_selection_and_process() -> None:
     )
     with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_smtp:
         await _dispatch_to_channel(t_id, ch_smtp, alert)
-        mock_smtp.assert_awaited_once()
+        assert mock_smtp.await_count == 1
+        assert mock_smtp.await_args is not None
+        assert mock_smtp.await_args.args[1] == conf
 
     # Webhook channel dispatch
     ch_webhook = NotificationChannel(
@@ -413,11 +424,14 @@ async def test_alert_dispatcher_channel_selection_and_process() -> None:
     )
     with patch("src.workers.alert_dispatcher_worker._dispatch_webhook", new_callable=AsyncMock) as mock_wh:
         await _dispatch_to_channel(t_id, ch_webhook, alert)
-        mock_wh.assert_awaited_once()
+        assert mock_wh.await_count == 1
+        assert mock_wh.await_args is not None
+        assert mock_wh.await_args.args[0] == conf
 
     # Exception handling during dispatch
     with patch("src.workers.alert_dispatcher_worker._dispatch_telegram", side_effect=RuntimeError("telegram error")):
-        await _dispatch_to_channel(t_id, ch, alert)
+        res_err = await _dispatch_to_channel(t_id, ch, alert)
+        assert res_err is None
 
     # Process alert payload with DB lookup
     fake_session = AsyncMock()
@@ -435,10 +449,13 @@ async def test_alert_dispatcher_channel_selection_and_process() -> None:
         patch("src.workers.alert_dispatcher_worker._dispatch_to_channel", new_callable=AsyncMock) as mock_disp,
     ):
         await _process_alert_payload(str(t_id), json.dumps(alert))
-        mock_disp.assert_awaited_once()
+        assert mock_disp.await_count == 1
+        assert mock_disp.await_args is not None
+        assert mock_disp.await_args.args[1].id == ch.id
 
         # Invalid json handling
         await _process_alert_payload("bad-uuid", "invalid-json")
+        assert mock_disp.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -584,7 +601,12 @@ async def test_alert_dispatcher_worker_loop() -> None:
         patch("src.workers.alert_dispatcher_worker._process_alert_payload", new_callable=AsyncMock) as mock_proc,
     ):
         await alert_dispatcher_worker_loop()
-        mock_proc.assert_awaited_once()
+        assert mock_proc.await_count == 1
+        assert mock_proc.await_args is not None
+        assert mock_proc.await_args.args[0] == "11111111-1111-1111-1111-111111111111"
+        assert json.loads(mock_proc.await_args.args[1]) == {"event_name": "TEST"}
+        assert mock_pubsub.punsubscribe.await_count == 1
+        assert mock_pubsub.aclose.await_count == 1
 
 
 # ============================================================================
@@ -798,8 +820,9 @@ async def test_workers_runner() -> None:
         patch("src.workers.runner.main_workers_runner", new_callable=AsyncMock),
         patch("asyncio.run", side_effect=_consume_run) as mock_run,
     ):
-        main()
-        mock_run.assert_called_once()
+        res_main = main()
+        assert res_main is None
+        assert mock_run.call_count == 1
 
     # KeyboardInterrupt in main()
     def _consume_run_kb(coro: Any) -> None:
@@ -811,7 +834,8 @@ async def test_workers_runner() -> None:
         patch("sys.exit") as mock_exit,
     ):
         main()
-        mock_exit.assert_called_once_with(0)
+        assert mock_exit.call_count == 1
+        assert mock_exit.call_args.args == (0,)
 
 
 @pytest.mark.asyncio

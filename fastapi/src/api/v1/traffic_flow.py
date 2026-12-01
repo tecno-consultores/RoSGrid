@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import require_action, require_feature, require_roles, resolve_claim_actor
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
-from src.core.audit import write_audit_log
+from src.core.audit import extract_client_ip, write_audit_log
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
 from src.schemas.traffic_flow import (
@@ -215,8 +215,8 @@ async def detect_traffic_anomalies(
                         ip_str = str(addr_item["address"]).split("/")[0].strip()
                         if ip_str:
                             local_ips.add(ip_str)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Fallback sin IPs locales en detección de tráfico anómalo: %s", exc)
 
     items = _analyze_connections(raw_conns, threshold_pps, threshold_conns, local_router_ips=local_ips)
     return TrafficAnomaliesResponse(
@@ -280,7 +280,7 @@ async def mitigate_traffic_anomaly(
     user_id = uuid.UUID(claims["sub"])
     actor_username = resolve_claim_actor(claims, "operator")
     actor_role = claims.get("rol", SystemRoleEnum.SUPPORT_L2)
-    actor_ip = request.client.host if request.client else "127.0.0.1"
+    actor_ip = extract_client_ip(request)
 
     rule_id = f"mitig-{uuid.uuid4().hex[:8]}"
 

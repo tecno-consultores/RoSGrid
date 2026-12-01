@@ -31,7 +31,7 @@ from src.api.deps import (
     require_feature,
     require_roles,
 )
-from src.core.audit import write_audit_log
+from src.core.audit import extract_client_ip, write_audit_log
 from src.core.ssrf import extract_host_from_target
 from src.db.session import get_tenant_db_session
 from src.models.core import SystemRoleEnum
@@ -518,7 +518,7 @@ async def import_optical_boxes_csv_commit(
             actor_user_id=uuid.UUID(str(claims["sub"])) if claims.get("sub") else None,
             actor_username=str(claims.get("preferred_username") or claims.get("username") or "admin"),
             actor_role=str(claims.get("rol") or SystemRoleEnum.TENANT_ADMIN.value),
-            actor_ip=request.client.host if request.client else "127.0.0.1",
+            actor_ip=extract_client_ip(request),
             event_category="INVENTORY",
             event_action="OPTICAL_BOXES_CSV_BULK_IMPORTED",
             after_state={"imported_count": imported_count, "updated_count": updated_count},

@@ -2087,8 +2087,8 @@ def _extract_ping_stats(res: Any, expected_count: int = 2) -> tuple[bool, Option
             try:
                 total_ms += Decimal(t_str)
                 count_reply += 1
-            except Exception:
-                pass
+            except (ArithmeticError, ValueError, TypeError) as exc:
+                logger.debug("Latencia no numérica en respuesta ping (%r): %s", t_str, exc)
     if count_reply <= 0:
         return False, None, Decimal("100.00")
     avg_lat = (total_ms / count_reply).quantize(Decimal("0.01"))
@@ -2117,7 +2117,8 @@ async def _probe_extended_diagnostics(
             "latency_ms": inet_lat,
             "target": "1.1.1.1",
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("Prueba ping extendida 1.1.1.1 fallida: %s", exc)
         internet_result = {"status": "ERROR", "latency_ms": None, "target": "1.1.1.1"}
 
     try:
@@ -2128,7 +2129,8 @@ async def _probe_extended_diagnostics(
             "domain": "system-dns",
             "resolved_ip": str(servers) if servers else None,
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("Prueba /ip/dns en diagnóstico extendido fallida: %s", exc)
         dns_result = {"status": "ERROR", "domain": "system-dns", "resolved_ip": None}
 
     try:
@@ -2142,7 +2144,8 @@ async def _probe_extended_diagnostics(
             "size_bytes": 1500,
             "detail": "MTU 1500 DF pass sin fragmentación" if mtu_ok else "Paquete DF 1500 sin respuesta",
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("Prueba MTU 1500 DF hacia %s fallida: %s", target_ip, exc)
         mtu_result = {
             "status": "ERROR",
             "size_bytes": 1500,
@@ -2174,7 +2177,8 @@ async def ping_subscriber_device_live(
     raw_sub = claims.get("sub", claims.get("user_id"))
     try:
         user_id = uuid.UUID(str(raw_sub)) if raw_sub else uuid.uuid4()
-    except Exception:
+    except (ValueError, TypeError) as exc:
+        logger.debug("Sub claim inválido en ping_subscriber_device_live (%r): %s", raw_sub, exc)
         user_id = uuid.uuid4()
 
     # 1. Validar pertenencia del dispositivo al tenant y permisos granulares sobre su router

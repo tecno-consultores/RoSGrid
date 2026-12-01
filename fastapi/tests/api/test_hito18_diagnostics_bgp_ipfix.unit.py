@@ -194,7 +194,7 @@ def test_parse_route_item_and_advertised_item() -> None:
 # ============================================================================
 
 
-def test_extract_ip_from_address() -> None:
+def test_extract_ip_from_address_bgp_ipfix() -> None:
     assert _extract_ip_from_address("192.168.1.50:54321") == "192.168.1.50"
     assert _extract_ip_from_address("10.0.0.1") == "10.0.0.1"
     assert _extract_ip_from_address("  172.16.0.5:80  ") == "172.16.0.5"

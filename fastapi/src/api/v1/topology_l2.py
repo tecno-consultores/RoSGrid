@@ -49,7 +49,8 @@ async def _fetch_router_neighbors(
         async with client:
             res = await client.get("ip/neighbor")
             return res if isinstance(res, list) else []
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo consultando /ip/neighbor en topology_l2: %s", exc)
         return []
 
 

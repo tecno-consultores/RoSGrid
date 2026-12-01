@@ -879,7 +879,7 @@ async def test_log_login_event_executes_rollback_when_commit_fails(sample_tenant
     failing_db.commit = AsyncMock(side_effect=RuntimeError("simulated DB failure"))
     failing_db.rollback = AsyncMock()
 
-    await _log_login_event(
+    res = await _log_login_event(
         db=failing_db,
         tenant_id=sample_tenant.id,
         actor_username="netadmin",
@@ -887,7 +887,12 @@ async def test_log_login_event_executes_rollback_when_commit_fails(sample_tenant
         event_action="LOGIN_SUCCESS",
         status_code=200,
     )
-    failing_db.rollback.assert_awaited_once()
+    assert res is None
+    assert failing_db.add.call_count == 1
+    added_entry = failing_db.add.call_args.args[0]
+    assert added_entry.event_action == "LOGIN_SUCCESS"
+    assert added_entry.actor_username == "netadmin"
+    assert failing_db.rollback.await_count == 1
 
 
 @pytest.mark.asyncio

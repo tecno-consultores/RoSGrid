@@ -158,7 +158,8 @@ async def _is_modern_wifi_driver(client: Any, probe_path: str) -> bool:
     try:
         await client.get(probe_path)
         return True
-    except Exception:
+    except Exception as exc:
+        logger.debug("Probe Wi-Fi %s no disponible: %s", probe_path, exc)
         return False
 
 
@@ -293,13 +294,14 @@ async def get_capsman_overview(
                 wifi_caps = await client.get("/interface/wifi/capsman")
                 if isinstance(wifi_caps, dict) and str(wifi_caps.get("enabled", "")).lower() in ("true", "yes"):
                     capsman_running = True
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/manager tras fallo en /interface/wifi/capsman: %s", exc)
                 try:
                     mgr = await client.get("/caps-man/manager")
                     if isinstance(mgr, dict) and str(mgr.get("enabled", "")).lower() in ("true", "yes"):
                         capsman_running = True
-                except Exception:
-                    pass
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/manager omitida: %s", legacy_exc)
 
             # 2. Consultar radios / APs remotos
             try:
@@ -309,7 +311,8 @@ async def get_capsman_overview(
                     active_radios = (
                         sum(int(r.get("radios", 1)) for r in radios if isinstance(r, dict)) if managed_aps > 0 else 0
                     )
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/remote-cap tras fallo en wifi remote-cap: %s", exc)
                 try:
                     radios = await client.get("/caps-man/remote-cap")
                     if isinstance(radios, list):
@@ -319,21 +322,22 @@ async def get_capsman_overview(
                             if managed_aps > 0
                             else 0
                         )
-                except Exception:
-                    pass
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/remote-cap omitida: %s", legacy_exc)
 
             # 3. Clientes conectados en vivo
             try:
                 clients = await client.get("/interface/wifi/registration-table")
                 if isinstance(clients, list):
                     connected_clients = len(clients)
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/registration-table en summary: %s", exc)
                 try:
                     clients = await client.get("/caps-man/registration-table")
                     if isinstance(clients, list):
                         connected_clients = len(clients)
-                except Exception:
-                    pass
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/registration-table omitida: %s", legacy_exc)
     except HTTPException:
         raise
     except Exception as exc:
@@ -479,10 +483,12 @@ async def list_capsman_ssids(
             cfgs: Any = None
             try:
                 cfgs = await client.get("/interface/wifi/configuration")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/configuration tras fallo en wifi/configuration: %s", exc)
                 try:
                     cfgs = await client.get("/caps-man/configuration")
-                except Exception:
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/configuration omitida: %s", legacy_exc)
                     cfgs = []
 
             if isinstance(cfgs, list):
@@ -641,7 +647,8 @@ async def _ensure_modern_vlan_datapath(client: Any, vlan_id: int | None, client_
             },
         )
         return dp_name
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo crear/resolver datapath %s: %s", dp_name, exc)
         return None
 
 
@@ -935,13 +942,15 @@ async def _execute_delete_capsman_configuration(
         existing_cfgs: Any = None
         try:
             existing_cfgs = await active_client.get("/interface/wifi/configuration")
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallback CAPsMAN legacy en delete_wifi_ssid: %s", exc)
             is_modern = False
 
         prov_endpoint = "/interface/wifi/provisioning" if is_modern else "/caps-man/provisioning"
         try:
             prov_rules = await active_client.get(prov_endpoint)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Lectura de reglas de aprovisionamiento %s omitida: %s", prov_endpoint, exc)
             prov_rules = []
         _check_cfg_provisioning_refs(cfg_id, existing_cfgs, prov_rules)
 
@@ -1028,10 +1037,12 @@ async def list_security_profiles(
             raw_sec: Any = None
             try:
                 raw_sec = await client.get("/interface/wifi/security")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/security tras fallo en wifi/security: %s", exc)
                 try:
                     raw_sec = await client.get("/caps-man/security")
-                except Exception:
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/security omitida: %s", legacy_exc)
                     raw_sec = []
 
             if isinstance(raw_sec, list):
@@ -1310,10 +1321,12 @@ async def list_provisioning_rules(
             raw_rules: Any = None
             try:
                 raw_rules = await client.get("/interface/wifi/provisioning")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/provisioning tras fallo en wifi/provisioning: %s", exc)
                 try:
                     raw_rules = await client.get("/caps-man/provisioning")
-                except Exception:
+                except Exception as legacy_exc:
+                    logger.debug("Lectura /caps-man/provisioning omitida: %s", legacy_exc)
                     raw_rules = []
 
             if isinstance(raw_rules, list):
@@ -1567,8 +1580,8 @@ async def _reprovision_radio_list(client: Any, items: list[Any], prefix: str) ->
             continue
         try:
             await client.post(f"{prefix}/{item_id}/provision")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Reaprovisionamiento individual de radio %s omitido: %s", item_id, exc)
     return len(items)
 
 
@@ -1617,13 +1630,14 @@ async def _execute_reprovision_capsman_fleet(
                     count = await _reprovision_radio_list(active_client, radios, "/interface/wifi/radio")
                 else:
                     await active_client.post("/interface/wifi/radio/provision")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/remote-cap en provision_radios: %s", exc)
                 try:
                     remotes = await active_client.get("/caps-man/remote-cap")
                     if isinstance(remotes, list):
                         count = await _reprovision_radio_list(active_client, remotes, "/caps-man/remote-cap")
-                except Exception:
-                    pass
+                except Exception as legacy_exc:
+                    logger.debug("Reaprovisionamiento /caps-man/remote-cap omitido: %s", legacy_exc)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1717,7 +1731,8 @@ async def _execute_delete_wifi_client(
                 try:
                     await active_client.delete(f"{reg_prefix}/{client_id}")
                     break
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Desconexión de cliente Wi-Fi no aplicó en %s: %s", reg_prefix, exc)
                     continue
     except HTTPException:
         raise
@@ -1791,13 +1806,19 @@ async def list_wifi_clients(
             reg_table: Any = None
             try:
                 reg_table = await client.get("/interface/wifi/registration-table")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Fallback /caps-man/registration-table tras fallo en wifi: %s", exc)
                 try:
                     reg_table = await client.get("/caps-man/registration-table")
-                except Exception:
+                except Exception as legacy_exc:
+                    logger.debug(
+                        "Fallback /interface/wireless/registration-table tras fallo en caps-man: %s",
+                        legacy_exc,
+                    )
                     try:
                         reg_table = await client.get("/interface/wireless/registration-table")
-                    except Exception:
+                    except Exception as wireless_exc:
+                        logger.debug("Tabla de registro inalámbrico no disponible: %s", wireless_exc)
                         reg_table = []
 
             if isinstance(reg_table, list):
@@ -1845,7 +1866,8 @@ async def list_wifi_clients(
                             uptime_secs += int(mins.group(1)) * 60
                         if secs:
                             uptime_secs += int(secs.group(1))
-                    except Exception:
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Uptime de cliente Wi-Fi no parseable (%r): %s", uptime_str, exc)
                         uptime_secs = 0
 
                     clients_list.append(
@@ -1876,7 +1898,8 @@ async def _safe_put_wifi(client: Any, endpoint: str, json_data: dict[str, Any]) 
     try:
         await client.put(endpoint, json_data=json_data)
         return True
-    except Exception:
+    except Exception as exc:
+        logger.debug("Error aplicando PUT en %s: %s", endpoint, exc)
         return False
 
 

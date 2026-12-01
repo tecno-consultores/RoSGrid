@@ -251,6 +251,79 @@ describe('RbacRoleMatrixPanel.vue — Matriz de Roles y Políticas RBAC', () => 
     expect(wrapper.find('[role="alertdialog"]').text()).toContain('Restore factory permissions');
   });
 
+  it('cubre errores en carga, guardado y reset, herramientas masivas ALLOW/READ_ONLY/DENY con bloqueo TENANT_MANAGEMENT y timer de limpieza', async () => {
+    vi.useFakeTimers();
+
+    // 1. Error al cargar catálogo RBAC
+    vi.spyOn(http, 'get').mockRejectedValueOnce({ detail: 'Error cargando matriz RBAC' });
+    const errWrapper = mount(RbacRoleMatrixPanel);
+    await flushPromises();
+    expect(errWrapper.find('.banner--error[role="alert"]').text()).toContain(
+      'Error cargando matriz RBAC',
+    );
+    errWrapper.unmount();
+
+    // Restaurar GET exitoso para flujo de escritura
+    const wrapper = mount(RbacRoleMatrixPanel);
+    await flushPromises();
+
+    // Seleccionar SUPPORT_L2 (no reservado) y probar botones masivos ALLOW, READ_ONLY, DENY
+    const l2Chip = wrapper
+      .findAll('.role-chip')
+      .find((c) => c.text().includes('Soporte Técnico Nivel 2'));
+    await l2Chip?.trigger('click');
+
+    const bulkBtns = wrapper.findAll('.btn-bulk');
+    const allowAllBtn = bulkBtns.find((b) => b.text().includes('Todo Permitido'));
+    const readOnlyAllBtn = bulkBtns.find((b) => b.text().includes('Todo Lectura'));
+    const denyAllBtn = bulkBtns.find((b) => b.text().includes('Todo Denegado'));
+
+    await allowAllBtn?.trigger('click');
+    // TENANT_MANAGEMENT permanece en DENY para SUPPORT_L2 incluso con ALLOW masivo
+    const putSpy = vi
+      .spyOn(http, 'put')
+      .mockRejectedValueOnce({ message: 'Fallo guardando permisos' })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { message: 'Guardado OK' },
+        headers: new Headers(),
+      });
+
+    await readOnlyAllBtn?.trigger('click');
+    await denyAllBtn?.trigger('click');
+    await wrapper.find('.btn-save').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error[role="alert"]').text()).toContain(
+      'Fallo guardando permisos',
+    );
+
+    // Guardado exitoso programa setManagedTimeout 4000ms para limpiar successMessage
+    await wrapper.find('.btn-save').trigger('click');
+    await flushPromises();
+    expect(putSpy).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('.banner--success[role="status"]').text()).toContain('Guardado OK');
+    await vi.advanceTimersByTimeAsync(4100);
+    await flushPromises();
+    expect(wrapper.find('.banner--success').exists()).toBe(false);
+
+    // Error al restablecer a valores de fábrica
+    const auditorChip = wrapper
+      .findAll('.role-chip')
+      .find((c) => c.text().includes('Auditor de Seguridad'));
+    await auditorChip?.trigger('click');
+    vi.spyOn(http, 'post').mockRejectedValueOnce({ detail: 'Error al restablecer rol' });
+    await wrapper.find('.btn-reset').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.banner--error[role="alert"]').text()).toContain(
+      'Error al restablecer rol',
+    );
+
+    wrapper.unmount();
+    vi.useRealTimers();
+  });
+
   afterEach(() => {
     useI18n().setLocale('es');
   });

@@ -128,7 +128,6 @@ describe('CapsmanProvisioningModal.vue', () => {
       data: null,
       headers: new Headers(),
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     const wrapper = mount(CapsmanProvisioningModal, {
       props: {
@@ -140,6 +139,8 @@ describe('CapsmanProvisioningModal.vue', () => {
 
     const delBtn = wrapper.find('.rg-btn-danger-sm');
     await delBtn.trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(delSpy).toHaveBeenCalledWith('/api/v1/wifi/capsman/r-01/provisioning/*P1');
 

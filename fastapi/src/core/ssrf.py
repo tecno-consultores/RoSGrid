@@ -5,11 +5,14 @@
 
 import asyncio
 import ipaddress
+import logging
 import socket
 import urllib.parse
 from typing import Any
 
 from src.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 BLOCKED_OUTBOUND_HOSTS: frozenset[str] = frozenset(
     {
@@ -319,7 +322,8 @@ def is_safe_outbound_url(
                 return _all_resolved_ips_safe(infos, allow_private_cidrs)
             except OSError:
                 return _allow_dns_error_fallback()
-    except Exception:
+    except Exception as exc:
+        logger.debug("Validación SSRF síncrona rechazada por error inesperado (%s)", type(exc).__name__)
         return False
 
 
@@ -346,7 +350,8 @@ async def is_safe_outbound_url_async(
                 return _all_resolved_ips_safe(infos, allow_private_cidrs)
             except OSError:
                 return _allow_dns_error_fallback()
-    except Exception:
+    except Exception as exc:
+        logger.debug("Validación SSRF asíncrona rechazada por error inesperado (%s)", type(exc).__name__)
         return False
 
 

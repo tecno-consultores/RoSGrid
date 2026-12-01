@@ -19,7 +19,7 @@ qa-lint:
 	@docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(SERVICE_NAME) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && pnpm run audit:deps && pnpm run type-check && pnpm run format:check && pnpm lint"
 
 qa-unit:
-	@echo "🧪 Ejecutando Pruebas Unitarias Aisladas (Vitest >= 95% lines/stmts, >= 78% branches, >= 55% functions)..."
+	@echo "🧪 Ejecutando Pruebas Unitarias Aisladas (Vitest >= 95% lines/stmts, >= 85% branches, >= 80% functions)..."
 	@docker compose --project-directory "$(PROJECT_DIR)" -f $(COMPOSE_FILE) run --rm -T -u "$(QA_UID):$(QA_GID)" $(SERVICE_NAME) bash -c "([ -d node_modules ] || pnpm install --frozen-lockfile) && pnpm run test:coverage"
 
 qa-mutation:

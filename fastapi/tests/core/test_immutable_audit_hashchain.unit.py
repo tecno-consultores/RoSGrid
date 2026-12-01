@@ -202,7 +202,7 @@ async def test_audit_hardening_payload_ip_fallback_and_soft_rollback() -> None:
         session=session,
         tenant_id=uuid.uuid4(),
         actor_username="noc-op",
-        actor_role="NOC_OPERATOR",
+        actor_role="SUPPORT_L2",
         actor_ip="203.0.113.5",
         event_category="MIKROTIK",
         event_action="REST_PATCH",

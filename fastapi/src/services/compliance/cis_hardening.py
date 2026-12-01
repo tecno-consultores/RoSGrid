@@ -117,14 +117,16 @@ async def _harden_cis_1_3(client: Any, _secrets: CisHardenSecrets) -> None:
 async def _harden_cis_1_4(client: Any, _secrets: CisHardenSecrets) -> None:
     try:
         await client.post("/ip/dns/set", json_data={"allow-remote-requests": "no"})
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallback /ip/dns en CIS-1.4 tras fallo en /set: %s", exc)
         await client.post("/ip/dns", json_data={"allow-remote-requests": "no"})
 
 
 async def _harden_cis_1_5(client: Any, _secrets: CisHardenSecrets) -> None:
     try:
         await client.post("/ip/neighbor/discovery-settings/set", json_data={"discover-interface-list": "none"})
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallback /ip/neighbor/discovery-settings en CIS-1.5 tras fallo en /set: %s", exc)
         await client.post("/ip/neighbor/discovery-settings", json_data={"discover-interface-list": "none"})
     for endpoint, payload in (
         ("/tool/mac-server/set", {"allowed-interface-list": "none"}),
@@ -467,8 +469,8 @@ async def _harden_cis_1_13(client: Any, _secrets: CisHardenSecrets) -> None:
             marker = " ".join(str(res.get(k, "")).lower() for k in ("board-name", "platform", "architecture-name"))
             if "chr" in marker:
                 return
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo verificar plataforma CHR en CIS-1.13: %s", exc)
     await client.post("/system/routerboard/settings/set", json_data={"protected-routerboot": "enabled"})
 
 
@@ -505,7 +507,8 @@ async def _harden_cis_corp_9(client: Any, _secrets: CisHardenSecrets) -> None:
 async def _harden_cis_corp_10(client: Any, _secrets: CisHardenSecrets) -> None:
     try:
         poe_ports = await client.get("/interface/ethernet/poe")
-    except Exception:
+    except Exception as exc:
+        logger.debug("Interfaces PoE no disponibles en CIS-CORP-10: %s", exc)
         return
     if not isinstance(poe_ports, list):
         return

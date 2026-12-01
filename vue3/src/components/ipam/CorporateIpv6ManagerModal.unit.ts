@@ -12,16 +12,17 @@ import { http } from '@/api/httpClient';
 describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporativo', () => {
   const { setLocale } = useI18n();
   const SUPERNET_ID = 'pfx-v6-super-1';
+  const SUPERNET_PREFIX = '2803:cafe::/32';
   const NEXT_V6_BLOCK = '2803:cafe:1::/48';
   const ROLE_CORP = 'CUSTOMER_CORPORATE';
   const SEL_PREVIEW_CIDR = '.preview-cidr';
   const SEL_CORP_SUPERNET = '#corp-supernet';
+  const SEL_CORP_CLIENT = '#corp-client';
 
   beforeEach(() => {
     setLocale('es');
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
   });
 
   afterEach(() => {
@@ -48,7 +49,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
       {
         id: SUPERNET_ID,
         vrf_id: 'vrf-01',
-        prefix: '2803:cafe::/32',
+        prefix: SUPERNET_PREFIX,
         ip_family: 'IPv6',
         role: ROLE_CORP,
       } as never,
@@ -72,7 +73,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     expect((submitBtn.element as HTMLButtonElement).disabled).toBe(true);
     expect(wrapper.find(SEL_PREVIEW_CIDR).text()).toBe('');
 
-    await wrapper.find('#corp-client').setValue('Banco Central');
+    await wrapper.find(SEL_CORP_CLIENT).setValue('Banco Central');
     await wrapper.find('#corp-contract').setValue('RIF-J-0000000-1');
     await wrapper.find(SEL_CORP_SUPERNET).setValue(SUPERNET_ID);
     await flushPromises();
@@ -112,7 +113,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     const createSpy = vi.spyOn(ipamStore, 'createPrefix').mockResolvedValue({} as never);
 
     const wrapper = mount(CorporateIpv6ManagerModal);
-    await wrapper.find('#corp-client').setValue('Corp V6 Client');
+    await wrapper.find(SEL_CORP_CLIENT).setValue('Corp V6 Client');
     await wrapper.find(SEL_CORP_SUPERNET).setValue(CORP_SUPER_ID);
     await flushPromises();
 
@@ -136,7 +137,7 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
       {
         id: SUPERNET_ID,
         vrf_id: 'vrf-01',
-        prefix: '2803:cafe::/32',
+        prefix: SUPERNET_PREFIX,
         ip_family: 'IPv6',
         role: ROLE_CORP,
       } as never,
@@ -158,7 +159,32 @@ describe('CorporateIpv6ManagerModal.vue — Gestor de Asignación IPv6 Corporati
     expect(wrapper.find(SEL_PREVIEW_CIDR).text()).toBe(NEXT_V6_BLOCK);
   });
 
-  it('renderiza en inglés bajo setLocale("en")', () => {
+  it('renderiza en inglés bajo setLocale("en") y muestra banner de error reactivo si createPrefix falla', async () => {
+    const ipamStore = useIpamStore();
+    ipamStore.vrfs = [{ id: 'vrf-01', name: 'default', rd: '65000:1', tenant_id: 't-1' } as never];
+    ipamStore.prefixes = [
+      {
+        id: SUPERNET_ID,
+        vrf_id: 'vrf-01',
+        prefix: SUPERNET_PREFIX,
+        ip_family: 'IPv6',
+        role: ROLE_CORP,
+      } as never,
+    ];
+    vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
+    vi.spyOn(ipamStore, 'createPrefix').mockRejectedValueOnce({ detail: 'Conflicto de supernet' });
+
+    const errWrapper = mount(CorporateIpv6ManagerModal);
+    await errWrapper.find(SEL_CORP_CLIENT).setValue('Acme Corp');
+    await errWrapper.find(SEL_CORP_SUPERNET).setValue(SUPERNET_ID);
+    await flushPromises();
+    await errWrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(errWrapper.find('.alert-banner--error[role="alert"]').text()).toContain(
+      'Conflicto de supernet',
+    );
+    expect(errWrapper.emitted('close')).toBeFalsy();
+
     setLocale('en');
     const wrapper = mount(CorporateIpv6ManagerModal);
     expect(wrapper.find('#corp-modal-title').text()).toContain('Corporate IPv6 Allocation Manager');

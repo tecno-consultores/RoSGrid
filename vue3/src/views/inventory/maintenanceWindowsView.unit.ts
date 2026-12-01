@@ -126,22 +126,27 @@ describe('MaintenanceWindowsView.vue — Ventanas de Mantenimiento Programadas',
     // Muestra el nombre del router amigable
     expect(wrapper.find('.badge-target--router').text()).toContain('CORE-01');
 
-    // Cancelar rechazada por confirmación
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    // Cancelar rechazada por confirmación vía RgConfirmModal
     await wrapper.find('.btn-cancel-window').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
     expect(wrapper.find('.banner--success').exists()).toBe(false);
 
-    // Cancelar con error de red
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Cancelar con error de red confirmando en RgConfirmModal
     vi.spyOn(http, 'post').mockRejectedValueOnce({
       message: 'Fallo al cancelar ventana',
     });
 
     await wrapper.find('.btn-cancel-window').trigger('click');
     await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
+    await flushPromises();
     expect(wrapper.find('.banner--error').text()).toContain('Fallo al cancelar');
 
-    // Cancelar exitosa vía POST /windows/{id}/cancel
+    // Cancelar exitosa vía POST /windows/{id}/cancel confirmando en RgConfirmModal
     vi.spyOn(http, 'post').mockResolvedValueOnce({
       status: 200,
       data: { success: true },
@@ -149,6 +154,8 @@ describe('MaintenanceWindowsView.vue — Ventanas de Mantenimiento Programadas',
     });
 
     await wrapper.find('.btn-cancel-window').trigger('click');
+    await flushPromises();
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
 
     expect(wrapper.find('.banner--success').text()).toContain('cancelada exitosamente');

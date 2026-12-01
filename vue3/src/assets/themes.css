@@ -51,6 +51,9 @@
   --rg-status-critical: #EF4444;
   --rg-status-critical-text: #FCA5A5;
   --rg-status-critical-bg: #7F1D1D;
+  --rg-status-offline: #EF4444;
+  --rg-status-offline-text: #FCA5A5;
+  --rg-status-offline-bg: #7F1D1D;
   --rg-danger: #EF4444;
 
   --rg-status-info: #38BDF8;
@@ -179,6 +182,9 @@
   --rg-status-critical: #DC2626;
   --rg-status-critical-text: #991B1B;
   --rg-status-critical-bg: #FEE2E2;
+  --rg-status-offline: #DC2626;
+  --rg-status-offline-text: #991B1B;
+  --rg-status-offline-bg: #FEE2E2;
   --rg-danger: #DC2626;
 
   --rg-status-info: #0284C7;
@@ -260,6 +266,9 @@
   --rg-status-critical: #F87171;
   --rg-status-critical-text: #FFFFFF;
   --rg-status-critical-bg: #991B1B;
+  --rg-status-offline: #F87171;
+  --rg-status-offline-text: #FFFFFF;
+  --rg-status-offline-bg: #991B1B;
   --rg-danger: #F87171;
 
   --rg-status-info: #38BDF8;
@@ -268,6 +277,9 @@
 
   --rg-inset-highlight: none;
   --rg-inset-well: none;
+  --rg-shadow-sm: 0 0 0 1px #22D3EE, 0 2px 4px rgba(0, 0, 0, 0.9);
+  --rg-shadow-md: 0 0 0 2px #22D3EE, 0 6px 14px rgba(0, 0, 0, 0.95);
+  --rg-shadow-lg: 0 0 0 2px #38BDF8, 0 16px 36px rgba(0, 0, 0, 0.98);
 
   --rg-bg: var(--rg-bg-canvas);
   --rg-bg-card-secondary: var(--rg-bg-elevated);

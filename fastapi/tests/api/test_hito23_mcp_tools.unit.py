@@ -271,7 +271,7 @@ def test_matches_status_filter_none():
     assert api_mcp._matches_status_filter(False, "") is True
 
 
-def test_load_skill_markdown_fallback():
+def test_load_skill_markdown_fallback_hito23():
     with patch("src.api.v1.mcp._SKILL_CANDIDATE_PATHS", ()):
         content = api_mcp._load_skill_markdown()
         assert "rosgrid-noc-operator" in content

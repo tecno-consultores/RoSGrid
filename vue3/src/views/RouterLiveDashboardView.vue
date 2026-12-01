@@ -39,6 +39,7 @@
   import { useI18n } from '@/composables/useI18n';
   import { useMutationGovernance } from '@/composables/useMutationGovernance';
   import { canAccessRouteName, canWriteWebFig } from '@/router/rbacPolicy';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const route = useRoute();
   const routerId = computed(() => String(route.params.routerId || ''));
@@ -614,11 +615,13 @@
         }
       }
 
-      actionBannerMsg.value = `Identidad del router actualizada a "${updatedIdentity}".`;
+      actionBannerMsg.value = t('webfig.dashboard.msg_identity_updated', {
+        identity: updatedIdentity,
+      });
       isIdentityModalOpen.value = false;
     } catch (err: unknown) {
       const e = err as { detail?: string; message?: string };
-      actionBannerError.value = e.detail || e.message || 'Error al actualizar identidad.';
+      actionBannerError.value = e.detail || e.message || t('webfig.dashboard.err_identity_update');
     } finally {
       isChangingIdentity.value = false;
     }
@@ -636,34 +639,48 @@
         webFigStore.setCurrentRouter(res.data);
         inventoryStore.updateRouter(res.data);
       }
-      actionBannerMsg.value = 'Sincronización de descubrimiento (Hardware/RouterOS) completada.';
+      actionBannerMsg.value = t('webfig.dashboard.msg_discovery_done');
     } catch (err: unknown) {
       const e = err as { detail?: string; message?: string };
-      actionBannerError.value = e.detail || e.message || 'Error al sincronizar hardware.';
+      actionBannerError.value = e.detail || e.message || t('webfig.dashboard.err_discovery_sync');
     } finally {
       isSyncingDiscovery.value = false;
     }
   }
 
-  async function handleRebootRouter(): Promise<void> {
-    if (
-      !confirm(
+  const rebootConfirmStep = ref<0 | 1 | 2>(0);
+
+  const rebootConfirmMessage = computed(() => {
+    if (rebootConfirmStep.value === 1) {
+      return t(
+        'webfig.dashboard.confirm_reboot_step1',
         '⚠️ ¿Confirmas el reinicio inmediato del router MikroTik? Se interrumpirá el tráfico de red durante el ciclo de booteo.',
-      )
-    ) {
+      );
+    }
+    if (rebootConfirmStep.value === 2) {
+      return t('webfig.dashboard.confirm_reboot_step2', '⚠️ CONFIRMACIÓN FINAL: ¿Reiniciar ahora?');
+    }
+    return '';
+  });
+
+  function handleRebootRouter(): void {
+    rebootConfirmStep.value = 1;
+  }
+
+  async function confirmRebootStep(): Promise<void> {
+    if (rebootConfirmStep.value === 1) {
+      rebootConfirmStep.value = 2;
       return;
     }
-    if (!confirm('⚠️ CONFIRMACIÓN FINAL: ¿Reiniciar ahora?')) {
-      return;
-    }
+    if (rebootConfirmStep.value !== 2) return;
+    rebootConfirmStep.value = 0;
     isRebooting.value = true;
     actionBannerMsg.value = '';
     actionBannerError.value = '';
     try {
       const outcome = await runGovernedMutation({
         enableSafeMode: false,
-        makerCheckerFallbackMessage:
-          'Solicitud de reinicio enviada a la bandeja de aprobación Maker-Checker.',
+        makerCheckerFallbackMessage: t('webfig.dashboard.mc_reboot'),
         execute: () =>
           http.post(`/api/v1/routers/${routerId.value}/webfig/system/reboot`, {
             reason: 'Reinicio manual desde Dashboard WebFig Live',
@@ -671,9 +688,9 @@
       });
       actionBannerMsg.value = outcome.intercepted
         ? outcome.message
-        : 'Orden de reinicio enviada exitosamente al router MikroTik.';
+        : t('webfig.dashboard.msg_reboot_sent');
     } catch (err: unknown) {
-      actionBannerError.value = extractGovernanceError(err, 'Error al enviar comando de reinicio.');
+      actionBannerError.value = extractGovernanceError(err, t('webfig.dashboard.err_reboot'));
     } finally {
       isRebooting.value = false;
     }
@@ -974,6 +991,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="rebootConfirmStep > 0"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="rebootConfirmMessage"
+      variant="danger"
+      :is-busy="isRebooting"
+      @confirm="confirmRebootStep"
+      @cancel="rebootConfirmStep = 0"
+    />
   </div>
 </template>
 

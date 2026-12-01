@@ -16,7 +16,6 @@ describe('FieldTechOperationsView.vue — Envoltorio de Operaciones de Campo', (
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
     HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
       beginPath: vi.fn(),
       moveTo: vi.fn(),

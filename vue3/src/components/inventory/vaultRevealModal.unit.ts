@@ -137,8 +137,6 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
   });
 
   it('permite rotar clave API y re-anclar certificado SSL, manejando cancelaciones y errores', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-
     const wrapper = mount(VaultRevealModal, {
       props: {
         isOpen: true,
@@ -146,20 +144,24 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       },
     });
 
-    // Cancelar confirmación
+    // Cancelar confirmación en RgConfirmModal
     await wrapper.find('.btn-op--rotate').trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
     expect(wrapper.emitted('rotated')).toBeFalsy();
 
     await wrapper.find('.btn-op--repin').trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
     expect(wrapper.emitted('repinned')).toBeFalsy();
 
     // Confirmar rotación con error tras ingresar Step-Up 2FA
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.spyOn(http, 'post').mockRejectedValueOnce({
       message: 'Fallo al rotar clave',
     });
 
     await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     const rotateTotpInputsErr = wrapper.findAll('#totp-input');
     expect(rotateTotpInputsErr.length).toBeGreaterThan(0);
@@ -178,6 +180,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     });
 
     await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     const rotateTotpInputsOk = wrapper.findAll('#totp-input');
     await rotateTotpInputsOk[rotateTotpInputsOk.length - 1].setValue('123456');
@@ -196,6 +199,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       message: 'Fallo al re-anclar SSL',
     });
     await wrapper.find('.btn-op--repin').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--error').text()).toContain('Fallo al re-anclar SSL');
 
@@ -207,6 +211,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     });
 
     await wrapper.find('.btn-op--repin').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.emitted('repinned')).toBeTruthy();
     expect(repinSpy).toHaveBeenCalledWith(
@@ -286,13 +291,13 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
 
     // Reabrir con router válido para errores específicos
     await wrapper.setProps({ router: sampleRouter });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     // Error con detail en rotación tras Step-Up 2FA
     vi.spyOn(http, 'post').mockRejectedValueOnce({
       detail: 'Detalle de fallo en rotación',
     });
     await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     await wrapper.find('.rg-stepup-modal #totp-input').setValue('222333');
     await wrapper.find('.rg-stepup-modal form').trigger('submit');
@@ -302,6 +307,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     // Error genérico en rotación
     vi.spyOn(http, 'post').mockRejectedValueOnce({});
     await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     await wrapper.find('.rg-stepup-modal #totp-input').setValue('333444');
     await wrapper.find('.rg-stepup-modal form').trigger('submit');
@@ -313,12 +319,14 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
       detail: 'Detalle de fallo en re-pin',
     });
     await wrapper.find('.btn-op--repin').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--error').text()).toContain('Detalle de fallo en re-pin');
 
     // Error genérico en re-pin
     vi.spyOn(http, 'post').mockRejectedValueOnce({});
     await wrapper.find('.btn-op--repin').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--error').text()).toContain('Error al re-anclar certificado SSL.');
   });
@@ -439,8 +447,8 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     expect((wrapper.find('#vault-totp').element as HTMLInputElement).value).toBe('');
 
     // Abrir rotación Step-Up y presionar Escape: cierra el submodal (Enter no afecta)
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await wrapper.find('.btn-op--rotate').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.find('.rg-stepup-modal').exists()).toBe(true);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
@@ -481,7 +489,6 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
   });
 
   it('cubre fallbacks de error en reveal/repin, deshabilitado durante operación, confirm textos y router null', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const wrapper = mount(VaultRevealModal, {
       props: {
         isOpen: true,
@@ -493,7 +500,7 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
     await wrapper.find('.stepup-form').trigger('submit');
     await wrapper.find('.btn-op--rotate').trigger('click');
     await wrapper.find('.btn-op--repin').trigger('click');
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
     expect(postSpy).not.toHaveBeenCalled();
 
     await wrapper.setProps({ router: sampleRouter });
@@ -527,9 +534,10 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
         }),
     );
     await wrapper.find('.btn-op--repin').trigger('click');
-    expect(confirmSpy).toHaveBeenCalledWith(
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain(
       '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?',
     );
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     expect(wrapper.find('.btn-op--rotate').attributes('disabled')).toBeDefined();
     expect(wrapper.find('.btn-op--repin').attributes('disabled')).toBeDefined();
     resolveRepin({ status: 200, headers: new Headers(), data: { ok: true } });
@@ -540,15 +548,17 @@ describe('VaultRevealModal.vue — Bóveda Criptográfica con Step-Up 2FA y Purg
 
     postSpy.mockRejectedValueOnce({ response: { data: { detail: 'Error anidado repin' } } });
     await wrapper.find('.btn-op--repin').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.find('.banner--error').text()).toBe('Error anidado repin');
 
     // Rotación verifica texto de confirm y mensaje de éxito
     postSpy.mockResolvedValueOnce({ status: 200, headers: new Headers(), data: { ok: true } });
     await wrapper.find('.btn-op--rotate').trigger('click');
-    expect(confirmSpy).toHaveBeenCalledWith(
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain(
       '¿Deseas rotar inmediatamente la clave API de este router en MikroTik y actualizar la Bóveda?',
     );
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     await wrapper.find('.rg-stepup-modal #totp-input').setValue('998877');
     await wrapper.find('.rg-stepup-modal form').trigger('submit');

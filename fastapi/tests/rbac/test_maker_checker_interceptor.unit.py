@@ -2,11 +2,15 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 from types import SimpleNamespace
+from typing import Any, cast
 
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
 from src.rbac.checker import (
+    _has_granular_router_permission,
+    _normalize_critical_ros_path,
     classify_critical_mikrotik_operation,
+    evaluate_role_permission,
     verify_router_access,
 )
 from src.rbac.policy_matrix import ALLOW, DENY, MAKER_CHECKER
@@ -188,3 +192,95 @@ def test_verify_router_access_enforces_granular_flags() -> None:
 
         setattr(perm, flag, True)
         assert verify_router_access(SystemRoleEnum.SUPPORT_L2, False, perm, action) == ALLOW
+
+
+def test_verify_router_access_fallbacks_and_unknown_role() -> None:
+    """Verifica fallbacks seguros en permission (can_read=True, bypass_maker_checker=False) y rol desconocido."""
+    # Rol ausente en POLICY_MATRIX debe devolver DENY sin AttributeError sobre None
+    assert evaluate_role_permission(cast(Any, "UNKNOWN_ROLE"), "L1_OPERATIONS") == DENY
+
+    # permission sin atributo bypass_maker_checker debe hacer fallback a False (MAKER_CHECKER, nunca ALLOW)
+    perm_no_bypass = SimpleNamespace(can_read=True, can_reboot=True)
+    assert verify_router_access(SystemRoleEnum.SUPPORT_L2, False, perm_no_bypass, "REBOOT_SHUTDOWN") == MAKER_CHECKER
+
+    # permission sin atributo can_read debe hacer fallback a True (no False/None)
+    perm_no_can_read = SimpleNamespace(can_write_layer1=True)
+    assert verify_router_access(SystemRoleEnum.SUPPORT_L1, False, perm_no_can_read, "L1_OPERATIONS") == ALLOW
+
+    # Acción sin entrada en _ROUTER_PERMISSION_FLAGS debe permitir paso cuando can_read=True
+    assert _has_granular_router_permission(SimpleNamespace(can_read=True), "SCHEDULE_MAINTENANCE") is True
+    assert (
+        verify_router_access(SystemRoleEnum.SUPPORT_L2, False, SimpleNamespace(can_read=True), "SCHEDULE_MAINTENANCE")
+        == MAKER_CHECKER
+    )
+
+    # Flag granular con valor None debe aplicar default_val (True para LIVE_DIAGNOSTICS)
+    perm_none_diag = SimpleNamespace(can_read=True, can_execute_diagnostics=None)
+    assert _has_granular_router_permission(perm_none_diag, "LIVE_DIAGNOSTICS") is True
+    assert verify_router_access(SystemRoleEnum.SUPPORT_L2, False, perm_none_diag, "LIVE_DIAGNOSTICS") == ALLOW
+
+
+def test_classify_critical_routing_ipv6_destructive_and_discriminators() -> None:
+    """Cubre POST destructivo en rutas, IPv6 ::/0, discriminadores PATCH/DELETE y /rest/import."""
+    # POST destructivo en /rest/ip/route y /rest/ipv6/route
+    for suffix in ("remove", "disable", "reset"):
+        assert (
+            classify_critical_mikrotik_operation("POST", f"/rest/ip/route/{suffix}", {".id": "*1"})
+            == CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
+        )
+        assert (
+            classify_critical_mikrotik_operation("POST", f"/rest/ipv6/route/{suffix}", {".id": "*2"})
+            == CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
+        )
+    assert classify_critical_mikrotik_operation("POST", "/rest/ip/route/add", {"dst-address": "10.1.0.0/24"}) is None
+
+    # Ruta por defecto IPv6 ::/0 es crítica; ruta específica en PATCH/DELETE con dst-address no lo es
+    assert (
+        classify_critical_mikrotik_operation("POST", "/rest/ipv6/route", {"dst-address": "::/0", "gateway": "fe80::1"})
+        == CriticalActionTypeEnum.ROUTING_BGP_OSPF_DEFAULT_CHANGE
+    )
+    assert classify_critical_mikrotik_operation("PATCH", "/rest/ip/route/*1", {"dst-address": "10.20.0.0/16"}) is None
+    assert (
+        classify_critical_mikrotik_operation("DELETE", "/rest/ipv6/route/*2", {"dst-address": "2001:db8::/32"}) is None
+    )
+    assert classify_critical_mikrotik_operation("GET", "/rest/ip/route", {}) is None
+
+    # Firewall filter con chain distinto de input en PATCH/DELETE no es crítico
+    assert classify_critical_mikrotik_operation("PATCH", "/rest/ip/firewall/filter/*3", {"chain": "forward"}) is None
+    assert classify_critical_mikrotik_operation("DELETE", "/rest/ipv6/firewall/filter/*4", {"chain": "output"}) is None
+    assert classify_critical_mikrotik_operation("GET", "/rest/ip/firewall/filter", {}) is None
+
+    # Interfaz disabled booleano True vs False, y "yes"
+    assert (
+        classify_critical_mikrotik_operation("PATCH", "/rest/interface/ether1", {"disabled": True})
+        == CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE
+    )
+    assert (
+        classify_critical_mikrotik_operation("PATCH", "/rest/interface/ether1", {"disabled": "yes"})
+        == CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE
+    )
+    assert classify_critical_mikrotik_operation("PATCH", "/rest/interface/ether1", {"disabled": False}) is None
+
+    # /rest/import exacto
+    assert (
+        classify_critical_mikrotik_operation("POST", "/rest/import", {"file-name": "backup.rsc"})
+        == CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT
+    )
+
+
+def test_normalize_critical_ros_path_edge_cases() -> None:
+    """Verifica normalización de rutas con query, fragmentos múltiples, backslashes, // y prefijo /rest/."""
+    assert _normalize_critical_ros_path("") == ""
+    assert _normalize_critical_ros_path("   ") == ""
+    assert _normalize_critical_ros_path("/rest/system/reboot/?confirm=1?b=2#sec#sub") == "/rest/system/reboot"
+    assert _normalize_critical_ros_path("  \\rest\\\\system\\\\reboot///  ") == "/rest/system/reboot"
+    assert _normalize_critical_ros_path("system/reboot") == "/rest/system/reboot"
+    assert _normalize_critical_ros_path("/import/?verbose=yes#end") == "/rest/import"
+    assert (
+        classify_critical_mikrotik_operation("POST", "\\\\system\\\\reboot//?force=1#top")
+        == CriticalActionTypeEnum.ROUTER_REBOOT_OR_SHUTDOWN
+    )
+    assert (
+        classify_critical_mikrotik_operation("POST", "/rest/import?a=1#b")
+        == CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT
+    )

@@ -395,10 +395,13 @@ async def test_publish_device_status_change_handles_redis_error(
     mock_redis = AsyncMock()
     mock_redis.publish.side_effect = ConnectionError("Redis down")
     # No debe propagar la excepción
-    await _publish_device_status_change(
+    res = await _publish_device_status_change(
         mock_redis, mock_tenant_id, mock_router.id, mock_device, "ONLINE", datetime.now(UTC)
     )
-    mock_redis.publish.assert_awaited_once()
+    assert res is None
+    assert mock_redis.publish.await_count == 1
+    assert mock_redis.publish.await_args is not None
+    assert mock_redis.publish.await_args.args[0] == f"rg:pubsub:events:{mock_tenant_id}"
 
 
 @pytest.mark.asyncio
@@ -486,8 +489,12 @@ async def test_poll_tenant_subscribers_cycle_execution(mock_tenant_id: uuid.UUID
         with patch("src.workers.subscriber_status_poller.set_tenant_context"):
             with patch("src.workers.subscriber_status_poller._poll_single_router_sessions") as mock_poll:
                 with patch("asyncio.sleep"):
-                    await poll_tenant_subscribers_cycle(mock_tenant_id, is_isp_mode=True)
-                    mock_poll.assert_called_once()
+                    res_cycle = await poll_tenant_subscribers_cycle(mock_tenant_id, is_isp_mode=True)
+                    assert res_cycle is None
+                    assert mock_poll.call_count == 1
+                    assert mock_poll.call_args is not None
+                    assert mock_poll.call_args.kwargs["router"].id == mock_router.id
+                    assert mock_poll.call_args.kwargs["tenant_id"] == mock_tenant_id
 
 
 @pytest.mark.asyncio
@@ -536,17 +543,20 @@ async def test_run_single_poller_cycle_and_worker_loop() -> None:
         with patch("src.workers.subscriber_status_poller.set_tenant_context"):
             with patch("src.workers.subscriber_status_poller.poll_tenant_subscribers_cycle") as mock_cycle:
                 # Caso éxito
-                await _run_single_poller_cycle()
-                mock_cycle.assert_called_once_with(mock_tenant.id, True)
+                res_ok = await _run_single_poller_cycle()
+                assert res_ok is None
+                assert mock_cycle.call_args.args == (mock_tenant.id, True)
 
                 # Caso excepción atrapada en warning
                 mock_cycle.side_effect = RuntimeError("Connection timeout")
-                await _run_single_poller_cycle()
+                res_err = await _run_single_poller_cycle()
+                assert res_err is None
 
     # worker loop con excepción genérica seguida de CancelledError
     with patch(
         "src.workers.subscriber_status_poller._run_single_poller_cycle",
         side_effect=[RuntimeError("Temporary fault"), asyncio.CancelledError],
-    ):
+    ) as mock_loop_cycle:
         with patch("asyncio.sleep"):
             await subscriber_status_poller_worker_loop()
+            assert mock_loop_cycle.call_count == 2

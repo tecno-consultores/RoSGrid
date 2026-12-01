@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import json
+import logging
 import time
 import uuid
 from typing import Annotated, Any
@@ -30,6 +31,8 @@ from src.schemas.sessions import (
     TerminateSessionRequest,
     WallboardHeartbeatRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
@@ -96,7 +99,8 @@ async def list_active_sessions(
                     loaded = json.loads(str(raw_cidrs))
                     if isinstance(loaded, list):
                         parsed_cidrs = [str(c) for c in loaded]
-                except Exception:
+                except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                    logger.debug("Fallback CSV en allowed_cidr_list de sesión %s: %s", sid_str, exc)
                     parsed_cidrs = [c.strip() for c in str(raw_cidrs).split(",") if c.strip()]
 
             issued_by_val = sess_data.get("issued_by_username")

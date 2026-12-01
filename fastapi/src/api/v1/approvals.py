@@ -1162,8 +1162,8 @@ async def approve_request(
                 await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p}")
                 if "/" in clean_p:
                     await invalidate_webfig_cache(redis, tenant_id, approval.router_id, f"/{clean_p.rsplit('/', 1)[0]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Invalidación de caché L2 WebFig tras aprobación omitida: %s", exc)
 
     return ApprovalRequestResponse(
         id=approval.id,

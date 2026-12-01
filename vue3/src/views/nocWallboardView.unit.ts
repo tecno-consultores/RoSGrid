@@ -9,6 +9,7 @@ import { http } from '@/api/httpClient';
 import { useAuthStore } from '@/stores/useAuthStore';
 import NocWallboardView from './NocWallboardView.vue';
 
+const mockRouterPush = vi.fn();
 vi.mock('vue-router', () => ({
   useRoute: () => ({
     params: {},
@@ -16,7 +17,7 @@ vi.mock('vue-router', () => ({
     query: {},
   }),
   useRouter: () => ({
-    push: vi.fn(),
+    push: mockRouterPush,
   }),
   RouterView: { template: '<div>ROUTER_VIEW</div>' },
   RouterLink: { template: '<a><slot /></a>' },
@@ -328,6 +329,89 @@ describe('NocWallboardView.vue — Conmutador de Mapa Geográfico y Grafo L2/PoE
     await flushPromises();
     expect(wrapper.find('.kpi-value.text-cyan').text()).toBe('0');
 
+    wrapper.unmount();
+  });
+
+  it('gestiona banner de corte masivo (silencio/acknowledge) y HUD flotante con navegación WebFig', async () => {
+    const { http } = await import('@/api/httpClient');
+    const authStore = useAuthStore();
+    authStore.setAuth({
+      id: 'op-1',
+      username: 'noc_lead',
+      email: 'lead@rosgrid.local',
+      tenant_id: 't-1',
+      tenant_slug: 'corp',
+      role: 'SUPERVISOR',
+      totp_enabled: true,
+      tenant_feature_flags: {
+        mass_outage_threshold: 2,
+      },
+    });
+
+    vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/inventory/routers')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: 'r-01',
+              display_name: 'Core-1',
+              ip_address: '10.0.0.1',
+              is_reachable: false,
+              admin_state: 'PRODUCTION',
+              ros_version: '7.18',
+            },
+            {
+              id: 'r-02',
+              display_name: 'Core-2',
+              ip_address: '10.0.0.2',
+              is_reachable: false,
+              admin_state: 'PRODUCTION',
+              ros_version: '7.18',
+            },
+          ],
+          headers: new Headers(),
+        } as never;
+      }
+      return { status: 200, data: [], headers: new Headers() } as never;
+    });
+
+    mockRouterPush.mockReset();
+    const wrapper = mount(NocWallboardView, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          UnifiedNetworkMap: {
+            name: 'UnifiedNetworkMap',
+            template: '<div class="stub-map"></div>',
+            emits: ['select-router'],
+          },
+          L2TopologyView: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    // Banner de corte masivo visible (>= 2 routers offline en PRODUCTION)
+    expect(wrapper.find('#btn-ack-mass-outage').exists()).toBe(true);
+    const silenceBtn = wrapper.find('.btn-outage-silence');
+    expect(silenceBtn.text()).toContain('Silenciar');
+    await silenceBtn.trigger('click');
+    expect(silenceBtn.text()).toContain('Activar Sonido');
+
+    await wrapper.find('#btn-ack-mass-outage').trigger('click');
+    expect(wrapper.find('#btn-ack-mass-outage').exists()).toBe(false);
+
+    // Seleccionar router en mapa abre HUD flotante y botón WebFig navega
+    wrapper.findComponent({ name: 'UnifiedNetworkMap' }).vm.$emit('select-router', 'r-01');
+    await flushPromises();
+    expect(wrapper.find('.wallboard-router-hud').text()).toContain('Core-1');
+
+    await wrapper.find('#btn-wallboard-open-webfig').trigger('click');
+    expect(mockRouterPush).toHaveBeenCalledWith('/routers/r-01/webfig/live');
+
+    await wrapper.find('.btn-hud-close').trigger('click');
+    expect(wrapper.find('.wallboard-router-hud').exists()).toBe(false);
     wrapper.unmount();
   });
 });

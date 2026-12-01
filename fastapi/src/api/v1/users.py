@@ -167,7 +167,8 @@ async def list_users(
                 for t in t_rows
                 if getattr(t, "id", None) and getattr(t, "slug", None) and getattr(t, "name", None)
             }
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo precargar mapa de tenants en listado de usuarios: %s", exc)
         tenant_map = {}
 
     items: list[UserResponse] = []
@@ -277,8 +278,8 @@ async def create_user(
             if t_row:
                 resp.tenant_slug = t_row.slug
                 resp.tenant_name = t_row.name
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("No se pudo resolver metadata de tenant en respuesta de usuario: %s", exc)
     return resp
 
 
@@ -505,8 +506,8 @@ async def _revoke_superadmin_sessions_across_tenants(
             await set_tenant_context(db, None, is_superadmin=True)
             rows = (await db.scalars(select(Tenant.id))).all()
             tenant_ids.update(str(t) for t in rows if t is not None)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("No se pudieron consultar tenants para revocación global: %s", exc)
     redis = get_redis_client()
     scan_iter = getattr(redis, "scan_iter", None)
     if callable(scan_iter):
@@ -516,8 +517,8 @@ async def _revoke_superadmin_sessions_across_tenants(
                 parts = key_str.split(":")
                 if len(parts) >= 4 and parts[1]:
                     tenant_ids.add(parts[1])
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("No se pudo escanear sesiones KeyDB en revocación global: %s", exc)
     else:
         fake_sets = getattr(redis, "sets", None)
         if isinstance(fake_sets, dict):
@@ -979,7 +980,8 @@ async def reject_user(
             status_code=204,
         )
         await db.commit()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Eliminación física de usuario %s falló (%s); aplicando revocación soft-delete", user_id, exc)
         await db.rollback()
         await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
         # Se recarga el usuario para aplicar soft-delete / revocación definitiva
@@ -1294,13 +1296,6 @@ async def update_user_feature_flags(
 
     target_user.feature_flags_override = new_overrides
 
-    # Invalidar caché en KeyDB
-    try:
-        redis = get_redis_client()
-        await redis.delete(f"rg:{target_user.tenant_id}:user_perms:{target_user.id}")
-    except Exception as exc:
-        logger.warning("Fallo al invalidar cache user_perms en KeyDB: %s", exc)
-
     actor_uid = uuid.UUID(claims["sub"])
     actor_username = str(claims.get("preferred_username") or claims.get("username") or "").strip()
     if not actor_username:
@@ -1310,7 +1305,8 @@ async def update_user_feature_flags(
                 uname = getattr(caller_obj, "username", None)
                 if isinstance(uname, str) and uname.strip():
                     actor_username = uname.strip()
-            except Exception:
+            except Exception as exc:
+                logger.debug("No se pudo resolver username del actor %s: %s", actor_uid, exc)
                 actor_username = ""
         if not actor_username:
             actor_username = "operator"

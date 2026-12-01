@@ -76,13 +76,24 @@ def test_production_app_instantiation_without_docs_and_swagger() -> None:
 
 def test_cors_configuration_production_and_dev() -> None:
     """Valida configuración estricta de CORS en producción vs desarrollo."""
+    from typing import Any
+
+    from fastapi.middleware.cors import CORSMiddleware
+
+    def _cors_kwargs(app_obj: Any) -> dict[str, Any]:
+        mw = next(m for m in app_obj.user_middleware if m.cls is CORSMiddleware)
+        return dict(mw.kwargs)
+
     # 1. Producción con wildcard: credenciales deshabilitadas y orígenes vacíos
     with (
         patch("src.main.settings.ROSGRID_ENV", "production"),
         patch("src.main.settings.ROSGRID_CORS_ORIGINS", "*"),
     ):
         app_prod_wild = create_app()
-        assert app_prod_wild is not None
+        cors_wild = _cors_kwargs(app_prod_wild)
+        assert cors_wild["allow_origins"] == []
+        assert cors_wild["allow_credentials"] is False
+        assert "DELETE" in cors_wild["allow_methods"]
 
     # 2. Producción con orígenes específicos
     with (
@@ -90,7 +101,10 @@ def test_cors_configuration_production_and_dev() -> None:
         patch("src.main.settings.ROSGRID_CORS_ORIGINS", "https://noc.rosgrid.com,https://api.rosgrid.com"),
     ):
         app_prod_explicit = create_app()
-        assert app_prod_explicit is not None
+        cors_explicit = _cors_kwargs(app_prod_explicit)
+        assert cors_explicit["allow_origins"] == ["https://noc.rosgrid.com", "https://api.rosgrid.com"]
+        assert cors_explicit["allow_credentials"] is True
+        assert "X-CSRF-Token" in cors_explicit["allow_headers"]
 
     # 3. Desarrollo con regex permisivo
     with (
@@ -98,7 +112,9 @@ def test_cors_configuration_production_and_dev() -> None:
         patch("src.main.settings.ROSGRID_CORS_ORIGINS", "*"),
     ):
         app_dev = create_app()
-        assert app_dev is not None
+        cors_dev = _cors_kwargs(app_dev)
+        assert cors_dev["allow_origin_regex"] == r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        assert cors_dev["allow_credentials"] is True
 
 
 @pytest.mark.asyncio

@@ -14,6 +14,7 @@ from typing import Any
 
 from src.core.audit import write_audit_log
 from src.mikrotik.client import MikrotikRestClient
+from src.mikrotik.normalizers import clean_rsc_export_comments as _canonical_clean_rsc_export_comments
 from src.mikrotik.ssl_tofu import create_tofu_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -29,10 +30,8 @@ class RouterExportError(Exception):
 
 
 def clean_rsc_export_comments(raw_text: str) -> str:
-    """Elimina comentarios de cabecera con timestamps volátiles de RouterOS y descarta salidas vacías ('[]')."""
-    lines = [line for line in raw_text.splitlines() if not line.strip().startswith("#")]
-    cleaned = "\n".join(lines).strip()
-    return "" if cleaned in ("[]", "{}") else cleaned
+    """Delega al normalizador canónico eliminando comentarios de cabecera y salidas vacías ('[]')."""
+    return _canonical_clean_rsc_export_comments(raw_text, strip_all_comments=True, trailing_newline=False)
 
 
 def _extract_raw_rsc_text(export_res: Any) -> str:
@@ -244,7 +243,8 @@ def _download_rsc_via_ftp_sync(
     finally:
         try:
             ftp.quit()
-        except Exception:
+        except Exception as quit_exc:
+            logger.debug("Fallback ftp.close() tras fallo en ftp.quit() (%s): %s", host, quit_exc)
             ftp.close()
 
 
@@ -403,7 +403,8 @@ async def _synthesize_rsc_from_rest(client: MikrotikRestClient) -> str:
     for endpoint, header, keys in _REST_SYNTHESIS_SECTIONS:
         try:
             rows = await client.get(endpoint)
-        except Exception:
+        except Exception as synth_exc:
+            logger.debug("Sección REST %s omitida en síntesis .rsc: %s", endpoint, synth_exc)
             continue
         if isinstance(rows, list):
             sec_lines = _format_rsc_section_rows(header, rows, keys)
@@ -429,7 +430,8 @@ async def _check_ftp_service_status(client: MikrotikRestClient) -> tuple[bool, i
     """Verifica si /ip/service ftp está habilitado en RouterOS y retorna su puerto."""
     try:
         services = await client.get("ip/service")
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo consultar /ip/service en %s; asumiendo FTP puerto 21: %s", client.host, exc)
         return True, 21
     if not isinstance(services, list) or not services:
         return True, 21
@@ -512,7 +514,8 @@ async def _try_fallback_rsc_export(
     _ = fname, ephemeral_exporter
     try:
         group_name, has_ftp = await _resolve_user_group_ftp_status(client)
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo verificar política 'ftp' del grupo en %s: %s", client.host, exc)
         return ("", None)
 
     if not has_ftp:

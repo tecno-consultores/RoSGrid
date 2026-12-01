@@ -4,12 +4,14 @@
 import asyncio
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
+import src.services.cve_matcher as cve_matcher
 from src.api.v1.cve import get_fleet_cves_summary, get_router_cves, sync_cve_database
 from src.api.v1.syslog import get_router_syslog, get_syslog_provisioning_template
 from src.models.core import Tenant, TenantStatusEnum
@@ -69,8 +71,27 @@ def test_is_version_affected():
     assert _check_single_clause((7, 15, 0), ">=invalid_version") is False
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cve_matcher_cache() -> Iterator[None]:
+    """Aisla y restaura las variables globales de caché de cve_matcher entre tests."""
+    orig_catalog = cve_matcher._CACHED_CATALOG
+    orig_loaded_at = cve_matcher._CACHED_CATALOG_LOADED_AT
+    orig_unanalyzed = cve_matcher._CACHED_UNANALYZED
+    orig_path = cve_matcher._CATALOG_PATH
+    cve_matcher._CACHED_CATALOG = None
+    cve_matcher._CACHED_CATALOG_LOADED_AT = None
+    cve_matcher._CACHED_UNANALYZED = None
+    try:
+        yield
+    finally:
+        cve_matcher._CACHED_CATALOG = orig_catalog
+        cve_matcher._CACHED_CATALOG_LOADED_AT = orig_loaded_at
+        cve_matcher._CACHED_UNANALYZED = orig_unanalyzed
+        cve_matcher._CATALOG_PATH = orig_path
+
+
 def test_cve_catalog_loading():
-    catalog = load_cve_catalog()
+    catalog = load_cve_catalog(force_reload=True)
     assert len(catalog) >= 5
     cve_ids = [item.cve_id for item in catalog]
     assert "CVE-2023-32154" in cve_ids
@@ -277,9 +298,12 @@ async def test_sync_cve_catalog_mikrotik_rss_success(tmp_path):
     mock_resp.status_code = 200
     mock_resp.text = sample_rss
 
+    temp_catalog = tmp_path / "catalog.json"
+    temp_catalog.write_text(cve_matcher._CATALOG_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
     with (
         patch("httpx.AsyncClient.get", AsyncMock(return_value=mock_resp)),
-        patch("src.services.cve_matcher._CATALOG_PATH", tmp_path / "catalog.json"),
+        patch("src.services.cve_matcher._CATALOG_PATH", temp_catalog),
     ):
         res = await sync_cve_catalog(sync_nvd=False)
         assert res.success is True
@@ -653,9 +677,12 @@ async def test_sync_cve_catalog_multi_source_mikrotik_and_nvd(tmp_path):
             resp.json.return_value = nvd_json
         return resp
 
+    temp_catalog = tmp_path / "catalog.json"
+    temp_catalog.write_text(cve_matcher._CATALOG_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
     with (
         patch("httpx.AsyncClient.get", side_effect=mock_get),
-        patch("src.services.cve_matcher._CATALOG_PATH", tmp_path / "catalog.json"),
+        patch("src.services.cve_matcher._CATALOG_PATH", temp_catalog),
     ):
         res = await sync_cve_catalog(sync_nvd=True)
         assert res.success is True
@@ -752,10 +779,12 @@ def test_parse_syslog_local_facility():
 @pytest.mark.asyncio
 async def test_push_event_to_ringbuffer_handles_redis_error():
     ev = parse_syslog_message("<11> critical down")
+    assert ev.severity == "error"
     with patch("src.workers.syslog_collector.get_redis_client", side_effect=Exception("Redis down")) as mock_get_redis:
         # Should not raise exception
-        await push_event_to_ringbuffer(uuid.uuid4(), uuid.uuid4(), ev)
-        mock_get_redis.assert_called_once()
+        res = await push_event_to_ringbuffer(uuid.uuid4(), uuid.uuid4(), ev)
+        assert res is None
+        assert mock_get_redis.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -977,7 +1006,13 @@ async def test_syslog_collector_worker_loop_bind_and_cancel():
             await task
         except asyncio.CancelledError:
             pass
-        mock_transport.close.assert_called_once()
+        assert mock_loop.create_datagram_endpoint.await_count == 1
+        protocol_factory = mock_loop.create_datagram_endpoint.call_args.args[0]
+        created_proto = protocol_factory()
+        assert isinstance(created_proto, SyslogUdpProtocol)
+        assert len(created_proto.ip_router_map) == 1
+        assert "10.0.0.1" in created_proto.ip_router_map
+        assert mock_transport.close.call_count == 1
 
 
 @pytest.mark.asyncio

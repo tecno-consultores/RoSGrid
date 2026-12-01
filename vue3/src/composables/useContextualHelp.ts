@@ -4,6 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from '@/composables/useI18n';
+import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
 import {
   formatHelpEntryAsMarkdown,
   getHelpCatalogList,
@@ -15,7 +16,8 @@ import {
 const isHelpOpen = ref<boolean>(false);
 const manualHelpKey = ref<string | null>(null);
 const isMarkdownCopied = ref<boolean>(false);
-let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
+let copyResetTimer: ManagedTimerHandle | null = null;
 
 export function useContextualHelp() {
   const { currentLocale } = useI18n();
@@ -96,10 +98,11 @@ export function useContextualHelp() {
     const markdown = formatHelpEntryAsMarkdown(currentHelpEntry.value, currentLocale.value);
     isMarkdownCopied.value = true;
     if (copyResetTimer) {
-      clearTimeout(copyResetTimer);
+      clearManagedTimeout(copyResetTimer);
     }
-    copyResetTimer = setTimeout(() => {
+    copyResetTimer = setManagedTimeout(() => {
       isMarkdownCopied.value = false;
+      copyResetTimer = null;
     }, 3000);
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {

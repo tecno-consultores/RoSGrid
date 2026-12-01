@@ -9,11 +9,13 @@
   import { useNocEventsStore } from '@/stores/useNocEventsStore';
   import { isPassivePollingPaused } from '@/composables/useIdleSessionGuard';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { ApprovalRequestItem } from '@/types';
 
   const authStore = useAuthStore();
   const nocStore = useNocEventsStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   let approvalsPollTimer: ReturnType<typeof setInterval> | null = null;
 
   const activeTab = ref<'pending' | 'approved' | 'rejected'>('pending');
@@ -98,7 +100,7 @@
       if (requests.value.length === 0) {
         requests.value = [];
       }
-      errorMessage.value = 'Error al sincronizar la bandeja de aprobaciones Maker-Checker.';
+      errorMessage.value = t('approvals.err_sync');
     } finally {
       isLoading.value = false;
       if (
@@ -155,15 +157,15 @@
         await loadApprovals();
         actionMessage.value = '';
         errorMessage.value = execErrorMsg;
-        setTimeout(() => {
+        setManagedTimeout(() => {
           errorMessage.value = '';
         }, 4000);
         return;
       }
       request.status = 'APPROVED';
       errorMessage.value = '';
-      actionMessage.value = `Solicitud ${request.id} aprobada y ejecutada en la flota MikroTik.`;
-      setTimeout(() => {
+      actionMessage.value = t('approvals.msg_approved', { id: request.id });
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       await loadApprovals();
@@ -173,7 +175,7 @@
         rawErr,
         'Error al aprobar solicitud en el servidor',
       );
-      setTimeout(() => {
+      setManagedTimeout(() => {
         errorMessage.value = '';
       }, 4000);
     }
@@ -186,9 +188,9 @@
           reviewComment.value || 'Rechazado por incumplimiento de política de seguridad',
       });
       request.status = 'REJECTED';
-      actionMessage.value = `Solicitud ${request.id} rechazada.`;
+      actionMessage.value = t('approvals.msg_rejected', { id: request.id });
       reviewComment.value = '';
-      setTimeout(() => {
+      setManagedTimeout(() => {
         actionMessage.value = '';
       }, 4000);
       await loadApprovals();
@@ -197,7 +199,7 @@
         rawErr,
         'Error al rechazar solicitud en el servidor',
       );
-      setTimeout(() => {
+      setManagedTimeout(() => {
         errorMessage.value = '';
       }, 4000);
     }

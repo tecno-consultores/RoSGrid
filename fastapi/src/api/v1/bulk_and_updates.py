@@ -31,7 +31,7 @@ from src.api.v1.webfig_common import (
     execute_safe_mutation,
     get_router_and_client,
 )
-from src.core.audit import write_audit_log
+from src.core.audit import extract_client_ip, write_audit_log
 from src.core.config import settings
 from src.core.crypto import encrypt_aes_gcm
 from src.core.dispatch_security import strip_leading_rest_prefixes, validate_ros_item_id
@@ -215,7 +215,8 @@ async def _perform_pre_upgrade_backup(
             try:
                 old_text = clean_rsc_export_comments(_decrypt_backup_rsc(latest_backup, tenant_id))
                 lines_added, lines_removed, _ = _compute_diff_stats(old_text.splitlines(), cleaned.splitlines())
-            except Exception:
+            except Exception as exc:
+                logger.debug("No se pudo calcular diff contra último backup en snapshot pre-upgrade: %s", exc)
                 lines_added, lines_removed = 0, 0
 
         aad = f"{tenant_id}:{router_obj.id}".encode()
@@ -1516,10 +1517,10 @@ async def create_template(
         created_by=user_id,
     )
     db.add(template)
-    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
+    await flush_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
     await db.refresh(template)
 
-    ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
+    ip_addr = extract_client_ip(request)
     ua = request.headers.get("User-Agent") if request else "Internal/UnitTests"
     await write_audit_log(
         session=db,
@@ -1533,7 +1534,8 @@ async def create_template(
         event_action="CONFIG_TEMPLATE_CREATED",
         after_state={"template_id": str(template.id), "name": template.name, "category": template.category},
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
+    await db.refresh(template)
 
     return ConfigTemplateResponse(
         id=template.id,
@@ -1593,10 +1595,10 @@ async def update_template(
         template.requires_safemode = payload.requires_safemode
 
     template.updated_at = datetime.now(UTC)
-    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
+    await flush_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
     await db.refresh(template)
 
-    ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
+    ip_addr = extract_client_ip(request)
     ua = request.headers.get("User-Agent") if request else "Internal/UnitTests"
     await write_audit_log(
         session=db,
@@ -1610,7 +1612,8 @@ async def update_template(
         event_action="CONFIG_TEMPLATE_UPDATED",
         after_state={"template_id": str(template.id), "name": template.name, "category": template.category},
     )
-    await db.commit()
+    await commit_or_handle_integrity(db, conflict_detail=f"Ya existe una plantilla con el nombre '{payload.name}'")
+    await db.refresh(template)
 
     return ConfigTemplateResponse(
         id=template.id,
@@ -1647,13 +1650,13 @@ async def delete_template(
 
     tpl_name = template.name
     await db.delete(template)
-    await commit_or_handle_integrity(
+    await flush_or_handle_integrity(
         db,
         conflict_detail="No se puede eliminar la plantilla porque tiene referencias activas",
         fk_detail="No se puede eliminar la plantilla porque tiene referencias activas",
     )
 
-    ip_addr = request.client.host if (request and request.client) else "127.0.0.1"
+    ip_addr = extract_client_ip(request)
     ua = request.headers.get("User-Agent") if request else "Internal/UnitTests"
     await write_audit_log(
         session=db,
@@ -1667,7 +1670,11 @@ async def delete_template(
         event_action="CONFIG_TEMPLATE_DELETED",
         before_state={"template_id": str(template_id), "name": tpl_name},
     )
-    await db.commit()
+    await commit_or_handle_integrity(
+        db,
+        conflict_detail="No se puede eliminar la plantilla porque tiene referencias activas",
+        fk_detail="No se puede eliminar la plantilla porque tiene referencias activas",
+    )
 
 
 @router.post(
@@ -1999,7 +2006,8 @@ async def execute_bulk_job_on_fleet(
     for rid_str in job.target_router_ids or []:
         try:
             rid = uuid.UUID(str(rid_str))
-        except Exception:
+        except (ValueError, TypeError) as exc:
+            logger.debug("Router ID inválido omitido en actualización masiva (%s): %s", rid_str, exc)
             continue
 
         item = items_map.get(rid)
@@ -2374,6 +2382,7 @@ async def _probe_routerboard_safe(
                 r_obj.upgrade_firmware_version = upg_fw
             return detected_chr, (None if detected_chr else cur_fw), (None if detected_chr else upg_fw)
     except Exception as exc:
+        logger.debug("Detección /system/routerboard en router %s (%s): %s", getattr(r_obj, "id", "?"), is_chr, exc)
         if "routerboard" in str(exc).lower():
             return True, None, None
     return is_chr, cur_fw, upg_fw
@@ -2591,6 +2600,7 @@ async def _execute_single_router_upgrade(
                 "stage": stage_idx,
             }, True
     except Exception as exc:
+        logger.warning("Fallo ejecutando actualización RouterOS en router %s (stage %s): %s", rid, stage_idx, exc)
         return {"router_id": str(rid), "status": "FAILED", "error": str(exc), "stage": stage_idx}, False
 
 

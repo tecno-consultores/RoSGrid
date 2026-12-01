@@ -9,9 +9,30 @@
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useI18n } from '@/composables/useI18n';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
   const MC_APPROVAL_KEY = 'webfig.ipv6.mc_approval';
+
+  interface PendingIpv6Confirm {
+    message: string;
+    execute: () => Promise<void>;
+  }
+
+  const pendingConfirm = ref<PendingIpv6Confirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  async function runConfirmedAction() {
+    const current = pendingConfirm.value;
+    if (!current) return;
+    isConfirmBusy.value = true;
+    try {
+      await current.execute();
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
+    }
+  }
 
   const route = useRoute();
   const router = useRouter();
@@ -198,27 +219,30 @@
     }
   }
 
-  async function handleDeleteAddress(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ipv6.confirm_delete_addr', { addr: String(item.address || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
-        : t('webfig.ipv6.msg_addr_deleted', { addr: String(item.address || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_addr');
-    }
+  function handleDeleteAddress(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ipv6.confirm_delete_addr', { addr: String(item.address || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ipv6/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+            : t('webfig.ipv6.msg_addr_deleted', { addr: String(item.address || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_addr');
+        }
+      },
+    };
   }
 
   // --- Operaciones DHCPv6 Client & PD ---
@@ -245,27 +269,30 @@
     }
   }
 
-  async function handleDeleteDhcpClient(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ipv6.confirm_delete_client', { iface: String(item.interface || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
-        : t('webfig.ipv6.msg_client_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_client');
-    }
+  function handleDeleteDhcpClient(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ipv6.confirm_delete_client', { iface: String(item.interface || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+            : t('webfig.ipv6.msg_client_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_client');
+        }
+      },
+    };
   }
 
   // --- Operaciones DHCPv6 Server ---
@@ -295,26 +322,30 @@
     }
   }
 
-  async function handleDeleteDhcpServer(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ipv6.confirm_delete_server', { name: String(item.name || '') }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
-        : t('webfig.ipv6.msg_server_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_server');
-    }
+  function handleDeleteDhcpServer(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ipv6.confirm_delete_server', { name: String(item.name || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ipv6/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+            : t('webfig.ipv6.msg_server_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_server');
+        }
+      },
+    };
   }
 
   // --- Operaciones Pools IPv6 ---
@@ -341,26 +372,30 @@
     }
   }
 
-  async function handleDeletePool(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ipv6.confirm_delete_pool', { name: String(item.name || '') }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
-        : t('webfig.ipv6.msg_pool_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_pool');
-    }
+  function handleDeletePool(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ipv6.confirm_delete_pool', { name: String(item.name || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ipv6/pools/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail || t(MC_APPROVAL_KEY)
+            : t('webfig.ipv6.msg_pool_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ipv6.err_delete_pool');
+        }
+      },
+    };
   }
 
   function openEditAddressModal(addr: WebFigDynamic) {
@@ -1366,6 +1401,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="pendingConfirm?.message || ''"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="runConfirmedAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 

@@ -21,6 +21,7 @@
   import type { RouterItem, TelemetryPoint } from '@/types';
   import RouterContextHeader from '@/components/webfig/RouterContextHeader.vue';
   import RouterSidebarMenu from '@/components/webfig/RouterSidebarMenu.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import { useContextualHelp } from '@/composables/useContextualHelp';
   import { useI18n } from '@/composables/useI18n';
   import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
@@ -206,18 +207,24 @@
     }
   }
 
+  const isLeaveConfirmOpen = ref(false);
+  let resolveLeaveConfirm: ((allow: boolean) => void) | null = null;
+
+  function confirmLeaveWebFig(allow: boolean): void {
+    isLeaveConfirmOpen.value = false;
+    if (resolveLeaveConfirm) {
+      const resolver = resolveLeaveConfirm;
+      resolveLeaveConfirm = null;
+      resolver(allow);
+    }
+  }
+
   onBeforeRouteLeave((to) => {
     if (webFigStore.isSafeModeActive && !to.path.includes(`/routers/${routerId.value}/webfig`)) {
-      const proceed =
-        typeof window !== 'undefined' && typeof window.confirm === 'function'
-          ? window.confirm(
-              t(
-                'webfig.safemode_leave_confirm',
-                'Safe Mode (60s) está activo con cambios sin confirmar. ¿Salir de esta consola WebFig?',
-              ),
-            )
-          : true;
-      if (!proceed) return false;
+      return new Promise<boolean>((resolve) => {
+        resolveLeaveConfirm = resolve;
+        isLeaveConfirmOpen.value = true;
+      });
     }
     return true;
   });
@@ -244,6 +251,7 @@
   });
 
   onBeforeUnmount(() => {
+    confirmLeaveWebFig(false);
     isUnmounting = true;
     if (routerFetchAbortController) {
       routerFetchAbortController.abort();
@@ -320,6 +328,20 @@
         </router-view>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="isLeaveConfirmOpen"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="
+        t(
+          'webfig.safemode_leave_confirm',
+          'Safe Mode (60s) está activo con cambios sin confirmar. ¿Salir de esta consola WebFig?',
+        )
+      "
+      variant="warning"
+      @confirm="confirmLeaveWebFig(true)"
+      @cancel="confirmLeaveWebFig(false)"
+    />
   </div>
 </template>
 

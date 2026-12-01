@@ -48,7 +48,8 @@ async def _record_vault_failure_attempt(tenant_id: Any, router_id: Any) -> int:
         attempt = await redis.incr(key)
         await redis.expire(key, _VAULT_FAILURE_TTL_SECONDS)
         return max(1, int(attempt))
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo incrementar contador de fallos de bóveda en KeyDB: %s", type(exc).__name__)
         return 1
 
 
@@ -58,8 +59,8 @@ async def _clear_vault_failure_attempt(tenant_id: Any, router_id: Any) -> None:
 
         redis = get_redis_client()
         await redis.delete(_vault_failure_redis_key(tenant_id, router_id))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo limpiar contador de fallos de bóveda en KeyDB: %s", type(exc).__name__)
 
 
 def _compute_backoff_timedelta(attempt: int) -> timedelta:
@@ -76,8 +77,8 @@ async def _reload_attached_vault(session: Any, vault: RouterCredentialsVault, ro
         reloaded = (await session.execute(stmt)).scalar_one_or_none()
         if isinstance(reloaded, RouterCredentialsVault):
             return reloaded
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo recargar bóveda en sesión para router %s: %s", router_id, type(exc).__name__)
     return vault
 
 
@@ -106,7 +107,12 @@ def _resolve_old_password(client: Any, vault: RouterCredentialsVault, router_obj
         try:
             aad = f"{router_obj.tenant_id}:{router_obj.id}".encode()
             return decrypt_aes_gcm(ct, iv, tag, aad).decode("utf-8")
-        except Exception:
+        except Exception as exc:
+            logger.debug(
+                "No se pudo descifrar credencial actual de bóveda para router %s: %s",
+                router_obj.id,
+                type(exc).__name__,
+            )
             return ""
     return ""
 
@@ -147,8 +153,8 @@ async def _store_pending_rotation_candidate(
             "tag": base64.b64encode(enc_tuple[2]).decode("ascii"),
         }
         await redis.set(f"rg:{tenant_id}:vault_rot_pending:{router_id}", json.dumps(payload), ex=300)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo registrar candidato pendiente de rotación en KeyDB: %s", type(exc).__name__)
 
 
 async def _clear_pending_rotation_candidate(tenant_id: Any, router_id: Any) -> None:
@@ -158,8 +164,8 @@ async def _clear_pending_rotation_candidate(tenant_id: Any, router_id: Any) -> N
         redis = get_redis_client()
         if redis:
             await redis.delete(f"rg:{tenant_id}:vault_rot_pending:{router_id}")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo limpiar candidato pendiente de rotación en KeyDB: %s", type(exc).__name__)
 
 
 async def _persist_rotation_failure(
@@ -171,8 +177,8 @@ async def _persist_rotation_failure(
         await session.rollback()
         if isinstance(session, AsyncSession):
             await set_tenant_context(session, None, is_superadmin=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Rollback/RLS en _persist_rotation_failure omitido: %s", type(exc).__name__)
     await _clear_pending_rotation_candidate(
         getattr(router_obj, "tenant_id", None),
         getattr(router_obj, "id", None),
@@ -186,8 +192,8 @@ async def _persist_rotation_failure(
     attached_vault.next_rotation_due_at = datetime.now(UTC) + _compute_backoff_timedelta(attempt)
     try:
         await session.commit()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo confirmar estado FAILED de rotación en DB: %s", type(exc).__name__)
 
 
 async def _rotate_single_vault(

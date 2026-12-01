@@ -189,8 +189,8 @@ async def _backup_single_router_isolated(
         except Exception as exc:
             try:
                 await r_session.rollback()
-            except Exception:
-                pass
+            except Exception as rb_exc:
+                logger.debug("Error ejecutando rollback en nightly_backup_worker: %s", rb_exc)
             logger.error("Error en respaldo nocturno de %s: %s", target_router.display_name, exc)
 
 

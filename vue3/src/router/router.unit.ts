@@ -7,7 +7,7 @@ import { setActivePinia, createPinia } from 'pinia';
 import { router } from './index';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useI18n } from '@/composables/useI18n';
-import type { SystemRole, UserInfo } from '@/types';
+import type { RouterTabItem, SystemRole, UserInfo } from '@/types';
 
 const storageMock = (() => {
   let store: Record<string, string> = {};
@@ -437,6 +437,61 @@ describe('Router — Navigation Guards & RBAC 11 Roles', () => {
       tenant_feature_flags: { l2_topology_enabled: false },
     });
     await router.push('/topology/l2');
+    expect(router.currentRoute.value.path).toBe('/noc-wallboard');
+  });
+
+  it('actualiza document.title con contexto de router/IP y traduce pestañas WebFig al cambiar locale a en', async () => {
+    const auth = useAuthStore();
+    auth.setAuth(adminUser);
+
+    const { useInventoryStore } = await import('@/stores/useInventoryStore');
+    const { useWebFigStore } = await import('@/stores/useWebFigStore');
+    const { useI18n } = await import('@/composables/useI18n');
+
+    const inventoryStore = useInventoryStore();
+    inventoryStore.setRouters([
+      {
+        id: 'r-title-1',
+        tenant_id: 'tenant-1',
+        display_name: 'Core-Caracas',
+        ip_address: '10.10.0.1',
+        api_port: 443,
+        ros_version: '7.18',
+        admin_state: 'PRODUCTION',
+        is_reachable: true,
+      },
+    ]);
+
+    const webFigStore = useWebFigStore();
+    useI18n().setLocale('en');
+    await router.push('/routers/r-title-1/webfig/interfaces');
+    expect(document.title).toContain('[Core-Caracas · 10.10.0.1]');
+    expect(
+      webFigStore.openRouterTabs.some((t: RouterTabItem) => t.tabId === 'InterfacesAndSfp'),
+    ).toBe(true);
+
+    // Fallback a webFigStore.currentRouter sin IP y reacción a rosgrid:locale-changed
+    inventoryStore.setRouters([]);
+    webFigStore.setCurrentRouter({
+      id: 'r-title-2',
+      tenant_id: 'tenant-1',
+      display_name: 'Branch-Lab',
+      ip_address: '',
+      api_port: 443,
+      ros_version: '7.18',
+      admin_state: 'PRODUCTION',
+      is_reachable: true,
+    });
+    await router.push('/routers/r-title-2/webfig/live');
+    expect(document.title).toContain('[Branch-Lab] ');
+
+    useI18n().setLocale('es');
+    window.dispatchEvent(new CustomEvent('rosgrid:locale-changed'));
+    expect(document.title).toContain('[Branch-Lab] ');
+
+    // NOC_MONITOR autenticado que visita /login es redirigido a /noc-wallboard
+    auth.setAuth({ ...normalUser, role: 'NOC_MONITOR' });
+    await router.push('/login');
     expect(router.currentRoute.value.path).toBe('/noc-wallboard');
   });
 });

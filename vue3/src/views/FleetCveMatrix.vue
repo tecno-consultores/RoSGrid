@@ -6,9 +6,11 @@
   import { useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { FleetCveSummary, CveItem, CveSyncResponse } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const router = useRouter();
 
   const loading = ref(false);
@@ -73,7 +75,7 @@
       if (res.data.auto_synced) {
         successMessage.value =
           'Boletines CVE sincronizados automáticamente al ingresar por primera vez en el día. Caché de 24 horas activado.';
-        setTimeout(() => {
+        setManagedTimeout(() => {
           if (successMessage.value?.includes('automáticamente')) {
             successMessage.value = null;
           }
@@ -119,7 +121,7 @@
     } finally {
       syncing.value = false;
       if (successMessage.value) {
-        setTimeout(() => {
+        setManagedTimeout(() => {
           successMessage.value = null;
         }, 7000);
       }

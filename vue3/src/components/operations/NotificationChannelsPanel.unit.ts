@@ -395,20 +395,20 @@ describe('NotificationChannelsPanel.vue — Gestión de Canales de Alerta', () =
     const wrapper = mount(NotificationChannelsPanel);
     await flushPromises();
 
-    // Cancelar eliminación
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    // Cancelar eliminación en RgConfirmModal
     const deleteSpy = vi.spyOn(http, 'delete').mockResolvedValueOnce({
       status: 204,
       data: undefined,
       headers: new Headers(),
     } as unknown as ApiResponse);
     await wrapper.find('.btn-delete').trigger('click');
-    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
     expect(deleteSpy).not.toHaveBeenCalled();
 
     // Confirmar eliminación exitosa
-    confirmSpy.mockReturnValueOnce(true);
     await wrapper.find('.btn-delete').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(deleteSpy).toHaveBeenCalledWith(
       `/api/v1/operations/notification-channels/${CH_TELEGRAM_ID}`,
@@ -416,9 +416,9 @@ describe('NotificationChannelsPanel.vue — Gestión de Canales de Alerta', () =
     expect(wrapper.text()).toContain('eliminado correctamente');
 
     // Error en eliminación y en toggle
-    confirmSpy.mockReturnValueOnce(true);
     deleteSpy.mockRejectedValueOnce({ detail: 'No se pudo borrar canal' });
     await wrapper.find('.btn-delete').trigger('click');
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('No se pudo borrar canal');
 

@@ -8,6 +8,7 @@
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { validateStigPassword } from '@/utils/passwordPolicy';
   import type { SystemRole, UserManagementItem, McpTokenResponse } from '@/types';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
@@ -19,6 +20,7 @@
   import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const ActiveSessionsKillSwitchView = defineAsyncComponent(
     () => import('@/views/ActiveSessionsKillSwitchView.vue'),
@@ -122,8 +124,8 @@
   }
 
   function handlePasswordChanged() {
-    successMessage.value = `Contraseña actualizada exitosamente.`;
-    setTimeout(() => {
+    successMessage.value = t('users_mgmt.msg_password_updated');
+    setManagedTimeout(() => {
       successMessage.value = '';
     }, 4000);
   }
@@ -134,8 +136,8 @@
   }
 
   function handleMcpTokenGenerated(res: McpTokenResponse) {
-    successMessage.value = `Token MCP generado exitosamente para @${res.username}.`;
-    setTimeout(() => {
+    successMessage.value = t('users_mgmt.msg_mcp_generated', { username: res.username });
+    setManagedTimeout(() => {
       successMessage.value = '';
     }, 4000);
   }
@@ -191,7 +193,9 @@
         targetUserForTenant.value.role = res.data.role;
       }
       isAssignTenantModalOpen.value = false;
-      successMessage.value = `Empresa actualizada exitosamente para @${targetUserForTenant.value.username}.`;
+      successMessage.value = t('users_mgmt.msg_tenant_reassigned', {
+        username: targetUserForTenant.value.username,
+      });
       await loadUsers();
     } catch (err: unknown) {
       const error = err as { detail?: string; message?: string };
@@ -357,7 +361,7 @@
       successMessage.value = nextVal
         ? 'Auto-registro público HABILITADO. Nuevos operadores pueden registrarse desde el login.'
         : 'Auto-registro público DESHABILITADO. Se bloquean nuevos registros externos.';
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -403,8 +407,11 @@
       if (cidrList) targetUserForApproval.value.allowed_cidr_list = cidrList;
 
       isApproveModalOpen.value = false;
-      successMessage.value = `Operador @${targetUserForApproval.value.username} aprobado y activado con rol ${approvalForm.value.role}.`;
-      setTimeout(() => {
+      successMessage.value = t('users_mgmt.msg_user_approved', {
+        username: targetUserForApproval.value.username,
+        role: approvalForm.value.role,
+      });
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -431,7 +438,7 @@
       usersList.value = usersList.value.filter((u) => u.id !== user.id);
       pendingRejectUser.value = null;
       successMessage.value = t('users_mgmt.msg_rejected', { username: user.username });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -485,8 +492,10 @@
 
       targetUserForReset.value.totp_enabled = false;
       isStepUpReset2FAOpen.value = false;
-      successMessage.value = `2FA reiniciado con éxito para @${targetUserForReset.value.username}.`;
-      setTimeout(() => {
+      successMessage.value = t('users_mgmt.msg_2fa_reset', {
+        username: targetUserForReset.value.username,
+      });
+      setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -552,7 +561,7 @@
       }
 
       isCreateUserModalOpen.value = false;
-      successMessage.value = `Usuario @${newUser.value.username} creado exitosamente.`;
+      successMessage.value = t('users_mgmt.msg_user_created', { username: newUser.value.username });
       // Limpiar formulario
       newUser.value = {
         username: '',

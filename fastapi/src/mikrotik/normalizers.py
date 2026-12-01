@@ -115,16 +115,26 @@ def parse_routeros_bytes(val: str | float | None) -> int:
     return 0
 
 
-def clean_rsc_export_comments(content: str) -> str:
-    """Elimina comentarios de fecha/hora dinámicos de scripts .rsc para diffs deterministas."""
-    cleaned_lines = []
+def clean_rsc_export_comments(
+    content: str,
+    *,
+    strip_all_comments: bool = False,
+    trailing_newline: bool = True,
+) -> str:
+    """Elimina comentarios dinámicos de scripts .rsc para diffs deterministas y descarta salidas vacías."""
+    cleaned_lines: list[str] = []
     for line in content.splitlines():
         trimmed = line.strip()
-        # Filtrar comentarios tipo '# 2026-10-14 21:00:00 by RouterOS 7.x'
-        if trimmed.startswith("#") and "by routeros" in trimmed.lower():
+        if strip_all_comments:
+            if trimmed.startswith("#"):
+                continue
+        elif trimmed.startswith("#") and "by routeros" in trimmed.lower():
             continue
         cleaned_lines.append(line)
-    return "\n".join(cleaned_lines).strip() + "\n"
+    cleaned = "\n".join(cleaned_lines).strip()
+    if not cleaned or cleaned in ("[]", "{}"):
+        return ""
+    return f"{cleaned}\n" if trailing_newline else cleaned
 
 
 def _parse_matched_ping_groups(match: re.Match[str]) -> float:

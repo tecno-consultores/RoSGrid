@@ -6,8 +6,11 @@
 import asyncio
 import enum
 import hashlib
+import logging
 import ssl
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class SSLTrustStatus(str, enum.Enum):
@@ -75,8 +78,8 @@ async def extract_peer_ssl_fingerprint(host: str, port: int, timeout: float = 5.
         writer.close()
         try:
             await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
-        except Exception:
-            pass
+        except Exception as close_exc:
+            logger.debug("Cierre TLS TOFU %s:%s finalizado con aviso: %s", host, port, close_exc)
 
 
 def evaluate_ssl_fingerprint(

@@ -965,6 +965,148 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 200
     And match response.instance_id == '#string'
 
+  Scenario: 199. Persistencia atómica con auditoría WORM en plantillas Golden Config y bloqueo RBAC AUDITOR 403 en anomalías de tráfico (Ola 4)
+    * def auth = karate.callSingle('api_test.feature@auth_session_once')
+    * configure cookies = auth.cookies
+    * def totpNow =
+      """
+      function(base32Secret) {
+        var nowSec = Math.floor(java.lang.System.currentTimeMillis() / 1000);
+        if ((30 - (nowSec % 30)) <= 2) {
+          java.lang.Thread.sleep(2500);
+        }
+        var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        var clean = String(base32Secret).toUpperCase().replace(/[^A-Z2-7]/g, '');
+        var bits = '';
+        for (var i = 0; i < clean.length; i++) {
+          var val = alphabet.indexOf(clean.charAt(i));
+          bits += ('00000' + val.toString(2)).slice(-5);
+        }
+        var keyLen = Math.floor(bits.length / 8);
+        var ByteArray = Java.type('byte[]');
+        var keyBytes = new ByteArray(keyLen);
+        for (var j = 0; j < keyLen; j++) {
+          var b = parseInt(bits.slice(j * 8, j * 8 + 8), 2);
+          keyBytes[j] = b > 127 ? b - 256 : b;
+        }
+        var counter = Math.floor(java.lang.System.currentTimeMillis() / 1000 / 30);
+        var bb = java.nio.ByteBuffer.allocate(8);
+        bb.putLong(counter);
+        var mac = javax.crypto.Mac.getInstance('HmacSHA1');
+        mac.init(new javax.crypto.spec.SecretKeySpec(keyBytes, 'HmacSHA1'));
+        var hash = mac.doFinal(bb.array());
+        var offset = hash[hash.length - 1] & 0x0f;
+        var bin = ((hash[offset] & 0x7f) << 24)
+          | ((hash[offset + 1] & 0xff) << 16)
+          | ((hash[offset + 2] & 0xff) << 8)
+          | (hash[offset + 3] & 0xff);
+        var otp = String(bin % 1000000);
+        while (otp.length < 6) otp = '0' + otp;
+        return otp;
+      }
+      """
+
+    # 1. Ciclo CRUD atómico de plantilla Golden Config + trazabilidad WORM
+    * def tplName = 'TPL-BDD-' + (java.util.UUID.randomUUID() + '').substring(0, 8)
+    Given path '/api/v1/operations/templates'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request
+      """
+      {
+        "name": "#(tplName)",
+        "category": "SECURITY",
+        "description": "Plantilla BDD Ola 4",
+        "variables_schema": [{ "name": "dns", "label": "DNS", "default": "1.1.1.1" }],
+        "rest_steps_template": [{ "method": "POST", "endpoint": "ip/dns/set", "payload": { "servers": "{{ dns }}" } }],
+        "requires_safemode": true
+      }
+      """
+    When method post
+    Then status 201
+    And match response.name == tplName
+    * def tplId = response.id
+
+    Given path '/api/v1/operations/templates/' + tplId
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { description: 'Plantilla BDD Ola 4 Actualizada' }
+    When method put
+    Then status 200
+    And match response.description == 'Plantilla BDD Ola 4 Actualizada'
+
+    Given path '/api/v1/operations/templates/' + tplId
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method delete
+    Then status 204
+
+    Given path '/api/v1/audit/logs'
+    When method get
+    Then status 200
+    And match response.items[*].event_action contains 'CONFIG_TEMPLATE_CREATED'
+    And match response.items[*].event_action contains 'CONFIG_TEMPLATE_DELETED'
+
+    # 2. Bloqueo RBAC estricto 403 para rol AUDITOR en GET /api/v1/traffic-flow/anomalies
+    Given path '/api/v1/tenants/' + auth.tenantId + '/features'
+    When method get
+    Then status 200
+    * def prevIpfix = response.ipfix_analytics_enabled
+
+    Given path '/api/v1/tenants/' + auth.tenantId + '/features'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { ipfix_analytics_enabled: true }
+    When method patch
+    Then status 200
+    And match response.ipfix_analytics_enabled == true
+
+    * def uidSuffix = (java.util.UUID.randomUUID() + '').substring(0, 8)
+    * def auditorUser = 'auditor_bdd_' + uidSuffix
+    * def auditorPass = 'AuditorBddPass2026!'
+    Given path '/api/v1/users'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { username: '#(auditorUser)', email: '#(auditorUser + "@rosgrid-qa.net")', full_name: 'Auditor BDD', temporary_password: '#(auditorPass)', role: 'AUDITOR', has_all_routers_access: false }
+    When method post
+    Then status 201
+    * def auditorId = response.id
+
+    * configure cookies = null
+    Given path '/api/v1/auth/login'
+    And request { tenant_slug: '#(auth.tenantSlug)', username_or_email: '#(auditorUser)', password: '#(auditorPass)' }
+    When method post
+    Then status 200
+    And match response.next_step == 'ENROLL_2FA_REQUIRED'
+    * def audChallenge = response.challenge_id
+    * def audCode = totpNow(response.totp_secret)
+
+    Given path '/api/v1/auth/2fa/confirm-enrollment'
+    And request { challenge_id: '#(audChallenge)', totp_code: '#(audCode)' }
+    When method post
+    Then status 200
+    * def audCookies = responseCookies
+
+    * configure cookies = audCookies
+    Given path '/api/v1/traffic-flow/anomalies'
+    And param router_id = '00000000-0000-0000-0000-000000000001'
+    When method get
+    Then status 403
+
+    * configure cookies = auth.cookies
+    Given path '/api/v1/users/' + auditorId + '/reject'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method delete
+    Then status 204
+
+    Given path '/api/v1/tenants/' + auth.tenantId + '/features'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { ipfix_analytics_enabled: '#(prevIpfix)' }
+    When method patch
+    Then status 200
+
   Scenario: 186. Flujo autenticado multi-tenant completo si cluster aun no inicializado (Spec 115)
     Given path '/api/v1/auth/bootstrap-status'
     When method get

@@ -18,6 +18,9 @@ from src.redis_layer.zero_metrics_monitor import (
     STATUS_OFFLINE,
     STATUS_ONLINE,
     STATUS_SSL_MISMATCH,
+    _compute_cpu_severity,
+    _process_failure,
+    _process_success_cpu,
     evaluate_router_monitoring_cycle,
     get_default_monitor_state,
     write_monitoring_state_pipeline,
@@ -27,10 +30,19 @@ from src.redis_layer.zero_metrics_monitor import (
 def test_default_monitor_state() -> None:
     epoch = 1700000000
     state = get_default_monitor_state(epoch)
-    assert state["operational_status"] == STATUS_ONLINE
-    assert state["consecutive_failures"] == "0"
-    assert state["consecutive_high_cpu"] == "0"
-    assert state["last_state_change_epoch"] == str(epoch)
+    assert state == {
+        "operational_status": STATUS_ONLINE,
+        "consecutive_failures": "0",
+        "consecutive_high_cpu": "0",
+        "last_cpu_load_pct": "0",
+        "last_free_memory_pct": "100",
+        "cpu_warning_pct": "75",
+        "cpu_critical_pct": "90",
+        "cpu_severity": CPU_SEV_NORMAL,
+        "in_maintenance_window": "false",
+        "last_state_change_epoch": str(epoch),
+        "last_check_epoch": str(epoch),
+    }
 
 
 def test_boundary_reachability_failures_offline_transition() -> None:
@@ -286,7 +298,101 @@ async def test_write_monitoring_state_pipeline() -> None:
     pipe.execute = AsyncMock()
     redis.pipeline.return_value = pipe
     state = {"operational_status": "ONLINE"}
-    await write_monitoring_state_pipeline(redis, "tenant1", "router1", state, 3600)
-    pipe.hset.assert_called_once_with("rg:tenant1:mon_state:router1", mapping=state)
-    pipe.expire.assert_called_once_with("rg:tenant1:mon_state:router1", 3600)
-    pipe.execute.assert_awaited_once()
+    res = await write_monitoring_state_pipeline(redis, "tenant1", "router1", state, 3600)
+    assert res is None
+    assert redis.pipeline.call_count == 1
+    assert pipe.hset.call_args.args == ("rg:tenant1:mon_state:router1",)
+    assert pipe.hset.call_args.kwargs == {"mapping": state}
+    assert pipe.expire.call_args.args == ("rg:tenant1:mon_state:router1", 3600)
+    assert pipe.execute.await_count == 1
+
+
+def test_compute_cpu_severity_exact_boundaries() -> None:
+    """Verifica fronteras exactas de _compute_cpu_severity (== warning_cpu_pct, == critical_cpu_pct y STATUS_DEGRADED)."""
+    assert _compute_cpu_severity(74, STATUS_ONLINE, 75, 90) == CPU_SEV_NORMAL
+    assert _compute_cpu_severity(75, STATUS_ONLINE, 75, 90) == CPU_SEV_WARNING
+    assert _compute_cpu_severity(90, STATUS_ONLINE, 75, 90) == CPU_SEV_CRITICAL
+    assert _compute_cpu_severity(10, STATUS_DEGRADED, 75, 90) == CPU_SEV_CRITICAL
+
+
+def test_process_failure_and_success_cpu_defaults_and_maintenance() -> None:
+    """Cubre retornos exactos de _process_failure y defaults/ramas in_maintenance de _process_success_cpu."""
+    assert _process_failure(STATUS_ONLINE, 0, False, 5000) == (STATUS_ONLINE, None, 0)
+    assert _process_failure(STATUS_ONLINE, 2, False, 5000) == (STATUS_OFFLINE, ALERT_ROUTER_DOWN, 5000)
+
+    # Defaults de _process_success_cpu: in_maintenance=False, warning=75, critical=90, cycles=4
+    assert _process_success_cpu(STATUS_ONLINE, 90, 3, 5000) == (STATUS_DEGRADED, ALERT_HIGH_CPU, 4, 5000)
+    assert _process_success_cpu(STATUS_ONLINE, 90, 0, 5000) == (STATUS_ONLINE, None, 1, 0)
+    assert _process_success_cpu(STATUS_OFFLINE, 90, 0, 5000) == (STATUS_ONLINE, ALERT_ROUTER_UP, 1, 5000)
+    assert _process_success_cpu(STATUS_OFFLINE, 90, 0, 5000, in_maintenance=True) == (STATUS_ONLINE, None, 1, 5000)
+    assert _process_success_cpu(STATUS_OFFLINE, 10, 0, 5000) == (STATUS_ONLINE, ALERT_ROUTER_UP, 0, 5000)
+    assert _process_success_cpu(STATUS_OFFLINE, 10, 0, 5000, in_maintenance=True) == (STATUS_ONLINE, None, 0, 5000)
+    assert _process_success_cpu(STATUS_DEGRADED, 85, 4, 5000) == (STATUS_DEGRADED, None, 4, 0)
+    assert _process_success_cpu(STATUS_DEGRADED, 75, 4, 5000, critical_cpu_pct=78) == (
+        STATUS_DEGRADED,
+        None,
+        4,
+        0,
+    )
+    assert _process_success_cpu(STATUS_ONLINE, 10, 0, 5000) == (STATUS_ONLINE, None, 0, 0)
+
+
+def test_evaluate_cycle_full_state_fields_partial_input_and_degraded_severity() -> None:
+    """Verifica todos los campos de estado retornados, entrada parcial, SSL repeat y severidad en DEGRADED."""
+    # Entrada parcial (sin operational_status, consecutive_failures, last_state_change_epoch) y defaults
+    status, alert, state = evaluate_router_monitoring_cycle(
+        {"last_cpu_load_pct": "10"},
+        is_reachable=True,
+        custom_epoch=6000,
+    )
+    assert status == STATUS_ONLINE
+    assert alert is None
+    assert state == {
+        "operational_status": STATUS_ONLINE,
+        "consecutive_failures": "0",
+        "consecutive_high_cpu": "0",
+        "last_cpu_load_pct": "0",
+        "last_free_memory_pct": "100",
+        "cpu_warning_pct": "75",
+        "cpu_critical_pct": "90",
+        "cpu_severity": CPU_SEV_NORMAL,
+        "in_maintenance_window": "false",
+        "last_state_change_epoch": "6000",
+        "last_check_epoch": "6000",
+    }
+
+    # CPU exactamente igual a warning_cpu_pct=75 a través de evaluate_router_monitoring_cycle
+    _, _, warn_state = evaluate_router_monitoring_cycle(None, is_reachable=True, cpu_load_pct=75, custom_epoch=6010)
+    assert warn_state["cpu_severity"] == CPU_SEV_WARNING
+
+    # DEGRADED mantenido por histéresis (86% < 90%) debe mantener cpu_severity == CRITICAL vía new_status
+    degraded_state = get_default_monitor_state(7000)
+    degraded_state["operational_status"] = STATUS_DEGRADED
+    degraded_state["consecutive_high_cpu"] = "4"
+    st_deg, al_deg, out_deg = evaluate_router_monitoring_cycle(
+        degraded_state,
+        is_reachable=True,
+        cpu_load_pct=86,
+        custom_epoch=7010,
+    )
+    assert st_deg == STATUS_DEGRADED
+    assert al_deg is None
+    assert out_deg["cpu_severity"] == CPU_SEV_CRITICAL
+
+    # Fallo de conectividad y SSL mismatch repetido preservan cpu_severity == NORMAL y last_state_change_epoch
+    _, _, fail_state = evaluate_router_monitoring_cycle(None, is_reachable=False, custom_epoch=7020)
+    assert fail_state["cpu_severity"] == CPU_SEV_NORMAL
+
+    _, al_ssl1, ssl_s1 = evaluate_router_monitoring_cycle(
+        None, is_reachable=True, is_ssl_mismatch=True, custom_epoch=8000
+    )
+    assert al_ssl1 == ALERT_SSL_MISMATCH
+    assert ssl_s1["cpu_severity"] == CPU_SEV_NORMAL
+    assert ssl_s1["last_state_change_epoch"] == "8000"
+
+    _, al_ssl2, ssl_s2 = evaluate_router_monitoring_cycle(
+        ssl_s1, is_reachable=True, is_ssl_mismatch=True, custom_epoch=8010
+    )
+    assert al_ssl2 is None
+    assert ssl_s2["cpu_severity"] == CPU_SEV_NORMAL
+    assert ssl_s2["last_state_change_epoch"] == "8000"

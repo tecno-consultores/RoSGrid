@@ -132,7 +132,8 @@ async def _ensure_custom_network_roles(
             )
         )
         existing_names = set(existing_res.scalars().all())
-    except Exception:
+    except Exception as exc:
+        logger.debug("Error consultando roles personalizados existentes para tenant %s: %s", tenant_id, exc)
         existing_names = set()
 
     created: list[TenantCustomRole] = []
@@ -177,8 +178,8 @@ async def list_network_roles(
                 await db.commit()
                 custom_records.extend(newly_created)
                 custom_records.sort(key=lambda x: x.role_name)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Sincronización automática de roles de red omitida: %s", exc)
 
     custom_items = [
         CustomNetworkRoleItem(
@@ -318,8 +319,8 @@ async def _get_tenant_cpu_thresholds(db: AsyncSession, tenant_id: uuid.UUID) -> 
             warn = raw_w if isinstance(raw_w, int) and not isinstance(raw_w, bool) else 75
             crit = raw_c if isinstance(raw_c, int) and not isinstance(raw_c, bool) else 90
             return warn, crit
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Fallback a umbrales CPU por defecto (75/90) para tenant %s: %s", tenant_id, exc)
     return 75, 90
 
 
@@ -453,8 +454,8 @@ async def list_routers(
                     await discover_and_persist_syslog_status(client, tenant_id, r.id, redis)
                 finally:
                     await client.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Sondeo syslog no bloqueante omitido en router %s: %s", r.id, exc)
 
         await asyncio.gather(*[_probe_router(r) for r in routers], return_exceptions=True)
 
@@ -515,7 +516,8 @@ async def sync_router_syslog(
                 discovered = await discover_and_persist_syslog_status(client, tenant_id, router_id, redis)
             finally:
                 await client.close()
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallo sondeando Syslog en router %s: %s", router_id, exc)
             discovered = False
 
     if not discovered:
@@ -806,8 +808,8 @@ async def update_router(
             mw_res = await db.execute(mw_stmt)
             for active_mw in mw_res.scalars().all():
                 active_mw.is_cancelled = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Error cancelando ventanas de mantenimiento activas de router %s: %s", r.id, exc)
 
     if payload.network_role:
         r.network_role = payload.network_role.strip().upper()

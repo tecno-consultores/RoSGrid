@@ -52,7 +52,8 @@ async def enrich_router_telemetry(redis: Any, tenant_id: uuid.UUID, r_id: uuid.U
         syslog_count = int(res[2]) if len(res) > 2 and res[2] else 0
         syslog_configured = bool(res[3]) if len(res) > 3 else False
         syslog_active = syslog_has_traffic or (syslog_count > 0) or syslog_configured
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo enriqueciendo telemetría desde KeyDB para router %s: %s", r_id, exc)
         data = {}
         syslog_active = False
         syslog_count = 0
@@ -192,7 +193,8 @@ async def resolve_active_maintenance_router_ids(
         )
         res = await db.execute(stmt)
         active_windows = list(res.scalars().all())
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo consultando ventanas de mantenimiento activas para tenant %s: %s", tenant_id, exc)
         return set()
 
     if not active_windows:

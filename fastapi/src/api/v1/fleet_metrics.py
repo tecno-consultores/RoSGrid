@@ -175,7 +175,8 @@ async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dic
         syslog_raw: Mapping[Any, Any] = {}
         try:
             syslog_raw = await redis.hgetall(f"rg:{tenant_id}:router:{router_id}:syslog_stats") or {}
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallo leyendo syslog_stats en KeyDB para router %s: %s", router_id, exc)
             syslog_raw = {}
         if not raw and not syslog_raw:
             return default_data
@@ -207,7 +208,8 @@ async def _get_router_ephemeral_telemetry(tenant_id: Any, router_id: Any) -> dic
             "cpu_warning_pct": _safe_optional_int(raw_dict.get("cpu_warning_pct")),
             "cpu_critical_pct": _safe_optional_int(raw_dict.get("cpu_critical_pct")),
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo leyendo mon_state en KeyDB para router %s: %s", router_id, exc)
         return default_data
 
 
@@ -230,7 +232,8 @@ async def _load_tenant_cpu_thresholds(db: AsyncSession, routers: list[Router]) -
             for row in res.all()
             if len(row) >= 3
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo leyendo umbrales CPU de tenants %s en PostgreSQL: %s", tids, exc)
         return {}
 
 

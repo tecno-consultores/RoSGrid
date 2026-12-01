@@ -26,7 +26,6 @@ describe('SubscribersMapView.vue — Vista Bimodal de Mapa de Red y Clientes', (
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
 
     vi.spyOn(http, 'get').mockImplementation(async (url: string) => {
       if (url.includes('/api/v1/inventory/routers')) {

@@ -4,6 +4,7 @@
   import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
   import { useI18n } from '@/composables/useI18n';
   import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import { http } from '@/api/httpClient';
   import type { WifiSecurityProfileItem } from '@/types';
 
@@ -122,8 +123,17 @@
     }
   }
 
-  async function handleDeleteProfile(secId: string) {
-    if (!confirm(t('wifi.confirm_delete_profile', '¿Eliminar este perfil de seguridad?'))) return;
+  const pendingDeleteSecId = ref<string | null>(null);
+  const isDeletingSecProfile = ref(false);
+
+  function handleDeleteProfile(secId: string) {
+    pendingDeleteSecId.value = secId;
+  }
+
+  async function confirmDeleteProfile() {
+    const secId = pendingDeleteSecId.value;
+    if (!secId) return;
+    isDeletingSecProfile.value = true;
     errorMsg.value = '';
     statusMsg.value = '';
     try {
@@ -136,6 +146,7 @@
       if (outcome.intercepted) {
         statusMsg.value = outcome.message;
       }
+      pendingDeleteSecId.value = null;
       await fetchProfiles();
       emit('updated');
     } catch (rawErr: unknown) {
@@ -143,6 +154,9 @@
         rawErr,
         t('wifi.delete_sec_error', 'Error eliminando perfil.'),
       );
+      pendingDeleteSecId.value = null;
+    } finally {
+      isDeletingSecProfile.value = false;
     }
   }
 
@@ -345,6 +359,16 @@
         </button>
       </footer>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteSecId)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="t('wifi.confirm_delete_profile', '¿Eliminar este perfil de seguridad?')"
+      variant="danger"
+      :is-busy="isDeletingSecProfile"
+      @confirm="confirmDeleteProfile"
+      @cancel="pendingDeleteSecId = null"
+    />
   </div>
 </template>
 

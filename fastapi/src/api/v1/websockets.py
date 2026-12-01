@@ -274,7 +274,8 @@ async def _is_ws_session_alive(
             redis_client=redis,
         )
         return is_valid
-    except Exception:
+    except Exception as exc:
+        logger.debug("Error verificando sesión WebSocket %s/%s: %s", tenant_id, session_id, exc)
         return False
 
 
@@ -388,7 +389,8 @@ async def _maybe_send_ws_ping(ws: WebSocket, last_ping_at: float) -> tuple[bool,
     try:
         await ws.send_text(ping_frame)
         return True, now
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo enviando PING WebSocket: %s", exc)
         return False, last_ping_at
 
 
@@ -408,7 +410,8 @@ async def _process_tenant_event_msg(ws: WebSocket, raw_str: str, session_id: str
     try:
         await ws.send_text(raw_str)
         return True
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo reenviando evento de tenant por WebSocket: %s", exc)
         return False
 
 

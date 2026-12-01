@@ -6,12 +6,14 @@
   import { useRoute, useRouter } from 'vue-router';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import { useAuthStore, defaultTenantFeatures } from '@/stores/useAuthStore';
   import type { TenantFeatureFlags } from '@/types';
   import RgFeatureFlagsGrid from '@/components/admin/RgFeatureFlagsGrid.vue';
   import TenantModulesAuditTab from '@/components/admin/TenantModulesAuditTab.vue';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   interface TenantItem {
     id: string;
@@ -52,7 +54,7 @@
       );
       tenantFeatures.value = { ...defaultTenantFeatures, ...(featRes.data || {}) };
     } catch {
-      errorMessage.value = 'No se pudieron cargar los datos y capacidades de la empresa.';
+      errorMessage.value = t('tenants_mgmt.err_load_studio');
     } finally {
       isLoading.value = false;
     }
@@ -74,9 +76,9 @@
         authStore.updateTenantFeatures(tenantFeatures.value);
       }
 
-      saveSuccessMessage.value = 'Capacidades y módulos guardados exitosamente.';
+      saveSuccessMessage.value = t('tenants_mgmt.msg_features_saved');
       rollbackNotice.value = '';
-      setTimeout(() => {
+      setManagedTimeout(() => {
         saveSuccessMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
@@ -86,11 +88,13 @@
       };
       const detailMsg = apiErr?.data?.detail;
       if (typeof detailMsg === 'string') {
-        errorMessage.value = `Error al guardar: ${detailMsg}`;
+        errorMessage.value = t('tenants_mgmt.err_save_features_detail', { detail: detailMsg });
       } else if (Array.isArray(detailMsg) && detailMsg[0]?.msg) {
-        errorMessage.value = `Error al guardar: ${detailMsg[0].msg} (${detailMsg[0].loc?.join('.')})`;
+        errorMessage.value = t('tenants_mgmt.err_save_features_detail', {
+          detail: `${detailMsg[0].msg} (${detailMsg[0].loc?.join('.')})`,
+        });
       } else {
-        errorMessage.value = 'Error al guardar los cambios de módulos del tenant.';
+        errorMessage.value = t('tenants_mgmt.err_save_features');
       }
     } finally {
       isSaving.value = false;

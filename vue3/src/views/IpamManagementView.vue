@@ -7,7 +7,7 @@
   import { useIpamStore } from '@/stores/useIpamStore';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
-  import { useManagedTimers } from '@/composables/useManagedTimers';
+  import { useManagedTimers, type ManagedTimerHandle } from '@/composables/useManagedTimers';
   import IpamPrefixTable from '@/components/ipam/IpamPrefixTable.vue';
   import IpamIpGridModal from '@/components/ipam/IpamIpGridModal.vue';
   import CorporateIpv6ManagerModal from '@/components/ipam/CorporateIpv6ManagerModal.vue';
@@ -17,7 +17,7 @@
   import { http } from '@/api/httpClient';
 
   const { t } = useI18n();
-  const { setManagedTimeout } = useManagedTimers();
+  const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
 
   const ipamStore = useIpamStore();
   const inventoryStore = useInventoryStore();
@@ -63,15 +63,15 @@
   const errorMessage = ref('');
   const modalErrorMessage = ref('');
   const scriptCopied = ref(false);
-  let statusBannerTimer: ReturnType<typeof setTimeout> | null = null;
+  let statusBannerTimer: ManagedTimerHandle | null = null;
 
   function setStatusMessage(msg: string) {
     if (statusBannerTimer) {
-      clearTimeout(statusBannerTimer);
+      clearManagedTimeout(statusBannerTimer);
     }
     errorMessage.value = '';
     statusMessage.value = msg;
-    statusBannerTimer = setTimeout(() => {
+    statusBannerTimer = setManagedTimeout(() => {
       statusMessage.value = '';
       statusBannerTimer = null;
     }, 5000);
@@ -288,7 +288,7 @@
         ? t('ipam.msg_paired_provisioned')
         : t('ipam.msg_paired_ipam');
       await ipamStore.fetchCustomerServices();
-      setTimeout(() => {
+      setManagedTimeout(() => {
         pairModalOpen.value = false;
       }, 900);
     } catch (err: unknown) {
@@ -678,7 +678,7 @@
       selectedSubForLocation.value.latitude = editLocation.value.latitude ?? undefined;
       selectedSubForLocation.value.longitude = editLocation.value.longitude ?? undefined;
       locationSuccessMsg.value = t('ipam.msg_location_updated');
-      setTimeout(() => {
+      setManagedTimeout(() => {
         locationModalOpen.value = false;
       }, 1200);
     } catch (err: unknown) {
@@ -1082,7 +1082,11 @@
       @close="selectedGridPrefix = null"
     />
 
-    <CorporateIpv6ManagerModal v-if="corporateModalOpen" @close="corporateModalOpen = false" />
+    <CorporateIpv6ManagerModal
+      v-if="corporateModalOpen"
+      @assigned="setStatusMessage"
+      @close="corporateModalOpen = false"
+    />
 
     <!-- Modal Emparejar Red de Abonado (DHCP / PPPoE / IPAM) -->
     <div

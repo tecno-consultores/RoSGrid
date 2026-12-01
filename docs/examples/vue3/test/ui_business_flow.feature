@@ -1562,3 +1562,29 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     When click("#tab-btn-cis")
     Then waitFor("#filter-cis-all")
     And match script("document.querySelector('#filter-cis-all')?.innerText.includes('36')") == true
+
+  @smoke @webfig
+  Scenario: 135. Modal accesible RgConfirmModal sin confirm nativo, tokens high-contrast y filtro defensivo de Firewall (Ola 4)
+    Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/live'
+    And waitFor(".webfig-layout")
+    And waitFor(".router-sidebar")
+    Then match text(".router-sidebar") contains 'Dashboard en Vivo'
+    And waitFor("#btn-reboot-router")
+    When click("#btn-reboot-router")
+    Then waitFor(".rg-confirm-modal[role='alertdialog']")
+    And match text("#rg-confirm-message") contains 'reinicio'
+    When click(".rg-confirm-modal .btn-confirm-cancel")
+    Then waitUntil("!document.querySelector('.rg-confirm-modal')")
+    When click("#user-profile-trigger")
+    Then waitFor(".dropdown-section--theme")
+    When click("//div[contains(@class, 'dropdown-section--theme')]//button[contains(., 'NOC')]")
+    Then match script("document.documentElement.getAttribute('data-theme')") == 'noc-high-contrast'
+    And match script("getComputedStyle(document.documentElement).getPropertyValue('--rg-status-offline').trim().length > 0") == true
+    And match script("getComputedStyle(document.documentElement).getPropertyValue('--rg-shadow-md').trim().length > 0") == true
+    When click("//div[contains(@class, 'dropdown-section--theme')]//button[contains(., 'Oscuro') or contains(., 'Dark')]")
+    Then match script("document.documentElement.getAttribute('data-theme')") == 'dark'
+    Given driver baseUrl + '/routers/01928900-aaaa-7bbb-8ccc-111122223333/webfig/firewall'
+    And waitFor("#filter-chain-select")
+    When select("#filter-chain-select", "input")
+    And select("#filter-chain-select", "all")
+    Then match value("#filter-chain-select") == 'all'

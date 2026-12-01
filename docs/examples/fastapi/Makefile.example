@@ -40,10 +40,35 @@ qa-bdd:
 		docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" run --rm -T karatelabs mvn -B clean test'
 
 qa-mutation:
-	@echo "👽 Ejecutando Pruebas de Mutación (Mutmut)..."
-	@docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" run --rm -T -u "$(QA_UID):$(QA_GID)" -e HOME=/tmp $(SERVICE_NAME) bash -c "\
+	@echo "👽 Ejecutando Pruebas de Mutación Acotadas (Mutmut: rbac, redis_layer, safemode)..."
+	@docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" run --rm -T uv-cache-init >/dev/null
+	@docker compose --project-directory "$(PROJECT_DIR)" -f "$(COMPOSE_FILE)" run --rm --no-deps -T -u "$(QA_UID):$(QA_GID)" -e HOME=/tmp -e PYTHONPATH=/tmp/mutmut_shim:/app $(SERVICE_NAME) bash -c "\
+		trap 'rm -rf mutants /tmp/mutmut_shim' EXIT && \
+		rm -rf mutants /tmp/mutmut_shim && \
 		uv sync --frozen --all-extras -q && \
-		uv run --frozen mutmut run && \
+		mkdir -p /tmp/mutmut_shim && \
+		printf '%s\n' \
+			'from __future__ import annotations' \
+			'import mutmut.mutation.trampoline as _tr' \
+			'import mutmut.stats as _stats' \
+			'_orig_record_trampoline_hit = _stats.record_trampoline_hit' \
+			'_orig_get_mutant_under_test = _tr.get_mutant_under_test' \
+			'def _patched_record_trampoline_hit(name: str, caller: str | None = None) -> None:' \
+			'    if name.startswith(\"src.\"):' \
+			'        name = name[4:]' \
+			'    if caller is not None and caller.startswith(\"src.\"):' \
+			'        caller = caller[4:]' \
+			'    return _orig_record_trampoline_hit(name, caller=caller)' \
+			'def _patched_get_mutant_under_test() -> str:' \
+			'    val = _orig_get_mutant_under_test()' \
+			'    if val and \"__mutmut_\" in val and not val.startswith(\"src.\"):' \
+			'        return f\"src.{val}\"' \
+			'    return val' \
+			'_stats.record_trampoline_hit = _patched_record_trampoline_hit' \
+			'_tr.record_trampoline_hit = _patched_record_trampoline_hit' \
+			'_tr.get_mutant_under_test = _patched_get_mutant_under_test' \
+			> /tmp/mutmut_shim/sitecustomize.py && \
+		uv run --frozen mutmut run --max-children 2 && \
 		uv run --frozen mutmut results"
 
 qa-dast:

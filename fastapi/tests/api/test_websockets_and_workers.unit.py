@@ -137,10 +137,10 @@ def test_ensure_and_cancel_poller_task() -> None:
 
         mock_create.side_effect = _consume_coro
         ensure_poller_active(t_id, r_id)
-        mock_create.assert_called_once()
+        assert mock_create.call_count == 1
 
         cancel_poller_task(t_id, r_id)
-        mock_task.cancel.assert_called_once()
+        assert mock_task.cancel.call_count == 1
 
 
 # ============================================================================
@@ -267,20 +267,26 @@ async def test_alert_dispatcher_channels() -> None:
     with patch("httpx.AsyncClient.post") as mock_post:
         mock_post.return_value = MagicMock(status_code=200, is_success=True)
         await _dispatch_telegram({"bot_token": "token", "chat_id": "123"}, event_data)
-        mock_post.assert_awaited_once()
+        assert mock_post.await_count == 1
+        assert "sendMessage" in str(mock_post.await_args.args[0])
+        assert mock_post.await_args.kwargs["json"]["chat_id"] == "123"
 
     # Dispatch to SMTP
     with patch("smtplib.SMTP") as mock_smtp:
         mock_server = MagicMock()
         mock_smtp.return_value.__enter__.return_value = mock_server
         _dispatch_smtp_sync({"smtp_host": "localhost", "to_addresses": ["test@test.com"]}, event_data)
-        mock_smtp.assert_called_once()
+        assert mock_smtp.call_count == 1
+        assert mock_smtp.call_args.args[0] == "localhost"
+        assert mock_server.send_message.call_count == 1
 
     # Dispatch to Webhook
     with patch("httpx.AsyncClient.post") as mock_post_wh:
         mock_post_wh.return_value = MagicMock(status_code=200, is_success=True)
         await _dispatch_webhook({"webhook_url": "https://webhook.site/test", "secret": "secret"}, event_data)
-        mock_post_wh.assert_awaited_once()
+        assert mock_post_wh.await_count == 1
+        assert mock_post_wh.await_args.args[0] == "https://webhook.site/test"
+        assert "X-RoSGrid-Signature" in mock_post_wh.await_args.kwargs["headers"]
 
 
 @pytest.mark.asyncio
@@ -296,7 +302,11 @@ async def test_backup_single_router(sample_router: Router) -> None:
 
     with patch("src.workers.nightly_backup_worker._create_client_from_vault", return_value=client):
         await _backup_single_router(session, sample_router)
-        session.add.assert_called_once()
+        assert session.add.call_count == 1
+        added_backup = session.add.call_args.args[0]
+        assert added_backup.router_id == sample_router.id
+        assert added_backup.backup_type == "AUTOMATIC_NIGHTLY"
+        assert added_backup.rsc_size_bytes > 0
 
 
 @pytest.mark.asyncio

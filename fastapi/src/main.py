@@ -53,13 +53,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     finally:
         try:
             await close_all_mikrotik_clients()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Error cerrando pool de clientes MikroTik en shutdown: %s", exc)
         await close_redis_client()
         try:
             await engine.dispose()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Error liberando pool SQLAlchemy en shutdown: %s", exc)
 
 
 async def _check_database_health() -> str:
@@ -68,7 +68,8 @@ async def _check_database_health() -> str:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         return "connected"
-    except Exception:
+    except Exception as exc:
+        logger.debug("Healthcheck PostgreSQL no disponible: %s", type(exc).__name__)
         is_test_env = settings.ROSGRID_ENV.startswith("qa") or settings.ROSGRID_ENV == "test"
         return "mocked" if is_test_env else "disconnected"
 
@@ -79,7 +80,8 @@ async def _check_redis_health() -> str:
         redis = get_redis_client()
         await redis.ping()
         return "connected"
-    except Exception:
+    except Exception as exc:
+        logger.debug("Healthcheck KeyDB no disponible: %s", type(exc).__name__)
         is_test_env = settings.ROSGRID_ENV.startswith("qa") or settings.ROSGRID_ENV == "test"
         return "mocked" if is_test_env else "disconnected"
 
@@ -197,7 +199,8 @@ def _sanitize_validation_errors(value: Any) -> Any:
         return value
     try:
         encoded = jsonable_encoder(value)
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo serializar valor de validación con jsonable_encoder: %s", type(exc).__name__)
         return str(value)
     return _sanitize_validation_errors(encoded) if encoded is not value else str(value)
 

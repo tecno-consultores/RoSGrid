@@ -4,6 +4,7 @@
   import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
   import { useI18n } from '@/composables/useI18n';
   import { useMutationGovernance } from '@/composables/useMutationGovernance';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import { http } from '@/api/httpClient';
   import type { WifiProvisioningRuleItem, WifiSsidProfile } from '@/types';
 
@@ -148,9 +149,17 @@
     }
   }
 
-  async function handleDeleteRule(provId: string) {
-    if (!confirm(t('wifi.confirm_delete_prov', '¿Eliminar esta regla de aprovisionamiento?')))
-      return;
+  const pendingDeleteRuleId = ref<string | null>(null);
+  const isDeletingRule = ref(false);
+
+  function handleDeleteRule(provId: string) {
+    pendingDeleteRuleId.value = provId;
+  }
+
+  async function confirmDeleteRule() {
+    const provId = pendingDeleteRuleId.value;
+    if (!provId) return;
+    isDeletingRule.value = true;
     errorMsg.value = '';
     statusMsg.value = '';
     try {
@@ -163,6 +172,7 @@
       if (outcome.intercepted) {
         statusMsg.value = outcome.message;
       }
+      pendingDeleteRuleId.value = null;
       await fetchRules();
       emit('updated');
     } catch (rawErr: unknown) {
@@ -170,6 +180,9 @@
         rawErr,
         t('wifi.delete_prov_error', 'Error eliminando regla de aprovisionamiento.'),
       );
+      pendingDeleteRuleId.value = null;
+    } finally {
+      isDeletingRule.value = false;
     }
   }
 
@@ -433,6 +446,16 @@
         </button>
       </footer>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteRuleId)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="t('wifi.confirm_delete_prov', '¿Eliminar esta regla de aprovisionamiento?')"
+      variant="danger"
+      :is-busy="isDeletingRule"
+      @confirm="confirmDeleteRule"
+      @cancel="pendingDeleteRuleId = null"
+    />
   </div>
 </template>
 

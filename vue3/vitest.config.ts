@@ -31,9 +31,8 @@ export default defineConfig({
       thresholds: {
         lines: 95,
         statements: 95,
-        // V8 contabiliza lambdas sintéticas de eventos en plantillas Vue 3 SFC (@click/v-model) como funciones/ramas parciales.
-        branches: 78,
-        functions: 55,
+        branches: 85,
+        functions: 80,
       },
       exclude: [
         'coverage/**',
@@ -49,6 +48,11 @@ export default defineConfig({
         '*.config.js',
         'lighthouserc.cjs',
         'src/main.ts',
+        'src/types/**',
+        'src/api/generated/**',
+        'src/**/*.unit.{ts,tsx}',
+        'src/**/*.spec.{ts,tsx}',
+        'src/**/*.test.{ts,tsx}',
       ],
     },
   },

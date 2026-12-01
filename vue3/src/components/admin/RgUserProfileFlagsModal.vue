@@ -6,9 +6,11 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { UserManagementItem } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   interface ActionCatalogItem {
     key: string;
@@ -157,7 +159,7 @@
 
       successMessage.value = t('users_mgmt.profile_flags_modal.msg_saved');
       emit('saved', res.data.feature_flags_override || {});
-      setTimeout(() => {
+      setManagedTimeout(() => {
         emit('close');
       }, 900);
     } catch (err: unknown) {

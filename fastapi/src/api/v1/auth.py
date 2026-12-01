@@ -600,7 +600,8 @@ async def _fetch_assigned_router_ids(db: AsyncSession | None, user: User) -> lis
             )
         ).all()
         return [r for r in rows if isinstance(r, uuid.UUID)]
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudieron cargar routers asignados al usuario en login: %s", exc)
         return []
 
 
@@ -832,8 +833,8 @@ async def verify_2fa(
         if hasattr(redis, "delete"):
             try:
                 await redis.delete(lock_key)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("No se pudo limpiar lockout KeyDB tras login exitoso: %s", exc)
 
 
 @router.post("/2fa/confirm-enrollment", response_model=AuthSessionResponse)
@@ -1336,8 +1337,8 @@ async def get_me(
                 maybe_tenant = await db.get(Tenant, tid_uuid)
                 if isinstance(maybe_tenant, Tenant):
                     db_tenant = maybe_tenant
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Consulta de políticas 2FA de tenant omitida en login: %s", exc)
 
     if db_user is not None and tid_uuid is not None:
         profile = await _build_user_profile_response(

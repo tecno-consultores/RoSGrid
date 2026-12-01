@@ -6,8 +6,10 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   export interface TemplateVariable {
     key: string;
@@ -317,7 +319,7 @@
         successMessage.value = t('bulk_ops.template_editor_modal.msg_created');
         emit('saved', res.data);
       }
-      setTimeout(() => {
+      setManagedTimeout(() => {
         emit('close');
       }, 700);
     } catch (err: unknown) {

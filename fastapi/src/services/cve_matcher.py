@@ -828,7 +828,8 @@ async def _sync_custom_feed_url(
     if raw_text.startswith(("[", "{")):
         try:
             return _parse_custom_json(resp.json(), catalog)
-        except Exception:
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.debug("No se pudo parsear feed JSON de CVEs (%s): %s", feed_url, exc)
             return []
     if any(k in raw_text for k in ("<rss", "<channel", "<item")):
         return _parse_mikrotik_rss(raw_text, catalog)

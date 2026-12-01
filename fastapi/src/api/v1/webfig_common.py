@@ -281,8 +281,8 @@ async def _resolve_tenant_governance_flag(tenant_id: uuid.UUID, flag_name: str) 
         if row is not None and isinstance(row[0], bool):
             await _store_cached_feature(cache_key, flag_name, row[0])
             return row[0]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Fallback auto_safemode_enforced=True para tenant %s: %s", tenant_id, exc)
     return True
 
 
@@ -775,8 +775,8 @@ async def _release_safemode_router_lock(
         return
     try:
         await redis.delete(f"rg:{effective_tid}:safemode_lock:{effective_rid}")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("No se pudo liberar safemode_lock en KeyDB para %s/%s: %s", effective_tid, effective_rid, exc)
 
 
 async def _cleanup_prior_safemode_scheduler(

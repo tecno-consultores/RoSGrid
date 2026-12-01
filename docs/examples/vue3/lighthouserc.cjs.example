@@ -4,7 +4,15 @@
 module.exports = {
   ci: {
     collect: {
-      url: ['http://ui-prod:8080/', 'http://ui-prod:8080/login'],
+      url: [
+        'http://ui-prod:8080/',
+        'http://ui-prod:8080/login',
+        'http://ui-prod:8080/inventory',
+        'http://ui-prod:8080/noc-wallboard',
+        'http://ui-prod:8080/enterprise/compliance',
+        'http://ui-prod:8080/ipam',
+        'http://ui-prod:8080/audit-logs',
+      ],
       numberOfRuns: 3,
       settings: {
         preset: 'desktop',

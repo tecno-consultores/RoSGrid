@@ -6,7 +6,9 @@
   import { http, extractApiErrorMessage } from '@/api/httpClient';
   import { useAuthStore } from '@/stores/useAuthStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import RgStepUp2FAModal from '@/components/common/RgStepUp2FAModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type { RouterItem, VaultSecretData } from '@/types';
 
   const props = defineProps<{
@@ -22,6 +24,7 @@
 
   const authStore = useAuthStore();
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const isRoleAuthorized = computed(() => {
     const r = authStore.currentRole;
@@ -133,7 +136,7 @@
     try {
       await navigator.clipboard.writeText(text);
       isCopied.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isCopied.value = false;
       }, 2500);
     } catch {
@@ -146,22 +149,40 @@
     rotateStepUpError.value = '';
   }
 
-  async function handleRotateApiKey() {
+  const pendingVaultAction = ref<'rotate' | 'repin' | null>(null);
+
+  const confirmVaultMessage = computed(() => {
+    if (pendingVaultAction.value === 'rotate') {
+      return t(
+        'vault_modal.confirm_rotate',
+        '¿Deseas rotar inmediatamente la clave API de este router en MikroTik y actualizar la Bóveda?',
+      );
+    }
+    if (pendingVaultAction.value === 'repin') {
+      return t(
+        'vault_modal.confirm_repin',
+        '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?',
+      );
+    }
+    return '';
+  });
+
+  function handleRotateApiKey() {
     if (!props.router) return;
-    if (
-      !confirm(
-        t(
-          'vault_modal.confirm_rotate',
-          '¿Deseas rotar inmediatamente la clave API de este router en MikroTik y actualizar la Bóveda?',
-        ),
-      )
-    ) {
+    pendingVaultAction.value = 'rotate';
+  }
+
+  async function confirmPendingVaultAction() {
+    const action = pendingVaultAction.value;
+    pendingVaultAction.value = null;
+    if (!props.router || !action) return;
+    if (action === 'rotate') {
+      errorMessage.value = '';
+      rotateStepUpError.value = '';
+      isRotateStepUpOpen.value = true;
       return;
     }
-
-    errorMessage.value = '';
-    rotateStepUpError.value = '';
-    isRotateStepUpOpen.value = true;
+    await executeRepinSsl();
   }
 
   async function handleRotateStepUpSubmit(code: string) {
@@ -196,19 +217,13 @@
     }
   }
 
-  async function handleRepinSsl() {
+  function handleRepinSsl() {
     if (!props.router) return;
-    if (
-      !confirm(
-        t(
-          'vault_modal.confirm_repin',
-          '¿Confirmas el Re-Pinning del certificado SSL TOFU de este router?',
-        ),
-      )
-    ) {
-      return;
-    }
+    pendingVaultAction.value = 'repin';
+  }
 
+  async function executeRepinSsl() {
+    if (!props.router) return;
     isOperating.value = true;
     errorMessage.value = '';
     try {
@@ -498,6 +513,16 @@
       :error-message="rotateStepUpError"
       @submit-totp="handleRotateStepUpSubmit"
       @close="closeRotateStepUpModal"
+    />
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingVaultAction)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="confirmVaultMessage"
+      variant="warning"
+      :is-busy="isOperating"
+      @confirm="confirmPendingVaultAction"
+      @cancel="pendingVaultAction = null"
     />
   </div>
 </template>

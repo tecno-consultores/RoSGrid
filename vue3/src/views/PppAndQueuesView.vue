@@ -13,6 +13,27 @@
   import type { TableColumn, PppActiveSessionItem, SimpleQueueItem } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
   import RgSimpleQueueModal from '@/components/webfig/RgSimpleQueueModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
+
+  interface PendingPppConfirm {
+    message: string;
+    execute: () => Promise<void>;
+  }
+
+  const pendingConfirm = ref<PendingPppConfirm | null>(null);
+  const isConfirmBusy = ref(false);
+
+  async function runConfirmedAction() {
+    const current = pendingConfirm.value;
+    if (!current) return;
+    isConfirmBusy.value = true;
+    try {
+      await current.execute();
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
+    }
+  }
 
   interface PppSecretItem extends Record<string, unknown> {
     id: string;
@@ -431,24 +452,25 @@
     }
   }
 
-  async function handleDeleteQueueTree(tree: WebFigDynamic) {
-    if (
-      !confirm(t('webfig.ppp_queues.confirm_delete_tree', { name: String(tree.name || tree.id) }))
-    )
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/queues/tree/${encodeURIComponent(String(tree.id || tree['.id'] || tree.name))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail ||
-          t('webfig.ppp_queues.msg_maker_checker')
-        : t('webfig.ppp_queues.msg_tree_deleted');
-      await loadPppData(true);
-    } catch {
-      errorMessage.value = t('webfig.ppp_queues.err_delete_tree');
-    }
+  function handleDeleteQueueTree(tree: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ppp_queues.confirm_delete_tree', { name: String(tree.name || tree.id) }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/queues/tree/${encodeURIComponent(String(tree.id || tree['.id'] || tree.name))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+              t('webfig.ppp_queues.msg_maker_checker')
+            : t('webfig.ppp_queues.msg_tree_deleted');
+          await loadPppData(true);
+        } catch {
+          errorMessage.value = t('webfig.ppp_queues.err_delete_tree');
+        }
+      },
+    };
   }
 
   async function handleReconnectPpp(session: PppActiveSessionItem) {
@@ -646,21 +668,25 @@
     }
   }
 
-  async function handleDeleteQueue(queue: SimpleQueueItem) {
-    if (!confirm(t('webfig.ppp_queues.confirm_delete_queue', { name: queue.name }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/queues/simple/${encodeURIComponent(queue.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail ||
-          t('webfig.ppp_queues.msg_maker_checker')
-        : t('webfig.ppp_queues.msg_queue_deleted', { name: queue.name });
-      loadPppData(true);
-    } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_queue'));
-    }
+  function handleDeleteQueue(queue: SimpleQueueItem) {
+    pendingConfirm.value = {
+      message: t('webfig.ppp_queues.confirm_delete_queue', { name: queue.name }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/queues/simple/${encodeURIComponent(queue.id)}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+              t('webfig.ppp_queues.msg_maker_checker')
+            : t('webfig.ppp_queues.msg_queue_deleted', { name: queue.name });
+          loadPppData(true);
+        } catch (rawErr: unknown) {
+          errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_queue'));
+        }
+      },
+    };
   }
 
   async function handleToggleSecret(secret: PppSecretItem) {
@@ -680,21 +706,25 @@
     }
   }
 
-  async function handleDeleteSecret(secret: PppSecretItem) {
-    if (!confirm(t('webfig.ppp_queues.confirm_delete_secret', { name: secret.name }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${encodeURIComponent(secret.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail ||
-          t('webfig.ppp_queues.msg_maker_checker')
-        : t('webfig.ppp_queues.msg_secret_deleted', { name: secret.name });
-      loadPppData(true);
-    } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_secret'));
-    }
+  function handleDeleteSecret(secret: PppSecretItem) {
+    pendingConfirm.value = {
+      message: t('webfig.ppp_queues.confirm_delete_secret', { name: secret.name }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ppp/secrets/${encodeURIComponent(secret.id)}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+              t('webfig.ppp_queues.msg_maker_checker')
+            : t('webfig.ppp_queues.msg_secret_deleted', { name: secret.name });
+          loadPppData(true);
+        } catch (rawErr: unknown) {
+          errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_secret'));
+        }
+      },
+    };
   }
 
   function openEditSecretModal(secret: PppSecretItem) {
@@ -844,38 +874,49 @@
     }
   }
 
-  async function handleDeleteServer(srv: PppoeServerItem) {
-    if (!confirm(t('webfig.ppp_queues.confirm_delete_server', { name: srv.service_name }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail ||
-          t('webfig.ppp_queues.msg_maker_checker')
-        : t('webfig.ppp_queues.msg_server_deleted', { name: srv.service_name });
-      loadPppData(true);
-    } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_server'));
-    }
+  function handleDeleteServer(srv: PppoeServerItem) {
+    pendingConfirm.value = {
+      message: t('webfig.ppp_queues.confirm_delete_server', { name: srv.service_name }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ppp/pppoe-servers/${encodeURIComponent(srv.id)}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+              t('webfig.ppp_queues.msg_maker_checker')
+            : t('webfig.ppp_queues.msg_server_deleted', { name: srv.service_name });
+          loadPppData(true);
+        } catch (rawErr: unknown) {
+          errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_server'));
+        }
+      },
+    };
   }
 
-  async function handleDeleteProfile(profile: PppProfileItem) {
-    if (!confirm(t('webfig.ppp_queues.confirm_delete_profile', { name: profile.name }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${encodeURIComponent(profile.id)}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? (res?.data as { detail?: string } | undefined)?.detail ||
-          t('webfig.ppp_queues.msg_maker_checker')
-        : t('webfig.ppp_queues.msg_profile_deleted', { name: profile.name });
-      loadPppData(true);
-    } catch (rawErr: unknown) {
-      errorMessage.value = extractErrorDetail(rawErr, t('webfig.ppp_queues.err_delete_profile'));
-    }
+  function handleDeleteProfile(profile: PppProfileItem) {
+    pendingConfirm.value = {
+      message: t('webfig.ppp_queues.confirm_delete_profile', { name: profile.name }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ppp/profiles/${encodeURIComponent(profile.id)}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? (res?.data as { detail?: string } | undefined)?.detail ||
+              t('webfig.ppp_queues.msg_maker_checker')
+            : t('webfig.ppp_queues.msg_profile_deleted', { name: profile.name });
+          loadPppData(true);
+        } catch (rawErr: unknown) {
+          errorMessage.value = extractErrorDetail(
+            rawErr,
+            t('webfig.ppp_queues.err_delete_profile'),
+          );
+        }
+      },
+    };
   }
 
   function setTab(tab: typeof activeTab.value) {
@@ -1058,6 +1099,15 @@
     <div class="content-block">
       <!-- Pestaña 1: Sesiones Activas -->
       <div v-if="activeTab === 'pppoe-active'">
+        <div class="ppp-search-bar">
+          <input
+            v-model="pppSearchQuery"
+            type="search"
+            class="search-input font-tabular"
+            :placeholder="t('webfig.ppp_queues.search_placeholder')"
+            :aria-label="t('webfig.ppp_queues.search_aria')"
+          />
+        </div>
         <RgDataTable
           :columns="pppColumns"
           :rows="filteredPppSessions"
@@ -1917,6 +1967,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="pendingConfirm?.message || ''"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="runConfirmedAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 
@@ -2117,5 +2177,28 @@
     color: #ef4444;
     background: rgba(239, 68, 68, 0.15);
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.2);
+  }
+  .ppp-search-bar {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .search-input {
+    background: var(--rg-bg-input, #0f172a);
+    color: var(--rg-text-primary, #f8fafc);
+    border: 1px solid var(--rg-border-grid, #334155);
+    border-radius: 6px;
+    padding: 6px 12px;
+    width: 100%;
+    max-width: 360px;
+    font-size: 0.875rem;
+  }
+  .search-input::placeholder {
+    color: var(--rg-text-secondary, #94a3b8);
+  }
+  .search-input:focus {
+    outline: 2px solid var(--rg-accent-cyan, #22d3ee);
+    outline-offset: 1px;
+    border-color: var(--rg-accent-cyan, #22d3ee);
   }
 </style>

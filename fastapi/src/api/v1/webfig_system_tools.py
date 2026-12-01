@@ -27,7 +27,7 @@ from src.api.v1.webfig_common import (
     intercept_maker_checker_if_needed,
     invalidate_webfig_cache,
 )
-from src.core.audit import write_audit_log
+from src.core.audit import extract_client_ip, write_audit_log
 from src.core.dispatch_security import validate_ros_item_id, validate_ros_item_id_value
 from src.db.session import get_tenant_db_session
 from src.mikrotik.client import (
@@ -95,7 +95,8 @@ async def _fetch_system_health(client: MikrotikRestClient) -> dict[str, Any]:
     try:
         health = await client.get("/system/health")
         return health if isinstance(health, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.debug("Lectura opcional /system/health omitida: %s", exc)
         return {}
 
 
@@ -103,7 +104,8 @@ async def _fetch_system_clock(client: MikrotikRestClient) -> dict[str, Any]:
     try:
         clock = await client.get("/system/clock")
         return clock if isinstance(clock, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.debug("Lectura opcional /system/clock omitida: %s", exc)
         return {}
 
 
@@ -111,7 +113,8 @@ async def _fetch_system_routerboard(client: MikrotikRestClient) -> dict[str, Any
     try:
         routerboard = await client.get("/system/routerboard")
         return routerboard if isinstance(routerboard, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.debug("Lectura opcional /system/routerboard omitida: %s", exc)
         return {}
 
 
@@ -160,7 +163,8 @@ async def update_identity(
     async with client:
         try:
             res = await client.post("/system/identity/set", json_data={"name": new_name})
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallback PATCH /system/identity tras fallo en /set: %s", exc)
             res = await client.patch("/system/identity", json_data={"name": new_name})
 
     router_obj.ros_identity = new_name[:128]
@@ -176,12 +180,12 @@ async def update_identity(
     try:
         redis = get_redis_client()
         await invalidate_webfig_cache(redis, tenant_id, router_id, "system/identity")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Invalidación caché system/identity omitida para router %s: %s", router_id, exc)
 
     actor_sub = claims.get("sub")
     actor_uid = uuid.UUID(str(actor_sub)) if actor_sub else None
-    client_host = request.client.host if (request and request.client) else "127.0.0.1"
+    client_host = extract_client_ip(request)
     await write_audit_log(
         session=db,
         tenant_id=tenant_id,
@@ -555,7 +559,7 @@ async def reboot_router(
 
         tenant_id = uuid.UUID(claims["tid"])
         user_id = uuid.UUID(claims["sub"])
-        ip_addr = request.client.host if hasattr(request, "client") and request.client else "127.0.0.1"
+        ip_addr = extract_client_ip(request)
 
         await write_audit_log(
             session=db,
@@ -605,7 +609,8 @@ async def _load_active_safemode_job(
                 loaded = json.loads(raw)
                 if isinstance(loaded, dict):
                     return loaded
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.debug("Entrada JSON corrupta omitida en SafeMode KeyDB (%s): %s", key, exc)
                 continue
     return None
 
@@ -626,8 +631,8 @@ async def _clear_active_safemode_job(
     ):
         try:
             await redis.delete(key)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("No se pudo eliminar clave SafeMode %s en KeyDB: %s", key, exc)
 
 
 _SAFEMODE_OVERRIDE_ROLES: frozenset[str] = frozenset(
@@ -669,7 +674,8 @@ async def _check_safemode_job_live(client: MikrotikRestClient, job: dict[str, An
         try:
             clean_item_id = validate_ros_item_id_value(str(item_id))
             live_item = await client.get(f"/{menu}/{clean_item_id}")
-        except Exception:
+        except Exception as exc:
+            logger.debug("No se pudo leer estado live de ítem SafeMode %s/%s: %s", menu, item_id, exc)
             live_item = None
     return scheduler_armed, live_item
 

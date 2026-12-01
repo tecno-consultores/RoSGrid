@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { resolveUrl } from '@/api/httpClient';
+import { useManagedTimers } from '@/composables/useManagedTimers';
 
 const MIME_JSON = 'application/json';
 
@@ -30,6 +31,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
   const isChecking = ref<boolean>(false);
   const lastError = ref<string | null>(null);
 
+  const { setManagedTimeout, clearManagedTimeout } = useManagedTimers();
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let broadcastChannel: BroadcastChannel | null = null;
   let isMonitoringActive = false;
@@ -85,7 +87,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
 
     const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const abortController = new AbortController();
-    const timeoutId = setTimeout(() => abortController.abort(), 4000);
+    const timeoutId = setManagedTimeout(() => abortController.abort(), 4000);
 
     try {
       const endpoint = force ? '/api/v1/health?force=true' : '/api/v1/health';
@@ -107,7 +109,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
         });
       }
 
-      clearTimeout(timeoutId);
+      clearManagedTimeout(timeoutId);
       const duration = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime,
       );
@@ -158,7 +160,7 @@ export const useApiHeartbeatStore = defineStore('apiHeartbeat', () => {
         lastError.value = `HTTP ${response.status}: ${response.statusText}`;
       }
     } catch (err: unknown) {
-      clearTimeout(timeoutId);
+      clearManagedTimeout(timeoutId);
       status.value = 'offline';
       latencyMs.value = null;
       const errorObj = err as Error;

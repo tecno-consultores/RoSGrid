@@ -84,11 +84,19 @@ async def test_persist_beacon_state_and_redis_error_resilience() -> None:
     mock_redis = AsyncMock()
     with patch("src.workers.telemetry_beacon_worker.get_redis_client", return_value=mock_redis):
         await _persist_beacon_state("hash64", "2026-11-01T00:00:00Z", "sent", fleet_bucket="1-10", router_count=5)
-        mock_redis.hset.assert_awaited_once()
+        assert mock_redis.hset.await_count == 1
+        assert mock_redis.hset.await_args is not None
+        mapping = mock_redis.hset.await_args.kwargs["mapping"]
+        assert mapping["last_status"] == "sent"
+        assert mapping["fleet_bucket"] == "1-10"
+        assert mapping["router_count"] == "5"
 
     # Si redis falla, debe ser fail-silent
     with patch("src.workers.telemetry_beacon_worker.get_redis_client", side_effect=Exception("Redis error")):
-        await _persist_beacon_state("hash64", "2026-11-01T00:00:00Z", "sent", fleet_bucket="1-10", router_count=5)
+        res_fail = await _persist_beacon_state(
+            "hash64", "2026-11-01T00:00:00Z", "sent", fleet_bucket="1-10", router_count=5
+        )
+        assert res_fail is None
 
 
 @pytest.mark.asyncio
@@ -207,8 +215,9 @@ async def test_telemetry_beacon_worker_loop_disabled() -> None:
         patch.object(settings, "ROSGRID_TELEMETRY_BEACON_ENABLED", False),
         patch("src.workers.telemetry_beacon_worker.send_telemetry_heartbeat_once", new_callable=AsyncMock) as mock_send,
     ):
-        await telemetry_beacon_worker_loop()
-        mock_send.assert_not_awaited()
+        res_loop = await asyncio.wait_for(telemetry_beacon_worker_loop(), timeout=1.0)
+        assert res_loop is None
+        assert mock_send.await_count == 0
 
 
 @pytest.mark.asyncio

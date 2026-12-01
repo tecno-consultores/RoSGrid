@@ -198,7 +198,8 @@ async def _probe_subscriber_ping(client: Any, target_ip: str | None) -> tuple[bo
 def _bps_to_kbps(raw_bps: Any) -> Decimal:
     try:
         return (Decimal(str(raw_bps or 0).strip()) / Decimal("1000")).quantize(Decimal("0.01"))
-    except Exception:
+    except (ArithmeticError, ValueError, TypeError) as exc:
+        logger.debug("Valor bps no numérico en field_ops (%r): %s", raw_bps, exc)
         return Decimal("0.00")
 
 

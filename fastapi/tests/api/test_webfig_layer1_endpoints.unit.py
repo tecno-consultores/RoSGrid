@@ -47,7 +47,7 @@ from src.schemas.webfig_ops import SystemUserUpdateRequest
 
 
 @pytest.fixture
-def test_router() -> Router:
+def layer1_test_router() -> Router:
     tenant_id = uuid.uuid4()
     r = Router(
         id=uuid.uuid4(),
@@ -76,32 +76,40 @@ def test_router() -> Router:
 
 
 @pytest.mark.asyncio
-async def test_get_router_and_client(test_router: Router) -> None:
+async def test_get_router_and_client(layer1_test_router: Router) -> None:
     db = AsyncMock()
 
     class MockResult:
         def scalar_one_or_none(self) -> Router:
-            return test_router
+            return layer1_test_router
 
     db.execute.return_value = MockResult()
-    claims = {"tid": str(test_router.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
+    claims = {
+        "tid": str(layer1_test_router.tenant_id),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
 
-    r_obj, client = await get_router_and_client(test_router.id, claims, db)
-    assert r_obj.id == test_router.id
+    r_obj, client = await get_router_and_client(layer1_test_router.id, claims, db)
+    assert r_obj.id == layer1_test_router.id
     assert client.username == "rosgrid_api"
     assert client.password == "admin_pass"
 
 
 @pytest.mark.asyncio
-async def test_get_router_and_client_auto_tofu(test_router: Router) -> None:
+async def test_get_router_and_client_auto_tofu(layer1_test_router: Router) -> None:
     db = AsyncMock()
 
     class MockResult:
         def scalar_one_or_none(self) -> Router:
-            return test_router
+            return layer1_test_router
 
     db.execute.return_value = MockResult()
-    claims = {"tid": str(test_router.tenant_id), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value}
+    claims = {
+        "tid": str(layer1_test_router.tenant_id),
+        "sub": str(uuid.uuid4()),
+        "rol": SystemRoleEnum.TENANT_ADMIN.value,
+    }
 
     fake_client = AsyncMock(spec=MikrotikRestClient)
     fake_client.ensure_ssl_verified = AsyncMock(return_value="cafebabe12345678")
@@ -109,7 +117,7 @@ async def test_get_router_and_client_auto_tofu(test_router: Router) -> None:
     fake_client.password = "admin_pass"
 
     with patch("src.api.v1.webfig_common._create_client_from_vault", return_value=fake_client):
-        r_obj, client = await get_router_and_client(test_router.id, claims, db)
+        r_obj, client = await get_router_and_client(layer1_test_router.id, claims, db)
         assert r_obj.ssl_trust_status.value == "TRUSTED_PINNED"
         assert r_obj.ssl_sha256_fingerprint == "cafebabe12345678"
         assert client.ssl_pinned_fingerprint == "cafebabe12345678"
@@ -354,17 +362,17 @@ def test_filter_schedulers() -> None:
     assert all("safemode" not in s["name"] for s in filtered)
 
 
-def test_check_disabling_api_user(test_router: Router) -> None:
+def test_check_disabling_api_user(layer1_test_router: Router) -> None:
     # Attempting to disable the rosgrid_api user should be rejected
     before_user = {"name": "rosgrid_api"}
     with pytest.raises(HTTPException) as exc:
-        _check_disabling_api_user(test_router, before_user, disabled=True)
+        _check_disabling_api_user(layer1_test_router, before_user, disabled=True)
     assert exc.value.status_code == 422
     assert "No puedes deshabilitar el usuario API" in exc.value.detail
 
     # Disabling another user is allowed
     other_user = {"name": "john_doe"}
-    _check_disabling_api_user(test_router, other_user, disabled=True)
+    _check_disabling_api_user(layer1_test_router, other_user, disabled=True)
 
 
 def test_build_user_patch_data() -> None:

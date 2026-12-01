@@ -169,7 +169,7 @@ async def test_tenant_features_rbac_superadmin_only_and_audit(
     app.dependency_overrides[get_db_session] = lambda: db
 
     try:
-        # 1. Configurar tokens para TENANT_ADMIN y NOC_OPERATOR del mismo tenant
+        # 1. Configurar tokens para TENANT_ADMIN y SUPPORT_L1 del mismo tenant
         tenant_admin_id = str(uuid.uuid4())
         tenant_admin_sess = "sess-tadmin-001"
         await fake_redis.hset(

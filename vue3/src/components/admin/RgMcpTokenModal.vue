@@ -125,7 +125,7 @@
       // Ignorar fallo de permisos del portapapeles
     }
     isLlmsContextCopied.value = true;
-    setTimeout(() => {
+    setManagedTimeout(() => {
       isLlmsContextCopied.value = false;
     }, 3000);
   }

@@ -432,8 +432,12 @@ async def _recalculate_prefix_utilization(db: AsyncSession, prefix_obj: Any) -> 
         unique_hosts = {item.split("/")[0] for item in used_ips if item}
         pct = min(100.0, (len(unique_hosts) / float(capacity)) * 100.0)
         prefix_obj.utilization_pct = Decimal(f"{pct:.2f}")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            "No se pudo recalcular utilización IPAM del prefijo %s: %s",
+            getattr(prefix_obj, "prefix", "?"),
+            exc,
+        )
 
 
 @router.get(
@@ -1112,7 +1116,7 @@ async def _sync_single_router_ipam(
                 except Exception as ex:
                     logger.warning(f"Error procesando lease {l_ip}: {ex}")
 
-            await db.commit()
+            await flush_or_handle_integrity(db, conflict_detail="Conflicto al sincronizar entradas IPAM")
 
     except Exception as e:
         logger.warning(f"Error sincronizando IPAM desde {r.display_name}: {e}")
@@ -1127,7 +1131,7 @@ async def _sync_all_tenant_routers_ipam(tenant_id: uuid.UUID, db: AsyncSession) 
     if not default_vrf:
         default_vrf = IPAMVrf(tenant_id=tenant_id, name="default", description="VRF Global de Enrutamiento")
         db.add(default_vrf)
-        await db.commit()
+        await flush_or_handle_integrity(db, conflict_detail="Conflicto al inicializar VRF default")
         await db.refresh(default_vrf)
 
     stmt_routers = (
@@ -1219,7 +1223,7 @@ async def sync_mikrotik_ipam(
     if not default_vrf:
         default_vrf = IPAMVrf(tenant_id=tenant_id, name="default", description="VRF Global de Enrutamiento")
         db.add(default_vrf)
-        await db.commit()
+        await flush_or_handle_integrity(db, conflict_detail="Conflicto al inicializar VRF default")
         await db.refresh(default_vrf)
 
     synced_prefixes, synced_ips = await _sync_single_router_ipam(r, tenant_id, db, default_vrf)

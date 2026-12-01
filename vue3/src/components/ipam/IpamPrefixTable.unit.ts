@@ -53,7 +53,6 @@ describe('IpamPrefixTable.vue — Tabla Integral de Subredes y Pools IPAM', () =
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.restoreAllMocks();
-    window.alert = vi.fn();
   });
 
   it('renderiza cabecera de tabla y lista de prefijos', async () => {
@@ -164,7 +163,7 @@ describe('IpamPrefixTable.vue — Tabla Integral de Subredes y Pools IPAM', () =
 
     await wrapper.find('.btn-cell--free').trigger('click');
     await flushPromises();
-    expect(window.alert).toHaveBeenCalledWith('Sin IPs libres');
+    expect(wrapper.find('.sync-error-banner[role="alert"]').text()).toContain('Sin IPs libres');
 
     const syncBtn = wrapper.find('button[aria-label="Sincronizar pools y DHCP de la flota"]');
     await syncBtn.trigger('click');
@@ -173,7 +172,7 @@ describe('IpamPrefixTable.vue — Tabla Integral de Subredes y Pools IPAM', () =
 
     await syncBtn.trigger('click');
     await flushPromises();
-    expect(window.alert).toHaveBeenCalledWith('Sync timeout');
+    expect(wrapper.find('.sync-error-banner[role="alert"]').text()).toContain('Sync timeout');
 
     await wrapper.find('button[aria-label="Gestor IPv6 Corporativo"]').trigger('click');
     expect(wrapper.emitted('open-corporate-modal')).toBeTruthy();

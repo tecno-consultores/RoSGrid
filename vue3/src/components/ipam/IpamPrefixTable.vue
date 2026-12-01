@@ -5,9 +5,11 @@
   import { onBeforeUnmount, onMounted, ref } from 'vue';
   import { useIpamStore } from '@/stores/useIpamStore';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
   import type { IPAMPrefix, IPFamily, IPPrefixRole } from '@/types';
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
   const ipamStore = useIpamStore();
 
   const emit = defineEmits<{
@@ -77,16 +79,18 @@
   }
 
   async function handleGetNextAvailable(pfx: IPAMPrefix) {
+    errorFeedbackMessage.value = null;
     try {
       nextAvailableResult.value = await ipamStore.getNextAvailable(pfx.id);
       nextAvailableModalOpen.value = true;
     } catch (err: unknown) {
-      alert(getErrorMessage(err, t('ipam.prefix_table.err_next_available')));
+      errorFeedbackMessage.value = getErrorMessage(err, t('ipam.prefix_table.err_next_available'));
     }
   }
 
   async function handleCreatePrefix() {
     if (!newPrefix.value.prefix.trim()) return;
+    errorFeedbackMessage.value = null;
     try {
       await ipamStore.createPrefix({
         vrf_id: newPrefix.value.vrf_id,
@@ -104,16 +108,18 @@
       newPrefix.value.prefix = '';
       newPrefix.value.description = '';
     } catch (err: unknown) {
-      alert(getErrorMessage(err, t('ipam.prefix_table.err_create_prefix')));
+      errorFeedbackMessage.value = getErrorMessage(err, t('ipam.prefix_table.err_create_prefix'));
     }
   }
 
   const isSyncingFleet = ref(false);
   const syncFeedbackMessage = ref<string | null>(null);
+  const errorFeedbackMessage = ref<string | null>(null);
 
   async function handleSyncFleet() {
     isSyncingFleet.value = true;
     syncFeedbackMessage.value = null;
+    errorFeedbackMessage.value = null;
     try {
       const res = await ipamStore.syncAllMikrotikIpam();
       syncFeedbackMessage.value =
@@ -122,11 +128,11 @@
           prefixes: res.synced_prefixes,
           ips: res.synced_ips,
         });
-      setTimeout(() => {
+      setManagedTimeout(() => {
         syncFeedbackMessage.value = null;
       }, 7000);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, t('ipam.prefix_table.err_sync_fleet')));
+      errorFeedbackMessage.value = getErrorMessage(err, t('ipam.prefix_table.err_sync_fleet'));
     } finally {
       isSyncingFleet.value = false;
     }
@@ -232,8 +238,11 @@
       </div>
     </header>
 
-    <!-- Feedback Banner de Sincronización -->
-    <div v-if="syncFeedbackMessage" class="sync-feedback-banner" role="status">
+    <!-- Feedback Banner de Sincronización y Errores -->
+    <div v-if="errorFeedbackMessage" class="sync-error-banner" role="alert" aria-live="assertive">
+      ⚠️ {{ errorFeedbackMessage }}
+    </div>
+    <div v-if="syncFeedbackMessage" class="sync-feedback-banner" role="status" aria-live="polite">
       {{ syncFeedbackMessage }}
     </div>
 
@@ -616,6 +625,15 @@
 
   .table-scroll-wrapper {
     overflow-x: auto;
+  }
+
+  .sync-error-banner {
+    padding: 0.65rem 0.9rem;
+    border-radius: 6px;
+    background: var(--rg-status-critical-bg);
+    border: 1px solid var(--rg-status-critical);
+    color: var(--rg-status-critical-text);
+    font-size: 0.85rem;
   }
 
   .rg-table {

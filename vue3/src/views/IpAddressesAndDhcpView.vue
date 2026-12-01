@@ -9,10 +9,31 @@
   import { http } from '@/api/httpClient';
   import { useWebFigStore } from '@/stores/useWebFigStore';
   import { useI18n } from '@/composables/useI18n';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const route = useRoute();
   const webFigStore = useWebFigStore();
   const { t } = useI18n();
+
+  interface PendingConfirmAction {
+    message: string;
+    execute: () => Promise<void>;
+  }
+
+  const pendingConfirm = ref<PendingConfirmAction | null>(null);
+  const isConfirmBusy = ref(false);
+
+  async function runConfirmedAction() {
+    const current = pendingConfirm.value;
+    if (!current) return;
+    isConfirmBusy.value = true;
+    try {
+      await current.execute();
+    } finally {
+      isConfirmBusy.value = false;
+      pendingConfirm.value = null;
+    }
+  }
 
   const routerId = computed(() => String(route.params.routerId || ''));
 
@@ -294,27 +315,30 @@
     }
   }
 
-  async function handleDeleteAddress(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_addr', { address: String(item.address || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? _mcNotice(res)
-        : t('webfig.ip_dhcp.msg_addr_deleted', { address: String(item.address || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_addr_delete');
-    }
+  function handleDeleteAddress(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_addr', { address: String(item.address || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/addresses/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? _mcNotice(res)
+            : t('webfig.ip_dhcp.msg_addr_deleted', { address: String(item.address || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_addr_delete');
+        }
+      },
+    };
   }
 
   function openEditAddressModal(item: WebFigDynamic) {
@@ -446,29 +470,30 @@
     }
   }
 
-  async function handleDeleteLease(lease: WebFigDynamic) {
-    if (
-      !confirm(t('webfig.ip_dhcp.confirm_delete_lease', { address: String(lease.address || '') }))
-    )
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${encodeURIComponent(String(lease.id || lease['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? _mcNotice(res)
-        : t('webfig.ip_dhcp.msg_lease_deleted', { address: String(lease.address || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_lease_delete');
-    }
+  function handleDeleteLease(lease: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_lease', { address: String(lease.address || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/leases/${encodeURIComponent(String(lease.id || lease['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? _mcNotice(res)
+            : t('webfig.ip_dhcp.msg_lease_deleted', { address: String(lease.address || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_lease_delete');
+        }
+      },
+    };
   }
 
   // --- Acciones DHCP Servers & Networks ---
@@ -495,24 +520,28 @@
     }
   }
 
-  async function handleDeleteServer(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_srv', { name: String(item.name || '') }))) return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_srv_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_srv_delete');
-    }
+  function handleDeleteServer(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_srv', { name: String(item.name || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-servers/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_srv_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_srv_delete');
+        }
+      },
+    };
   }
 
   async function handleCreateNetwork() {
@@ -538,25 +567,28 @@
     }
   }
 
-  async function handleDeleteNetwork(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_net', { address: String(item.address || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_net_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_net_delete');
-    }
+  function handleDeleteNetwork(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_net', { address: String(item.address || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-server/networks/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_net_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_net_delete');
+        }
+      },
+    };
   }
 
   function openEditServerModal(srv: WebFigDynamic) {
@@ -751,25 +783,28 @@
     }
   }
 
-  async function handleDeleteClient(item: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_cli', { iface: String(item.interface || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_cli_deleted');
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_cli_delete');
-    }
+  function handleDeleteClient(item: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_cli', { iface: String(item.interface || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/dhcp-clients/${encodeURIComponent(String(item.id || item['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted ? _mcNotice(res) : t('webfig.ip_dhcp.msg_cli_deleted');
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_cli_delete');
+        }
+      },
+    };
   }
 
   function openEditClientModal(cli: WebFigDynamic) {
@@ -874,27 +909,30 @@
     }
   }
 
-  async function handleDeletePool(pool: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_pool', { name: String(pool.name || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(String(pool.id || pool['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? _mcNotice(res)
-        : t('webfig.ip_dhcp.msg_pool_deleted', { name: String(pool.name || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_pool_delete');
-    }
+  function handleDeletePool(pool: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_pool', { name: String(pool.name || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/pools/${encodeURIComponent(String(pool.id || pool['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? _mcNotice(res)
+            : t('webfig.ip_dhcp.msg_pool_deleted', { name: String(pool.name || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_pool_delete');
+        }
+      },
+    };
   }
 
   function openEditDnsModal() {
@@ -1006,27 +1044,31 @@
     }
   }
 
-  async function handleDeleteDnsStatic(rec: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_dns_static', { name: String(rec.name || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(String(rec.id || rec['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? _mcNotice(res)
-        : t('webfig.ip_dhcp.msg_dns_static_deleted', { name: String(rec.name || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_dns_static_delete');
-    }
+  function handleDeleteDnsStatic(rec: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_dns_static', { name: String(rec.name || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/dns/static/${encodeURIComponent(String(rec.id || rec['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? _mcNotice(res)
+            : t('webfig.ip_dhcp.msg_dns_static_deleted', { name: String(rec.name || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value =
+            err?.detail || err?.message || t('webfig.ip_dhcp.err_dns_static_delete');
+        }
+      },
+    };
   }
 
   async function handleFlushDnsCache() {
@@ -1107,27 +1149,30 @@
     }
   }
 
-  async function handleDeleteArp(arp: WebFigDynamic) {
-    if (!confirm(t('webfig.ip_dhcp.confirm_delete_arp', { address: String(arp.address || '') })))
-      return;
-    try {
-      const res = await http.delete(
-        `/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(String(arp.id || arp['.id'] || ''))}`,
-      );
-      const intercepted = webFigStore.handleMutationResponse(res, 60);
-      actionMessage.value = intercepted
-        ? _mcNotice(res)
-        : t('webfig.ip_dhcp.msg_arp_deleted', { address: String(arp.address || '') });
-      loadData();
-    } catch (rawErr: unknown) {
-      const err = rawErr as {
-        detail?: string;
-        message?: string;
-        status?: number;
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-      };
-      errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_arp_delete');
-    }
+  function handleDeleteArp(arp: WebFigDynamic) {
+    pendingConfirm.value = {
+      message: t('webfig.ip_dhcp.confirm_delete_arp', { address: String(arp.address || '') }),
+      execute: async () => {
+        try {
+          const res = await http.delete(
+            `/api/v1/routers/${routerId.value}/webfig/ip/arp/${encodeURIComponent(String(arp.id || arp['.id'] || ''))}`,
+          );
+          const intercepted = webFigStore.handleMutationResponse(res, 60);
+          actionMessage.value = intercepted
+            ? _mcNotice(res)
+            : t('webfig.ip_dhcp.msg_arp_deleted', { address: String(arp.address || '') });
+          loadData();
+        } catch (rawErr: unknown) {
+          const err = rawErr as {
+            detail?: string;
+            message?: string;
+            status?: number;
+            response?: { status?: number; data?: { detail?: string; message?: string } };
+          };
+          errorMessage.value = err?.detail || err?.message || t('webfig.ip_dhcp.err_arp_delete');
+        }
+      },
+    };
   }
 
   async function handleMakeArpStatic(arp: WebFigDynamic) {
@@ -3075,6 +3120,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingConfirm)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="pendingConfirm?.message || ''"
+      variant="danger"
+      :is-busy="isConfirmBusy"
+      @confirm="runConfirmedAction"
+      @cancel="pendingConfirm = null"
+    />
   </div>
 </template>
 

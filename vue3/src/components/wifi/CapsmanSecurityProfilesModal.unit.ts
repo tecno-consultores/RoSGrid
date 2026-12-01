@@ -103,7 +103,6 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
   it('elimina un perfil al hacer click en el botón de eliminación tras confirmación', async () => {
     (http.get as unknown as Mock).mockResolvedValue({ data: mockProfiles });
     (http.delete as unknown as Mock).mockResolvedValueOnce({ data: { success: true } });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     const wrapper = mount(CapsmanSecurityProfilesModal, {
       props: {
@@ -115,6 +114,8 @@ describe('CapsmanSecurityProfilesModal.vue', () => {
 
     const deleteBtn = wrapper.find('.rg-btn-danger-sm');
     await deleteBtn.trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
 
     expect(http.delete).toHaveBeenCalledWith('/api/v1/wifi/capsman/r-123/security-profiles/*1');

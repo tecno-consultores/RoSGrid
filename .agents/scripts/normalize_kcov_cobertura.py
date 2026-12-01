@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
-"""Normalizador determinista de Cobertura XML generado por kcov sobre suites BATS."""
+"""Normalizador determinista de Cobertura XML generado por kcov sobre suites BATS.
+
+Nota operativa RoSGrid: `make qa-bats` ejecuta `shellcheck` + `bats` sin instrumentación `kcov`,
+por lo que este normalizador permanece como utilidad opcional para pipelines con `kcov` y paridad
+del catálogo de 29 scripts en `.agents/scripts/`.
+"""
 
 from __future__ import annotations
 

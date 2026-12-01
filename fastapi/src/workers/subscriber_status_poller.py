@@ -127,7 +127,8 @@ async def _probe_device_icmp_alive(client: Any, target_ip: str) -> bool | None:
                 parsed = _parse_single_ping_packet(pkt)
                 if parsed is not None:
                     return parsed
-    except Exception:
+    except Exception as exc:
+        logger.debug("Fallo en sondeo ICMP a %s: %s", target_ip, exc)
         return None
     return None
 
@@ -187,8 +188,8 @@ async def _collect_router_active_identifiers(
             try:
                 raw_leases = await asyncio.wait_for(client.get("/ip/dhcp-server/lease"), timeout=8.0)
                 _extract_dhcp_lease_identifiers(raw_leases, active_identifiers)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Lectura /ip/dhcp-server/lease omitida en poller: %s", exc)
     else:
         raw_leases = await asyncio.wait_for(client.get("/ip/dhcp-server/lease"), timeout=8.0)
         _extract_dhcp_lease_identifiers(raw_leases, active_identifiers)

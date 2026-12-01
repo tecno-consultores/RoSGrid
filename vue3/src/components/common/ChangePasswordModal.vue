@@ -254,12 +254,12 @@
   }
 
   .rg-modal {
-    background-color: var(--rg-bg-surface, #111827);
-    border: 1px solid var(--rg-border, #1f293d);
+    background-color: var(--rg-bg-surface);
+    border: 1px solid var(--rg-border-panel);
     border-radius: 12px;
     width: 100%;
     max-width: 480px;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--rg-shadow-lg);
     overflow: hidden;
   }
 
@@ -268,8 +268,8 @@
     justify-content: space-between;
     align-items: center;
     padding: 16px 20px;
-    background: rgba(0, 243, 255, 0.04);
-    border-bottom: 1px solid var(--rg-border, #1f293d);
+    background: var(--rg-accent-subtle);
+    border-bottom: 1px solid var(--rg-border-grid);
   }
 
   .modal-title {
@@ -319,15 +319,15 @@
   }
 
   .alert-banner--error {
-    background-color: rgba(239, 68, 68, 0.15);
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    color: #fca5a5;
+    background-color: var(--rg-status-critical-bg);
+    border: 1px solid var(--rg-status-critical);
+    color: var(--rg-status-critical-text);
   }
 
   .alert-banner--success {
-    background-color: rgba(16, 185, 129, 0.15);
-    border: 1px solid rgba(16, 185, 129, 0.4);
-    color: #6ee7b7;
+    background-color: var(--rg-status-online-bg);
+    border: 1px solid var(--rg-status-online);
+    color: var(--rg-status-online-text);
   }
 
   .form-group {
@@ -339,15 +339,15 @@
   .form-label {
     font-size: 0.85rem;
     font-weight: 600;
-    color: var(--rg-text-secondary, #d1d5db);
+    color: var(--rg-text-secondary);
   }
 
   .form-input {
-    background-color: rgba(0, 0, 0, 0.4);
-    border: 1px solid var(--rg-border, #1f293d);
+    background-color: var(--rg-bg-input);
+    border: 1px solid var(--rg-border-panel);
     border-radius: 6px;
     padding: 10px 12px;
-    color: #fff;
+    color: var(--rg-text-primary);
     font-size: 0.95rem;
     outline: none;
     transition:
@@ -356,8 +356,8 @@
   }
 
   .form-input:focus {
-    border-color: var(--rg-primary, #00f3ff);
-    box-shadow: 0 0 0 2px rgba(0, 243, 255, 0.2);
+    border-color: var(--rg-accent-cyan);
+    box-shadow: var(--rg-cyan-glow);
   }
 
   .form-check {
@@ -406,9 +406,9 @@
   }
 
   .btn-submit {
-    background: var(--rg-primary, #00f3ff);
-    color: #000;
-    border: none;
+    background: var(--rg-accent-cyan);
+    color: #0b0f19;
+    border: 1px solid var(--rg-accent-cyan);
     font-weight: 700;
     padding: 8px 18px;
     border-radius: 6px;
@@ -417,6 +417,10 @@
     transition:
       opacity 0.15s,
       transform 0.1s;
+  }
+
+  :global([data-theme='light']) .btn-submit {
+    color: #ffffff;
   }
 
   .btn-submit:hover:not(:disabled) {

@@ -6,7 +6,8 @@
     "./scripts/stryker-dynamic-import-ignorer.mjs"
   ],
   "ignorers": [
-    "dynamicImport"
+    "dynamicImport",
+    "vueCompilerMacros"
   ],
   "reporters": [
     "html",
@@ -36,10 +37,16 @@
   "mutate": [
     "src/api/httpClient.ts",
     "src/composables/useTelemetryRingBuffer.ts",
+    "src/router/index.ts",
     "src/stores/useAuthStore.ts",
+    "src/stores/useLiveTelemetryStore.ts",
+    "src/stores/useNocEventsStore.ts",
     "src/stores/useWebFigStore.ts",
     "src/utils/security.ts",
+    "src/components/admin/RbacRoleMatrixPanel.vue",
+    "src/components/common/RgSafeModeBanner.vue",
     "src/components/inventory/VaultRevealModal.vue",
+    "src/components/network/UnifiedNetworkMap.vue",
     "!src/**/*.unit.ts",
     "!src/**/*.unit.tsx",
     "!src/**/*.spec.ts",

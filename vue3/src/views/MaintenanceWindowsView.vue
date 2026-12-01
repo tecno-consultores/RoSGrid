@@ -9,6 +9,7 @@
   import { useI18n } from '@/composables/useI18n';
   import { useManagedTimers } from '@/composables/useManagedTimers';
   import { canCancelMaintenanceWindow } from '@/router/rbacPolicy';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type { MaintenanceWindowItem } from '@/types';
 
   const authStore = useAuthStore();
@@ -211,10 +212,17 @@
     }
   }
 
-  async function cancelMaintenanceWindow(windowItem: MaintenanceWindowItem): Promise<void> {
-    if (!confirm(t('maintenance.confirm_cancel', { title: windowItem.title }))) {
-      return;
-    }
+  const pendingCancelWindow = ref<MaintenanceWindowItem | null>(null);
+  const isCancellingWindow = ref(false);
+
+  function cancelMaintenanceWindow(windowItem: MaintenanceWindowItem): void {
+    pendingCancelWindow.value = windowItem;
+  }
+
+  async function confirmCancelMaintenanceWindow(): Promise<void> {
+    const windowItem = pendingCancelWindow.value;
+    if (!windowItem) return;
+    isCancellingWindow.value = true;
 
     try {
       await http.post(`/api/v1/maintenance/windows/${windowItem.id}/cancel`);
@@ -224,6 +232,7 @@
         'maintenance.msg_cancelled',
         'Ventana de mantenimiento cancelada exitosamente.',
       );
+      pendingCancelWindow.value = null;
       setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
@@ -238,6 +247,9 @@
         error.response?.data?.detail ||
         error.message ||
         t('maintenance.err_cancel', 'Error al cancelar la ventana de mantenimiento.');
+      pendingCancelWindow.value = null;
+    } finally {
+      isCancellingWindow.value = false;
     }
   }
 
@@ -865,6 +877,20 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingCancelWindow)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="
+        pendingCancelWindow
+          ? t('maintenance.confirm_cancel', { title: pendingCancelWindow.title })
+          : ''
+      "
+      variant="warning"
+      :is-busy="isCancellingWindow"
+      @confirm="confirmCancelMaintenanceWindow"
+      @cancel="pendingCancelWindow = null"
+    />
   </div>
 </template>
 

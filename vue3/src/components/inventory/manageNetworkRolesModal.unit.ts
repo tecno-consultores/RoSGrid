@@ -133,7 +133,6 @@ describe('ManageNetworkRolesModal.vue — Personalización de Roles de Red', () 
     ];
     inventoryStore.networkRoles = [...inventoryStore.networkRoles, 'CUSTOM_TEST'];
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const deleteSpy = vi.spyOn(inventoryStore, 'deleteCustomRole').mockResolvedValueOnce();
 
     const wrapper = mount(ManageNetworkRolesModal, {
@@ -143,6 +142,8 @@ describe('ManageNetworkRolesModal.vue — Personalización de Roles de Red', () 
     const deleteBtn = wrapper.find('.btn-delete-role');
     expect(deleteBtn.exists()).toBe(true);
     await deleteBtn.trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-accept').trigger('click');
     await flushPromises();
 
     expect(deleteSpy).toHaveBeenCalledWith('CUSTOM_TEST');
@@ -160,7 +161,6 @@ describe('ManageNetworkRolesModal.vue — Personalización de Roles de Red', () 
     ];
     inventoryStore.networkRoles = [...inventoryStore.networkRoles, 'CUSTOM_TEST'];
 
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     const deleteSpy = vi.spyOn(inventoryStore, 'deleteCustomRole');
 
     const wrapper = mount(ManageNetworkRolesModal, {
@@ -169,8 +169,11 @@ describe('ManageNetworkRolesModal.vue — Personalización de Roles de Red', () 
 
     const deleteBtn = wrapper.find('.btn-delete-role');
     await deleteBtn.trigger('click');
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true);
+    await wrapper.find('.btn-confirm-cancel').trigger('click');
     await flushPromises();
 
     expect(deleteSpy).not.toHaveBeenCalled();
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
   });
 });

@@ -971,7 +971,7 @@ async def test_ola2_deep_branch_coverage_ssrf_safemode_governor_deps_and_webfig(
                 category="HTTP_ERROR",
             ),
             reported_by_username="op1",
-            reported_by_role="NOC_OPERATOR",
+            reported_by_role=SystemRoleEnum.SUPPORT_L2.value,
         )
         assert ui_err.buffered_count >= 1
     bad_siem_redis = MagicMock()

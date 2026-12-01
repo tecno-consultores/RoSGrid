@@ -11,6 +11,7 @@
   import { validateStigPassword } from '@/utils/passwordPolicy';
   import type { TenantItem } from '@/types';
   import { useAuthStore } from '@/stores/useAuthStore';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const TENANTS_CHANGED_EVENT = 'rosgrid:tenants-changed';
 
@@ -223,11 +224,17 @@
     }
   }
 
-  async function toggleSuspendTenant(tenant: TenantItem) {
-    const action = tenant.status === 'ACTIVE' ? 'suspender' : 'activar';
-    if (!confirm(`¿Estás seguro de que deseas ${action} la organización "${tenant.name}"?`)) {
-      return;
-    }
+  const pendingToggleTenant = ref<TenantItem | null>(null);
+  const isTogglingTenantStatus = ref(false);
+
+  function toggleSuspendTenant(tenant: TenantItem) {
+    pendingToggleTenant.value = tenant;
+  }
+
+  async function confirmToggleSuspendTenant() {
+    const tenant = pendingToggleTenant.value;
+    if (!tenant) return;
+    isTogglingTenantStatus.value = true;
 
     try {
       const newStatus = tenant.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
@@ -236,14 +243,20 @@
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(TENANTS_CHANGED_EVENT));
       }
-      successMessage.value = `Estado de "${tenant.name}" actualizado a ${newStatus}.`;
+      successMessage.value = t('tenants_mgmt.msg_status_updated', {
+        name: tenant.name,
+        status: newStatus,
+      });
+      pendingToggleTenant.value = null;
       setManagedTimeout(() => {
         successMessage.value = '';
       }, 4000);
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
-      errorMessage.value =
-        error.detail || error.message || 'Error al cambiar estado de la empresa.';
+      errorMessage.value = error.detail || error.message || t('tenants_mgmt.err_toggle_status');
+      pendingToggleTenant.value = null;
+    } finally {
+      isTogglingTenantStatus.value = false;
     }
   }
 
@@ -291,7 +304,7 @@
       }
 
       isCreateModalOpen.value = false;
-      successMessage.value = `Empresa "${newTenant.value.name}" creada exitosamente.`;
+      successMessage.value = t('tenants_mgmt.msg_tenant_created', { name: newTenant.value.name });
       // Reset form
       newTenant.value = {
         slug: '',
@@ -942,6 +955,26 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingToggleTenant)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="
+        pendingToggleTenant
+          ? t('tenants_mgmt.confirm_toggle_status', {
+              action:
+                pendingToggleTenant.status === 'ACTIVE'
+                  ? t('tenants_mgmt.action_suspend', 'suspender')
+                  : t('tenants_mgmt.action_activate', 'activar'),
+              name: pendingToggleTenant.name,
+            })
+          : ''
+      "
+      :variant="pendingToggleTenant?.status === 'ACTIVE' ? 'danger' : 'warning'"
+      :is-busy="isTogglingTenantStatus"
+      @confirm="confirmToggleSuspendTenant"
+      @cancel="pendingToggleTenant = null"
+    />
   </div>
 </template>
 

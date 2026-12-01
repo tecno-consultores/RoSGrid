@@ -168,4 +168,62 @@ describe('RgSafeModeBanner.vue — Dead Man Switch 60s Banner & Verificación en
     expect(alertBox.exists()).toBe(true);
     expect(alertBox.text()).toContain('Timeout al confirmar Safe Mode en RouterOS');
   });
+
+  it('cubre frontera <= 15s (15s vs 16s), isSafeModeBusy, rollback(false), fallo en verify y banner aislado de error', async () => {
+    const webFigStore = useWebFigStore();
+
+    // Frontera exacta: 16s NO activa warning; 15s SÍ activa warning y pulse-anim
+    webFigStore.isSafeModeActive = true;
+    webFigStore.safeModeCountdownSeconds = 16;
+    const wrapper = mount(RgSafeModeBanner);
+    expect(wrapper.find('.rg-safemode-banner--warning').exists()).toBe(false);
+    expect(wrapper.find('.pulse-anim').exists()).toBe(false);
+
+    webFigStore.safeModeCountdownSeconds = 15;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.rg-safemode-banner--warning').exists()).toBe(true);
+    expect(wrapper.find('.pulse-anim').exists()).toBe(true);
+
+    // Rollback pasa argumento booleano false explícito
+    const rollbackSpy = vi
+      .spyOn(webFigStore, 'rollbackSafeModeChanges')
+      .mockResolvedValue(undefined);
+    await wrapper.find('#btn-safemode-rollback').trigger('click');
+    expect(rollbackSpy).toHaveBeenCalledWith(false);
+
+    // Captura error en verifySafeModeOnRouter sin unhandled rejection y muestra texto sin latencia null
+    webFigStore.safeModeLiveVerified = true;
+    webFigStore.safeModeVerifyLatencyMs = null;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('#badge-safemode-verified').text()).not.toContain('ms');
+
+    const verifySpy = vi
+      .spyOn(webFigStore, 'verifySafeModeOnRouter')
+      .mockRejectedValueOnce(new Error('Verify failed'));
+    await wrapper.find('#btn-safemode-verify-live').trigger('click');
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+
+    // Estado busy deshabilita botones y cambia etiqueta del botón verificar
+    webFigStore.isSafeModeBusy = true;
+    await wrapper.vm.$nextTick();
+    expect((wrapper.find('#btn-safemode-verify-live').element as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((wrapper.find('#btn-safemode-rollback').element as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((wrapper.find('#btn-safemode-confirm').element as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(wrapper.find('#btn-safemode-verify-live').text()).toContain('Verificando');
+    webFigStore.isSafeModeBusy = false;
+
+    // Banner aislado de safeModeError cuando Safe Mode ya se desactivó
+    webFigStore.isSafeModeActive = false;
+    webFigStore.safeModeError = 'Error aislado tras rollback';
+    await wrapper.vm.$nextTick();
+    const isolatedAlert = wrapper.find('.rg-safemode-banner[role="alert"]');
+    expect(isolatedAlert.exists()).toBe(true);
+    expect(isolatedAlert.text()).toContain('Error aislado tras rollback');
+  });
 });

@@ -17,6 +17,7 @@
   import CsvOnboardingWizardModal from '@/components/inventory/CsvOnboardingWizardModal.vue';
   import VaultRevealModal from '@/components/inventory/VaultRevealModal.vue';
   import ManageNetworkRolesModal from '@/components/inventory/ManageNetworkRolesModal.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const router = useRouter();
   const inventoryStore = useInventoryStore();
@@ -330,68 +331,86 @@
     }
   }
 
-  async function handleDeleteRouter(targetRouter: RouterItem) {
-    if (!confirm(t('inventory.confirm_delete', { name: targetRouter.display_name }))) {
-      return;
+  type PendingInventoryConfirm =
+    | { kind: 'delete'; router: RouterItem }
+    | { kind: 'maintenance'; router: RouterItem; nextState: string; actionDesc: string };
+
+  const pendingInventoryConfirm = ref<PendingInventoryConfirm | null>(null);
+  const isInventoryConfirmBusy = ref(false);
+
+  const inventoryConfirmMessage = computed(() => {
+    const p = pendingInventoryConfirm.value;
+    if (!p) return '';
+    if (p.kind === 'delete') {
+      return t('inventory.confirm_delete', { name: p.router.display_name });
     }
-    actionMessage.value = '';
-    actionError.value = '';
-    try {
-      await http.delete(`/api/v1/inventory/routers/${targetRouter.id}`);
-      actionMessage.value = t('inventory.deleted_ok', { name: targetRouter.display_name });
-      await inventoryStore.fetchRouters();
-      setManagedTimeout(() => {
-        actionMessage.value = '';
-      }, 4000);
-    } catch (err: unknown) {
-      const error = err as { message?: string; detail?: string };
-      actionError.value = error.detail || error.message || 'Error al eliminar el router.';
-    }
+    return t('inventory.confirm_toggle_maintenance', {
+      action: p.actionDesc,
+      name: p.router.display_name,
+    });
+  });
+
+  function handleDeleteRouter(targetRouter: RouterItem) {
+    pendingInventoryConfirm.value = { kind: 'delete', router: targetRouter };
   }
 
-  async function toggleRouterMaintenance(item: RouterItem) {
+  function toggleRouterMaintenance(item: RouterItem) {
     const nextState = item.admin_state === 'MAINTENANCE' ? 'PRODUCTION' : 'MAINTENANCE';
     const actionDesc =
       nextState === 'MAINTENANCE'
         ? t('inventory.action_put_maintenance', 'poner en MANTENIMIENTO')
         : t('inventory.action_return_production', 'regresar a PRODUCCIÓN');
-    if (
-      !confirm(
-        t('inventory.confirm_toggle_maintenance', {
-          action: actionDesc,
-          name: item.display_name,
-        }),
-      )
-    ) {
-      return;
-    }
+    pendingInventoryConfirm.value = { kind: 'maintenance', router: item, nextState, actionDesc };
+  }
 
+  async function confirmInventoryAction() {
+    const p = pendingInventoryConfirm.value;
+    if (!p) return;
+    isInventoryConfirmBusy.value = true;
     actionMessage.value = '';
     actionError.value = '';
     try {
-      await http.put(`/api/v1/inventory/routers/${item.id}`, { admin_state: nextState });
-      item.admin_state = nextState as
-        'PRODUCTION' | 'MAINTENANCE' | 'PROVISIONING' | 'DECOMMISSIONED';
-      actionMessage.value = t('inventory.router_state_updated', {
-        name: item.display_name,
-        state: nextState,
-      });
-      await inventoryStore.fetchRouters();
-      setManagedTimeout(() => {
-        actionMessage.value = '';
-      }, 4000);
+      if (p.kind === 'delete') {
+        await http.delete(`/api/v1/inventory/routers/${p.router.id}`);
+        actionMessage.value = t('inventory.deleted_ok', { name: p.router.display_name });
+        await inventoryStore.fetchRouters();
+        setManagedTimeout(() => {
+          actionMessage.value = '';
+        }, 4000);
+      } else {
+        await http.put(`/api/v1/inventory/routers/${p.router.id}`, { admin_state: p.nextState });
+        p.router.admin_state = p.nextState as
+          'PRODUCTION' | 'MAINTENANCE' | 'PROVISIONING' | 'DECOMMISSIONED';
+        actionMessage.value = t('inventory.router_state_updated', {
+          name: p.router.display_name,
+          state: p.nextState,
+        });
+        await inventoryStore.fetchRouters();
+        setManagedTimeout(() => {
+          actionMessage.value = '';
+        }, 4000);
+      }
+      pendingInventoryConfirm.value = null;
     } catch (err: unknown) {
       const e = err as { detail?: string; message?: string };
-      actionError.value =
-        e.detail || e.message || 'Error al actualizar el estado administrativo del router.';
-      setManagedTimeout(() => {
-        actionError.value = '';
-      }, 4000);
+      const fallbackError =
+        p.kind === 'delete'
+          ? 'Error al eliminar el router.'
+          : 'Error al actualizar el estado administrativo del router.';
+      actionError.value = e.detail || e.message || fallbackError;
+      pendingInventoryConfirm.value = null;
+      if (p.kind !== 'delete') {
+        setManagedTimeout(() => {
+          actionError.value = '';
+        }, 4000);
+      }
+    } finally {
+      isInventoryConfirmBusy.value = false;
     }
   }
 
   function handleCsvImported(count: number) {
-    actionMessage.value = `Se importaron ${count} routers correctamente. Sincronizando inventario...`;
+    actionMessage.value = t('inventory.msg_csv_imported', { count });
     inventoryStore.fetchRouters();
     inventoryStore.fetchNetworkRoles();
     setManagedTimeout(() => {
@@ -870,6 +889,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingInventoryConfirm)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="inventoryConfirmMessage"
+      :variant="pendingInventoryConfirm?.kind === 'delete' ? 'danger' : 'warning'"
+      :is-busy="isInventoryConfirmBusy"
+      @confirm="confirmInventoryAction"
+      @cancel="pendingInventoryConfirm = null"
+    />
   </div>
 </template>
 

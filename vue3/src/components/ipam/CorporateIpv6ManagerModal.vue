@@ -11,9 +11,12 @@
 
   const emit = defineEmits<{
     (e: 'close'): void;
+    (e: 'assigned', message: string): void;
   }>();
 
   const ipamStore = useIpamStore();
+  const errorMessage = ref('');
+  const statusMessage = ref('');
 
   const corpForm = ref({
     clientName: '',
@@ -172,6 +175,8 @@
 
   async function handleAssignCorporatePrefix() {
     if (!corpForm.value.clientName.trim() || !calculatedPrefixPreview.value) return;
+    errorMessage.value = '';
+    statusMessage.value = '';
 
     try {
       const targetSupernetId = corpForm.value.baseSupernetId;
@@ -191,7 +196,11 @@
           dns: corpForm.value.reverseDnsNs,
         }),
       });
-      alert(t('ipam.corp_ipv6_modal.msg_assigned', { prefix: calculatedPrefixPreview.value }));
+      const assignedMsg = t('ipam.corp_ipv6_modal.msg_assigned', {
+        prefix: calculatedPrefixPreview.value,
+      });
+      statusMessage.value = assignedMsg;
+      emit('assigned', assignedMsg);
       emit('close');
     } catch (rawErr: unknown) {
       const err = rawErr as {
@@ -200,12 +209,11 @@
         status?: number;
         response?: { status?: number; data?: { detail?: string; message?: string } };
       };
-      alert(
+      errorMessage.value =
         err?.detail ||
-          err?.response?.data?.detail ||
-          err?.message ||
-          t('ipam.corp_ipv6_modal.err_assign'),
-      );
+        err?.response?.data?.detail ||
+        err?.message ||
+        t('ipam.corp_ipv6_modal.err_assign');
     }
   }
 
@@ -244,6 +252,22 @@
       </header>
 
       <form class="modal-body" @submit.prevent="handleAssignCorporatePrefix">
+        <div
+          v-if="errorMessage"
+          class="alert-banner alert-banner--error"
+          role="alert"
+          aria-live="assertive"
+        >
+          ⚠️ {{ errorMessage }}
+        </div>
+        <div
+          v-if="statusMessage"
+          class="alert-banner alert-banner--success"
+          role="status"
+          aria-live="polite"
+        >
+          ✓ {{ statusMessage }}
+        </div>
         <div class="info-banner">
           {{ t('ipam.corp_ipv6_modal.info_banner_pre') }}<strong>/48</strong>, <strong>/52</strong>
           {{ t('common.or') }} <strong>/56</strong>{{ t('ipam.corp_ipv6_modal.info_banner_post') }}
@@ -356,6 +380,25 @@
     border-radius: 4px;
     font-size: 0.8rem;
     margin-bottom: 1rem;
+  }
+
+  .alert-banner {
+    padding: 0.65rem 0.85rem;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .alert-banner--error {
+    background: var(--rg-status-critical-bg);
+    border: 1px solid var(--rg-status-critical);
+    color: var(--rg-status-critical-text);
+  }
+
+  .alert-banner--success {
+    background: var(--rg-status-online-bg);
+    border: 1px solid var(--rg-status-online);
+    color: var(--rg-status-online-text);
   }
 
   .preview-box {

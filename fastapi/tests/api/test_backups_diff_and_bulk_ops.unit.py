@@ -50,7 +50,7 @@ from src.models.operations import (
 # ============================================================================
 
 
-def test_clean_rsc_export_comments() -> None:
+def test_clean_rsc_export_comments_backups() -> None:
     raw = """# oct/15/2026 12:00:00 by RouterOS 7.16.1
 # software id = 1234
 /interface ethernet
@@ -245,22 +245,30 @@ def test_verify_single_audit_hash() -> None:
     from src.core.audit import compute_audit_record_hash
     from src.models.operations import AuditLog
 
+    tenant_id = uuid.uuid4()
     prev_hash = "0" * 64
     payload: dict[str, Any] = {
-        "timestamp_utc": "2026-10-15T12:00:00+00:00",
+        "tenant_id": str(tenant_id),
         "actor_user_id": None,
         "actor_username": "admin",
+        "actor_role": SystemRoleEnum.TENANT_ADMIN.value,
+        "actor_ip": "127.0.0.1",
         "event_category": "INVENTORY",
         "event_action": "ROUTER_CREATED",
         "router_id": None,
+        "ros_rest_method": None,
+        "ros_rest_endpoint": None,
+        "idempotency_key": None,
         "status_code": 201,
+        "error_message": None,
         "before_state": None,
         "after_state": {"name": "R1"},
+        "seq_num": 1,
     }
     rec_hash = compute_audit_record_hash(prev_hash, payload)
 
     log = AuditLog(
-        tenant_id=uuid.uuid4(),
+        tenant_id=tenant_id,
         actor_username="admin",
         actor_role=SystemRoleEnum.TENANT_ADMIN,
         actor_ip="127.0.0.1",
@@ -269,12 +277,14 @@ def test_verify_single_audit_hash() -> None:
         status_code=201,
         before_state=None,
         after_state={"name": "R1"},
+        seq_num=1,
         prev_record_hash=prev_hash,
         record_sha256_hash=rec_hash,
     )
-    with patch("src.api.v1.audit.compute_audit_record_hash", return_value=rec_hash):
-        assert _verify_single_audit_record(log, prev_hash) is True
-        assert _verify_single_audit_record(log, "different_prev") is False
+    assert _verify_single_audit_record(log, prev_hash) is True
+    assert _verify_single_audit_record(log, "different_prev") is False
+    log.after_state = {"name": "TAMPERED"}
+    assert _verify_single_audit_record(log, prev_hash) is False
 
 
 # ============================================================================

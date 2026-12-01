@@ -5,6 +5,7 @@
   import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
   import { useInventoryStore } from '@/stores/useInventoryStore';
   import { useI18n } from '@/composables/useI18n';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   const { t } = useI18n();
 
@@ -97,10 +98,15 @@
     }
   }
 
-  async function handleDeleteRole(roleName: string) {
-    if (!confirm(t('inventory.network_roles_modal.confirm_delete', { name: roleName }))) {
-      return;
-    }
+  const pendingDeleteRole = ref<string | null>(null);
+
+  function handleDeleteRole(roleName: string) {
+    pendingDeleteRole.value = roleName;
+  }
+
+  async function confirmDeleteRole() {
+    const roleName = pendingDeleteRole.value;
+    if (!roleName) return;
 
     errorMessage.value = '';
     successMessage.value = '';
@@ -109,6 +115,7 @@
       isSubmitting.value = true;
       await inventoryStore.deleteCustomRole(roleName);
       successMessage.value = t('inventory.network_roles_modal.msg_deleted', { name: roleName });
+      pendingDeleteRole.value = null;
     } catch (rawErr: unknown) {
       const err = rawErr as {
         detail?: string;
@@ -121,6 +128,7 @@
         err?.response?.data?.detail ||
         err?.message ||
         t('inventory.network_roles_modal.err_delete');
+      pendingDeleteRole.value = null;
     } finally {
       isSubmitting.value = false;
     }
@@ -309,6 +317,20 @@
         </button>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteRole)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="
+        pendingDeleteRole
+          ? t('inventory.network_roles_modal.confirm_delete', { name: pendingDeleteRole })
+          : ''
+      "
+      variant="danger"
+      :is-busy="isSubmitting"
+      @confirm="confirmDeleteRole"
+      @cancel="pendingDeleteRole = null"
+    />
   </div>
 </template>
 

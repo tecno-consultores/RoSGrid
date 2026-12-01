@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Makefile canónico para desarrollo local, automatización y gobernanza Level-11X
 
-.PHONY: help audit test test-backend test-frontend qa-lint qa-unit qa-mutation qa-integration qa-api-e2e qa-ui qa-ui-smoke qa-e2e-real qa-bats smoke-fleet lint certify graphify map build build-local release clean
+.PHONY: help audit test test-backend test-frontend qa-lint qa-unit qa-mutation qa-integration qa-api-e2e qa-ui qa-ui-smoke qa-e2e-real qa-bats smoke-fleet lint certify diff-coverage blast-radius blast-select release-gate graphify map build build-local release clean
 
 help:
 	@echo "Comandos canónicos de desarrollo y gobernanza para RoSGrid:"
@@ -22,6 +22,10 @@ help:
 	@echo "  make lint           - Ejecuta linters y chequeo de tipos (ruff, mypy, vue-tsc, eslint)"
 	@echo "  make qa-lint        - Alias QA-11X de make lint"
 	@echo "  make certify        - Ejecuta el gate de certificación 11X (.agents/scripts/certify_task_completion.sh)"
+	@echo "  make diff-coverage  - Audita cobertura diferencial (verify_diff_coverage.py) en Docker"
+	@echo "  make blast-radius   - Inspecciona radio de impacto AST / señales Git (inspect_blast_radius.py) en Docker"
+	@echo "  make blast-select   - Selecciona suites QA por radio de impacto AST (select_tests_by_blast_radius.py) en Docker"
+	@echo "  make release-gate   - Evalúa compuerta multi-señal de preparación de release (release_readiness_gate.py) en Docker"
 	@echo "  make graphify       - Extrae y actualiza los grafos AST de Graphify (Backend y Frontend en Docker)"
 	@echo "  make map            - Abre los mapas interactivos AST de arquitectura en el navegador"
 	@echo "  make build-local    - Construye imágenes locales de prueba (sinfallas/rosgrid-*:local-test)"
@@ -86,6 +90,22 @@ qa-lint: lint
 
 certify:
 	@./.agents/scripts/certify_task_completion.sh
+
+diff-coverage:
+	@echo "📏 [Diff Coverage] Verificando cobertura diferencial QA 11X en Docker..."
+	@docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$(CURDIR):/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 python3 .agents/scripts/verify_diff_coverage.py --workspace /workspace $(DIFF_COV_ARGS)
+
+blast-radius:
+	@echo "🕸️ [Blast Radius] Calculando radio de impacto AST Graphify en Docker..."
+	@docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$(CURDIR):/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 python3 .agents/scripts/inspect_blast_radius.py $(if $(QUERY),$(QUERY),--git-signals) --workspace /workspace --allow-missing
+
+blast-select:
+	@echo "🎯 [Blast Select] Seleccionando suites QA según radio de impacto AST en Docker..."
+	@docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$(CURDIR):/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 python3 .agents/scripts/select_tests_by_blast_radius.py --base-ref "$(or $(BASE_REF),HEAD~1)" $(BLAST_SELECT_ARGS)
+
+release-gate:
+	@echo "🚦 [Release Gate] Evaluando compuerta multi-señal de release (dry-run) en Docker..."
+	@docker run --rm --restart=no --network none --security-opt=no-new-privileges:true -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$(CURDIR):/workspace:ro" -w /workspace sinfallas/base-python-uv:3.15 sh -ec 'python3 .agents/scripts/release_readiness_gate.py --workspace-root /workspace --dry-run && python3 .agents/scripts/generate_pr_verdict.py --help >/dev/null'
 
 graphify:
 	@./scripts/actualizar-grafos-graphify.sh

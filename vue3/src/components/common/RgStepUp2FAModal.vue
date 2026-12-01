@@ -4,6 +4,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
   import { useI18n } from '@/composables/useI18n';
+  import { useManagedTimers } from '@/composables/useManagedTimers';
 
   const props = withDefaults(
     defineProps<{
@@ -30,6 +31,7 @@
   }>();
 
   const { t } = useI18n();
+  const { setManagedTimeout } = useManagedTimers();
 
   const effectiveTitle = computed(
     () => props.title || t('stepup_2fa.default_title', 'Autenticación Step-Up Requerida'),
@@ -111,7 +113,7 @@
     if (props.revealedSecret && typeof navigator !== 'undefined' && navigator.clipboard) {
       await navigator.clipboard.writeText(props.revealedSecret);
       isCopied.value = true;
-      setTimeout(() => {
+      setManagedTimeout(() => {
         isCopied.value = false;
       }, 2000);
     }

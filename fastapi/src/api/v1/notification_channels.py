@@ -105,7 +105,8 @@ def _decrypt_channel_config(tenant_id: uuid.UUID, ch: NotificationChannel) -> di
 def _build_safe_config_summary(tenant_id: uuid.UUID, ch: NotificationChannel) -> dict[str, Any]:
     try:
         conf = _decrypt_channel_config(tenant_id, ch)
-    except Exception:
+    except Exception as exc:
+        logger.debug("No se pudo descifrar configuración del canal %s: %s", getattr(ch, "id", "?"), type(exc).__name__)
         return {}
 
     ch_type = ch.channel_type.value if hasattr(ch.channel_type, "value") else str(ch.channel_type)
@@ -271,7 +272,8 @@ async def update_channel(
     if payload.config is not None:
         try:
             existing_conf = _decrypt_channel_config(tenant_id, channel)
-        except Exception:
+        except Exception as exc:
+            logger.debug("No se pudo descifrar configuración previa del canal %s: %s", channel.id, type(exc).__name__)
             existing_conf = {}
 
         new_conf = dict(payload.config)

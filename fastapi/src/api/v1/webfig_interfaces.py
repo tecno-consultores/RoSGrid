@@ -1499,7 +1499,8 @@ async def list_wifi_registrations(
             return await cached_mikrotik_get(
                 redis, tenant_id, router_id, "/interface/wifi/registration-table", client, refresh
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Fallback /interface/wireless/registration-table para router %s: %s", router_id, exc)
             return await cached_mikrotik_get(
                 redis, tenant_id, router_id, "/interface/wireless/registration-table", client, refresh
             )

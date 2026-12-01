@@ -7,6 +7,7 @@
   import { ref, onBeforeUnmount, onMounted, computed } from 'vue';
   import { http } from '@/api/httpClient';
   import { useI18n } from '@/composables/useI18n';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
   import type {
     AlertChannelType,
     NotificationChannelItem,
@@ -15,6 +16,8 @@
   } from '@/types';
 
   const { t } = useI18n();
+  const pendingDeleteChannel = ref<NotificationChannelItem | null>(null);
+  const isDeletingChannel = ref(false);
 
   const channels = ref<NotificationChannelItem[]>([]);
   const isLoading = ref<boolean>(false);
@@ -257,7 +260,7 @@
           subscribed_events: formSubscribedEvents.value,
           config,
         });
-        successMessage.value = `Canal "${formName.value}" actualizado con éxito.`;
+        successMessage.value = t('notifications_channels.msg_updated', { name: formName.value });
       } else {
         const payload: NotificationChannelCreateRequest = {
           name: formName.value.trim(),
@@ -267,7 +270,7 @@
           config,
         };
         await http.post('/api/v1/operations/notification-channels', payload);
-        successMessage.value = `Canal "${formName.value}" creado y cifrado con éxito.`;
+        successMessage.value = t('notifications_channels.msg_created', { name: formName.value });
       }
       closeCreateModal();
       await fetchChannels();
@@ -286,7 +289,9 @@
         is_enabled: !ch.is_enabled,
       });
       ch.is_enabled = !ch.is_enabled;
-      successMessage.value = `Canal "${ch.name}" ${ch.is_enabled ? 'activado' : 'desactivado'}.`;
+      successMessage.value = ch.is_enabled
+        ? t('notifications_channels.msg_activated', { name: ch.name })
+        : t('notifications_channels.msg_deactivated', { name: ch.name });
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
       errorMessage.value =
@@ -296,13 +301,18 @@
     }
   }
 
-  async function handleDeleteChannel(ch: NotificationChannelItem) {
-    if (!confirm(t('notifications_channels.confirm_delete', { name: ch.name }))) {
-      return;
-    }
+  function handleDeleteChannel(ch: NotificationChannelItem) {
+    pendingDeleteChannel.value = ch;
+  }
+
+  async function confirmDeleteChannel() {
+    const ch = pendingDeleteChannel.value;
+    if (!ch) return;
+    isDeletingChannel.value = true;
     try {
       await http.delete(`/api/v1/operations/notification-channels/${ch.id}`);
-      successMessage.value = `Canal "${ch.name}" eliminado correctamente.`;
+      successMessage.value = t('notifications_channels.msg_deleted', { name: ch.name });
+      pendingDeleteChannel.value = null;
       await fetchChannels();
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
@@ -310,6 +320,9 @@
         error.detail ||
         error.message ||
         t('notifications_channels.err_delete', 'Error al eliminar el canal.');
+      pendingDeleteChannel.value = null;
+    } finally {
+      isDeletingChannel.value = false;
     }
   }
 
@@ -955,6 +968,20 @@
         </footer>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingDeleteChannel)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="
+        pendingDeleteChannel
+          ? t('notifications_channels.confirm_delete', { name: pendingDeleteChannel.name })
+          : ''
+      "
+      variant="danger"
+      :is-busy="isDeletingChannel"
+      @confirm="confirmDeleteChannel"
+      @cancel="pendingDeleteChannel = null"
+    />
   </div>
 </template>
 

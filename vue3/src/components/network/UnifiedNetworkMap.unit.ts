@@ -99,19 +99,41 @@ const mockSubscribers: SubscriberDeviceItem[] = [
   },
 ];
 
+const origMarkerFn = L.marker.bind(L);
+const origPolylineFn = L.polyline.bind(L);
+
 describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 23.25)', () => {
   let pinia: ReturnType<typeof createPinia>;
+  let createdMarkers: Array<{ coords: L.LatLngExpression; marker: L.Marker; html: string }>;
+  let createdPolylines: L.Polyline[];
 
   beforeEach(() => {
     globalThis.localStorage?.clear?.();
     vi.restoreAllMocks();
     pinia = createPinia();
     setActivePinia(pinia);
+    createdMarkers = [];
+    createdPolylines = [];
 
     // Mock seguro de headless y Leaflet
     Object.defineProperty(navigator, 'webdriver', {
       value: false,
       configurable: true,
+    });
+
+    vi.spyOn(L, 'marker').mockImplementation((coords, opts) => {
+      const m = origMarkerFn(coords, opts);
+      const html = String(
+        (opts?.icon as { options?: { html?: string } } | undefined)?.options?.html || '',
+      );
+      createdMarkers.push({ coords, marker: m, html });
+      return m;
+    });
+
+    vi.spyOn(L, 'polyline').mockImplementation((latlngs, opts) => {
+      const p = origPolylineFn(latlngs, opts);
+      createdPolylines.push(p);
+      return p;
     });
 
     vi.spyOn(L, 'map').mockReturnValue({
@@ -121,6 +143,14 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       flyTo: vi.fn(),
       remove: vi.fn(),
       on: vi.fn(),
+      latLngToLayerPoint: vi.fn((latlng: L.LatLngExpression) => {
+        const ll = L.latLng(latlng);
+        return L.point(ll.lng * 10000, -ll.lat * 10000);
+      }),
+      layerPointToLatLng: vi.fn((pt: L.PointExpression) => {
+        const p = L.point(pt);
+        return L.latLng(-p.y / 10000, p.x / 10000);
+      }),
     } as unknown as L.Map);
 
     vi.spyOn(L, 'layerGroup').mockReturnValue({
@@ -339,9 +369,13 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       },
     });
 
-    // Simular selección de router en el componente
-    (wrapper.vm as unknown as { activeRouter: RouterItem }).activeRouter = mockRouters[0];
-    await wrapper.vm.$nextTick();
+    // Habilitar capa de routers en modo subscribers y simular clic real sobre CCR2004-Core-NOC
+    await wrapper.find('.btn-layer-routers').trigger('click');
+    await flushPromises();
+    const coreMarker = createdMarkers.find((m) => m.html.includes('CCR2004-Core-NOC'));
+    expect(coreMarker).toBeDefined();
+    coreMarker!.marker.fire('click');
+    await flushPromises();
 
     expect(wrapper.find('.router-detail-card').exists()).toBe(true);
     expect(wrapper.find('.rbac-restricted-box').exists()).toBe(true);
@@ -378,9 +412,12 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       },
     });
 
-    // Simular selección de router
-    (wrapper.vm as unknown as { activeRouter: RouterItem }).activeRouter = mockRouters[0];
-    await wrapper.vm.$nextTick();
+    await wrapper.find('.btn-layer-routers').trigger('click');
+    await flushPromises();
+    const coreMarker = createdMarkers.find((m) => m.html.includes('CCR2004-Core-NOC'));
+    expect(coreMarker).toBeDefined();
+    coreMarker!.marker.fire('click');
+    await flushPromises();
 
     expect(wrapper.find('.router-detail-card').exists()).toBe(true);
     expect(wrapper.find('.btn-open-webfig').exists()).toBe(true);
@@ -407,9 +444,12 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       },
     });
 
-    // Simular selección de router
-    (wrapper.vm as unknown as { activeRouter: RouterItem }).activeRouter = mockRouters[0];
-    await wrapper.vm.$nextTick();
+    await wrapper.find('.btn-layer-routers').trigger('click');
+    await flushPromises();
+    const coreMarker = createdMarkers.find((m) => m.html.includes('CCR2004-Core-NOC'));
+    expect(coreMarker).toBeDefined();
+    coreMarker!.marker.fire('click');
+    await flushPromises();
 
     expect(wrapper.find('.router-detail-card').exists()).toBe(true);
     // El botón de WebFig NUNCA debe existir en el DOM
@@ -492,21 +532,19 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
         stubs: { RouterLink: true },
       },
     });
+    await flushPromises();
 
-    const vm = wrapper.vm as unknown as {
-      buildLocationGroups: (
-        r: RouterItem[],
-      ) => Array<{ lat: number; lng: number; routers: RouterItem[] }>;
-      activeLocationGroup: { lat: number; lng: number; routers: RouterItem[] } | null;
-    };
+    // Simular activación del grupo al hacer clic en el pin múltiple agrupado de Leaflet
+    const groupMarker = createdMarkers.find((m) => m.html.includes('rg-map-pin--multi'));
+    expect(groupMarker).toBeDefined();
+    groupMarker!.marker.fire('click');
+    await flushPromises();
 
-    const groups = vm.buildLocationGroups(guacaraRouters);
-    expect(groups.length).toBe(1);
-    expect(groups[0].routers.length).toBe(5);
-
-    // Simular activación del grupo al hacer click en el pin múltiple
-    vm.activeLocationGroup = groups[0];
-    await wrapper.vm.$nextTick();
+    // Verifica que spiderfyGroup generó los 5 marcadores individuales alrededor del sitio
+    const spiderMarkers = createdMarkers.filter(
+      (m) => m.html.includes('pin-router-label') && !m.html.includes('rg-map-pin--multi'),
+    );
+    expect(spiderMarkers).toHaveLength(5);
 
     const groupCard = wrapper.find('.location-group-card');
     expect(groupCard.exists()).toBe(true);
@@ -522,9 +560,8 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     expect(selectBtns.length).toBe(5);
     await selectBtns[2].trigger('click'); // r4
 
-    expect(wrapper.emitted('select-router')).toBeTruthy();
-    expect(wrapper.emitted('select-router')?.[0]).toEqual(['r4']);
-    expect(vm.activeLocationGroup).toBeNull();
+    expect(wrapper.emitted('select-router')).toContainEqual(['r4']);
+    expect(wrapper.find('.location-group-card').exists()).toBe(false);
   });
 
   it('renderiza la leyenda de simbología geométrica (● Routers, ■ Cajas NAP, ▲ Clientes) en los botones de capa (Hito 28.19)', () => {
@@ -553,55 +590,88 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     expect(subBtn.find('.shape-legend--triangle').text()).toBe('▲');
   });
 
-  it('resuelve coordenadas de respaldo desde la Caja NAP o Router para abonados sin GPS (Hito 28.19)', () => {
-    const wrapper = mount(UnifiedNetworkMap, {
-      props: {
-        routers: mockRouters,
-        opticalBoxes: mockBoxes,
-        subscribers: mockSubscribers,
-      },
-      global: {
-        plugins: [pinia],
-        stubs: { RouterLink: true },
-      },
-    });
+  it('resuelve coordenadas de respaldo desde la Caja NAP o Router para abonados sin GPS y aplica colores operativos (Hito 28.19)', async () => {
+    const authStore = useAuthStore();
+    authStore.tenantFeatures = { isp_module_enabled: true };
 
-    const vm = wrapper.vm as unknown as {
-      resolveSubscriberBaseCoords: (s: SubscriberDeviceItem) => [number, number] | null;
-      getSubscriberColor: (s: SubscriberDeviceItem) => string;
-    };
-
-    // Caso 1: Abonado con coordenadas explícitas
-    const coords1 = vm.resolveSubscriberBaseCoords(mockSubscribers[0]);
-    expect(coords1).toEqual([10.4715, -66.9115]);
-
-    // Caso 2: Abonado sin coordenadas, hereda de su optical_box_id
     const subWithoutGps: SubscriberDeviceItem = {
       ...mockSubscribers[0],
+      id: 'sub-no-gps-box',
+      endpoint_identifier: 'CLI-BOX-ONLY',
       latitude: undefined,
       longitude: undefined,
       optical_box_id: 'box-1',
     };
-    const coords2 = vm.resolveSubscriberBaseCoords(subWithoutGps);
-    expect(coords2).toEqual([10.471, -66.911]); // Coordenadas de mockBoxes[0]
-
-    // Caso 3: Abonado sin coordenadas ni caja, hereda de su router_id
     const subWithRouterOnly: SubscriberDeviceItem = {
-      ...mockSubscribers[0],
+      ...mockSubscribers[1],
+      id: 'sub-no-gps-router',
+      endpoint_identifier: 'CLI-ROUTER-ONLY',
       latitude: undefined,
       longitude: undefined,
       optical_box_id: undefined,
       optical_box: undefined,
       router_id: 'r-core-1',
     };
-    const coords3 = vm.resolveSubscriberBaseCoords(subWithRouterOnly);
-    expect(coords3).toEqual([10.4806, -66.9036]); // Coordenadas de mockRouters[0]
+    const degradedSub: SubscriberDeviceItem = {
+      ...mockSubscribers[1],
+      id: 'sub-degraded',
+      endpoint_identifier: 'CLI-DEGRADED',
+      latitude: 10.485,
+      longitude: -66.909,
+      ping_latency_ms: 55,
+    };
 
-    // Colores según estado operativo:
-    expect(vm.getSubscriberColor(mockSubscribers[0])).toBe('#EF4444'); // OFFLINE -> Rojo
-    expect(vm.getSubscriberColor(mockSubscribers[1])).toBe('#10B981'); // ONLINE -> Verde Esmeralda
-    const degradedSub: SubscriberDeviceItem = { ...mockSubscribers[1], ping_latency_ms: 55 };
-    expect(vm.getSubscriberColor(degradedSub)).toBe('#F59E0B'); // Latencia >= 40ms -> Naranja
+    const wrapper = mount(UnifiedNetworkMap, {
+      props: {
+        mode: 'subscribers',
+        routers: mockRouters,
+        opticalBoxes: mockBoxes,
+        subscribers: [
+          mockSubscribers[0],
+          mockSubscribers[1],
+          subWithoutGps,
+          subWithRouterOnly,
+          degradedSub,
+        ],
+      },
+      global: {
+        plugins: [pinia],
+        stubs: { RouterLink: true },
+      },
+    });
+    await flushPromises();
+
+    // Caso 1: Abonado con coordenadas explícitas y OFFLINE (#EF4444)
+    const mOffline = createdMarkers.find((m) => m.html.includes('CLI-1001-FTTH'));
+    expect(mOffline).toBeDefined();
+    expect(mOffline!.coords).toEqual([10.4715, -66.9115]);
+    expect(mOffline!.html).toContain('#EF4444');
+
+    // Caso 2: Abonado ONLINE (#10B981)
+    const mOnline = createdMarkers.find((m) => m.html.includes('CLI-1002-CORP'));
+    expect(mOnline).toBeDefined();
+    expect(mOnline!.html).toContain('#10B981');
+
+    // Caso 3: Abonado sin GPS hereda de optical_box_id (box-1 -> 10.471, -66.911)
+    const mBoxFallback = createdMarkers.find((m) => m.html.includes('CLI-BOX-ONLY'));
+    expect(mBoxFallback).toBeDefined();
+    expect(Array.isArray(mBoxFallback!.coords)).toBe(true);
+    const [boxLat, boxLng] = mBoxFallback!.coords as [number, number];
+    expect(Math.abs(boxLat - 10.471)).toBeLessThan(0.001);
+    expect(Math.abs(boxLng - -66.911)).toBeLessThan(0.001);
+
+    // Caso 4: Abonado sin GPS ni caja hereda de router_id (r-core-1 -> 10.4806, -66.9036)
+    const mRouterFallback = createdMarkers.find((m) => m.html.includes('CLI-ROUTER-ONLY'));
+    expect(mRouterFallback).toBeDefined();
+    const [rLat, rLng] = mRouterFallback!.coords as [number, number];
+    expect(Math.abs(rLat - 10.4806)).toBeLessThan(0.001);
+    expect(Math.abs(rLng - -66.9036)).toBeLessThan(0.001);
+
+    // Caso 5: Latencia >= 40ms -> Naranja (#F59E0B)
+    const mDegraded = createdMarkers.find((m) => m.html.includes('CLI-DEGRADED'));
+    expect(mDegraded).toBeDefined();
+    expect(mDegraded!.html).toContain('#F59E0B');
+    wrapper.unmount();
   });
 
   it('excluye equipos con admin_state === MAINTENANCE de la alerta RCA e incluye opción MAINTENANCE en filtro', async () => {
@@ -622,7 +692,8 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
 
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
-        routers: [mockRouters[0], maintenanceRouter], // mockRouters[0] is reachable, maintenanceRouter is in MAINTENANCE
+        // mockRouters[0] es alcanzable, maintenanceRouter está en MAINTENANCE
+        routers: [mockRouters[0], maintenanceRouter],
         opticalBoxes: [],
         subscribers: [],
       },
@@ -633,7 +704,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     });
 
     // La alerta RCA no debe activarse porque el router inalcanzable está bajo mantenimiento programado
-    expect(wrapper.find('.rca-alert-banner').exists()).toBe(false);
+    expect(wrapper.find('.rca-header-alert-strip').exists()).toBe(false);
 
     // Debe contener la opción MAINTENANCE en el selector
     const options = wrapper.findAll('.rg-select-filter option');
@@ -699,6 +770,9 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
   });
 
   it('despliega la tarjeta de detalle l2-edge-detail-card al seleccionar un enlace L2', async () => {
+    const authStore = useAuthStore();
+    authStore.tenantFeatures = { l2_topology_enabled: true };
+
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
         mode: 'wallboard',
@@ -711,21 +785,11 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
         stubs: { RouterLink: true },
       },
     });
+    await flushPromises();
 
-    const vm = wrapper.vm as unknown as { activeL2Edge: unknown };
-    vm.activeL2Edge = {
-      id: 'edge-1',
-      source_router_id: 'r-core-1',
-      source_interface: 'ether1',
-      target_router_id: 'r-pop-2',
-      target_interface: 'ether1',
-      link_speed: '1Gbps',
-      is_poe_delivering: true,
-      poe_power_watts: 18.5,
-      protocol: 'LLDP',
-    };
-
-    await wrapper.vm.$nextTick();
+    expect(createdPolylines.length).toBeGreaterThan(0);
+    createdPolylines[0].fire('click');
+    await flushPromises();
 
     const edgeCard = wrapper.find('.l2-edge-detail-card');
     expect(edgeCard.exists()).toBe(true);
@@ -737,7 +801,7 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
     const btnClose = edgeCard.find('.btn-close-card');
     expect(btnClose.exists()).toBe(true);
     await btnClose.trigger('click');
-    expect(vm.activeL2Edge).toBeNull();
+    expect(wrapper.find('.l2-edge-detail-card').exists()).toBe(false);
   });
 
   it('ejecuta fitMapToActiveNodes automáticamente al cargar nodos y al pulsar #btn-map-fit-bounds', async () => {
@@ -913,23 +977,23 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       },
     });
 
-    await wrapper.vm.$nextTick();
-
-    (
-      wrapper.vm as unknown as { fitMapToActiveNodes: (force?: boolean) => void }
-    ).fitMapToActiveNodes(true);
+    await wrapper.find('#btn-map-fit-bounds').trigger('click');
+    await flushPromises();
     expect(mockMapInstance.setView).toHaveBeenCalledWith([10.25, -67.6], expect.any(Number));
 
     authStore.tenantFeatures = {
       hq_latitude: 10.4806,
       hq_longitude: -66.9036,
     };
-    await wrapper.vm.$nextTick();
+    await flushPromises();
 
     expect(mockMapInstance.setView).toHaveBeenCalledWith([10.4806, -66.9036], expect.any(Number));
   });
 
   it('posiciona .unified-detail-drawer a la izquierda (.unified-detail-drawer--wallboard) en modo wallboard para no solapar el HUD de eventos (Spec 110)', async () => {
+    const authStore = useAuthStore();
+    authStore.tenantFeatures = { l2_topology_enabled: true };
+
     const wrapper = mount(UnifiedNetworkMap, {
       props: {
         mode: 'wallboard',
@@ -943,20 +1007,15 @@ describe('UnifiedNetworkMap.vue — Mapa de Red Unificado & Gobierno RCA (Hito 2
       },
     });
 
-    await wrapper.vm.$nextTick();
+    await flushPromises();
 
     // Sin elemento activo, el drawer no existe
     expect(wrapper.find('.unified-detail-drawer').exists()).toBe(false);
 
-    // Activamos un enlace L2 para abrir el drawer
-    (wrapper.vm as unknown as { activeL2Edge: Record<string, unknown> | null }).activeL2Edge = {
-      source_router_id: 'r1',
-      source_interface: 'ether1',
-      target_router_id: 'r2',
-      target_interface: 'ether2',
-      protocol: 'LLDP',
-    };
-    await wrapper.vm.$nextTick();
+    // Activamos un enlace L2 haciendo clic sobre la polilínea Leaflet
+    expect(createdPolylines.length).toBeGreaterThan(0);
+    createdPolylines[0].fire('click');
+    await flushPromises();
 
     const drawer = wrapper.find('.unified-detail-drawer');
     expect(drawer.exists()).toBe(true);

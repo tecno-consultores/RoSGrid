@@ -2,8 +2,11 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import asyncio
+import logging
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 STATUS_ONLINE = "ONLINE"
 STATUS_DEGRADED = "DEGRADED_HIGH_LOAD"
@@ -213,8 +216,8 @@ async def write_monitoring_state_pipeline(
                 pipe.expire(telem_key, min(ttl_seconds, 300))
             await pipe.execute()
             return
-    except Exception:  # nosec B110
-        pass
+    except Exception as exc:  # nosec B110
+        logger.debug("Fallback en write_monitoring_state_pipeline para %s/%s: %s", tenant_id, router_id, exc)
     await _write_monitoring_state_fallback(
         redis,
         state_key,

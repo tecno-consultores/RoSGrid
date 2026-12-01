@@ -13,6 +13,7 @@
   import { canWriteWebFig } from '@/router/rbacPolicy';
   import type { TableColumn } from '@/types';
   import RgDataTable from '@/components/common/RgDataTable.vue';
+  import RgConfirmModal from '@/components/common/RgConfirmModal.vue';
 
   interface WireGuardIfaceRow extends Record<string, unknown> {
     id: string;
@@ -277,26 +278,62 @@
     }
   }
 
-  async function handleDeleteIface(iface: WireGuardIfaceRow) {
-    if (!confirm(t('webfig.wireguard.confirm_delete_iface', { name: iface.name }))) {
-      return;
+  type PendingWgDelete =
+    { kind: 'iface'; item: WireGuardIfaceRow } | { kind: 'peer'; item: WireGuardPeerRow };
+
+  const pendingWgDelete = ref<PendingWgDelete | null>(null);
+
+  const pendingWgDeleteMessage = computed(() => {
+    const p = pendingWgDelete.value;
+    if (!p) return '';
+    if (p.kind === 'iface') {
+      return t('webfig.wireguard.confirm_delete_iface', { name: p.item.name });
     }
+    return t('webfig.wireguard.confirm_delete_peer', { iface: p.item.interface });
+  });
+
+  function handleDeleteIface(iface: WireGuardIfaceRow) {
+    pendingWgDelete.value = { kind: 'iface', item: iface };
+  }
+
+  function handleDeletePeer(peer: WireGuardPeerRow) {
+    pendingWgDelete.value = { kind: 'peer', item: peer };
+  }
+
+  async function confirmWgDelete() {
+    const p = pendingWgDelete.value;
+    if (!p) return;
     isLoading.value = true;
     errorMessage.value = '';
     try {
-      const outcome = await runGovernedMutation({
-        makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_iface'),
-        execute: () =>
-          http.delete(
-            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(iface.id)}`,
-          ),
-      });
-      statusMessage.value = outcome.intercepted
-        ? outcome.message
-        : t('webfig.wireguard.msg_iface_deleted', { name: iface.name });
+      if (p.kind === 'iface') {
+        const endpoint = `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/${encodeURIComponent(p.item.id)}`;
+        const outcome = await runGovernedMutation({
+          makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_iface'),
+          execute: () => http.delete(endpoint),
+        });
+        statusMessage.value = outcome.intercepted
+          ? outcome.message
+          : t('webfig.wireguard.msg_iface_deleted', { name: p.item.name });
+      } else {
+        const endpoint = `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(p.item.id)}`;
+        const outcome = await runGovernedMutation({
+          makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_peer'),
+          execute: () => http.delete(endpoint),
+        });
+        statusMessage.value = outcome.intercepted
+          ? outcome.message
+          : t('webfig.wireguard.msg_peer_deleted');
+      }
+      pendingWgDelete.value = null;
       loadData(true);
     } catch (err: unknown) {
-      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_delete_iface'));
+      const fallbackError =
+        p.kind === 'iface'
+          ? t('webfig.wireguard.err_delete_iface')
+          : t('webfig.wireguard.err_delete_peer');
+      errorMessage.value = extractGovernanceError(err, fallbackError);
+      pendingWgDelete.value = null;
     } finally {
       isLoading.value = false;
     }
@@ -337,31 +374,6 @@
       loadData(true);
     } catch (err: unknown) {
       errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_update_peer'));
-    } finally {
-      isLoading.value = false;
-    }
-  }
-
-  async function handleDeletePeer(peer: WireGuardPeerRow) {
-    if (!confirm(t('webfig.wireguard.confirm_delete_peer', { iface: peer.interface }))) {
-      return;
-    }
-    isLoading.value = true;
-    errorMessage.value = '';
-    try {
-      const outcome = await runGovernedMutation({
-        makerCheckerFallbackMessage: t('webfig.wireguard.mc_delete_peer'),
-        execute: () =>
-          http.delete(
-            `/api/v1/routers/${routerId.value}/webfig/interfaces/wireguard/peers/${encodeURIComponent(peer.id)}`,
-          ),
-      });
-      statusMessage.value = outcome.intercepted
-        ? outcome.message
-        : t('webfig.wireguard.msg_peer_deleted');
-      loadData(true);
-    } catch (err: unknown) {
-      errorMessage.value = extractGovernanceError(err, t('webfig.wireguard.err_delete_peer'));
     } finally {
       isLoading.value = false;
     }
@@ -819,6 +831,16 @@
         </form>
       </div>
     </div>
+
+    <RgConfirmModal
+      :is-open="Boolean(pendingWgDelete)"
+      :title="t('common.confirm', 'Confirmar')"
+      :message="pendingWgDeleteMessage"
+      variant="danger"
+      :is-busy="isLoading"
+      @confirm="confirmWgDelete"
+      @cancel="pendingWgDelete = null"
+    />
   </div>
 </template>
 

@@ -334,7 +334,8 @@ def _load_tenant_nat_whitelists() -> dict[uuid.UUID, tuple[ipaddress.IPv4Network
         return {}
     try:
         parsed = json.loads(raw_cfg)
-    except Exception:
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        logger.debug("Configuración Syslog de tenant inválida (fallback dict vacío): %s", exc)
         return {}
     if not isinstance(parsed, dict):
         return {}

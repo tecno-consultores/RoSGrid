@@ -86,7 +86,9 @@ describe('Views Base — Montaje y Accesibilidad WCAG', () => {
           },
         },
       });
-      expect(wrapper.exists()).toBe(true);
+      expect(wrapper.find('h1, h2, [role="region"], main, header, section').exists()).toBe(true);
+      expect(wrapper.text().trim().length).toBeGreaterThan(0);
+      wrapper.unmount();
     });
   }
 
@@ -100,8 +102,15 @@ describe('Views Base — Montaje y Accesibilidad WCAG', () => {
     expect(wrapper.find('.webfig-tabs-bar').exists()).toBe(false);
     expect(wrapper.findAll('.webfig-tab').length).toBe(0);
 
+    const sidebar = wrapper.find('aside.router-sidebar');
+    expect(sidebar.classes()).not.toContain('router-sidebar--open-mobile');
+
     const inlineMenuBtn = wrapper.find('.btn-webfig-menu-inline');
     expect(inlineMenuBtn.exists()).toBe(true);
     await inlineMenuBtn.trigger('click');
+
+    expect(sidebar.classes()).toContain('router-sidebar--open-mobile');
+    expect(wrapper.find('.sidebar-backdrop').exists()).toBe(true);
+    wrapper.unmount();
   });
 });

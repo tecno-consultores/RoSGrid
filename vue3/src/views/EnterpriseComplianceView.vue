@@ -156,6 +156,46 @@
     () => Boolean(authStore.user) && authStore.canUseUserFeature('WIFI_CAPSMAN_PROVISIONING', true),
   );
 
+  const TRAFFIC_READ_ROLES = new Set<string>([
+    'SUPERADMIN_GLOBAL',
+    'TENANT_ADMIN',
+    'SUPERVISOR',
+    'SUPPORT_L1',
+    'SUPPORT_L2',
+    'SUPPORT_L3',
+    'NOC_MONITOR',
+  ]);
+
+  const TRAFFIC_WRITE_ROLES = new Set<string>([
+    'SUPERADMIN_GLOBAL',
+    'TENANT_ADMIN',
+    'SUPERVISOR',
+    'SUPPORT_L2',
+    'SUPPORT_L3',
+  ]);
+
+  const canReadTrafficAnomalies = computed(() => {
+    if (!authStore.user || !authStore.isFeatureEnabled('ipfix_analytics_enabled')) {
+      return false;
+    }
+    const activeRole = authStore.currentRole || authStore.user.role;
+    if (!activeRole || !TRAFFIC_READ_ROLES.has(activeRole)) {
+      return false;
+    }
+    return authStore.canUseUserFeature('BGP_LOOKING_GLASS_IPFIX', false);
+  });
+
+  const canMitigateTrafficAnomalies = computed(() => {
+    if (!canReadTrafficAnomalies.value) {
+      return false;
+    }
+    const activeRole = authStore.currentRole || authStore.user?.role;
+    if (!activeRole || !TRAFFIC_WRITE_ROLES.has(activeRole)) {
+      return false;
+    }
+    return authStore.canUseUserFeature('BGP_LOOKING_GLASS_IPFIX', true);
+  });
+
   const initialQueryTab = route?.query?.tab as TabType | undefined;
   const activeTab = ref<TabType>(
     initialQueryTab && availableTabs.value.some((t) => t.id === initialQueryTab)
@@ -790,7 +830,7 @@
   const isMitigatingTraffic = ref(false);
 
   async function loadTrafficAnomalies() {
-    if (!selectedRouterId.value || !authStore.isFeatureEnabled('ipfix_analytics_enabled')) {
+    if (!selectedRouterId.value || !canReadTrafficAnomalies.value) {
       trafficAnomalies.value = [];
       return;
     }
@@ -805,7 +845,7 @@
   }
 
   async function handleMitigateAnomaly(targetIp?: string) {
-    if (!selectedRouterId.value) return;
+    if (!selectedRouterId.value || !canMitigateTrafficAnomalies.value) return;
     const ip = targetIp || trafficAnomalies.value[0]?.ip_address || trafficAnomalies.value[0]?.ip;
     if (!ip || ip === '0.0.0.0') {
       errorMessage.value = t('enterprise.err_no_anomaly_ip');
@@ -2928,7 +2968,7 @@
 
         <!-- Panel de Anomalías de Tráfico & Mitigación en 1 Clic -->
         <div
-          v-if="authStore.isFeatureEnabled('ipfix_analytics_enabled')"
+          v-if="canReadTrafficAnomalies"
           class="traffic-anomalies-card"
           style="
             margin-top: 1.5rem;
@@ -2977,6 +3017,7 @@
               </p>
             </div>
             <button
+              v-if="canMitigateTrafficAnomalies"
               id="btn-mitigate-traffic-anomaly"
               type="button"
               class="tactical-btn btn-secondary"
@@ -3019,7 +3060,9 @@
                   </th>
                   <th scope="col">{{ t('enterprise.sla_th_traffic_rate', 'Tasa de Tráfico') }}</th>
                   <th scope="col">{{ t('enterprise.sla_th_severity', 'Severidad') }}</th>
-                  <th scope="col">{{ t('enterprise.sla_th_anomaly_action', 'Acción') }}</th>
+                  <th v-if="canMitigateTrafficAnomalies" scope="col">
+                    {{ t('enterprise.sla_th_anomaly_action', 'Acción') }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -3048,7 +3091,7 @@
                       >({{ a.anomaly_type }})</span
                     >
                   </td>
-                  <td>
+                  <td v-if="canMitigateTrafficAnomalies">
                     <button
                       type="button"
                       class="btn-rg btn-rg--amber btn-sm"

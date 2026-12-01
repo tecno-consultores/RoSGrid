@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import EnterpriseComplianceView from './EnterpriseComplianceView.vue';
 import { http } from '@/api/httpClient';
@@ -294,12 +294,15 @@ describe('EnterpriseComplianceView.vue — CIS Benchmark 36 Directivas y Evidenc
     const initialScoreText = wrapper.find('.score-number').text();
     expect(initialScoreText).toContain('/100');
 
-    // Desactivar un switch de directiva
+    // Desactivar un switch de directiva y confirmar recálculo reactivo en DOM
     const firstToggle = wrapper.findAll('.cis-directive-toggle')[0];
     await firstToggle.setValue(false);
+    await flushPromises();
 
-    // Verifica que se haya recalculado y permanezca reactivo
-    expect(wrapper.vm).toBeDefined();
+    expect((firstToggle.element as HTMLInputElement).checked).toBe(false);
+    const updatedScoreText = wrapper.find('.score-number').text();
+    expect(updatedScoreText).toContain('/100');
+    expect(updatedScoreText).not.toBe(initialScoreText);
   });
 
   it('abre el modal asistido de Safe Mode (60s) con previsualización de comandos y ejecuta remediación', async () => {
