@@ -18,10 +18,10 @@ This document details the input parameters, schemas, and governance directives f
   - `router_id` (string UUID, required): Router identifier.
 
 ### `rosgrid_check_sfp_optical_ddm`
-- **Description:** Queries DDM optical diagnostics for SFP/SFP+ transceivers (`tx-power` and `rx-power` in dBm, laser temperature, and health rating: `OPTIMAL`, `WARNING`, `CRITICAL_LOW_LIGHT`).
+- **Description:** Queries DDM optical diagnostics for SFP/SFP+/QSFP transceivers (`sfp_rx_power_dbm`, `sfp_tx_power_dbm`, `sfp_temperature_c`, `sfp_voltage_v`, `sfp_tx_bias_ma`, `sfp_wavelength_nm`, `link_status`, `rate`, `sfp_module_present`, `sfp_rx_loss`, `sfp_tx_fault`) and classifies optical health: `OPTIMAL`, `WARNING_LOW_LIGHT` (`< -22.0 dBm`), `CRITICAL_LOW_LIGHT` (`< -27.0 dBm`), `WARNING_HIGH_POWER` (`> -3.0 dBm`), or `NO_SIGNAL_OR_UNSUPPORTED` (`None`/non-finite).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
-  - `interface_name` (string, optional, default `"sfp-sfpplus1"`): SFP interface name (e.g. `sfp-sfpplus1`).
+  - `interface_name` (string, optional): Specific SFP interface name (e.g. `sfp-sfpplus1`). When omitted, auto-discovers up to 16 SFP/SFP+/QSFP/combo interfaces from `/interface/ethernet` and returns `auto_discovered`, `total_sfp_interfaces`, `alerts_count`, and `interfaces[]` (or `status: "NO_SFP_INTERFACES_FOUND"`).
 
 ---
 
@@ -43,20 +43,27 @@ This document details the input parameters, schemas, and governance directives f
   - `refresh` (boolean, optional, default `false`): If `true`, bypasses KeyDB cache and directly queries the router.
 
 ### `rosgrid_run_live_diagnostic`
-- **Description:** Executes bounded Ping or Traceroute from the router to a target host, reporting latency (min, avg, max) and packet loss percentage.
+- **Description:** Executes bounded Ping or Traceroute from the router to a target host, returning raw probes and a structured `summary` (min/avg/max RTT, jitter, packet loss %, or responding/timeout hops).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
   - `tool` (string enum: `["ping", "traceroute"]`, required).
   - `target` (string, required): Destination IP or FQDN.
   - `count` (integer, optional, range 1-5, default 4): Number of probes.
+  - `vrf` (string, optional): RouterOS v7 VRF routing table name (`vrf`).
+  - `src_address` (string, optional): Valid IPv4/IPv6 source address (`src-address`).
+  - `interface` (string, optional): Outgoing interface name.
+  - `size` (integer, optional, range 28-1500): Packet payload size in bytes.
+  - `do_not_fragment` (boolean, optional): Sets DF-bit (`do-not-fragment=yes|no`) for MTU diagnostics.
+  - `max_hops` (integer, optional, range 1-30): Maximum hop limit for `traceroute`.
+  - `ip_version` (string enum: `["ipv4", "ipv6"]`, optional): Validates IP family consistency for `target` and `src_address`.
 
 ### `rosgrid_run_360_diagnostics`
-- **Description:** Comprehensive 360° diagnostics suite: multi-MTU Ping (64B, 512B, 1472B DF-bit to diagnose MTU/fragmentation), disconnect logs from `/log`, and Torch active flow sampling.
+- **Description:** Comprehensive 360° diagnostics suite: multi-MTU Ping (64B, 512B, 1472B DF-bit to diagnose MTU/fragmentation), disconnect logs from `/log`, and dynamic-interface Torch active flow sampling (returning `torch_interface_resolved`).
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
   - `target_ip` (string, required): Subscriber or CPE IP address.
   - `device_serial` (string, optional): ONU or CPE serial number.
-  - `interface` (string, optional): Interface name for Torch sampling (e.g. `ether1`).
+  - `interface` (string, optional): Interface name for Torch sampling; when omitted, dynamically resolved via `/ppp/active` -> `/ip/route/check` -> first running interface.
 
 ---
 
@@ -101,10 +108,15 @@ This document details the input parameters, schemas, and governance directives f
   - `router_id` (string UUID, optional): Filter by specific router ID; if omitted, evaluates the entire fleet.
 
 ### `rosgrid_get_recent_syslog`
-- **Description:** Reads recent Syslog events from the volatile KeyDB RingBuffer (up to 500 events per router in RAM).
+- **Description:** Reads recent Syslog events from the volatile KeyDB RingBuffer (up to 500 events per router in RAM) with severity/topic/text/time filtering and optional `/rest/log` local router read.
 - **Parameters:**
   - `router_id` (string UUID, required): Router identifier.
   - `limit` (integer, optional, range 1-500, default `50`): Number of recent entries to return.
+  - `severity_min` (string enum: `["debug", "info", "notice", "warning", "error", "critical"]`, optional): Minimum severity threshold.
+  - `topic_contains` (string, optional): Substring filter on Syslog topics (e.g. `bgp`, `ppp`, `interface`).
+  - `search_text` (string, optional): Case-insensitive substring search across topics and message body.
+  - `since_minutes` (integer, optional, range 1-10080): Restrict KeyDB events to the last N minutes.
+  - `include_router_local_log` (boolean, optional, default `false`): Also fetches and normalizes `/rest/log` directly from the router (degrades gracefully with `router_local_log_error` if router is unreachable).
 
 ---
 
@@ -185,25 +197,25 @@ This document details the input parameters, schemas, and governance directives f
 
 ---
 
-## 6. Discovery, Read-Only Universal, Tier-3 ISP & Composite Tools (#24–#36 — Read-Only)
+## 7. Discovery, Read-Only Universal, Tier-3 ISP & Composite Tools (#24–#36 — Read-Only)
 
-- **`rosgrid_search_subscribers`** (`isp_module_enabled`): Searches tenant `SubscriberDevice` records by `query` (PPPoE, IPv4, ONU serial, MAC, PON, NAP), `router_id`, `status`, `reachability_status`, `optical_box`, `limit` (1–50).
+- **`rosgrid_search_subscribers`** (`isp_module_enabled`): Searches tenant `SubscriberDevice` records by `query` (PPPoE, IPv4, ONU serial, MAC, PON, NAP), `router_id` (enforces tenant ownership `404` + `UserRouterPermission` `403`), `status`, `reachability_status`, `optical_box`, `limit` (1–50).
 - **`rosgrid_list_bandwidth_profiles`** (`isp_module_enabled`): Lists tenant `BandwidthProfile` entries sorted by `rate_down_kbps` (`query`, `limit` 1–100).
 - **`rosgrid_list_router_backups`**: Lists valid non-empty `.rsc` `RouterBackup` entries for a `router_id` (`limit` 1–50) to feed `rosgrid_compare_config_diff`.
 - **`rosgrid_get_operational_context`**: Consolidates sanitized `ApprovalRequest` items, active/upcoming 24h `MaintenanceWindow` entries, and sanitized WORM `AuditLog` events (`router_id`, `approval_request_id`, `status`, `since_hours` 1–168, `limit` 1–30).
 - **`rosgrid_query_routeros_readonly`**: Universal RouterOS v7 read-only engine (`router_id`, `ros_path`, `filters`, `proplist`, `limit` 1–100) with strict Zero-Trust denylist (`MCP_FORBIDDEN_ROS_PATHS`), high-cardinality anti-OOM guard (`HIGH_CARDINALITY_ROS_PATHS`), and recursive `[REDACTED]` sanitizer.
 - **`rosgrid_inspect_interfaces_and_l1`**: L1/L2 counters (`rx-fcs-error`, drops, MTU/L2MTU, speed, `link-downs`, automatic flags `LINK_DOWN`/`CRC_ERRORS`/`PACKET_DROPS`/`SPEED_DEGRADED_100M`/`FLAPPING_HIGH_LINK_DOWNS`) and `monitor-traffic` sampling (`router_id`, `interface_names`, `include_traffic_sample`, `only_anomalies`).
 - **`rosgrid_detect_traffic_anomalies`** (`ipfix_analytics_enabled`): DDoS/abuse scanner (`threshold_pps`, `threshold_conns`) + `/ip/firewall/connection/tracking` utilization semaphore (`OPTIMAL`/`WARNING >= 75%`/`CRITICAL >= 90%`).
-- **`rosgrid_inspect_isp_services`**: Scoped read-only diagnostics (`scope`: `ppp_bras`, `ipam_pools`, `qos_queues`, `sla_history`, `switching_rogue_dhcp`, `sdwan_tunnels`, `wifi_rf`, `optical_boxes`; optional `router_id`, `limit` 1–100) with dynamic tenant feature flag checks and strict negative invariants.
+- **`rosgrid_inspect_isp_services`**: Scoped read-only diagnostics (`scope`: `ppp_bras`, `ipam_pools`, `qos_queues`, `sla_history`, `switching_rogue_dhcp`, `sdwan_tunnels`, `wifi_rf`, `optical_boxes`; optional `router_id` with tenant ownership `404` + `UserRouterPermission` `403`, `limit` 1–100) with dynamic tenant feature flag checks and strict negative invariants.
 - **`rosgrid_profile_router_performance`**: Per-core CPU saturation (`>= 90%`), FastPath/FastTrack, L3HW Offloading (CHR-safe), and bounded `/tool/profile` (`1..3s`) guarded automatically at CPU `>= 95%` unless `force_on_high_cpu=True`.
-- **`rosgrid_inspect_routing_deep`** (`bgp_looking_glass_enabled`): BFD sessions, sanitized BGP connections, routing filters, inactive IPv4/IPv6 routes, MPLS/LDP/VPLS (`mpls_package_installed` graceful degradation), sanitized RADIUS + monitor stats, and RFC-validated optional `dns_test_domain`.
+- **`rosgrid_inspect_routing_deep`** (`bgp_looking_glass_enabled`): BFD sessions, sanitized BGP connections, routing filters, inactive IPv4/IPv6 routes, MPLS/LDP/VPLS (`mpls_package_installed` graceful degradation), sanitized RADIUS + monitor stats, and RFC-validated optional `dns_test_domain` (`/tool/dns-lookup` with clean fallback to `POST ip/dns/cache/print` via `.query`).
 - **`rosgrid_router_triage_snapshot`**: 1-call composite NOC snapshot (hardware/CPU cores, L1 anomalies, degraded BGP/OSPF/BFD, Conntrack, top 5 drop queues, critical syslog, maintenance/approvals/audit).
-- **`rosgrid_trace_subscriber_path`** (`isp_module_enabled`): End-to-end subscriber correlation (`subscriber_device_id` | `pppoe_username` | `target_ip`) across IPAM, NAP/PON neighbor correlation (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`), BRAS PPPoE/DHCP+ARP, `AISLADOS_TECNICO`, QoS queue, BRAS health, and syslog.
+- **`rosgrid_trace_subscriber_path`** (`isp_module_enabled`): End-to-end subscriber correlation (`subscriber_device_id` | `pppoe_username` | `target_ip`) across IPAM, NAP/PON neighbor correlation (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`), server-side `.query`-filtered BRAS reads (`ppp/active`, `ip/dhcp-server/lease`, `ip/arp`, `ip/firewall/address-list`, `queue/simple` with safe GET fallback), `AISLADOS_TECNICO`, QoS queue, BRAS health, and syslog.
 - **`rosgrid_query_historical_metrics`**: Hybrid history (`window`: `15m|1h|6h|24h|7d`, `metric`: `all|sla|cpu|memory|temperature|voltage|uptime|status|syslog_critical`, optional `router_id`) combining PostgreSQL `SlaProbeMetric`, KeyDB state, and optional anti-SSRF Prometheus (`ROSGRID_PROMETHEUS_QUERY_URL`) with closed `rosgrid_*` PromQL templates.
 
 ---
 
-## 7. MCP v2 Prompts (12 SOPs) & Resources (4 URIs)
+## 8. MCP v2 Prompts (12 SOPs) & Resources (4 URIs)
 
 - **Prompts (`prompts/list`, `prompts/get`):** `sop_subscriber_degradation_triage`, `sop_mass_fiber_outage_correlation`, `sop_wan_routing_bgp_ospf_instability`, `sop_security_audit_and_config_drift`, `sop_governed_remediation_maker_checker`, `sop_topology_l2_and_poe_upgrade`, `sop_cve_and_syslog_incident_response`, `sop_mikrotik_docs_grounding`, `sop_cpu_saturation_triage`, `sop_cgnat_conntrack_exhaustion`, `sop_radius_pppoe_storm`, `sop_mpls_vpls_transport_check`.
 - **Resources (`resources/list`, `resources/read`, RLS + `UserRouterPermission`):** `rosgrid://skill/noc-operator`, `rosgrid://tenant/inventory/summary`, `rosgrid://tenant/topology/l2`, `rosgrid://tenant/maintenance/active`.

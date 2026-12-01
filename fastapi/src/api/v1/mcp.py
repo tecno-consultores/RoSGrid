@@ -340,6 +340,17 @@ async def _handle_inspect_routing(
     }
 
 
+def _parse_int_arg(raw_val: Any, field_name: str, default: int) -> int:
+    if raw_val is None:
+        return default
+    if isinstance(raw_val, bool):
+        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero")
+    try:
+        return int(raw_val)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field_name} debe ser un número entero") from exc
+
+
 def _validate_ros_diag_token(raw_val: Any, field_name: str) -> str:
     clean = str(raw_val).strip()
     if not clean or len(clean) > 64 or any(ch in clean for ch in ("\x00", "\r", "\n", " ", "\t")):
@@ -380,9 +391,7 @@ def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[s
     if args.get("interface"):
         body["interface"] = _validate_ros_diag_token(args["interface"], "interface")
     if args.get("size") is not None:
-        if isinstance(args["size"], bool):
-            raise HTTPException(status_code=422, detail="size debe ser un número entero")
-        size = int(args["size"])
+        size = _parse_int_arg(args["size"], "size", 0)
         if size < 28 or size > 1500:
             raise HTTPException(status_code=422, detail="size debe estar entre 28 y 1500 bytes")
         body["size"] = str(size)
@@ -392,9 +401,7 @@ def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[s
         elif diag_tool == "ping":
             body["do-not-fragment"] = "no"
     if diag_tool == "traceroute" and args.get("max_hops") is not None:
-        if isinstance(args["max_hops"], bool):
-            raise HTTPException(status_code=422, detail="max_hops debe ser un número entero")
-        max_hops = int(args["max_hops"])
+        max_hops = _parse_int_arg(args["max_hops"], "max_hops", 0)
         if max_hops < 1 or max_hops > 30:
             raise HTTPException(status_code=422, detail="max_hops debe estar entre 1 y 30")
         body["max-hops"] = str(max_hops)
@@ -416,7 +423,7 @@ async def _handle_live_diagnostic(
     target = str(args["target"]).strip()
     if not target or any(ch in target for ch in ("\x00", "\r", "\n", " ")):
         raise HTTPException(status_code=422, detail="target inválido")
-    cnt = max(1, min(int(args.get("count", 4)), 5))
+    cnt = max(1, min(_parse_int_arg(args.get("count"), "count", 4), 5))
     ros_body = _build_live_diag_payload(diag_tool, target, cnt, args)
     ep = "/ping" if diag_tool == "ping" else "/tool/traceroute"
     _, client = await get_router_and_client(router_id, claims, db)
@@ -556,7 +563,9 @@ async def _handle_run_cis_audit(
 async def _handle_detect_mass_outage(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    threshold = int(args.get("threshold_onus", 3))
+    threshold = _parse_int_arg(args.get("threshold_onus"), "threshold_onus", 3)
+    if threshold < 1:
+        raise HTTPException(status_code=422, detail="threshold_onus debe ser >= 1")
     effective_claims = claims
     requested_tid = args.get("tenant_id")
     if requested_tid:
@@ -643,15 +652,19 @@ async def _handle_get_recent_syslog(
     if not router_id_str:
         raise HTTPException(status_code=400, detail="router_id es requerido")
     rid = uuid.UUID(str(router_id_str))
-    limit = int(args.get("limit", 50))
+    limit = _parse_int_arg(args.get("limit"), "limit", 50)
     if limit < 1 or limit > 500:
         raise HTTPException(status_code=422, detail="limit debe estar entre 1 y 500")
+    since_minutes: int | None = None
+    if args.get("since_minutes") is not None:
+        since_minutes = _parse_int_arg(args["since_minutes"], "since_minutes", 0)
+        if since_minutes < 1 or since_minutes > 10080:
+            raise HTTPException(status_code=422, detail="since_minutes debe estar entre 1 y 10080")
     await _verify_tenant_resource_ownership(db, Router, rid, tenant_id, "Router")
     await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
     severity_min = args.get("severity_min")
     topic_contains = args.get("topic_contains")
     search_text = args.get("search_text")
-    since_minutes = int(args["since_minutes"]) if args.get("since_minutes") is not None else None
     include_local = bool(args.get("include_router_local_log", False))
 
     events = await get_router_syslog_events(tenant_id, rid, limit=limit)
@@ -731,7 +744,7 @@ async def _handle_get_platform_diagnostics(
 ) -> dict[str, Any]:
     from src.services.diagnostics_and_siem import get_tenant_platform_diagnostics_summary
 
-    max_events = min(max(int(args.get("max_events", 25)), 1), 50)
+    max_events = min(max(_parse_int_arg(args.get("max_events"), "max_events", 25), 1), 50)
     min_level = str(args.get("min_level") or "WARNING").strip().upper()
     if min_level not in _ALLOWED_DIAG_LEVELS:
         raise HTTPException(

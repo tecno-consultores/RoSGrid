@@ -101,18 +101,19 @@ This skill defines the operational posture, standard operating procedures (SOP),
 2. Correlate recent changes via `rosgrid_get_operational_context`.
 3. Never apply changes directly; propose remediation via `rosgrid_propose_network_change` (`AWAITING_APPROVAL`).
 
-### SOP-5: Quarantine of Compromised Subscribers
-1. Confirm abuse/DDoS using `rosgrid_detect_traffic_anomalies` and `rosgrid_run_360_diagnostics`.
-2. Resolve `subscriber_device_id` via `rosgrid_search_subscribers` and submit `rosgrid_isolate_subscriber` (`AWAITING_APPROVAL`, 60s Safe Mode).
-3. Brief the human `Checker` with `approval_request_id` and evidence.
+### SOP-5: Governed Remediation & Maker-Checker Proposals (`sop_governed_remediation_maker_checker`)
+1. Validate RouterOS v7 syntax via `rosgrid_search_mikrotik_docs` and `rosgrid_get_mikrotik_doc_topic`.
+2. Inspect live state via `rosgrid_query_routeros_readonly` (and `rosgrid_detect_traffic_anomalies` / `rosgrid_search_subscribers` when containing compromised subscribers).
+3. Register the proposal via `rosgrid_propose_network_change` (or `rosgrid_isolate_subscriber` for quarantine to `AISLADOS_TECNICO`) — always `AWAITING_APPROVAL` + 60s Safe Mode — and brief the human `Checker` with `approval_request_id`.
 
-### SOP-6: Immediate Link Down Triage via Syslog & L2 Topology
-1. Query `rosgrid_get_recent_syslog(router_id=..., severity_min="warning", include_router_local_log=True)`.
-2. Inspect physical counters via `rosgrid_inspect_interfaces_and_l1(only_anomalies=True)` and peer graph via `rosgrid_get_l2_topology`.
+### SOP-6: L2 Topology Inspection & PoE-Aware Upgrades (`sop_topology_l2_and_poe_upgrade`)
+1. Inspect physical adjacencies with `rosgrid_get_l2_topology` (MNDP/LLDP/PoE) and L1/L2 counters with `rosgrid_inspect_interfaces_and_l1`.
+2. Validate CVEs via `rosgrid_check_fleet_cves` and verify fresh backups via `rosgrid_list_router_backups`.
+3. Queue firmware upgrades via `rosgrid_execute_poe_aware_upgrade` (`AWAITING_APPROVAL`, inverse DAG PD-before-PSE + 1% Safety Stop).
 
-### SOP-7: PoE-Aware Mass Upgrades with Safety Stop
-1. Run `rosgrid_check_fleet_cves()` and verify fresh backups via `rosgrid_list_router_backups`.
-2. Queue `rosgrid_execute_poe_aware_upgrade` (`AWAITING_APPROVAL`, inverse DAG PD-before-PSE + 1% Safety Stop).
+### SOP-7: Fleet CVE Assessment & Syslog/AuditLog Incident Response (`sop_cve_and_syslog_incident_response`)
+1. Run `rosgrid_check_fleet_cves` and query `rosgrid_get_recent_syslog(severity_min="warning", include_router_local_log=True)`.
+2. Correlate operational events and platform health via `rosgrid_get_operational_context` and `rosgrid_get_platform_diagnostics`.
 
 ### SOP-8: Grounding & Syntax Verification via Official MikroTik Docs (`llms.txt`)
 1. Search `https://manual.mikrotik.com/llms.txt` using `rosgrid_search_mikrotik_docs(query="...")`.

@@ -414,13 +414,13 @@ make qa-e2e-real
 
 | Compuerta / Suite Ejecutada en Docker Efímero (`Rule Zero`) | Alcance Verificado | Resultado Real Medido | Estado |
 | :--- | :--- | :--- | :---: |
-| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check`, `ruff format --check`, `mypy --strict` (`151` archivos), `radon cc`, `bandit -lll`, `pip-audit` | `0` errores, `Radon` Grado A (`4.9408`), `0` hallazgos SAST/CVE | ✅ **PASS** |
-| **Backend Unitarias (`fastapi qa-unit`)** | `pytest -m 'not integration' --cov=src --cov-fail-under=95` (incl. `test_spec119_mcp_isp_diagnostics.unit.py`) | **`1091 passed, 0 failed`** — cobertura **`95.36%`** | ✅ **PASS** |
+| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check`, `ruff format --check`, `mypy --strict` (`151` archivos), `radon cc`, `bandit -lll`, `pip-audit` | `0` errores, `Radon` Grado A (`4.9492`), `0` hallazgos SAST/CVE | ✅ **PASS** |
+| **Backend Unitarias (`fastapi qa-unit`)** | `pytest -m 'not integration' --cov=src --cov-fail-under=95` (incl. `test_spec119_mcp_isp_diagnostics.unit.py`) | **`1092 passed, 0 failed`** — cobertura **`95.37%`** | ✅ **PASS** |
 | **Integración Real (`fastapi qa-integration`)** | PG17 Alembic `0001..0022` + `26/26` `FORCE RLS`, KeyDB Lua/PubSub, ASGI WS/Idempotency, WORM + `test_mcp_v2_rls_integration.unit.py` | **`18/18 passed`** | ✅ **PASS** |
 | **Karate API BDD (`fastapi qa-bdd`)** | `fastapi/test/api_test.feature` (+ espejo `docs/examples/`) incl. Escenarios `65`, `181`, `200`, `201`, `202` | **`216/216 passed`** (`0` fallos) | ✅ **PASS** |
 | **Karate API E2E (`qa-api-e2e`)** | `r1_r2_opaque_audit.feature` + `v130_tier1_4_gaps.feature` (incl. `T1-V130-F15-01` -> `36 Tools`, `SOP-12`) | **`116/116` + `34/34` passed** | ✅ **PASS** |
 | **Frontend Lint & Unit (`vue3 qa-lint` + `qa-unit`)** | `audit:deps`, `vue-tsc --noEmit`, `prettier --check`, `eslint --max-warnings 0`, `vitest --coverage` | **`119 suites / 916 passed`** — **`97.67%` Lines/Stmts, `86.46%` Branches, `85.85%` Funcs** | ✅ **PASS** |
 | **ShellCheck & BATS (`qa-bats`)** | Todos los `.sh` + `tests/bats/*.bats` en `sinfallas/base-bash-qa` | **`0` warnings + `29/29 passed`** | ✅ **PASS** |
-| **Secretos, Trivy & SBOM** | `verificar-secretos.sh --all`, `auditar-infra.sh` (IaC/FS/imágenes `local-test`), `generar-sbom-cyclonedx.sh` | **`0` secretos (`873` archivos)**, **Trivy `0 HIGH/CRITICAL`**, **SBOM `140 pypi + 58 npm`** | ✅ **PASS** |
-| **Producción Local (`probar-prod-local.sh --skip-build`)** | 6 fases sobre imágenes `local-test`, MCP JSON-RPC, Front-Back `100%`, Syslog UDP `5514`, logs limpios | **`19/19 passed`** (`0` tracebacks) | ✅ **PASS** |
-| **AST Graphify & Certificación 11X** | `actualizar-grafos-graphify.sh` + `certify_task_completion.sh` (`CALM`, `boundaries`, docs invariants, roadmap, anti-silo) | **`3/3` grafos AST** + compuerta `certify_task_completion.sh` **PASS** | ✅ **PASS** |
+| **Secretos, Trivy & SBOM** | `verificar-secretos.sh --all`, `auditar-infra.sh` (IaC/FS/imágenes `local-test`), `generar-sbom-cyclonedx.sh` | **`0` secretos (`874` archivos)**, **Trivy `0 HIGH/CRITICAL`**, **SBOM `140 pypi + 58 npm`** | ✅ **PASS** |
+| **Producción Local (`probar-prod-local.sh --skip-build`)** | 6 fases sobre imágenes `local-test`, MCP JSON-RPC, Front-Back `29/29`, Syslog UDP `5514`, logs limpios | **`19/19 passed`** (`0` tracebacks) | ✅ **PASS** |
+| **AST Graphify & Certificación 11X (`--strict`)** | `actualizar-grafos-graphify.sh --all` + `certify_task_completion.sh --strict` (`CALM`, `boundaries`, Front-Back vivo, docs invariants, roadmap, anti-silo) | **`3/3` grafos AST** + compuerta **`10/10 PASSED`** (`0` skips) | ✅ **PASS** |

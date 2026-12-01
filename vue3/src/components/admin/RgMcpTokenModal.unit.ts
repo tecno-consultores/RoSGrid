@@ -256,6 +256,16 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     expect(copiedLlms).toContain('rosgrid_get_platform_diagnostics');
     expect(copiedLlms).toContain('rosgrid_router_triage_snapshot');
     expect(copiedLlms).toContain('## 36 Registered MCP Tools');
+    expect(copiedLlms).toContain(
+      '5. SOP-05: Flujo gobernado de propuesta de cambio Maker-Checker (`AWAITING_APPROVAL` + Safe Mode 60s).',
+    );
+    expect(copiedLlms).toContain(
+      '6. SOP-06: Inspección de topología L2 MNDP/LLDP/PoE y planificación de upgrades PoE-Aware.',
+    );
+    expect(copiedLlms).toContain(
+      '7. SOP-07: Evaluación CVE de flota y correlación forense con Syslog (`/rest/log`) y AuditLog.',
+    );
+    expect(copiedLlms).toContain('12. SOP-12:');
 
     // Generar token con código TOTP de 6 dígitos y probar los 6 conectores de clientes MCP
     await wrapper.find('#mcp-totp-code').setValue('998877');

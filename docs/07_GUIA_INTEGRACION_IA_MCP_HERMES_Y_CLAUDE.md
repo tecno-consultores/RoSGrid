@@ -171,6 +171,7 @@ Verificación de latencia y confirmación de sesión:
 - **Descripción:** Lista los routers MikroTik autorizados para la cuenta con su ID, nombre, identidad RouterOS, modelo, versión v7, estado de conexión y TOFU SSL.
 - **Argumentos:**
   - `status_filter` (opcional): `"ONLINE"`, `"OFFLINE"`, `"DEGRADED_HIGH_LOAD"`.
+  - `role_filter` (opcional): rol de red o etiqueta (ej. `"CORE_BGP"`, `"BRAS_PPPOE"`).
 - **Ejemplo de Invocación:**
 
 ```json
@@ -215,10 +216,10 @@ Verificación de latencia y confirmación de sesión:
 ### Herramienta 3: `rosgrid_check_sfp_optical_ddm`
 
 - **Nivel de Riesgo:** Solo Lectura.
-- **Descripción:** Consulta el diagnóstico óptico DDM de módulos de fibra SFP/SFP+ (`tx-power`, `rx-power` en dBm, temperatura) y clasifica el estado del enlace.
+- **Descripción:** Consulta el diagnóstico óptico DDM de módulos de fibra SFP/SFP+/QSFP (`sfp_rx_power_dbm`, `sfp_tx_power_dbm`, `sfp_temperature_c`, `sfp_voltage_v`, `sfp_tx_bias_ma`, `sfp_wavelength_nm`, `link_status`, `rate`, `sfp_module_present`, `sfp_rx_loss`, `sfp_tx_fault`) y clasifica la señal en `OPTIMAL`, `WARNING_LOW_LIGHT` (`< -22.0 dBm`), `CRITICAL_LOW_LIGHT` (`< -27.0 dBm`), `WARNING_HIGH_POWER` (`> -3.0 dBm`) o `NO_SIGNAL_OR_UNSUPPORTED` (cuando el valor es nulo o no finito).
 - **Argumentos:**
   - `router_id` (UUID requerido).
-  - `interface_name` (opcional, ej. `"sfp-sfpplus1"`).
+  - `interface_name` (opcional, ej. `"sfp-sfpplus1"`). Si se omite, autodescubre hasta 16 puertos SFP/SFP+/QSFP/combo en `/interface/ethernet` y devuelve `auto_discovered`, `total_sfp_interfaces`, `alerts_count` e `interfaces[]` (o `status: "NO_SFP_INTERFACES_FOUND"`).
 - **Respuesta:**
 
 ```json
@@ -229,7 +230,13 @@ Verificación de latencia y confirmación de sesión:
     "interface": "sfp-sfpplus1",
     "sfp_rx_power_dbm": -22.4,
     "sfp_tx_power_dbm": -3.2,
-    "optical_status": "WARNING"
+    "sfp_temperature_c": 41.0,
+    "sfp_voltage_v": 3.3,
+    "sfp_tx_bias_ma": 15.2,
+    "sfp_wavelength_nm": 1310.0,
+    "sfp_rx_loss": false,
+    "sfp_tx_fault": false,
+    "optical_status": "WARNING_LOW_LIGHT"
   }
 }
 ```
@@ -249,12 +256,19 @@ Verificación de latencia y confirmación de sesión:
 ### Herramienta 5: `rosgrid_run_live_diagnostic`
 
 - **Nivel de Riesgo:** Diagnóstico Activo Acotado.
-- **Descripción:** Ejecuta una prueba de ping o traceroute acotada (máximo 5 paquetes) desde el MikroTik hacia un destino.
+- **Descripción:** Ejecuta una prueba de ping o traceroute acotada (máximo 5 paquetes) desde el MikroTik hacia un destino con soporte de VRF, IP origen, interfaz, tamaño MTU, bandera DF y resumen estructurado (`summary`: RTT mín/prom/máx, jitter, `%` de pérdida o saltos con timeout).
 - **Argumentos:**
   - `router_id` (UUID requerido).
   - `tool` (`"ping"` o `"traceroute"`).
   - `target` (IP o FQDN).
-  - `count` (entero de 1 a 5, default 4).
+  - `count` (entero de `1` a `5`, default `4`).
+  - `vrf` (cadena opcional): nombre de tabla VRF en RouterOS v7 (`vrf`).
+  - `src_address` (cadena opcional): dirección IPv4/IPv6 de origen (`src-address`).
+  - `interface` (cadena opcional): interfaz saliente para la sonda.
+  - `size` (entero opcional, `28` a `1500`): tamaño de paquete en bytes.
+  - `do_not_fragment` (booleano opcional): fija `do-not-fragment=yes|no` para diagnóstico de MTU.
+  - `max_hops` (entero opcional, `1` a `30`): máximo de saltos en `traceroute`.
+  - `ip_version` (cadena opcional: `"ipv4"` o `"ipv6"`): valida consistencia de familia IP en `target` y `src_address`.
 
 ---
 
@@ -309,11 +323,12 @@ Verificación de latencia y confirmación de sesión:
 ### Herramienta 9: `rosgrid_run_360_diagnostics`
 
 - **Nivel de Riesgo:** Diagnóstico Técnico Avanzado.
-- **Descripción:** Ejecuta una batería completa de pruebas: ping multi-MTU (64B, 512B, 1472B), análisis del historial de logs en RouterOS para determinar la causa de desconexión (`link down`, `peer not responding`, `user request`) y muestreo Torch de flujos activos.
+- **Descripción:** Ejecuta una batería completa de pruebas: ping multi-MTU (64B, 512B, 1472B DF-bit), análisis del historial de logs en RouterOS para determinar la causa de desconexión (`link down`, `peer not responding`, `user request`) y muestreo Torch de flujos activos con resolución dinámica de interfaz (`torch_interface_resolved`).
 - **Argumentos:**
   - `router_id` (UUID requerido).
   - `target_ip` (string requerido).
   - `device_serial` (string opcional).
+  - `interface` (string opcional): interfaz para Torch; si se omite, se resuelve automáticamente vía `/ppp/active`, `/ip/route/check` o primera interfaz `running=true`.
 
 ---
 
@@ -358,6 +373,7 @@ Verificación de latencia y confirmación de sesión:
   - `query_type` (`"route"` o `"advertised"`).
   - `prefix` (string CIDR, ej. `"1.1.1.0/24"`).
   - `peer_session` (string opcional para consultar un peer específico).
+  - `refresh` (booleano opcional, por defecto `false`): omite caché KeyDB y consulta directamente el router.
 
 ---
 
@@ -384,7 +400,8 @@ Verificación de latencia y confirmación de sesión:
 - **Nivel de Riesgo:** Monitoreo y Respuesta a Incidentes.
 - **Descripción:** Analiza en memoria efímera el estado de los equipos de última milla y determina si hay una caída masiva activa en un sector, rama PON o switch, evaluando si supera el umbral configurado (`mass_outage_threshold`).
 - **Argumentos:**
-  - `tenant_id` (UUID opcional).
+  - `threshold_onus` (entero opcional `>= 1`, por defecto `3`): mínimo de ONUs offline en el mismo puerto PON / caja NAP para declarar incidente.
+  - `tenant_id` (UUID opcional; solo `SUPERADMIN_GLOBAL` puede consultar otro tenant).
 
 ---
 
@@ -410,10 +427,15 @@ Verificación de latencia y confirmación de sesión:
 ### Herramienta 19: `rosgrid_get_recent_syslog`
 
 - **Nivel de Riesgo:** Diagnóstico / Telemetría Efímera.
-- **Descripción:** Consulta el RingBuffer circular en memoria KeyDB (últimos 500 eventos) para un router MikroTik receptor de Syslog BSD. Permite al agente identificar caídas de interfaces (`link down`), errores OSPF o inicios de sesión en tiempo real.
+- **Descripción:** Consulta el RingBuffer circular en memoria KeyDB (últimos 500 eventos) para un router MikroTik receptor de Syslog BSD con filtros por severidad, tópico, texto y ventana temporal, más lectura opcional directa de `/rest/log` en el equipo (con degradación controlada si el router está inaccesible).
 - **Argumentos:**
   - `router_id` (UUID requerido).
   - `limit` (entero opcional, entre `1` y `500`, por defecto `50`).
+  - `severity_min` (cadena opcional: `"debug"`, `"info"`, `"notice"`, `"warning"`, `"error"`, `"critical"`).
+  - `topic_contains` (cadena opcional): filtro por subcadena en tópicos (ej. `"bgp"`, `"ppp"`, `"interface"`).
+  - `search_text` (cadena opcional): búsqueda insensible a mayúsculas sobre tópicos y mensaje.
+  - `since_minutes` (entero opcional, entre `1` y `10080`): acota eventos de KeyDB a los últimos N minutos.
+  - `include_router_local_log` (booleano opcional, por defecto `false`): incluye eventos normalizados desde `/rest/log` del router.
 
 ---
 
@@ -466,6 +488,154 @@ Verificación de latencia y confirmación de sesión:
 
 ---
 
+### Herramienta 24: `rosgrid_search_subscribers`
+
+- **Nivel de Riesgo:** Solo Lectura / Descubrimiento ISP (`isp_module_enabled`).
+- **Descripción:** Resuelve `subscriber_device_id`, `router_id` del BRAS, IPv4 asignada, caja NAP (`OpticalBox.box_code`) y perfil QoS de abonados del tenant sin adivinar UUIDs, aplicando aislamiento RLS y `UserRouterPermission`.
+- **Argumentos:**
+  - `query` (cadena opcional): búsqueda ILIKE segura sobre usuario PPPoE, serial ONU, MAC ONU/CPE, puerto PON, caja NAP o IPv4.
+  - `router_id` (UUID opcional): verifica pertenencia del router al tenant (`404`) y permiso granular (`403`).
+  - `status` (cadena opcional): `"ACTIVE"`, `"PENDING_INSTALL"`, `"SUSPENDED"` o `"TERMINATED"`.
+  - `reachability_status` (cadena opcional): `"ONLINE"`, `"OFFLINE"` o `"UNKNOWN"`.
+  - `optical_box` (cadena opcional): filtra por código/nombre de caja óptica NAP.
+  - `limit` (entero opcional, `1` a `50`, por defecto `20`).
+
+---
+
+### Herramienta 25: `rosgrid_list_bandwidth_profiles`
+
+- **Nivel de Riesgo:** Solo Lectura / Descubrimiento ISP (`isp_module_enabled`).
+- **Descripción:** Lista los perfiles de ancho de banda (`BandwidthProfile`) del tenant ordenados por `rate_down_kbps` para resolver `bandwidth_profile_id` antes de proponer cambios de plan.
+- **Argumentos:**
+  - `query` (cadena opcional): filtro por nombre del perfil.
+  - `limit` (entero opcional, `1` a `100`, por defecto `50`).
+
+---
+
+### Herramienta 26: `rosgrid_list_router_backups`
+
+- **Nivel de Riesgo:** Solo Lectura / Descubrimiento Forense.
+- **Descripción:** Lista respaldos `.rsc` válidos (no vacíos, con SHA-256, fecha y tamaño) de un router para alimentar `rosgrid_compare_config_diff` sin exponer credenciales cifradas.
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `limit` (entero opcional, `1` a `50`, por defecto `20`).
+
+---
+
+### Herramienta 27: `rosgrid_get_operational_context`
+
+- **Nivel de Riesgo:** Solo Lectura / Contexto Operativo.
+- **Descripción:** Consolida en una sola llamada las aprobaciones Maker-Checker (payload sanitizado `[REDACTED]`), ventanas de mantenimiento activas/próximas 24h y eventos recientes de `AuditLog` WORM sanitizados, respetando RLS y `UserRouterPermission`.
+- **Argumentos:**
+  - `router_id` (UUID opcional).
+  - `approval_request_id` (UUID opcional).
+  - `status` (cadena opcional): estado de `ApprovalRequest` (ej. `"PENDING"`, `"APPROVED"`, `"EXECUTED"`).
+  - `since_hours` (entero opcional, `1` a `168`, por defecto `24`).
+  - `limit` (entero opcional, `1` a `30`, por defecto `15`).
+
+---
+
+### Herramienta 28: `rosgrid_query_routeros_readonly`
+
+- **Nivel de Riesgo:** Solo Lectura Universal Zero-Trust.
+- **Descripción:** Motor universal de consulta solo-lectura RouterOS v7 sobre `POST /rest/<path>/print` con `.query` (RPN sin prefijo `?`) y `.proplist`. Protegido por normalización `NFKC` + unquote iterativo, denylist estricta (`MCP_FORBIDDEN_ROS_PATHS` y verbos mutantes -> HTTP `403`), guardia anti-OOM en tablas de alta cardinalidad (`HIGH_CARDINALITY_ROS_PATHS`) y sanitizador recursivo `[REDACTED]` para claves con guion o guion bajo (`password`, `passphrase`, `secret`, `private-key`, `preshared-key`, `tcp-md5-key`, `community`, `psk`, `token`, etc.).
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `ros_path` (cadena requerida, ej. `"ip/firewall/nat"`, `"ip/route"`).
+  - `filters` (objeto opcional `{campo: valor}`, máx. 12 condiciones).
+  - `proplist` (lista opcional de hasta 30 atributos).
+  - `limit` (entero opcional, `1` a `100`, por defecto `50`).
+
+---
+
+### Herramienta 29: `rosgrid_inspect_interfaces_and_l1`
+
+- **Nivel de Riesgo:** Solo Lectura / Diagnóstico Físico L1/L2.
+- **Descripción:** Inspecciona `/interface`, `/interface/ethernet` (errores `rx-fcs-error`, `rx-align-error`, `rx-code-error`, `rx-drop`, `tx-drop`, `mtu`, `l2mtu`, velocidad negociada, `link-downs`) y muestreo `interface/monitor-traffic` (`once=true`, máx. 8 interfaces), generando banderas automáticas (`LINK_DOWN`, `CRC_ERRORS`, `PACKET_DROPS`, `SPEED_DEGRADED_100M`, `FLAPPING_HIGH_LINK_DOWNS`).
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `interface_names` (lista opcional de nombres de interfaz).
+  - `include_traffic_sample` (booleano opcional, por defecto `true`).
+  - `only_anomalies` (booleano opcional, por defecto `false`).
+
+---
+
+### Herramienta 30: `rosgrid_detect_traffic_anomalies`
+
+- **Nivel de Riesgo:** Solo Lectura / Seguridad y CGNAT (`ipfix_analytics_enabled`).
+- **Descripción:** Analiza conexiones activas en `/ip/firewall/connection` para detectar picos DDoS/abuso (por PPS y concurrencia) y evalúa `/ip/firewall/connection/tracking` con semáforo de saturación Conntrack (`OPTIMAL`, `WARNING >= 75%`, `CRITICAL >= 90%`).
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `threshold_pps` (entero opcional, `100` a `1000000`, por defecto `1000`).
+  - `threshold_conns` (entero opcional, `50` a `100000`, por defecto `500`).
+
+---
+
+### Herramienta 31: `rosgrid_inspect_isp_services`
+
+- **Nivel de Riesgo:** Solo Lectura / Subsistemas ISP con Feature-Flag Dinámico.
+- **Descripción:** Inspección unificada por `scope` con validación dinámica de feature flags del tenant, propiedad de router (`404`) + `UserRouterPermission` (`403`) y respeto a invariantes negativos (0 alertas Rogue DHCP si `dhcp-snooping=no`; estado `NO_WIRELESS_INTERFACES` en CHR).
+- **Argumentos:**
+  - `scope` (cadena requerida): `"ppp_bras"`, `"ipam_pools"`, `"qos_queues"`, `"sla_history"`, `"switching_rogue_dhcp"`, `"sdwan_tunnels"`, `"wifi_rf"` o `"optical_boxes"`.
+  - `router_id` (UUID requerido en `ppp_bras`, `qos_queues`, `switching_rogue_dhcp` y `wifi_rf`; opcional en `ipam_pools`, `sla_history`, `sdwan_tunnels` y `optical_boxes`).
+  - `limit` (entero opcional, `1` a `100`, por defecto `50`).
+
+---
+
+### Herramienta 32: `rosgrid_profile_router_performance`
+
+- **Nivel de Riesgo:** Solo Lectura / Perfilado Tier-3 con Guarda Anti-Saturación.
+- **Descripción:** Inspecciona `/system/resource`, `/system/resource/cpu` (detecta saturación single-core `>= 90%`), `/ip/settings` (FastPath/FastTrack), `/interface/ethernet/switch` (L3HW Offloading, tolerante en CHR) y `/tool/profile` acotado (`1..3s`) con guarda automática si `cpu_load >= 95%` (`CPU_SATURATION_GUARD_ACTIVE`) salvo que se indique `force_on_high_cpu=true`.
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `include_profile` (booleano opcional, por defecto `true`).
+  - `duration_seconds` (entero opcional, `1` a `3`, por defecto `2`).
+  - `force_on_high_cpu` (booleano opcional, por defecto `false`).
+
+---
+
+### Herramienta 33: `rosgrid_inspect_routing_deep`
+
+- **Nivel de Riesgo:** Solo Lectura / Enrutamiento Profundo Tier-3 (`bgp_looking_glass_enabled`).
+- **Descripción:** Inspecciona sesiones BFD (`/routing/bfd/session`), conexiones BGP sanitizadas (`tcp-md5-key` redactado), reglas de filtro (`/routing/filter/rule`), rutas inactivas IPv4/IPv6 vía `.query`, transporte MPLS/LDP/VPLS (degradación limpia `mpls_package_installed: false` si el paquete no está instalado), salud RADIUS sanitizada (`/radius` + `/radius/monitor`) y prueba DNS opcional con validación RFC 1123 (`/tool/dns-lookup` con fallback limpio a `POST ip/dns/cache/print` vía `.query`).
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+  - `dns_test_domain` (cadena opcional, hostname RFC 1123).
+  - `limit` (entero opcional, `1` a `100`, por defecto `50`).
+
+---
+
+### Herramienta 34: `rosgrid_router_triage_snapshot`
+
+- **Nivel de Riesgo:** Solo Lectura / Snapshot Compuesto 1-Llamada.
+- **Descripción:** Consolida en una sola invocación MCP el estado NOC completo de un router: hardware y saturación CPU por núcleo, anomalías L1/L2, sesiones BGP/OSPF/BFD degradadas, Conntrack, top 5 colas QoS con descartes, últimos 15 eventos críticos de Syslog y contexto operativo (mantenimiento, aprobaciones pendientes y auditoría 24h), reduciendo round-trips y consumo de cuota.
+- **Argumentos:**
+  - `router_id` (UUID requerido).
+
+---
+
+### Herramienta 35: `rosgrid_trace_subscriber_path`
+
+- **Nivel de Riesgo:** Solo Lectura / Trazabilidad Compuesta de Abonado (`isp_module_enabled`).
+- **Descripción:** Correlaciona extremo a extremo un abonado: IPAM $\rightarrow$ caja NAP/puerto PON y vecinos (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`) $\rightarrow$ lecturas filtradas server-side vía `POST .../print` (`.query`, con fallback seguro a `GET`) en el BRAS (`ppp/active`, `ip/dhcp-server/lease`, `ip/arp`, `ip/firewall/address-list` `AISLADOS_TECNICO` y `queue/simple`) $\rightarrow$ salud del BRAS $\rightarrow$ Syslog coincidente.
+- **Argumentos:** *(al menos uno requerido)*
+  - `subscriber_device_id` (UUID opcional).
+  - `pppoe_username` (cadena opcional).
+  - `target_ip` (cadena IPv4/IPv6 opcional).
+
+---
+
+### Herramienta 36: `rosgrid_query_historical_metrics`
+
+- **Nivel de Riesgo:** Solo Lectura / Histórico Híbrido Anti-SSRF.
+- **Descripción:** Combina histórico nativo de sondas `SlaProbeMetric` en PostgreSQL (Capa 1), estado actual en KeyDB y consultas opcionales `query_range` contra Prometheus/VictoriaMetrics (`ROSGRID_PROMETHEUS_QUERY_URL`, Capa 2) validadas con `is_safe_outbound_url_async` y plantillas PromQL cerradas `rosgrid_*` acotadas obligatoriamente por `tenant_id` y `router_id` (o `UserRouterPermission`).
+- **Argumentos:**
+  - `router_id` (UUID opcional).
+  - `window` (cadena opcional: `"15m"`, `"1h"`, `"6h"`, `"24h"`, `"7d"`, por defecto `"1h"`).
+  - `metric` (cadena opcional: `"all"`, `"sla"`, `"cpu"`, `"memory"`, `"temperature"`, `"voltage"`, `"uptime"`, `"status"`, `"syslog_critical"`, por defecto `"all"`).
+
+---
+
 ## 4. Configuración en Clientes IA
 
 ### 4.1 Configuración para Hermes Agent
@@ -488,7 +658,8 @@ mcp_servers:
       Content-Type: "application/json"
     timeout_seconds: 30
     rate_limit:
-      requests_per_minute: 25
+      # Límite MCP v2 KeyDB: 60 req/min lecturas (ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN) y 15 req/min mutaciones (ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN)
+      requests_per_minute: 60
 ```
 
 ### 4.2 Configuración para Claude Desktop / Claude Code (`claude_desktop_config.json`)
@@ -555,9 +726,9 @@ La skill capacita al agente como un **Ingeniero NOC Tier-2/Tier-3 certificado** 
 2. **SOP-2 (Cortes Masivos de Fibra):** Correlación de caídas masivas agrupando ONUs por puerto PON o caja NAP para despacho eficiente de cuadrillas.
 3. **SOP-3 (Inestabilidad BGP/OSPF):** Inspección de adyacencias, Looking Glass FIB y comparación Git-style contra la configuración previa.
 4. **SOP-4 (Auditoría CIS y Drift):** Evaluación de seguridad (Score 0-100), detección de desvíos contra la Golden Baseline y propuestas de hardening.
-5. **SOP-5 (Aislamiento Preventivo):** Contención inmediata e idempotente de clientes comprometidos con cola 64k/64k y lista de firewall `AISLADOS_TECNICO`.
-6. **SOP-6 (Triaje de Caídas de Enlace vía Syslog):** Análisis en tiempo real de eventos `interface,warning` y `link down` mediante `rosgrid_get_recent_syslog` correlacionando fallas físicas y adyacencias L2.
-7. **SOP-7 (Planificación de Actualizaciones PoE-Aware con Safety Stop):** Identificación de vulnerabilidades con `rosgrid_check_fleet_cves`, consulta de topología física con `rosgrid_get_l2_topology` y orquestación con ordenamiento DAG inverso y detención preventiva al superar el 1% de error.
+5. **SOP-5 (Remediación Gobernada Maker-Checker — `sop_governed_remediation_maker_checker`):** Validación sintáctica v7 (`rosgrid_search_mikrotik_docs` y `rosgrid_get_mikrotik_doc_topic`), inspección del estado actual vía `rosgrid_query_routeros_readonly` y registro de propuestas mediante `rosgrid_propose_network_change` (o aislamiento de abonados comprometidos en `AISLADOS_TECNICO` vía `rosgrid_isolate_subscriber`) bajo `AWAITING_APPROVAL` y Safe Mode 60s.
+6. **SOP-6 (Topología L2 y Actualizaciones PoE-Aware — `sop_topology_l2_and_poe_upgrade`):** Inspección de adyacencias físicas MNDP/LLDP/PoE con `rosgrid_get_l2_topology` y contadores L1/L2 con `rosgrid_inspect_interfaces_and_l1`, verificación previa de CVEs y respaldos (`rosgrid_check_fleet_cves`, `rosgrid_list_router_backups`) y orquestación con `rosgrid_execute_poe_aware_upgrade` (ordenamiento DAG inverso PD-antes-que-PSE + *Safety Stop* 1%).
+7. **SOP-7 (Respuesta a Incidentes CVE y Syslog/AuditLog — `sop_cve_and_syslog_incident_response`):** Evaluación de vulnerabilidades de flota con `rosgrid_check_fleet_cves`, análisis forense en tiempo real con `rosgrid_get_recent_syslog(include_router_local_log=true)`, correlación de contexto operativo (`rosgrid_get_operational_context`) y salud interna de plataforma (`rosgrid_get_platform_diagnostics`).
 8. **SOP-8 (Grounding y Validación Sintáctica con Documentación Oficial de MikroTik):** Búsqueda en el índice oficial de RouterOS v7 (`https://manual.mikrotik.com/llms.txt`) mediante `rosgrid_search_mikrotik_docs` y consulta de fragmentos Markdown (`rosgrid_get_mikrotik_doc_topic`) para contrastar parámetros CLI, routing filters o estructuras de firewall antes de formular propuestas en `rosgrid_propose_network_change`, erradicando alucinaciones v6 vs v7.
 9. **SOP-9 (Saturación de CPU y Single-Core):** Perfilado de núcleos, FastTrack/L3HW y `/tool/profile` con guarda automática `CPU >= 95%` mediante `rosgrid_profile_router_performance` y tendencias en `rosgrid_query_historical_metrics`.
 10. **SOP-10 (Agotamiento CGNAT y Conntrack):** Evaluación de `conntrack.utilization_pct` y abuso DDoS con `rosgrid_detect_traffic_anomalies`, pools IPAM (`rosgrid_inspect_isp_services(scope="ipam_pools")`) y reglas NAT vía `rosgrid_query_routeros_readonly`.

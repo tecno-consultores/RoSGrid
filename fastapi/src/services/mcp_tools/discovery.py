@@ -108,6 +108,7 @@ async def handle_search_subscribers(
     router_id_str = args.get("router_id")
     if router_id_str:
         rid = uuid.UUID(str(router_id_str))
+        await verify_tenant_resource_ownership(db, Router, rid, tenant_id, "Router")
         await verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
         stmt = stmt.where(SubscriberDevice.router_id == rid)
 

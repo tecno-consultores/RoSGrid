@@ -933,12 +933,14 @@ async def test_phase3_tools_35_trace_subscriber_and_36_historical_metrics(spec11
     db.execute.side_effect = [_make_scalars_result([sub], sub), _make_scalars_result(peers)]
 
     client = AsyncMock()
+    client.post.side_effect = [
+        [],  # ppp/active/print
+        [],  # ip/dhcp-server/lease/print
+        [],  # ip/arp/print
+        [{"list": "AISLADOS_TECNICO", "address": "100.64.20.9"}],  # ip/firewall/address-list/print
+        [{"name": "q-maria.lopez", "target": "100.64.20.9/32", "dropped": "10/0"}],  # queue/simple/print
+    ]
     client.get.side_effect = [
-        [],  # ppp/active
-        [],  # dhcp lease
-        [],  # arp
-        [{"list": "AISLADOS_TECNICO", "address": "100.64.20.9"}],
-        [{"name": "q-maria.lopez", "target": "100.64.20.9/32", "dropped": "10/0"}],
         {"cpu-load": 25, "uptime": "20d"},
     ]
     syslog_ev = SyslogEvent(
@@ -959,6 +961,19 @@ async def test_phase3_tools_35_trace_subscriber_and_36_historical_metrics(spec11
     assert trace["bras_session"]["is_quarantined_aislados_tecnico"] is True
     assert trace["diagnosis_summary"]["status"] == "DEGRADED_OR_OFFLINE"
     assert len(trace["recent_syslog"]) == 1
+    posted_paths = [call.args[0] for call in client.post.await_args_list]
+    assert posted_paths == [
+        "ppp/active/print",
+        "ip/dhcp-server/lease/print",
+        "ip/arp/print",
+        "ip/firewall/address-list/print",
+        "queue/simple/print",
+    ]
+    assert client.post.await_args_list[0].args[1] == {".query": ["name=maria.lopez", "address=100.64.20.9", "#|"]}
+    assert client.post.await_args_list[3].args[1] == {
+        ".query": ["list=AISLADOS_TECNICO", "address=100.64.20.9", "address=100.64.20.9/32", "#|", "#&"]
+    }
+    client.get.assert_awaited_once_with("system/resource")
 
     # #35 sin argumentos -> 422
     with pytest.raises(HTTPException) as exc_empty:
@@ -1788,3 +1803,156 @@ async def test_spec119_tier3_degradation_and_branch_coverage(spec119_ctx: dict[s
             db, tid, spec119_ctx["uid"], spec119_ctx["claims"], {"window": "1h", "metric": "sla"}
         )
     assert hist_sla["prometheus"]["status"] == "SKIPPED_FOR_SLA_ONLY"
+
+
+@pytest.mark.asyncio
+async def test_spec119_followup_ownership_bools_dns_fallback_bras_query_and_sop_parity(
+    spec119_ctx: dict[str, Any],
+) -> None:
+    """Cubre ownership 404 en #24/#31, rechazo bool 422 en mcp.py, fallback DNS cache, .query BRAS y paridad SOP."""
+    from pathlib import Path
+
+    from src.services.mcp_tools.helpers import parse_poe_upgrade_args
+    from src.services.mcp_tools.tier3_diagnostics import (
+        _clean_query_token,
+        _fetch_subscriber_bras_tables,
+        _run_optional_dns_lookup,
+    )
+
+    tid, uid, rid, claims = spec119_ctx["tid"], spec119_ctx["uid"], spec119_ctx["rid"], spec119_ctx["claims"]
+    other_tid = uuid.uuid4()
+    foreign_rid = uuid.uuid4()
+    foreign_router = Router(
+        id=foreign_rid,
+        tenant_id=other_tid,
+        display_name="Other-Tenant-R1",
+        api_base_url="https://10.99.0.1:443",
+        api_port=443,
+    )
+    tenant_ok = Tenant(id=tid, name="ISP", slug="isp", isp_module_enabled=True, sla_tracker_enabled=True)
+
+    # 1. Ownership multi-tenant (404 con all_r=True ante router inexistente o ajeno) en #24, #31 sla_history y optical_boxes
+    db = AsyncMock()
+    for bad_router_res in (_make_scalars_result([], None), _make_scalars_result([foreign_router], foreign_router)):
+        db.execute.side_effect = [bad_router_res]
+        with pytest.raises(HTTPException) as exc_sub_404:
+            await api_mcp._handle_search_subscribers(db, tid, uid, claims, {"router_id": str(foreign_rid)})
+        assert exc_sub_404.value.status_code == 404
+
+        for scope in ("sla_history", "optical_boxes"):
+            db.execute.side_effect = [_make_scalars_result([tenant_ok], tenant_ok), bad_router_res]
+            with pytest.raises(HTTPException) as exc_isp_404:
+                await api_mcp._handle_inspect_isp_services(
+                    db, tid, uid, claims, {"scope": scope, "router_id": str(foreign_rid)}
+                )
+            assert exc_isp_404.value.status_code == 404
+
+    # 2. Rechazo estricto 422 para bool (y no enteros) en parámetros numéricos de mcp.py y helpers.py
+    for bad_count in (True, False, "not-an-int"):
+        with pytest.raises(HTTPException) as exc_cnt:
+            await api_mcp._handle_live_diagnostic(
+                db, tid, uid, claims, {"router_id": str(rid), "tool": "ping", "target": "1.1.1.1", "count": bad_count}
+            )
+        assert exc_cnt.value.status_code == 422
+
+    for bad_thresh in (True, False, 0, -2, "abc"):
+        with pytest.raises(HTTPException) as exc_th:
+            await api_mcp._handle_detect_mass_outage(db, tid, uid, claims, {"threshold_onus": bad_thresh})
+        assert exc_th.value.status_code == 422
+
+    for bad_syslog_args in (
+        {"router_id": str(rid), "limit": True},
+        {"router_id": str(rid), "limit": False},
+        {"router_id": str(rid), "since_minutes": True},
+        {"router_id": str(rid), "since_minutes": False},
+        {"router_id": str(rid), "since_minutes": 0},
+        {"router_id": str(rid), "since_minutes": 99999},
+    ):
+        with pytest.raises(HTTPException) as exc_sys:
+            await api_mcp._handle_get_recent_syslog(db, tid, uid, claims, bad_syslog_args)
+        assert exc_sys.value.status_code == 422
+
+    with pytest.raises(HTTPException) as exc_plat:
+        await api_mcp._handle_get_platform_diagnostics(db, tid, uid, claims, {"max_events": True})
+    assert exc_plat.value.status_code == 422
+
+    with pytest.raises(HTTPException) as exc_flt:
+        filter_syslog_events([], since_minutes=True)
+    assert exc_flt.value.status_code == 422
+
+    with pytest.raises(HTTPException) as exc_poe:
+        parse_poe_upgrade_args({"router_ids": [str(rid)], "safety_stop_threshold_percent": True})
+    assert exc_poe.value.status_code == 422
+
+    # 3. #33 Fallback DNS a POST ip/dns/cache/print (.query: ["name=..."]) cuando /tool/dns-lookup falla
+    dns_client = AsyncMock()
+    dns_client.post.side_effect = [
+        RuntimeError("400 Bad Request: tool/dns-lookup unsupported"),
+        [{"name": "example.com", "type": "A", "data": "93.184.216.34", "ttl": "5m"}],
+    ]
+    dns_cached = await _run_optional_dns_lookup(dns_client, "Example.COM")
+    assert dns_cached is not None
+    assert dns_cached["resolved"] is True
+    assert dns_cached["source"] == "ip/dns/cache"
+    assert dns_cached["result"][0]["data"] == "93.184.216.34"
+    dns_client.post.assert_any_await("ip/dns/cache/print", {".query": ["name=example.com"]})
+
+    dns_client.post.side_effect = [RuntimeError("unsupported"), {"name": "example.net", "data": "93.184.216.34"}]
+    dns_dict = await _run_optional_dns_lookup(dns_client, "example.net")
+    assert dns_dict is not None and dns_dict["resolved"] is True and dns_dict["source"] == "ip/dns/cache"
+
+    dns_client.post.side_effect = [RuntimeError("unsupported"), []]
+    dns_miss = await _run_optional_dns_lookup(dns_client, "missing.example.org")
+    assert dns_miss is not None and dns_miss["resolved"] is False and dns_miss["source"] == "ip/dns/cache"
+
+    # 4. #35 Fallback seguro a GET cuando POST .../print falla + omisión de consultas sin ip_addr/uname
+    fb_client = AsyncMock()
+    fb_client.post.side_effect = RuntimeError("print unsupported")
+    fb_client.get.side_effect = [
+        [{"name": "ana.gomez", "address": "100.64.30.1"}],
+        [],
+        [{"address": "100.64.30.1", "mac-address": "AA:BB:CC:DD:EE:FF"}],
+        [],
+        [{"name": "q-ana.gomez", "target": "100.64.30.1/32", "dropped": "0/0"}],
+    ]
+    sub_fb = SubscriberDevice(id=uuid.uuid4(), tenant_id=tid, router_id=rid, endpoint_identifier="ana.gomez")
+    sub_fb.assigned_ipv4 = "100.64.30.1"
+    ppp_r, dhcp_r, arp_r, al_r, q_r = await _fetch_subscriber_bras_tables(fb_client, sub_fb)
+    assert len(ppp_r) == 1 and len(arp_r) == 1 and len(q_r) == 1
+    assert dhcp_r == [] and al_r == []
+    assert fb_client.get.await_count == 5
+
+    empty_client = AsyncMock()
+    sub_empty = SubscriberDevice(id=uuid.uuid4(), tenant_id=tid, router_id=rid, endpoint_identifier="bad\nuser")
+    assert _clean_query_token("bad\nuser") == ""
+    tables_empty = await _fetch_subscriber_bras_tables(empty_client, sub_empty)
+    assert tables_empty == ([], [], [], [], [])
+    empty_client.post.assert_not_awaited()
+    empty_client.get.assert_not_awaited()
+
+    # 5. Paridad byte a byte entre ambos SKILL.md y alineación SOP-5/SOP-6/SOP-7 con prompts.py
+    api_skill = Path(__file__).resolve().parents[2] / "src" / "api" / "v1" / "SKILL.md"
+    api_skill_bytes = api_skill.read_bytes()
+    api_skill_text = api_skill_bytes.decode("utf-8")
+    prompt_names = {p["name"] for p in MCP_PROMPTS_CATALOG}
+    assert {
+        "sop_governed_remediation_maker_checker",
+        "sop_topology_l2_and_poe_upgrade",
+        "sop_cve_and_syslog_incident_response",
+    } <= prompt_names
+    assert (
+        "### SOP-5: Governed Remediation & Maker-Checker Proposals (`sop_governed_remediation_maker_checker`)"
+        in api_skill_text
+    )
+    assert (
+        "### SOP-6: L2 Topology Inspection & PoE-Aware Upgrades (`sop_topology_l2_and_poe_upgrade`)" in api_skill_text
+    )
+    assert (
+        "### SOP-7: Fleet CVE Assessment & Syslog/AuditLog Incident Response (`sop_cve_and_syslog_incident_response`)"
+        in api_skill_text
+    )
+    for candidate_root in (Path("/workspace"), Path(__file__).resolve().parents[3]):
+        agents_skill = candidate_root / ".agents" / "skills" / "rosgrid-noc-operator" / "SKILL.md"
+        if agents_skill.is_file():
+            assert agents_skill.read_bytes() == api_skill_bytes
+            break

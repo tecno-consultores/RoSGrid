@@ -14,4 +14,5 @@ mcp_servers:
       Content-Type: "application/json"
     timeout_seconds: 30
     rate_limit:
-      requests_per_minute: 30
+      # Límite MCP v2 KeyDB: 60 req/min lecturas (ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN) y 15 req/min mutaciones (ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN)
+      requests_per_minute: 60

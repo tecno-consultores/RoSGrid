@@ -203,6 +203,9 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 200
     And match response.name == 'rosgrid-noc-operator'
     And match response.content contains '36 Tools'
+    And match response.content contains 'SOP-5: Governed Remediation & Maker-Checker Proposals'
+    And match response.content contains 'SOP-6: L2 Topology Inspection & PoE-Aware Upgrades'
+    And match response.content contains 'SOP-7: Fleet CVE Assessment & Syslog/AuditLog Incident Response'
     And match response.content contains 'SOP-12'
     And match response.content contains 'rosgrid_search_mikrotik_docs'
     And match response.content contains 'rosgrid_get_mikrotik_doc_topic'
@@ -1390,6 +1393,42 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     When method post
     Then status 200
     And match response.error.code == -32602
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z5', method: 'tools/call', params: { name: 'rosgrid_search_subscribers', arguments: { router_id: '00000000-0000-0000-0000-000000000001' } } }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z6', method: 'tools/call', params: { name: 'rosgrid_inspect_isp_services', arguments: { scope: 'optical_boxes', router_id: '00000000-0000-0000-0000-000000000001' } } }
+    When method post
+    Then status 404
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z7', method: 'tools/call', params: { name: 'rosgrid_run_live_diagnostic', arguments: { router_id: '00000000-0000-0000-0000-000000000001', tool: 'ping', target: '1.1.1.1', count: true } } }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z8', method: 'tools/call', params: { name: 'rosgrid_detect_mass_outage', arguments: { threshold_onus: true } } }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z9', method: 'tools/call', params: { name: 'rosgrid_get_recent_syslog', arguments: { router_id: '00000000-0000-0000-0000-000000000001', limit: true } } }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z10', method: 'tools/call', params: { name: 'rosgrid_get_recent_syslog', arguments: { router_id: '00000000-0000-0000-0000-000000000001', since_minutes: true } } }
+    When method post
+    Then status 422
 
     * configure cookies = auth.cookies
     Given path '/api/v1/users/' + saId + '/reject'

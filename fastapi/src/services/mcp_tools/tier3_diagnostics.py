@@ -277,10 +277,33 @@ async def _fetch_radius_health(client: Any) -> dict[str, Any]:
     }
 
 
+async def _fallback_dns_cache_lookup(client: Any, clean: str, primary_error: str) -> dict[str, Any]:
+    try:
+        cache_res = await client.post("ip/dns/cache/print", {".query": [f"name={clean}"]})
+    except Exception as cache_exc:
+        logger.debug("Fallback ip/dns/cache/print degradado para '%s': %s", clean, cache_exc)
+        return {"domain": clean, "resolved": False, "source": "ip/dns/cache", "error": primary_error}
+    if isinstance(cache_res, list) and cache_res:
+        return {
+            "domain": clean,
+            "resolved": True,
+            "source": "ip/dns/cache",
+            "result": sanitize_ros_readonly_payload(cache_res),
+        }
+    if isinstance(cache_res, dict) and cache_res:
+        return {
+            "domain": clean,
+            "resolved": True,
+            "source": "ip/dns/cache",
+            "result": sanitize_ros_readonly_payload([cache_res]),
+        }
+    return {"domain": clean, "resolved": False, "source": "ip/dns/cache", "error": primary_error}
+
+
 async def _run_optional_dns_lookup(client: Any, domain: str | None) -> dict[str, Any] | None:
     if not domain:
         return None
-    clean = str(domain).strip()
+    clean = str(domain).strip().lower()
     if not _RFC_HOSTNAME_RE.fullmatch(clean):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -288,9 +311,14 @@ async def _run_optional_dns_lookup(client: Any, domain: str | None) -> dict[str,
         )
     try:
         res = await client.post("tool/dns-lookup", {"name": clean})
-        return {"domain": clean, "resolved": True, "result": sanitize_ros_readonly_payload(res)}
+        return {
+            "domain": clean,
+            "resolved": True,
+            "source": "tool/dns-lookup",
+            "result": sanitize_ros_readonly_payload(res),
+        }
     except Exception as exc:
-        return {"domain": clean, "resolved": False, "error": str(exc)}
+        return await _fallback_dns_cache_lookup(client, clean, str(exc))
 
 
 async def handle_inspect_routing_deep(
@@ -699,6 +727,67 @@ def _build_subscriber_diagnosis(
     return {"status": "DEGRADED_OR_OFFLINE", "findings": findings}
 
 
+def _clean_query_token(raw_val: Any) -> str:
+    clean = str(raw_val or "").strip()
+    if not clean or any(ch in clean for ch in ("\x00", "\r", "\n")):
+        return ""
+    return clean
+
+
+def _or_query(terms: list[str]) -> list[str]:
+    if len(terms) <= 1:
+        return terms
+    return [*terms, *("#|" for _ in range(len(terms) - 1))]
+
+
+async def _safe_query_filtered(client: Any, path: str, query_terms: list[str]) -> list[Any]:
+    """Ejecuta POST <path>/print con .query server-side y aplica fallback a GET solo si /print falla."""
+    if not query_terms:
+        return []
+    try:
+        res = await client.post(f"{path}/print", {".query": query_terms})
+        if isinstance(res, list):
+            return res
+    except Exception as exc:
+        logger.debug("Consulta filtrada '%s/print' degradada; aplicando fallback GET: %s", path, exc)
+    raw = await _safe_get(client, path, [])
+    return raw if isinstance(raw, list) else []
+
+
+def _build_subscriber_bras_queries(uname: str, ip_addr: str) -> dict[str, list[str]]:
+    ppp_terms = [t for t in (f"name={uname}" if uname else "", f"address={ip_addr}" if ip_addr else "") if t]
+    ip_only = [f"address={ip_addr}"] if ip_addr else []
+    addr_list_terms = (
+        ["list=AISLADOS_TECNICO", f"address={ip_addr}", f"address={ip_addr}/32", "#|", "#&"] if ip_addr else []
+    )
+    queue_terms: list[str] = []
+    if ip_addr:
+        queue_terms.extend([f"target={ip_addr}/32", f"target={ip_addr}"])
+    if uname:
+        queue_terms.extend([f"name={uname}", f"name=q-{uname}", f"name=<pppoe-{uname}>", f"name=pppoe-{uname}"])
+    return {
+        "ppp/active": _or_query(ppp_terms),
+        "ip/dhcp-server/lease": ip_only,
+        "ip/arp": ip_only,
+        "ip/firewall/address-list": addr_list_terms,
+        "queue/simple": _or_query(queue_terms),
+    }
+
+
+async def _fetch_subscriber_bras_tables(
+    client: Any, sub: SubscriberDevice
+) -> tuple[list[Any], list[Any], list[Any], list[Any], list[Any]]:
+    uname = _clean_query_token(sub.endpoint_identifier)
+    ip_addr = _clean_query_token(sub.assigned_ipv4)
+    queries = _build_subscriber_bras_queries(uname, ip_addr)
+    ppp_active = await _safe_query_filtered(client, "ppp/active", queries["ppp/active"])
+    dhcp_leases = await _safe_query_filtered(client, "ip/dhcp-server/lease", queries["ip/dhcp-server/lease"])
+    arp_entries = await _safe_query_filtered(client, "ip/arp", queries["ip/arp"])
+    addr_list = await _safe_query_filtered(client, "ip/firewall/address-list", queries["ip/firewall/address-list"])
+    queues = await _safe_query_filtered(client, "queue/simple", queries["queue/simple"])
+    return ppp_active, dhcp_leases, arp_entries, addr_list, queues
+
+
 async def handle_trace_subscriber_path(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -716,11 +805,7 @@ async def handle_trace_subscriber_path(
 
     r_obj, client = await get_router_and_client_fn(sub.router_id, claims, db)
     try:
-        ppp_active = await _safe_get(client, "ppp/active", [])
-        dhcp_leases = await _safe_get(client, "ip/dhcp-server/lease", [])
-        arp_entries = await _safe_get(client, "ip/arp", [])
-        addr_list = await _safe_get(client, "ip/firewall/address-list", [])
-        queues = await _safe_get(client, "queue/simple", [])
+        ppp_active, dhcp_leases, arp_entries, addr_list, queues = await _fetch_subscriber_bras_tables(client, sub)
         resource = await _safe_get(client, "system/resource", {})
     finally:
         await _close_if_needed(client)

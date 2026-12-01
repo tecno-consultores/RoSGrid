@@ -421,6 +421,7 @@ async def _inspect_scope_sla_history(
 ) -> dict[str, Any]:
     stmt = select(SlaProbeMetric).where(SlaProbeMetric.tenant_id == tenant_id)
     if router_id is not None:
+        await verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
         await verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
         stmt = stmt.where(SlaProbeMetric.router_id == router_id)
     elif should_filter_user_routers(claims):
@@ -593,6 +594,7 @@ async def _inspect_scope_optical_boxes(
 ) -> dict[str, Any]:
     stmt = select(OpticalBox).options(selectinload(OpticalBox.subscribers)).where(OpticalBox.tenant_id == tenant_id)
     if router_id is not None:
+        await verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
         await verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
         stmt = stmt.where(OpticalBox.router_id == router_id)
     elif should_filter_user_routers(claims):

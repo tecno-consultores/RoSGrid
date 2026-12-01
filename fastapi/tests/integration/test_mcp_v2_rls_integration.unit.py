@@ -561,6 +561,28 @@ async def test_mcp_v2_restricted_service_account_rls_and_router_isolation(
             box_data = json.loads(r_box.json()["result"]["content"][0]["text"])["data"]
             assert [b["box_code"] for b in box_data["optical_boxes"]] == [fx["box_a1_code"]]
 
+            # 4b. Ownership multi-tenant estricto (404 para router de Tenant B y 403 para R2 sin permiso en #24/#31)
+            r_b1: Router = fx["r_b1"]
+            for tool_name, base_args in (
+                ("rosgrid_search_subscribers", {}),
+                ("rosgrid_inspect_isp_services", {"scope": "sla_history"}),
+                ("rosgrid_inspect_isp_services", {"scope": "optical_boxes"}),
+            ):
+                r_foreign = await _rpc(
+                    client,
+                    f"own404-{tool_name}-{base_args.get('scope', 'sub')}",
+                    "tools/call",
+                    {"name": tool_name, "arguments": {**base_args, "router_id": str(r_b1.id)}},
+                )
+                assert r_foreign.status_code == 404, f"{tool_name}({base_args}) devolvió {r_foreign.status_code}"
+                r_unauth = await _rpc(
+                    client,
+                    f"own403-{tool_name}-{base_args.get('scope', 'sub')}",
+                    "tools/call",
+                    {"name": tool_name, "arguments": {**base_args, "router_id": str(r_a2.id)}},
+                )
+                assert r_unauth.status_code == 403, f"{tool_name}({base_args}) devolvió {r_unauth.status_code}"
+
             # 5. #36 query_historical_metrics sin router_id: solo SlaProbeMetric de R1
             r_hist = await _rpc(
                 client,

@@ -281,7 +281,7 @@ def filter_syslog_events(
         min_rank = _SYSLOG_SEVERITY_RANK[key]
     cutoff_dt: datetime | None = None
     if since_minutes is not None:
-        if since_minutes < 1 or since_minutes > 10080:
+        if isinstance(since_minutes, bool) or since_minutes < 1 or since_minutes > 10080:
             raise HTTPException(status_code=422, detail="since_minutes debe estar entre 1 y 10080")
         cutoff_dt = datetime.now(UTC) - timedelta(minutes=since_minutes)
     topic_needle = str(topic_contains).strip().lower() if topic_contains else None
@@ -601,6 +601,8 @@ def parse_poe_upgrade_args(args: dict[str, Any]) -> tuple[list[uuid.UUID], str, 
     raw_target = args.get("target_version")
     target_version = str(raw_target).strip() if raw_target else None
     raw_thresh = args.get("safety_stop_threshold_percent", args.get("safety_stop_threshold_pct", 1.0))
+    if isinstance(raw_thresh, bool):
+        raise HTTPException(status_code=422, detail="safety_stop_threshold_percent debe ser un número")
     threshold = float(raw_thresh)
     if threshold < 0.1 or threshold > 100.0:
         raise HTTPException(status_code=422, detail="safety_stop_threshold_percent debe estar entre 0.1 y 100.0")
