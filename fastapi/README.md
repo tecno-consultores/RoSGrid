@@ -16,7 +16,7 @@ Backend asíncrono multi-tenant de **RoSGrid** para la administración centraliz
 | `src/mikrotik/` | Conector HTTP/REST v7 (`/rest/*`) con pooling TLS, pinning de huellas SSL **TOFU**, motor de **Safe Mode (60s Dead Man's Switch)** y resolución de clientes desde la bóveda. |
 | `src/services/` | Lógica de dominio desacoplada: multiplexor WebSocket bajo demanda (`telemetry_multiplexer.py`), motor CVE NIST NVD (`cve_matcher.py`), topología L2 MNDP/LLDP (`topology_l2.py`), diagnóstico y reenvío SIEM (`diagnostics_and_siem.py`) y actualizaciones PoE-aware (`poe_aware_upgrade.py`). |
 | `src/workers/` | Runner asíncrono (`src/workers/runner.py`): monitor de salud de routers, colector Syslog UDP (`5514`), rotación programada de bóveda, polling escalonado de abonados, respaldos nocturnos `.rsc`, verificación pasiva de versiones y despacho de alertas. |
-| `src/api/v1/` | Endpoints REST (`/api/v1/*`), WebSockets (`/ws/v1/*`), flujo **Maker-Checker** (`HTTP 202` / `approvals.py`) y servidor **MCP JSON-RPC 2.0** (`POST /api/v1/mcp` con 23 herramientas para `SERVICE_ACCOUNT` + CIDR). |
+| `src/api/v1/` | Endpoints REST (`/api/v1/*`), WebSockets (`/ws/v1/*`), flujo **Maker-Checker** (`HTTP 202` / `approvals.py`) y servidor **MCP v2 JSON-RPC 2.0** (`POST /api/v1/mcp` con 36 herramientas, 12 Prompts y 4 Resources para `SERVICE_ACCOUNT` + CIDR). |
 
 ---
 

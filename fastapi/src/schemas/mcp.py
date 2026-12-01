@@ -21,6 +21,10 @@ class McpJsonRpcRequest(BaseModel):
         "ping",
         "tools/list",
         "tools/call",
+        "prompts/list",
+        "prompts/get",
+        "resources/list",
+        "resources/read",
     ]
     params: dict[str, Any] = Field(default_factory=dict)
 

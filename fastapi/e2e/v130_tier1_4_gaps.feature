@@ -315,7 +315,7 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     * url baseUrl
 
   @tier1 @f15 @qa_bdd_safe
-  Scenario: T1-V130-F15-01 MCP skill endpoint exposes 8 SOP playbooks and tools/list exposes all 23 canonical tools
+  Scenario: T1-V130-F15-01 MCP skill endpoint exposes 12 SOP playbooks and tools/list exposes all 36 canonical tools
     * def tenant = call read('r1_r2_helpers.feature@create_tenant') { features: { ai_mcp_integration_enabled: true, onboarding_completed: true } }
     * def adm = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'TENANT_ADMIN' }
     * def svc = call read('r1_r2_helpers.feature@create_and_login_user') { tenantId: '#(tenant.tenantId)', tenantSlug: '#(tenant.tenantSlug)', role: 'SERVICE_ACCOUNT', username: '#("mcp_svc_" + randHex())', allowedCidrList: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32'] }
@@ -324,7 +324,7 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
     When method get
     Then status 200
     And match response contains 'SOP-1'
-    And match response contains 'SOP-8'
+    And match response contains 'SOP-12'
 
     Given path '/api/v1/users/' + svc.userId + '/mcp-token'
     And header Cookie = adm.cookieHeader
@@ -337,14 +337,17 @@ Feature: Cobertura Opaque-Box v1.3.0 Gaps Críticos de RoSGrid (Tiers 1–4)
 
     Given path '/api/v1/mcp'
     And header Authorization = 'Bearer ' + mcpToken
-    And request { jsonrpc: '2.0', id: 'list23', method: 'tools/list', params: {} }
+    And request { jsonrpc: '2.0', id: 'list36', method: 'tools/list', params: {} }
     When method post
     Then status 200
-    * assert response.result.tools.length == 23
+    * assert response.result.tools.length == 36
     * def toolNames = karate.jsonPath(response, '$.result.tools[*].name')
     * match toolNames contains 'rosgrid_search_mikrotik_docs'
     * match toolNames contains 'rosgrid_get_mikrotik_doc_topic'
     * match toolNames contains 'rosgrid_get_platform_diagnostics'
+    * match toolNames contains 'rosgrid_query_routeros_readonly'
+    * match toolNames contains 'rosgrid_router_triage_snapshot'
+    * match toolNames contains 'rosgrid_query_historical_metrics'
 
   @tier1 @f15 @qa_bdd_safe
   Scenario: T1-V130-F15-02 MCP MikroTik docs grounding tools handle search and block non-mikrotik SSRF URLs

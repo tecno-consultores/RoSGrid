@@ -141,7 +141,13 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response contains 'rosgrid_router_active_cves_count'
     And match response contains 'rosgrid_router_syslog_critical_events_total'
 
-  Scenario: 65. Descarga de plantilla CSV oficial de inventario devuelve 200 con cabecera de adjunto
+  Scenario: 65. Descarga de plantilla CSV oficial de inventario exige sesión (401 sin auth) y devuelve 200 autenticado con cabecera de adjunto
+    Given path '/api/v1/inventory/template-csv'
+    When method get
+    Then status 401
+
+    * def auth = karate.callSingle('api_test.feature@auth_session_once')
+    * configure cookies = auth.cookies
     Given path '/api/v1/inventory/template-csv'
     When method get
     Then status 200
@@ -190,17 +196,21 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
   # SPEC 113: ENDURECIMIENTO MCP ZERO-TRUST (22 TOOLS, MAKER-CHECKER 6 TOOLS, CIDR)
   # ============================================================================
 
-  Scenario: 181. Paridad del catalogo publico SKILL.md en /api/v1/mcp/skill con 23 herramientas y 8 Playbooks SOP (Spec 114)
+  Scenario: 181. Paridad del catalogo publico SKILL.md en /api/v1/mcp/skill con 36 herramientas y 12 Playbooks SOP (Spec 119)
     Given path '/api/v1/mcp/skill'
     And param format = 'json'
     When method get
     Then status 200
     And match response.name == 'rosgrid-noc-operator'
-    And match response.content contains '23 Tools'
-    And match response.content contains 'SOP-8'
+    And match response.content contains '36 Tools'
+    And match response.content contains 'SOP-12'
     And match response.content contains 'rosgrid_search_mikrotik_docs'
     And match response.content contains 'rosgrid_get_mikrotik_doc_topic'
     And match response.content contains 'rosgrid_get_platform_diagnostics'
+    And match response.content contains 'rosgrid_query_routeros_readonly'
+    And match response.content contains 'rosgrid_router_triage_snapshot'
+    And match response.content contains 'rosgrid_trace_subscriber_path'
+    And match response.content contains 'rosgrid_query_historical_metrics'
 
   # ============================================================================
   # HITO 30.39: HOMOLOGACIÓN RLS 0017, ANTI-SSRF UNIFICADO, CANON SYSLOG 10 TOPICS Y VERSIÓN 1.1.0
@@ -737,6 +747,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     When method post
     Then status 201
     * def challengeId = response.challenge_id
+    * def totpSecret = response.totp_secret
     * def code = response.backup_codes[0]
 
     Given path '/api/v1/auth/2fa/verify'
@@ -812,6 +823,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     * def csrfToken = response.csrf_token
     * def tenantId = response.user.tenant_id
     * def tenantSlug = response.user.tenant_slug
+    * def totpSecret = seededTotp
 
   @ignore @auth_session_once
   Scenario: Sesión autenticada compartida (bootstrap en BD virgen o login 2FA en BD sembrada)
@@ -823,6 +835,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     * def csrfToken = authData.csrfToken
     * def tenantId = authData.tenantId
     * def tenantSlug = authData.tenantSlug
+    * def totpSecret = authData.totpSecret
 
   # ==============================================================================
   # Escenarios Autenticados Deterministas (Escenario 196 y Flujos Clave)
@@ -1106,6 +1119,266 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And request { ipfix_analytics_enabled: '#(prevIpfix)' }
     When method patch
     Then status 200
+
+  Scenario: 200. Protocolo MCP v2 autenticado (initialize capabilities, 36 tools, 12 prompts y 4 resources con RLS — Spec 119)
+    * def auth = karate.callSingle('api_test.feature@auth_session_once')
+    * configure cookies = auth.cookies
+    * def totpNow =
+      """
+      function(base32Secret) {
+        var nowSec = Math.floor(java.lang.System.currentTimeMillis() / 1000);
+        if ((30 - (nowSec % 30)) <= 2) { java.lang.Thread.sleep(2500); }
+        var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        var clean = String(base32Secret).toUpperCase().replace(/[^A-Z2-7]/g, '');
+        var bits = '';
+        for (var i = 0; i < clean.length; i++) { bits += ('00000' + alphabet.indexOf(clean.charAt(i)).toString(2)).slice(-5); }
+        var keyLen = Math.floor(bits.length / 8);
+        var ByteArray = Java.type('byte[]');
+        var keyBytes = new ByteArray(keyLen);
+        for (var j = 0; j < keyLen; j++) { var b = parseInt(bits.slice(j * 8, j * 8 + 8), 2); keyBytes[j] = b > 127 ? b - 256 : b; }
+        var counter = Math.floor(java.lang.System.currentTimeMillis() / 1000 / 30);
+        var bb = java.nio.ByteBuffer.allocate(8);
+        bb.putLong(counter);
+        var mac = javax.crypto.Mac.getInstance('HmacSHA1');
+        mac.init(new javax.crypto.spec.SecretKeySpec(keyBytes, 'HmacSHA1'));
+        var hash = mac.doFinal(bb.array());
+        var offset = hash[hash.length - 1] & 0x0f;
+        var bin = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+        var otp = String(bin % 1000000);
+        while (otp.length < 6) otp = '0' + otp;
+        return otp;
+      }
+      """
+
+    * def saName = 'mcp_v2_' + (java.util.UUID.randomUUID() + '').substring(0, 8)
+    Given path '/api/v1/users'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { username: '#(saName)', email: '#(saName + "@rosgrid-qa.net")', full_name: 'MCP v2 SA', temporary_password: 'MockFixturePassword2026!', role: 'SERVICE_ACCOUNT', has_all_routers_access: true, allowed_cidr_list: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32'] }
+    When method post
+    Then status 201
+    * def saId = response.id
+
+    Given path '/api/v1/users/' + saId + '/mcp-token'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { expiry_days: 30, totp_code: '#(totpNow(auth.totpSecret))' }
+    When method post
+    Then status 200
+    * def mcpToken = response.token
+
+    * configure cookies = null
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'init2', method: 'initialize', params: {} }
+    When method post
+    Then status 200
+    And match response.result.capabilities.tools.listChanged == false
+    And match response.result.capabilities.prompts.listChanged == false
+    And match response.result.capabilities.resources.listChanged == false
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'tlist36', method: 'tools/list', params: {} }
+    When method post
+    Then status 200
+    And assert response.result.tools.length == 36
+    * def toolNames = karate.jsonPath(response, '$.result.tools[*].name')
+    And match toolNames contains 'rosgrid_search_subscribers'
+    And match toolNames contains 'rosgrid_query_routeros_readonly'
+    And match toolNames contains 'rosgrid_router_triage_snapshot'
+    And match toolNames contains 'rosgrid_query_historical_metrics'
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'plist12', method: 'prompts/list', params: {} }
+    When method post
+    Then status 200
+    And assert response.result.prompts.length == 12
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'pget1', method: 'prompts/get', params: { name: 'sop_cpu_saturation_triage', arguments: { router_id: '00000000-0000-0000-0000-000000000001' } } }
+    When method post
+    Then status 200
+    And match response.result.messages[0].content.text contains 'rosgrid_profile_router_performance'
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'rlist4', method: 'resources/list', params: {} }
+    When method post
+    Then status 200
+    And assert response.result.resources.length == 4
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'rread1', method: 'resources/read', params: { uri: 'rosgrid://tenant/inventory/summary' } }
+    When method post
+    Then status 200
+    And match response.result.contents[0].mimeType == 'application/json'
+
+    * configure cookies = auth.cookies
+    Given path '/api/v1/users/' + saId + '/reject'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method delete
+    Then status 204
+
+  Scenario: 201. Herramientas MCP v2 de descubrimiento e histórico (search_subscribers, bandwidth_profiles, operational_context, historical_metrics — Spec 119)
+    * def auth = karate.callSingle('api_test.feature@auth_session_once')
+    * configure cookies = auth.cookies
+    * def totpNow =
+      """
+      function(base32Secret) {
+        var nowSec = Math.floor(java.lang.System.currentTimeMillis() / 1000);
+        if ((30 - (nowSec % 30)) <= 2) { java.lang.Thread.sleep(2500); }
+        var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        var clean = String(base32Secret).toUpperCase().replace(/[^A-Z2-7]/g, '');
+        var bits = '';
+        for (var i = 0; i < clean.length; i++) { bits += ('00000' + alphabet.indexOf(clean.charAt(i)).toString(2)).slice(-5); }
+        var keyLen = Math.floor(bits.length / 8);
+        var ByteArray = Java.type('byte[]');
+        var keyBytes = new ByteArray(keyLen);
+        for (var j = 0; j < keyLen; j++) { var b = parseInt(bits.slice(j * 8, j * 8 + 8), 2); keyBytes[j] = b > 127 ? b - 256 : b; }
+        var counter = Math.floor(java.lang.System.currentTimeMillis() / 1000 / 30);
+        var bb = java.nio.ByteBuffer.allocate(8);
+        bb.putLong(counter);
+        var mac = javax.crypto.Mac.getInstance('HmacSHA1');
+        mac.init(new javax.crypto.spec.SecretKeySpec(keyBytes, 'HmacSHA1'));
+        var hash = mac.doFinal(bb.array());
+        var offset = hash[hash.length - 1] & 0x0f;
+        var bin = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+        var otp = String(bin % 1000000);
+        while (otp.length < 6) otp = '0' + otp;
+        return otp;
+      }
+      """
+
+    * def saName = 'mcp_disc_' + (java.util.UUID.randomUUID() + '').substring(0, 8)
+    Given path '/api/v1/users'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { username: '#(saName)', email: '#(saName + "@rosgrid-qa.net")', full_name: 'MCP Disc SA', temporary_password: 'MockFixturePassword2026!', role: 'SERVICE_ACCOUNT', has_all_routers_access: true, allowed_cidr_list: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32'] }
+    When method post
+    Then status 201
+    * def saId = response.id
+
+    Given path '/api/v1/users/' + saId + '/mcp-token'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { expiry_days: 30, totp_code: '#(totpNow(auth.totpSecret))' }
+    When method post
+    Then status 200
+    * def mcpToken = response.token
+
+    * configure cookies = null
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'd1', method: 'tools/call', params: { name: 'rosgrid_list_bandwidth_profiles', arguments: {} } }
+    When method post
+    Then status 200
+    And match response.result.isError == false
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'd2', method: 'tools/call', params: { name: 'rosgrid_get_operational_context', arguments: { since_hours: 24, limit: 10 } } }
+    When method post
+    Then status 200
+    And match response.result.isError == false
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'd3', method: 'tools/call', params: { name: 'rosgrid_query_historical_metrics', arguments: { window: '1h', metric: 'sla' } } }
+    When method post
+    Then status 200
+    And match response.result.isError == false
+
+    * configure cookies = auth.cookies
+    Given path '/api/v1/users/' + saId + '/reject'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method delete
+    Then status 204
+
+  Scenario: 202. Barreras Zero-Trust MCP v2 (bloqueo de rutas prohibidas /user, traversal y parámetros inválidos — Spec 119)
+    * def auth = karate.callSingle('api_test.feature@auth_session_once')
+    * configure cookies = auth.cookies
+    * def totpNow =
+      """
+      function(base32Secret) {
+        var nowSec = Math.floor(java.lang.System.currentTimeMillis() / 1000);
+        if ((30 - (nowSec % 30)) <= 2) { java.lang.Thread.sleep(2500); }
+        var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        var clean = String(base32Secret).toUpperCase().replace(/[^A-Z2-7]/g, '');
+        var bits = '';
+        for (var i = 0; i < clean.length; i++) { bits += ('00000' + alphabet.indexOf(clean.charAt(i)).toString(2)).slice(-5); }
+        var keyLen = Math.floor(bits.length / 8);
+        var ByteArray = Java.type('byte[]');
+        var keyBytes = new ByteArray(keyLen);
+        for (var j = 0; j < keyLen; j++) { var b = parseInt(bits.slice(j * 8, j * 8 + 8), 2); keyBytes[j] = b > 127 ? b - 256 : b; }
+        var counter = Math.floor(java.lang.System.currentTimeMillis() / 1000 / 30);
+        var bb = java.nio.ByteBuffer.allocate(8);
+        bb.putLong(counter);
+        var mac = javax.crypto.Mac.getInstance('HmacSHA1');
+        mac.init(new javax.crypto.spec.SecretKeySpec(keyBytes, 'HmacSHA1'));
+        var hash = mac.doFinal(bb.array());
+        var offset = hash[hash.length - 1] & 0x0f;
+        var bin = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+        var otp = String(bin % 1000000);
+        while (otp.length < 6) otp = '0' + otp;
+        return otp;
+      }
+      """
+
+    * def saName = 'mcp_sec_' + (java.util.UUID.randomUUID() + '').substring(0, 8)
+    Given path '/api/v1/users'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { username: '#(saName)', email: '#(saName + "@rosgrid-qa.net")', full_name: 'MCP Sec SA', temporary_password: 'MockFixturePassword2026!', role: 'SERVICE_ACCOUNT', has_all_routers_access: true, allowed_cidr_list: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32'] }
+    When method post
+    Then status 201
+    * def saId = response.id
+
+    Given path '/api/v1/users/' + saId + '/mcp-token'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    And request { expiry_days: 30, totp_code: '#(totpNow(auth.totpSecret))' }
+    When method post
+    Then status 200
+    * def mcpToken = response.token
+
+    * configure cookies = null
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z1', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: '/user' } } }
+    When method post
+    Then status 403
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z2', method: 'tools/call', params: { name: 'rosgrid_query_routeros_readonly', arguments: { router_id: '00000000-0000-0000-0000-000000000001', ros_path: '../certificate' } } }
+    When method post
+    Then status 400
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z3', method: 'tools/call', params: { name: 'rosgrid_query_historical_metrics', arguments: { window: '999d', metric: 'cpu' } } }
+    When method post
+    Then status 422
+
+    Given path '/api/v1/mcp'
+    And header Authorization = 'Bearer ' + mcpToken
+    And request { jsonrpc: '2.0', id: 'z4', method: 'resources/read', params: { uri: 'rosgrid://secret/forbidden' } }
+    When method post
+    Then status 200
+    And match response.error.code == -32602
+
+    * configure cookies = auth.cookies
+    Given path '/api/v1/users/' + saId + '/reject'
+    And header X-CSRF-Token = auth.csrfToken
+    And header Idempotency-Key = java.util.UUID.randomUUID() + ''
+    When method delete
+    Then status 204
 
   Scenario: 186. Flujo autenticado multi-tenant completo si cluster aun no inicializado (Spec 115)
     Given path '/api/v1/auth/bootstrap-status'

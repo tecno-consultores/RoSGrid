@@ -2,7 +2,7 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 30 (`v1.3.0` — `Specs 79–118`, Hito `30.46`, Olas 1–3 certificadas en Gates 1–3 sobre `20344cb` / `fa9da93` / `e8c989c` y Ola 4 P3 integrada sobre `e8c989c`). La compuerta final **Gate 4** (`make -C fastapi qa-all`, `make -C vue3 qa-all`, Trivy `0 HIGH/CRITICAL`, `probar-prod-local.sh`, SBOM CycloneDX, `make graphify` y `certify_task_completion.sh --strict`) se encuentra **pendiente de ejecución serializada por `qa-verifier`**.
+**Estado Actual:** Hitos 0 al 29 y **Hito 31 (`Spec 119` — Servidor MCP v2 `36 Tools` + `12 Prompts` + `4 Resources`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 (`fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e`, `vue3 qa-lint/unit`, `qa-bats`, `verificar-secretos.sh`, `Trivy` IaC/FS/imágenes, `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` y `certify_task_completion.sh`) están **PASSED**; permanecen pendientes únicamente las suites pesadas opcionales de Gate 4 (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -28,9 +28,9 @@
    - Multiplexor WebSocket en vivo + `TelemetryRingBuffer` en RAM del navegador (5400 puntos a 1 tick/2s, se reinicia al salir).
    - Máquina de estados en KeyDB (~200 bytes/router) con alertas a Telegram, SMTP, Webhook y Wallboard NOC.
    - Backups `.rsc`/`.backup` con deduplicación SHA-256, retención de 30 días, comparador visual Diff estilo Git y Auditoría Inmutable WORM (`audit_logs` con secuencia monotónica `audit_logs_seq_num_seq` y `pg_advisory_xact_lock`).
-6. **Endpoint MCP Protegido para Agentes IA (`POST /api/v1/mcp`):**
-   - Protocolo JSON-RPC 2.0 Streamable HTTP para Hermes Agent y Claude con autenticación exclusiva `SERVICE_ACCOUNT` (`mcp_only`), filtrado CIDR obligatorio y rate-limiting en KeyDB.
-   - Exposición de 23 herramientas semánticas de diagnóstico y operación y 8 Playbooks SOP (`GET /api/v1/mcp/skill`) con intercepción mandatoria *Maker-Checker* en las 6 herramientas de mutación Nivel 3 y *Safe Mode* de 60s.
+6. **Endpoint MCP v2 Protegido para Agentes IA (`POST /api/v1/mcp`):**
+   - Protocolo JSON-RPC 2.0 Streamable HTTP para Hermes Agent y Claude con autenticación exclusiva `SERVICE_ACCOUNT` (`mcp_only`), filtrado CIDR obligatorio y rate-limiting diferenciado en KeyDB (`60 req/min` lecturas, `15 req/min` mutaciones).
+   - Exposición de **36 herramientas semánticas** (30 Read-Only/Audit/Grounding/Tier-3/Composite + 6 Maker-Checker), **12 Playbooks SOP** (`prompts/list`, `prompts/get` + `GET /api/v1/mcp/skill`) y **4 Resources** (`resources/list`, `resources/read` con RLS y `UserRouterPermission`), manteniendo intercepción mandatoria *Maker-Checker* y *Safe Mode* de 60s en las 6 mutaciones Nivel 3.
 
 ---
 
@@ -401,11 +401,26 @@ make qa-e2e-real
 - **Frontend Vue 3 (`vue3/`):** `97` suites `*.unit.ts` con umbrales **`lines: 95`, `statements: 95`, `branches: 85`, `functions: 80`** (`vue3/vitest.config.ts`), **Stryker incremental ampliado a `12` targets** (`vue3/stryker.conf.json`, umbral `break: 80`), **Lighthouse CI ampliado a `7` rutas** (`vue3/lighthouserc.cjs`), **`5` suites Playwright (`vue3/e2e/*.e2e.ts`)** incluyendo `real_stack_workflows.e2e.ts` (`make qa-e2e-real`, `0` mocks de API/WS) + `@axe-core/playwright`, y Karate UI (`vue3/test/ui_business_flow.feature`).
 - **Compuertas AST/Diferenciales en `Makefile`:** `make diff-coverage` (`verify_diff_coverage.py`), `make blast-radius` (`inspect_blast_radius.py`), `make blast-select` (`select_tests_by_blast_radius.py`), `make release-gate` (`release_readiness_gate.py` + `generate_pr_verdict.py`) y `./.agents/scripts/certify_task_completion.sh --strict`.
 
-### 6.3 Compuerta Final Pendiente: Gate 4 (`qa-verifier` — No Ejecutada Aún)
+### 6.3 Compuerta Final Pendiente: Suites Pesadas Restantes de Gate 4 (`qa-verifier`)
 
-> **Nota de Integridad:** Ninguna métrica dinámica de Gate 4 ha sido ejecutada todavía; los siguientes criterios representan exclusivamente los objetivos obligatorios que `qa-verifier` validará de forma serializada en Docker efímero antes del Commit local #4:
+> **Nota de Integridad:** Las compuertas principales de Gate 4 ya fueron ejecutadas en Docker efímero junto con Hito 31 (`Spec 119`, ver Sección 7). Permanecen pendientes únicamente las suites pesadas opcionales de mutación y navegador completo:
 
-1. `make -C fastapi qa-all`: `qa-lint`, `qa-unit` (`>= 95%`), `qa-integration`, `qa-bdd` y `qa-mutation` (`mutmut 3.8.0` sin mutantes críticos sobrevivientes).
-2. `make -C vue3 qa-all`: `qa-lint`, `qa-unit` (`lines >= 95%`, `statements >= 95%`, `branches >= 85%`, `functions >= 80%`), `qa-mutation` (Stryker `12` targets `>= 80%` MSI), `qa-perf` (LHCI `7` rutas: `Perf >= 0.90`, `A11y >= 0.95`, `BP >= 0.90`, `SEO >= 0.90`), `qa-e2e` (Playwright + Axe `0` violaciones WCAG 2.1 AA) y `qa-bdd` (Karate UI).
-3. Auditoría Shift-Left y Producción Local: `./scripts/auditar-infra.sh` y `./scripts/verificar-secretos.sh --all` (`0` Trivy HIGH/CRITICAL, `0` secretos), `make build-local && ./scripts/probar-prod-local.sh --skip-build`.
-4. Artefactos de Cierre y Certificación 11X: regeneración de `./scripts/generar-sbom-cyclonedx.sh` (`docs/sbom/rosgrid-sbom.cdx.json`), `make graphify` (`3/3` grafos AST), `./.agents/scripts/certify_task_completion.sh --strict` (`10/10` sin skips) y `make clean` (`0` contenedores residuales), seguido del Commit local #4 (sin `git push`).
+1. `make -C fastapi qa-mutation`: `mutmut 3.8.0` acotado (`rbac`, `redis_layer`, `safemode`).
+2. `make -C vue3 qa-mutation`, `qa-perf`, `qa-e2e`, `qa-bdd`: Stryker `12` targets (`>= 80%` MSI), LHCI `7` rutas, Playwright + Axe y Karate UI.
+
+---
+
+## 7. Certificación del Hito 31 / `Spec 119` — Servidor MCP v2 (`36 Tools`, `12 Prompts`, `4 Resources`)
+
+| Compuerta / Suite Ejecutada en Docker Efímero (`Rule Zero`) | Alcance Verificado | Resultado Real Medido | Estado |
+| :--- | :--- | :--- | :---: |
+| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check`, `ruff format --check`, `mypy --strict` (`151` archivos), `radon cc`, `bandit -lll`, `pip-audit` | `0` errores, `Radon` Grado A (`4.9408`), `0` hallazgos SAST/CVE | ✅ **PASS** |
+| **Backend Unitarias (`fastapi qa-unit`)** | `pytest -m 'not integration' --cov=src --cov-fail-under=95` (incl. `test_spec119_mcp_isp_diagnostics.unit.py`) | **`1089 passed, 0 failed`** — cobertura **`95.23%`** | ✅ **PASS** |
+| **Integración Real (`fastapi qa-integration`)** | PG17 Alembic `0001..0022` + `26/26` `FORCE RLS`, KeyDB Lua/PubSub, ASGI WS/Idempotency, WORM | **`17/17 passed`** | ✅ **PASS** |
+| **Karate API BDD (`fastapi qa-bdd`)** | `fastapi/test/api_test.feature` (+ espejo `docs/examples/`) incl. Escenarios `65`, `181`, `200`, `201`, `202` | **`216/216 passed`** (`0` fallos) | ✅ **PASS** |
+| **Karate API E2E (`qa-api-e2e`)** | `r1_r2_opaque_audit.feature` + `v130_tier1_4_gaps.feature` (incl. `T1-V130-F15-01` -> `36 Tools`, `SOP-12`) | **`116/116` + `34/34` passed** | ✅ **PASS** |
+| **Frontend Lint & Unit (`vue3 qa-lint` + `qa-unit`)** | `audit:deps`, `vue-tsc --noEmit`, `prettier --check`, `eslint --max-warnings 0`, `vitest --coverage` | **`119 suites / 916 passed`** — **`97.67%` Lines/Stmts, `86.46%` Branches, `85.85%` Funcs** | ✅ **PASS** |
+| **ShellCheck & BATS (`qa-bats`)** | Todos los `.sh` + `tests/bats/*.bats` en `sinfallas/base-bash-qa` | **`0` warnings + `29/29 passed`** | ✅ **PASS** |
+| **Secretos, Trivy & SBOM** | `verificar-secretos.sh --all`, `auditar-infra.sh` (IaC/FS/imágenes `local-test`), `generar-sbom-cyclonedx.sh` | **`0` secretos (`873` archivos)**, **Trivy `0 HIGH/CRITICAL`**, **SBOM `140 pypi + 58 npm`** | ✅ **PASS** |
+| **Producción Local (`probar-prod-local.sh --skip-build`)** | 6 fases sobre imágenes `local-test`, MCP JSON-RPC, Front-Back `100%`, Syslog UDP `5514`, logs limpios | **`19/19 passed`** (`0` tracebacks) | ✅ **PASS** |
+| **AST Graphify & Certificación 11X** | `actualizar-grafos-graphify.sh` + `certify_task_completion.sh` (`CALM`, `boundaries`, docs invariants, roadmap, anti-silo) | **`3/3` grafos AST** + compuerta `certify_task_completion.sh` **PASS** | ✅ **PASS** |

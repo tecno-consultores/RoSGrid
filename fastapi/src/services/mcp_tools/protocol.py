@@ -20,6 +20,12 @@ from src.schemas.mcp import (
     McpJsonRpcResponse,
 )
 from src.services.mcp_tools.catalog import MCP_MUTATION_TOOLS, MCP_TOOLS_CATALOG
+from src.services.mcp_tools.prompts import get_mcp_prompt, list_mcp_prompts
+from src.services.mcp_tools.resources import (
+    LoadTopologyFn,
+    list_mcp_resources,
+    read_mcp_resource,
+)
 from src.services.mcp_tools.security import verify_mcp_tenant_feature
 
 McpToolHandler = Callable[
@@ -29,13 +35,17 @@ McpToolHandler = Callable[
 
 
 def make_initialize_response(req_id: str | int | None) -> McpJsonRpcResponse:
-    """Construye la respuesta JSON-RPC 2.0 del handshake initialize."""
+    """Construye la respuesta JSON-RPC 2.0 del handshake initialize (MCP v2: tools, prompts, resources)."""
     return McpJsonRpcResponse(
         jsonrpc="2.0",
         id=req_id,
         result={
             "protocolVersion": "2025-03-26",
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {
+                "tools": {"listChanged": False},
+                "prompts": {"listChanged": False},
+                "resources": {"subscribe": False, "listChanged": False},
+            },
             "serverInfo": {"name": "rosgrid-mcp-server", "version": settings.VERSION},
         },
     )
@@ -130,6 +140,86 @@ async def execute_tool_call(
     )
 
 
+async def _record_or_default_audit(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    claims: dict[str, Any],
+    client_ip: str,
+    action_name: str,
+    args: dict[str, Any],
+    audit_recorder: Callable[..., Awaitable[None]] | None,
+) -> None:
+    if audit_recorder is not None:
+        await audit_recorder(db, tenant_id, user_id, claims, client_ip, action_name, args)
+    else:
+        await record_mcp_audit(db, tenant_id, user_id, claims, client_ip, action_name, args)
+
+
+async def _handle_prompts_get(
+    body: McpJsonRpcRequest,
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    claims: dict[str, Any],
+    client_ip: str,
+    audit_recorder: Callable[..., Awaitable[None]] | None,
+) -> McpJsonRpcResponse:
+    prompt_name = str(body.params.get("name") or "").strip()
+    prompt_args = body.params.get("arguments")
+    rendered = get_mcp_prompt(prompt_name, prompt_args if isinstance(prompt_args, dict) else None)
+    if rendered is None:
+        return McpJsonRpcResponse(
+            jsonrpc="2.0",
+            id=body.id,
+            error=McpJsonRpcError(code=-32602, message=f"Prompt MCP no encontrado: {prompt_name}"),
+        )
+    await _record_or_default_audit(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        client_ip,
+        f"prompts/get:{prompt_name}",
+        prompt_args if isinstance(prompt_args, dict) else {},
+        audit_recorder,
+    )
+    return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result=rendered)
+
+
+async def _handle_resources_read(
+    body: McpJsonRpcRequest,
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    claims: dict[str, Any],
+    client_ip: str,
+    audit_recorder: Callable[..., Awaitable[None]] | None,
+    load_skill_fn: Callable[[], str] | None,
+    load_topology_fn: LoadTopologyFn | None,
+) -> McpJsonRpcResponse:
+    uri = str(body.params.get("uri") or "").strip()
+    data = await read_mcp_resource(
+        uri,
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        load_skill_fn=load_skill_fn,
+        load_topology_fn=load_topology_fn,
+    )
+    if data is None:
+        return McpJsonRpcResponse(
+            jsonrpc="2.0",
+            id=body.id,
+            error=McpJsonRpcError(code=-32602, message=f"Recurso MCP no encontrado o no autorizado: {uri}"),
+        )
+    await _record_or_default_audit(
+        db, tenant_id, user_id, claims, client_ip, f"resources/read:{uri}", {"uri": uri}, audit_recorder
+    )
+    return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result=data)
+
+
 async def dispatch_mcp_method(
     body: McpJsonRpcRequest,
     db: AsyncSession,
@@ -141,14 +231,26 @@ async def dispatch_mcp_method(
     handlers_map: dict[str, McpToolHandler],
     feature_verifier: Callable[[AsyncSession, uuid.UUID, str], Awaitable[None]] = verify_mcp_tenant_feature,
     audit_recorder: Callable[..., Awaitable[None]] | None = None,
+    load_skill_fn: Callable[[], str] | None = None,
+    load_topology_fn: LoadTopologyFn | None = None,
 ) -> McpJsonRpcResponse:
-    """Despacha métodos estándar MCP (initialize, ping, tools/list, tools/call)."""
+    """Despacha métodos estándar MCP v2 (initialize, ping, tools/*, prompts/*, resources/*)."""
     if body.method == "initialize":
         return make_initialize_response(body.id)
     if body.method in ("ping", "notifications/initialized"):
         return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result={})
     if body.method == "tools/list":
         return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result={"tools": MCP_TOOLS_CATALOG})
+    if body.method == "prompts/list":
+        return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result={"prompts": list_mcp_prompts()})
+    if body.method == "prompts/get":
+        return await _handle_prompts_get(body, db, tenant_id, user_id, claims, client_ip, audit_recorder)
+    if body.method == "resources/list":
+        return McpJsonRpcResponse(jsonrpc="2.0", id=body.id, result={"resources": list_mcp_resources()})
+    if body.method == "resources/read":
+        return await _handle_resources_read(
+            body, db, tenant_id, user_id, claims, client_ip, audit_recorder, load_skill_fn, load_topology_fn
+        )
     return await execute_tool_call(
         body,
         db,

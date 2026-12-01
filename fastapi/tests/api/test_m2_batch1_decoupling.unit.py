@@ -294,7 +294,7 @@ async def test_polish_5_certify_installation_decomposed_paths() -> None:
 @pytest.mark.asyncio
 async def test_mcp_tools_services_protocol_and_catalog_parity() -> None:
     """Cubre catálogo, seguridad tenant, Maker-Checker y protocolo en src/services/mcp_tools."""
-    assert len(MCP_TOOLS_CATALOG) == 23
+    assert len(MCP_TOOLS_CATALOG) == 36
     assert len(MCP_MUTATION_TOOLS) == 7
 
     db = AsyncMock()

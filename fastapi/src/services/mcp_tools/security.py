@@ -29,6 +29,7 @@ TOOL_REQUIRED_FEATURE: dict[str, str] = {
     "rosgrid_check_sfp_optical_ddm": "sfp_ddm_telemetry_enabled",
     "rosgrid_inspect_routing_bgp_ospf": "bgp_looking_glass_enabled",
     "rosgrid_query_bgp_looking_glass": "bgp_looking_glass_enabled",
+    "rosgrid_inspect_routing_deep": "bgp_looking_glass_enabled",
     "rosgrid_get_l2_topology": "l2_topology_enabled",
     "rosgrid_check_fleet_cves": "cve_scanner_enabled",
     "rosgrid_get_recent_syslog": "syslog_collector_enabled",
@@ -37,6 +38,10 @@ TOOL_REQUIRED_FEATURE: dict[str, str] = {
     "rosgrid_restore_subscriber": "isp_module_enabled",
     "rosgrid_change_rate_limit": "isp_module_enabled",
     "rosgrid_change_subscriber_rate_limit": "isp_module_enabled",
+    "rosgrid_search_subscribers": "isp_module_enabled",
+    "rosgrid_list_bandwidth_profiles": "isp_module_enabled",
+    "rosgrid_trace_subscriber_path": "isp_module_enabled",
+    "rosgrid_detect_traffic_anomalies": "ipfix_analytics_enabled",
 }
 
 
@@ -106,14 +111,31 @@ async def verify_mcp_user_access(
     verify_ip_in_cidrs(client_ip, allowed_cidrs)
 
 
+def _resolve_mcp_rate_limit(*, is_mutation: bool) -> int:
+    """Resuelve el límite por minuto diferenciado preservando retrocompatibilidad con ROSGRID_MCP_RATE_LIMIT_PER_MIN."""
+    legacy = int(settings.ROSGRID_MCP_RATE_LIMIT_PER_MIN)
+    if is_mutation:
+        mut = int(settings.ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN)
+        if mut != 15:
+            return mut
+        return min(mut, legacy) if legacy != 30 else mut
+    read = int(settings.ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN)
+    if read != 60:
+        return read
+    return legacy if legacy != 30 else read
+
+
 async def check_mcp_rate_limit(
     tenant_id: uuid.UUID,
     user_id: uuid.UUID,
     redis_factory: Callable[[], Any] | None = None,
+    *,
+    is_mutation: bool = False,
 ) -> None:
-    """Aplica rate limiting por minuto en KeyDB para invocaciones MCP."""
+    """Aplica rate limiting diferenciado por minuto en KeyDB (lecturas vs mutaciones Maker-Checker)."""
     redis = (redis_factory or get_redis_client)()
-    key = f"mcp:ratelimit:{tenant_id}:{user_id}"
+    bucket = "mut" if is_mutation else "read"
+    key = f"mcp:ratelimit:{bucket}:{tenant_id}:{user_id}"
     req_count = await redis.incr(key)
     if req_count == 1:
         await redis.expire(key, 60)
@@ -121,10 +143,11 @@ async def check_mcp_rate_limit(
         ttl_val = await redis.ttl(key)
         if isinstance(ttl_val, int) and ttl_val < 0:
             await redis.expire(key, 60)
-    if req_count > settings.ROSGRID_MCP_RATE_LIMIT_PER_MIN:
+    limit = _resolve_mcp_rate_limit(is_mutation=is_mutation)
+    if req_count > limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Límite de peticiones MCP por minuto excedido",
+            detail=f"Límite de peticiones MCP ({bucket}: {limit}/min) excedido",
         )
 
 
@@ -179,6 +202,21 @@ async def verify_tenant_resource_ownership(
     return found
 
 
+async def verify_mcp_feature_flag(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    feature_flag: str,
+) -> None:
+    """Verifica si un feature flag específico del tenant está habilitado."""
+    stmt = select(Tenant).where(Tenant.id == tenant_id)
+    tenant_obj = await _resolve_scalar(await db.execute(stmt))
+    if isinstance(tenant_obj, Tenant) and getattr(tenant_obj, feature_flag, True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"El módulo '{feature_flag}' no está habilitado para este tenant",
+        )
+
+
 async def verify_mcp_tenant_feature(
     db: AsyncSession,
     tenant_id: uuid.UUID,
@@ -188,13 +226,7 @@ async def verify_mcp_tenant_feature(
     feature_flag = TOOL_REQUIRED_FEATURE.get(tool_name)
     if not feature_flag:
         return
-    stmt = select(Tenant).where(Tenant.id == tenant_id)
-    tenant_obj = await _resolve_scalar(await db.execute(stmt))
-    if isinstance(tenant_obj, Tenant) and getattr(tenant_obj, feature_flag, True) is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"El módulo '{feature_flag}' no está habilitado para este tenant",
-        )
+    await verify_mcp_feature_flag(db, tenant_id, feature_flag)
 
 
 async def verify_mcp_tenant_enabled(db: AsyncSession, tenant_id: uuid.UUID) -> None:

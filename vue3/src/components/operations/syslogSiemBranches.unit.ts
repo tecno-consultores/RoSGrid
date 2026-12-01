@@ -126,7 +126,7 @@ describe('DiagnosticsAndSiemPanel.vue — Cobertura de Ramas y Formularios SIEM'
     await wrapper.find('#siem-port-input').setValue('5514');
     await wrapper.find('#siem-stream-input').setValue(STREAM_NOC);
     await wrapper.find('#siem-endpoint-input').setValue(SIEM_PATH);
-    await wrapper.find('#siem-token-input').setValue('secret-bearer-token');
+    await wrapper.find('#siem-token-input').setValue('dummy-bearer-token');
 
     const extraChecks = wrapper.findAll('.diag-checkbox-group input[type="checkbox"]');
     expect(extraChecks).toHaveLength(3);
@@ -148,7 +148,7 @@ describe('DiagnosticsAndSiemPanel.vue — Cobertura de Ramas y Formularios SIEM'
       include_frontend_errors: false,
       include_audit_events: false,
       custom_stream_label: STREAM_NOC,
-      auth_token: 'secret-bearer-token',
+      auth_token: 'dummy-bearer-token',
     });
     expect(wrapper.find('.diag-alert-success').exists()).toBe(true);
 

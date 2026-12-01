@@ -109,13 +109,13 @@ RoSGrid implementa de forma nativa la especificación **Model Context Protocol (
 1. Habilita la funcionalidad en tu `.env` con `ROSGRID_MCP_ENABLED=true`.
 2. Crea un usuario con rol `SERVICE_ACCOUNT`, asígnale los routers permitidos en la matriz de permisos y declara la subred autorizada en `allowed_cidr_list`.
 3. Configura el bloque de conexión HTTP en `mcp_config.json` (Hermes Agent) o en tu cliente MCP apuntando a `https://tu-dominio.com/api/v1/mcp` con la cabecera `Authorization: Bearer <token>`.
-4. El agente dispondrá inmediatamente de **23 herramientas semánticas** especializadas de diagnóstico 360°, salud, óptica SFP DDM, enrutamiento BGP, aislamiento técnico, remediación de Config Drift, auditoría CIS (36 directivas), detección de cortes masivos y diagnóstico interno de plataforma. Consulta la guía detallada en [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md).
+4. El agente dispondrá inmediatamente de **36 herramientas semánticas** (30 solo-lectura/Tier-3/compuestas + 6 Maker-Checker), **12 Prompts SOP** y **4 Resources** especializados en diagnóstico 360°, óptica SFP DDM, enrutamiento BGP/OSPF/BFD/MPLS, consulta universal solo-lectura Zero-Trust, snapshots compuestos, trazabilidad de abonados, histórico híbrido, auditoría CIS (36 directivas), detección de cortes masivos y diagnóstico interno de plataforma. Consulta la guía detallada en [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md).
 
 ### ¿Puede un agente de IA causar una interrupción masiva de red a través del endpoint MCP?
 
-**No.** RoSGrid aplica el principio de contención estricta Zero-Trust (Spec 113 y Spec 114):
+**No.** RoSGrid aplica el principio de contención estricta Zero-Trust (Specs 113, 114 y 119):
 
-- Las **17 herramientas de lectura e inspección técnica** solo consultan el estado sin alterar la configuración del router ni de la plataforma.
+- Las **30 herramientas de lectura e inspección técnica** solo consultan el estado (con denylist estricta, guardia anti-OOM y redacción `[REDACTED]` de claves RouterOS v7) sin alterar la configuración del router ni de la plataforma.
 - Las **6 herramientas de mutación de Nivel 3** (`rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit`, `rosgrid_reconnect_pppoe_client` y `rosgrid_execute_poe_aware_upgrade`) **no aplican ningún cambio directamente**: interceptan la solicitud hacia la bandeja **Maker-Checker** con estado `AWAITING_APPROVAL`. Un supervisor humano debe validar el cambio antes de que se ejecute bajo protección de **Safe Mode (60s)**.
 - Cada interacción del LLM queda registrada de forma inalterable en la bitácora WORM con el evento `MCP_AI_TOOL_CALL`.
 
@@ -175,7 +175,7 @@ Para consultar todos los manuales oficiales de producción de RoSGrid:
 - [04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md](./04_MANUAL_OPERATIVO_WEBFIG_NOC_Y_BACKUPS.md) — WebFig, RingBuffer, Maker-Checker y Wallboard.
 - [05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md](./05_AUDITORIA_FORENSE_Y_ARQUITECTURA.md) — Bitácora WORM, ADR y grafos de arquitectura.
 - [06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md](./06_REFERENCIA_COMPLETA_API_REST_Y_WEBSOCKETS.md) — Catálogo de endpoints REST, WebSockets, Aprovisionamiento QoS y Webhooks.
-- [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Integración de IA con Model Context Protocol (23 Tools).
+- [07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md](./07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md) — Integración de IA con Model Context Protocol v2 (36 Tools, 12 Prompts, 4 Resources).
 - [08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md](./08_PIPELINE_VALIDACION_LOCAL_PRODUCCION.md) — Pipeline local y suite Front-Back (76 verificaciones UI-API).
 - [09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](./09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md) — Plan maestro UAT 11X (88 casos de prueba E2E).
 - [10_REPORTE_INVESTIGACION_PYTHON_3_15.md](./10_REPORTE_INVESTIGACION_PYTHON_3_15.md) — Investigación y adopción de Python 3.15 (`sinfallas/base-python-uv:3.15`).

@@ -244,6 +244,73 @@ def _evaluate_overall_status(
     return "OPTIMAL"
 
 
+async def _resolve_torch_interface_from_ppp(client: Any, target_ip: str) -> str | None:
+    """Busca en /ppp/active si el target_ip corresponde a una sesión PPPoE activa."""
+    try:
+        active_sessions = await client.get("/ppp/active")
+    except Exception as exc:
+        logger.debug("Fallback sin /ppp/active al resolver interfaz Torch: %s", exc)
+        return None
+    if not isinstance(active_sessions, list):
+        return None
+    for entry in active_sessions:
+        if isinstance(entry, dict) and str(entry.get("address") or "").strip() == target_ip:
+            explicit = str(entry.get("interface") or "").strip()
+            if explicit:
+                return explicit
+            name = str(entry.get("name") or "").strip()
+            if name:
+                return f"<pppoe-{name}>"
+    return None
+
+
+async def _resolve_torch_interface_from_route(client: Any, target_ip: str) -> str | None:
+    """Consulta /ip/route/check para obtener la interfaz saliente real hacia target_ip."""
+    try:
+        route_res = await client.post("/ip/route/check", json_data={"dst-ip": target_ip, "once": "true"})
+    except Exception as exc:
+        logger.debug("Fallback sin /ip/route/check al resolver interfaz Torch: %s", exc)
+        return None
+    row = route_res[0] if isinstance(route_res, list) and route_res else route_res
+    if isinstance(row, dict):
+        iface = str(row.get("interface") or "").strip()
+        if iface and iface.lower() not in {"unknown", "none"}:
+            return iface
+    return None
+
+
+async def _resolve_torch_interface_fallback(client: Any) -> str:
+    """Devuelve la primera interfaz activa running=true o 'ether1' como último recurso."""
+    try:
+        ifaces = await client.get("/interface")
+    except Exception as exc:
+        logger.debug("Fallback sin /interface al resolver interfaz Torch: %s", exc)
+        return "ether1"
+    if isinstance(ifaces, list):
+        for entry in ifaces:
+            if not isinstance(entry, dict):
+                continue
+            running = entry.get("running") in (True, "true", "yes")
+            disabled = entry.get("disabled") in (True, "true", "yes")
+            name = str(entry.get("name") or "").strip()
+            if running and not disabled and name and name != "lo":
+                return name
+    return "ether1"
+
+
+async def _resolve_torch_interface(client: Any, target_ip: str, requested_interface: str | None) -> str:
+    """Resuelve dinámicamente la interfaz óptima para Torch evitando caer siempre en 'ether1'."""
+    if requested_interface and requested_interface.strip():
+        return requested_interface.strip()
+    ppp_iface = await _resolve_torch_interface_from_ppp(client, target_ip)
+    if ppp_iface:
+        return ppp_iface
+    route_iface = await _resolve_torch_interface_from_route(client, target_ip)
+    if route_iface:
+        return route_iface
+    return await _resolve_torch_interface_fallback(client)
+
+
 @router.post(
     "/endpoint-360",
     response_model=Endpoint360Response,
@@ -303,9 +370,10 @@ async def run_endpoint_360_diagnostics(
             device_serial=payload.device_serial,
         )
 
-        # 3. Muestreo Torch Instantáneo
+        # 3. Muestreo Torch Instantáneo con resolución dinámica de interfaz
+        resolved_iface = await _resolve_torch_interface(client, payload.target_ip, payload.interface)
         torch_body: dict[str, Any] = {
-            "interface": payload.interface or "ether1",
+            "interface": resolved_iface,
             "duration": 3,
             "src-address": payload.target_ip,
         }
@@ -333,5 +401,6 @@ async def run_endpoint_360_diagnostics(
         raw_details={
             "raw_64_count": len(raw_64) if isinstance(raw_64, list) else 0,
             "raw_logs_inspected": len(raw_logs) if isinstance(raw_logs, list) else 0,
+            "torch_interface_resolved": resolved_iface,
         },
     )

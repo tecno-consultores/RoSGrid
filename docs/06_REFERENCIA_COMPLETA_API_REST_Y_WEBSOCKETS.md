@@ -679,24 +679,24 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 - **Protocolo:** JSON-RPC 2.0 *Streamable HTTP*.
 - **Roles Exclusivos:** Exclusivo para `SERVICE_ACCOUNT` (con `scope: "mcp_only"` y `allowed_cidr_list` no vacío). Cualquier otro rol recibe `HTTP 403 Forbidden`.
 - **Seguridad:** Requiere `ROSGRID_MCP_ENABLED=true` y verificación de origen contra `allowed_cidr_list`.
-- **Rate-Limiting:** Máximo 30 peticiones por minuto por cuenta en KeyDB.
-- **Métodos Soportados:** `initialize`, `ping`, `notifications/initialized`, `tools/list`, `tools/call`.
+- **Rate-Limiting Diferenciado:** Máximo `60 req/min` para lecturas (`ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN`) y `15 req/min` para mutaciones Maker-Checker (`ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN`) en KeyDB (retrocompatible con `ROSGRID_MCP_RATE_LIMIT_PER_MIN`).
+- **Métodos Soportados (MCP v2):** `initialize`, `ping`, `notifications/initialized`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get` (12 Playbooks SOP), `resources/list`, `resources/read` (4 recursos con RLS y `UserRouterPermission`).
 
-#### Catálogo de las 23 Herramientas Semánticas MCP
+#### Catálogo de las 36 Herramientas Semánticas MCP
 
-> **Gobernanza Maker-Checker en Nivel 3:** Las **6 herramientas de mutación** (#7, #8, #10, #11, #12 —incluyendo el alias de compatibilidad `rosgrid_change_subscriber_rate_limit`— y #20) **nunca modifican el router directamente**; crean una solicitud en la bandeja Maker-Checker con estado `AWAITING_APPROVAL` y `safe_mode_timeout_seconds: 60`.
+> **Gobernanza Maker-Checker en Nivel 3:** Las **6 herramientas de mutación** (#7, #8, #10, #11, #12 —incluyendo el alias de compatibilidad `rosgrid_change_subscriber_rate_limit`— y #20) **nunca modifican el router directamente**; crean una solicitud en la bandeja Maker-Checker con estado `AWAITING_APPROVAL` y `safe_mode_timeout_seconds: 60`. Las **30 herramientas restantes** son estrictamente Read-Only, auditoría, grounding o snapshots compuestos sanitizados.
 
 | # | Nombre de la Tool | Categoría | Descripción Técnica |
 | :--- | :--- | :--- | :--- |
 | **1** | `rosgrid_list_inventory` | Inventario (L1) | Lista routers MikroTik autorizados con estado en KeyDB y TOFU SSL. |
 | **2** | `rosgrid_get_router_health` | Telemetría (L1) | Consulta CPU%, RAM, Uptime, Temperatura láser y Voltaje. |
-| **3** | `rosgrid_check_sfp_optical_ddm` | Diagnóstico Óptico (L1) | Diagnóstico DDM (`rx/tx power` en dBm, clasificación óptica). |
+| **3** | `rosgrid_check_sfp_optical_ddm` | Diagnóstico Óptico (L1) | Diagnóstico DDM (`rx/tx power` en dBm, auto-descubrimiento SFP y clasificación óptica). |
 | **4** | `rosgrid_inspect_routing_bgp_ospf` | Enrutamiento (L1) | Resumen de sesiones BGP v7 y adyacencias OSPF. |
-| **5** | `rosgrid_run_live_diagnostic` | Diagnóstico Activo (L2) | Ejecuta ping o traceroute acotado (1 a 5 paquetes) hacia un destino. |
+| **5** | `rosgrid_run_live_diagnostic` | Diagnóstico Activo (L2) | Ejecuta ping/traceroute acotado (1–5 paquetes) con `vrf`, `src_address`, `size`, `do_not_fragment` y resumen RTT/pérdida. |
 | **6** | `rosgrid_compare_config_diff` | Forense (L2) | Diff estilo Git (`unified_diff`) entre respaldos `.rsc` o contra `LIVE`. |
 | **7** | `rosgrid_reconnect_pppoe_client` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita reinicio de sesión PPPoE en `/ppp/active` bajo Safe Mode 60s y auditoría WORM. |
 | **8** | `rosgrid_propose_network_change` | **Maker-Checker (`AWAITING_APPROVAL`)** | Encola propuesta de cambio (`POST`/`PATCH`/`PUT`/`DELETE`) para revisión humana (Safe Mode 60s). |
-| **9** | `rosgrid_run_360_diagnostics` | Diagnóstico 360° (L2) | Ping Multi-MTU (64B/512B/1472B DF), logs de desconexión y Torch. |
+| **9** | `rosgrid_run_360_diagnostics` | Diagnóstico 360° (L2) | Ping Multi-MTU (64B/512B/1472B DF), logs de desconexión y Torch con interfaz resuelta dinámicamente. |
 | **10** | `rosgrid_isolate_subscriber` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita aislamiento idempotente en lista de firewall `AISLADOS_TECNICO` o cola 64k. |
 | **11** | `rosgrid_restore_subscriber` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita restauración idempotente y normalización de colas de abonado. |
 | **12** | `rosgrid_change_rate_limit` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita modificación de perfil Simple Queue / PCQ (alias soportado: `rosgrid_change_subscriber_rate_limit`). |
@@ -706,11 +706,24 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 | **16** | `rosgrid_detect_mass_outage` | NOC / Incidentes (L2) | Correlación de cortes de fibra óptica y caídas masivas en ramas PON/cajas. |
 | **17** | `rosgrid_get_l2_topology` | Topología L2 (L1) | Grafo de vecindad física MNDP/LLDP/CDP y telemetría PoE-Out por puerto. |
 | **18** | `rosgrid_check_fleet_cves` | Seguridad / CVEs (L1) | Cruce de versiones RouterOS v7 de la flota contra el catálogo híbrido MikroTik + NIST NVD v2.0. |
-| **19** | `rosgrid_get_recent_syslog` | Telemetría Syslog (L1) | Consulta los eventos recientes del RingBuffer efímero UDP 5514 en KeyDB. |
+| **19** | `rosgrid_get_recent_syslog` | Telemetría Syslog (L1) | Consulta eventos Syslog filtrables (`severity`, `topic`, `search`, `since_minutes`) + fallback `/rest/log`. |
 | **20** | `rosgrid_execute_poe_aware_upgrade` | **Maker-Checker (`AWAITING_APPROVAL`)** | Solicita actualización de RouterOS en orden topológico inverso PoE-Aware con Safety Stop. |
 | **21** | `rosgrid_search_mikrotik_docs` | Documentación Oficial (L1) | Búsqueda semántica en el índice oficial de MikroTik RouterOS v7 (`llms.txt`). |
 | **22** | `rosgrid_get_mikrotik_doc_topic` | Documentación Oficial (L1) | Recupera el contenido técnico de un tópico oficial en `https://manual.mikrotik.com/docs/`. |
-| **23** | `rosgrid_get_platform_diagnostics` | Diagnóstico de Plataforma (L1) | Resumen estructurado y sanitizado [REDACTED] de salud interna de RoSGrid aislado por tenant. |
+| **23** | `rosgrid_get_platform_diagnostics` | Diagnóstico de Plataforma (L1) | Resumen estructurado y sanitizado `[REDACTED]` de salud interna de RoSGrid aislado por tenant. |
+| **24** | `rosgrid_search_subscribers` | Discovery ISP (L1) | Busca abonados/servicios/ONUs por PPPoE, IP, MAC, router o caja NAP con estado vivo. |
+| **25** | `rosgrid_list_bandwidth_profiles` | Discovery ISP (L1) | Lista perfiles QoS/velocidad activos del tenant (`max_limit`, `burst`, `priority`). |
+| **26** | `rosgrid_list_router_backups` | Discovery Forense (L1) | Lista historial de respaldos `.rsc` del router (SHA-256, fecha, tamaño) sin volcar contenido crudo. |
+| **27** | `rosgrid_get_operational_context` | Contexto Operativo (L1) | Consulta ventanas de mantenimiento, aprobaciones Maker-Checker y auditoría WORM reciente. |
+| **28** | `rosgrid_query_routeros_readonly` | Universal Read-Only (L2) | Consulta acotada (`POST /rest/<path>/print` + `.proplist`) con denylist criptográfica, anti-OOM y redacción `[REDACTED]`. |
+| **29** | `rosgrid_inspect_interfaces_and_l1` | Diagnóstico L1/L2 (L2) | Contadores Ethernet/SFP/CRC/FCS/flaps, estado PoE-Out, ARP y tabla de hosts Bridge. |
+| **30** | `rosgrid_detect_traffic_anomalies` | Anomalías / Conntrack (L2) | Analiza anomalías de tráfico + semáforo de saturación Conntrack (`tracking_usage_pct`). |
+| **31** | `rosgrid_inspect_isp_services` | Servicios ISP/L2 (L2) | Inspecciona 8 ámbitos (`dhcp_rogue`, `sdwan`, `sla`, `queues`, `nat_cgnat`, `ipv6`, `ipam`, `wifi`) con degradación CHR. |
+| **32** | `rosgrid_profile_router_performance` | Rendimiento Tier-3 (L2) | Perfila CPU (`/tool/profile` con guardia anti-saturación `>= 95%`), `/system/resource/cpu`, `/system/resource/irq` y memoria. |
+| **33** | `rosgrid_inspect_routing_deep` | Enrutamiento Profundo (L2) | Inspecciona BFD, BGP sanitizado, filtros v7, rutas inactivas v4/v6, MPLS/LDP, RADIUS sanitizado y caché DNS. |
+| **34** | `rosgrid_router_triage_snapshot` | Snapshot Compuesto (L2) | Triaje integral 1-llamada (salud, interfaces con errores, BGP/OSPF, alertas, backups, drift, CIS, CVEs y mantenimientos). |
+| **35** | `rosgrid_trace_subscriber_path` | Trazado Abonado (L2) | Traza abonado + estado `AISLADOS_TECNICO` + caja NAP + vecinos (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`). |
+| **36** | `rosgrid_query_historical_metrics` | Histórico Híbrido (L2) | Combina `SlaProbeMetric` (PG), estado actual (KeyDB) y consultas opcionales anti-SSRF a Prometheus (`rosgrid_*`). |
 
 *(La especificación detallada, esquemas JSON y ejemplos de integración se detallan en el manual `docs/07_GUIA_INTEGRACION_IA_MCP_HERMES_Y_CLAUDE.md`).*
 
@@ -1833,7 +1846,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
 | `/api/v1/tenants` | `tenants.py` | `GET/POST ""`, `GET/PATCH /{tenant_id}`, `GET/PATCH/PUT /{tenant_id}/features`, `GET /{tenant_id}/features/audit`, `POST /{tenant_id}/onboarding-complete` |
 | `/api/v1/auth` | `auth.py` | `GET /bootstrap-status`, `POST /bootstrap`, `POST /register`, `POST /login`, `POST /2fa/verify`, `POST /2fa/confirm-enrollment`, `POST /refresh`, `POST /logout`, `POST /session-closing`, `POST /switch-tenant`, `GET /me` |
 | `/api/v1/system` | `system.py` | `POST /diagnostics/ui-error`, `POST /diagnostics/bundle`, `GET/PUT /siem-config`, `POST /siem-config/test`, `GET /telemetry-beacon/status`, `POST /telemetry-beacon/trigger`, `GET /version-check`, `POST /version-check/refresh` |
-| `/api/v1/mcp` | `mcp.py` | `POST /api/v1/mcp` (Exclusivo `SERVICE_ACCOUNT` con `scope: "mcp_only"` y `allowed_cidr_list` no vacío; 23 tools semánticas, 6 tools de mutación bajo Maker-Checker `AWAITING_APPROVAL`), `GET /api/v1/mcp/skill` (`SKILL.md` con 8 SOP Playbooks) |
+| `/api/v1/mcp` | `mcp.py` | `POST /api/v1/mcp` (Exclusivo `SERVICE_ACCOUNT` con `scope: "mcp_only"` y `allowed_cidr_list` no vacío; MCP v2 con 36 tools semánticas —30 solo-lectura + 6 mutaciones Maker-Checker `AWAITING_APPROVAL`—, `prompts/list`, `prompts/get`, `resources/list`, `resources/read`, rate-limit diferenciado 60/15 req/min), `GET /api/v1/mcp/skill` (`SKILL.md` con 12 SOP Playbooks) |
 
 
 

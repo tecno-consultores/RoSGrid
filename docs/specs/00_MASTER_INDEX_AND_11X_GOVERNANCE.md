@@ -1,6 +1,6 @@
 # 00 — ÍNDICE MAESTRO, GOBERNANZA ARQUITECTÓNICA Y ESTÁNDAR 11X (RoSGrid)
 
-> **[DIRECTIVA DE SISTEMA PARA AGENTES DE IA / ANTIGRAVITY]:** Actúa como un Principal Systems Architect, Staff Backend/Frontend Engineer y Staff QA Automation Engineer. Lee, analiza y aplica de forma estricta e innegociable todas las especificaciones contenidas en esta enciclopedia documental de 119 archivos ubicada en `docs/specs/` (specs 00 a 118) y sus 8 anexos en `docs/specs/qa-11x/` para construir **RoSGrid**: Plataforma Centralizada Multi-Tenant de Gestión Técnica y Operativa para Flotas MikroTik RouterOS v7+. Procesa la lógica al máximo nivel de razonamiento técnico y genera todo el código, comentarios, commits y documentación en **Español**.
+> **[DIRECTIVA DE SISTEMA PARA AGENTES DE IA / ANTIGRAVITY]:** Actúa como un Principal Systems Architect, Staff Backend/Frontend Engineer y Staff QA Automation Engineer. Lee, analiza y aplica de forma estricta e innegociable todas las especificaciones contenidas en esta enciclopedia documental de 120 archivos ubicada en `docs/specs/` (specs 00 a 119) y sus 8 anexos en `docs/specs/qa-11x/` para construir **RoSGrid**: Plataforma Centralizada Multi-Tenant de Gestión Técnica y Operativa para Flotas MikroTik RouterOS v7+. Procesa la lógica al máximo nivel de razonamiento técnico y genera todo el código, comentarios, commits y documentación en **Español**.
 
 ---
 
@@ -71,7 +71,7 @@ rosgrid/
 ├── CONTRIBUTING.md                          # Guía de contribución y umbrales del estándar QA 11X
 ├── CODE_OF_CONDUCT.md                       # Código de conducta (Contributor Covenant v2.1)
 ├── CHANGELOG.md                             # Historial de versiones (Keep a Changelog / SemVer)
-├── ROADMAP.md                               # Hoja de ruta granular de los Hitos 0 al 30 (archivo histórico en docs/archive/)
+├── ROADMAP.md                               # Hoja de ruta granular de los Hitos 0 al 31 (archivo histórico en docs/archive/)
 ├── TESTING.md                               # Bitácora Viva 11X global (flujos cubiertos y comandos)
 ├── docker-compose.yml                       # Orquestador local / laboratorio EVE-NG (con KeyDB Multi-Hilo)
 ├── docker-compose.prod.yml                  # Orquestador de producción (Imágenes oficiales en Docker Hub)
@@ -103,7 +103,7 @@ rosgrid/
 │   ├── FAQ.md                               # Preguntas frecuentes técnicas y operativas
 │   ├── RESOURCES.md                         # Catálogo de recursos, imágenes Docker y RFCs
 │   ├── archive/                             # Archivo histórico de hitos cerrados (ROADMAP_HITOS_00-29.md, TESTING_HISTORICO.md)
-│   ├── specs/                               # PLANOS ARQUITECTÓNICOS Y REGLAS PARA ANTIGRAVITY (00..118 y qa-11x/)
+│   ├── specs/                               # PLANOS ARQUITECTÓNICOS Y REGLAS PARA ANTIGRAVITY (00..119 y qa-11x/)
 │   │   └── qa-11x/                          # Anexos del estándar QA 11X (8 documentos: AI_MASTER_PROMPT, ARCHITECTURE_C4, FAQ, SECURITY, ai-integration, ci-cd-pipelines, docker-troubleshooting, qa-philosophy)
 │   ├── examples/                            # PLANTILLAS BASE 11X Y RÉPLICAS DE REFERENCIA
 │   │   ├── fastapi/                         # Archivos .example, README.md y compose base de FastAPI

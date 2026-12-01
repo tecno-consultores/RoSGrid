@@ -164,7 +164,8 @@ cd RoSGrid
 | `ROSGRID_MIKROTIK_FETCH_VERIFY_TLS` | Verificación TLS en descargas `/tool/fetch` | `true` por defecto. |
 | `ROSGRID_OUTBOUND_ALLOWED_CIDRS` | Lista blanca opcional de CIDRs para webhooks/SIEM | Permite salidas a LAN RFC1918 autorizadas (ej. `10.10.0.0/24`). |
 | `ROSGRID_PROMETHEUS_SCRAPE_TOKEN` | Bearer token para `/metrics` y `/api/v1/metrics/fleet` | Obligatorio en `production`/staging (sin token responde `401`). |
-| `ROSGRID_MCP_ENABLED` / `ROSGRID_MCP_RATE_LIMIT_PER_MIN` | Servidor MCP (`POST /api/v1/mcp`) | `false` por defecto; límite `30` req/min en KeyDB. |
+| `ROSGRID_MCP_ENABLED` / `ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN` / `ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN` | Servidor MCP v2 (`POST /api/v1/mcp`) | `false` por defecto; límites diferenciados `60` req/min lecturas y `15` req/min mutaciones en KeyDB (retrocompatible con `ROSGRID_MCP_RATE_LIMIT_PER_MIN`). |
+| `ROSGRID_PROMETHEUS_QUERY_URL` / `ROSGRID_PROMETHEUS_QUERY_TOKEN` | Conector histórico opcional para MCP `#36` | Vacío por defecto; consulta segura anti-SSRF de métricas `rosgrid_*` en Prometheus. |
 | `ROSGRID_CORS_ORIGINS` / `ROSGRID_CROSS_ORIGIN_COOKIES` | Orígenes CORS y cookies cross-origin | `http://localhost:8085` y `false` por defecto. |
 | `VITE_API_BASE_URL` | URL base del Backend API para build/CSP de Vue 3 | `http://localhost:8085` (o dominio API en despliegue separado, D3). |
 | `ROSGRID_CVE_PRIMARY_SOURCE` / `ROSGRID_CVE_RSS_SOURCE` | Fuentes oficiales de boletines MikroTik | `https://mikrotik.com/supportsec` y `https://cdn.mikrotik.com/web-assets/supportsec/rss.xml`. |

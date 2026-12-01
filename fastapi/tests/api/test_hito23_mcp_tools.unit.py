@@ -58,7 +58,9 @@ def test_mcp_tools_catalog_count():
     assert "rosgrid_check_fleet_cves" in names
     assert "rosgrid_get_recent_syslog" in names
     assert "rosgrid_execute_poe_aware_upgrade" in names
-    assert len(names) >= 20
+    assert "rosgrid_router_triage_snapshot" in names
+    assert "rosgrid_query_historical_metrics" in names
+    assert len(names) == 36
 
 
 @pytest.mark.asyncio

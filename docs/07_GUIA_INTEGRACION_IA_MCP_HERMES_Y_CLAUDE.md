@@ -16,7 +16,7 @@ flowchart TB
     subgraph "Barrera de Seguridad Perimetral"
         CIDR{Validación de Origen CIDR}
         RoleAuth{Rol SERVICE_ACCOUNT?}
-        RateLimit{KeyDB Rate Limit <= 30 req/min}
+        RateLimit{KeyDB Rate Limit 60 read / 15 mut req/min}
     end
 
     Hermes -->|JSON-RPC 2.0 Streamable HTTP| CIDR
@@ -24,16 +24,18 @@ flowchart TB
     CIDR --> RoleAuth
     RoleAuth --> RateLimit
 
-    subgraph "Servidor MCP RoSGrid (FastAPI)"
-        RateLimit --> Dispatcher[Dispatcher JSON-RPC 2.0]
-        Dispatcher --> ToolsList["tools/list (23 Tools Semánticas)"]
+    subgraph "Servidor MCP v2 RoSGrid (FastAPI)"
+        RateLimit --> Dispatcher[Dispatcher JSON-RPC 2.0 v2]
+        Dispatcher --> ToolsList["tools/list (36 Tools Semánticas)"]
+        Dispatcher --> PromptsList["prompts/list & prompts/get (12 SOPs)"]
+        Dispatcher --> ResourcesList["resources/list & resources/read (4 URIs RLS)"]
         Dispatcher --> ToolExec["tools/call (Ejecutor Aislado)"]
         ToolExec --> AuditWORM[(Bitácora WORM: MCP_AI_TOOL_CALL)]
     end
 
     subgraph "Freno de Seguridad y Enlace a MikroTik"
-        ToolExec --> ReadTools["1-6, 9, 13-19 & 21-23: Diagnóstico, Topología L2, CVE, Syslog, Grounding y Salud Interna"]
-        ToolExec --> MutationTools["7, 8, 10-12 & 20: 6 Mutaciones Nivel 3 (Maker-Checker AWAITING_APPROVAL y Safe Mode 60s)"]
+        ToolExec --> ReadTools["30 Tools Solo-Lectura: Descubrimiento, Read-Only Universal, L1/L2, Tier-3 ISP, Snapshots e Histórico"]
+        ToolExec --> MutationTools["6 Mutaciones Nivel 3 (Maker-Checker AWAITING_APPROVAL y Safe Mode 60s)"]
         
         ReadTools -->|Pool TLS Keep-Alive| MikroTik[MikroTik RouterOS v7]
         MutationTools -->|ApprovalRequest PENDING| MakerChecker[Bandeja approval_requests: AWAITING_APPROVAL]
@@ -47,7 +49,7 @@ flowchart TB
 
 1. **Superficie de Ataque Cero por Defecto:** En `fastapi/src/core/config.py` y `.env`, `ROSGRID_MCP_ENABLED` está en `false`. Si no se activa explícitamente, cualquier petición al endpoint devuelve inmediatamente HTTP `404 Not Found`.
 2. **Rol Exclusivo `SERVICE_ACCOUNT` y Lista Blanca CIDR Obligatoria:** Solo tokens Bearer pertenecientes exclusivamente al rol `SERVICE_ACCOUNT` pueden interactuar con el endpoint. Cada cuenta debe tener configurada una lista no vacía `allowed_cidr_list` (ej. `["10.0.10.0/24", "192.168.1.50/32"]`); una lista vacía `[]` o una IP fuera de rango es rechazada inmediatamente con HTTP `403 Forbidden`.
-3. **Protección contra Ruido Vecino (*Rate-Limiting* en KeyDB):** Cada petición incrementa un contador atómico con ventana móvil de 60 segundos (`mcp:ratelimit:{tenant_id}:{user_id}`). Si supera `ROSGRID_MCP_RATE_LIMIT_PER_MIN` (30 req/min), responde con HTTP `429 Too Many Requests`.
+3. **Protección contra Ruido Vecino (*Rate-Limiting* Diferenciado en KeyDB):** Contadores atómicos separados de 60 segundos para lecturas (`mcp:ratelimit:read:{tenant_id}:{user_id}`, `ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN=60`) y mutaciones Maker-Checker (`mcp:ratelimit:mut:{tenant_id}:{user_id}`, `ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN=15`), preservando retrocompatibilidad con `ROSGRID_MCP_RATE_LIMIT_PER_MIN`. Al superarse, responde HTTP `429 Too Many Requests`.
 4. **Aislamiento *Split-Credential* (Cero Acceso a la Bóveda):** Ninguna herramienta MCP permite a la IA leer contraseñas de routers. La IA opera invocando las herramientas mediante el `router_id`; el backend resuelve internamente las credenciales y maneja la sesión HTTPS.
 5. **Freno Obligatorio *Maker-Checker* en las 6 Herramientas de Mutación Nivel 3:** Los agentes IA **jamás pueden modificar directamente** el router MikroTik. Las 6 herramientas de mutación (`rosgrid_reconnect_pppoe_client`, `rosgrid_propose_network_change`, `rosgrid_isolate_subscriber`, `rosgrid_restore_subscriber`, `rosgrid_change_rate_limit` y `rosgrid_execute_poe_aware_upgrade`) insertan la propuesta forzosamente en `approval_requests` con estado `PENDING` (`status: "AWAITING_APPROVAL"`) para que un operador humano (`Checker`) la apruebe y ejecute:
    - `rosgrid_propose_network_change` ejecuta bajo **Safe Mode (*Dead Man's Switch* 60s)**.
@@ -116,6 +118,13 @@ Negociación inicial de versión y capacidades:
     "capabilities": {
       "tools": {
         "listChanged": false
+      },
+      "prompts": {
+        "listChanged": false
+      },
+      "resources": {
+        "subscribe": false,
+        "listChanged": false
       }
     },
     "serverInfo": {
@@ -146,13 +155,15 @@ Verificación de latencia y confirmación de sesión:
 }
 ```
 
-### 2.3 Método `tools/list`
+### 2.3 Métodos `tools/list`, `prompts/list`, `prompts/get`, `resources/list` y `resources/read`
 
-Devuelve el catálogo de las 23 herramientas semánticas con sus esquemas JSON de entrada (`inputSchema`).
+- `tools/list`: devuelve el catálogo de las **36 herramientas semánticas MCP** con sus esquemas JSON de entrada (`inputSchema`).
+- `prompts/list` y `prompts/get`: exponen los **12 SOP Playbooks** (`SOP-1` a `SOP-12`) con sustitución segura de parámetros y auditoría WORM.
+- `resources/list` y `resources/read`: exponen los **4 Recursos MCP** con RLS multi-tenant y `UserRouterPermission` (`rosgrid://skill/noc-operator`, `rosgrid://tenant/inventory/summary`, `rosgrid://tenant/topology/l2`, `rosgrid://tenant/maintenance/active`).
 
 ---
 
-## 3. Catálogo Detallado de las 23 Herramientas Semánticas MCP
+## 3. Catálogo Detallado de las 36 Herramientas Semánticas MCP (30 Solo-Lectura + 6 Maker-Checker)
 
 ### Herramienta 1: `rosgrid_list_inventory`
 
@@ -548,6 +559,12 @@ La skill capacita al agente como un **Ingeniero NOC Tier-2/Tier-3 certificado** 
 6. **SOP-6 (Triaje de Caídas de Enlace vía Syslog):** Análisis en tiempo real de eventos `interface,warning` y `link down` mediante `rosgrid_get_recent_syslog` correlacionando fallas físicas y adyacencias L2.
 7. **SOP-7 (Planificación de Actualizaciones PoE-Aware con Safety Stop):** Identificación de vulnerabilidades con `rosgrid_check_fleet_cves`, consulta de topología física con `rosgrid_get_l2_topology` y orquestación con ordenamiento DAG inverso y detención preventiva al superar el 1% de error.
 8. **SOP-8 (Grounding y Validación Sintáctica con Documentación Oficial de MikroTik):** Búsqueda en el índice oficial de RouterOS v7 (`https://manual.mikrotik.com/llms.txt`) mediante `rosgrid_search_mikrotik_docs` y consulta de fragmentos Markdown (`rosgrid_get_mikrotik_doc_topic`) para contrastar parámetros CLI, routing filters o estructuras de firewall antes de formular propuestas en `rosgrid_propose_network_change`, erradicando alucinaciones v6 vs v7.
+9. **SOP-9 (Saturación de CPU y Single-Core):** Perfilado de núcleos, FastTrack/L3HW y `/tool/profile` con guarda automática `CPU >= 95%` mediante `rosgrid_profile_router_performance` y tendencias en `rosgrid_query_historical_metrics`.
+10. **SOP-10 (Agotamiento CGNAT y Conntrack):** Evaluación de `conntrack.utilization_pct` y abuso DDoS con `rosgrid_detect_traffic_anomalies`, pools IPAM (`rosgrid_inspect_isp_services(scope="ipam_pools")`) y reglas NAT vía `rosgrid_query_routeros_readonly`.
+11. **SOP-11 (Tormenta PPPoE y Salud RADIUS):** Inspección de BRAS (`scope="ppp_bras"`, `scope="qos_queues"`), timeouts/bad-replies en `rosgrid_inspect_routing_deep` (con secretos `[REDACTED]`) y filtrado de `/rest/log` local.
+12. **SOP-12 (Transporte MPLS/LDP/VPLS):** Verificación de LDP, VPLS, BFD y rutas inactivas mediante `rosgrid_inspect_routing_deep`, contadores L1/L2MTU (`rosgrid_inspect_interfaces_and_l1`) y prueba MTU DF-bit (`rosgrid_run_live_diagnostic`).
+
+> **Herramientas `#24`–`#36` (Spec 119 — Solo Lectura):** `rosgrid_search_subscribers`, `rosgrid_list_bandwidth_profiles`, `rosgrid_list_router_backups`, `rosgrid_get_operational_context`, `rosgrid_query_routeros_readonly` (denylist Zero-Trust + guardia anti-OOM + redacción `[REDACTED]`), `rosgrid_inspect_interfaces_and_l1`, `rosgrid_detect_traffic_anomalies`, `rosgrid_inspect_isp_services`, `rosgrid_profile_router_performance`, `rosgrid_inspect_routing_deep`, `rosgrid_router_triage_snapshot`, `rosgrid_trace_subscriber_path` y `rosgrid_query_historical_metrics` (PG `SlaProbeMetric` + KeyDB + Prometheus opcional anti-SSRF con allowlist `rosgrid_*`).
 
 ### 6.2 Integración Rápida por Plataforma
 

@@ -29,6 +29,7 @@ from src.api.v1.compliance import check_config_drift, run_cis_audit
 from src.api.v1.diagnostics_360 import run_endpoint_360_diagnostics
 from src.api.v1.field_ops import detect_fiber_cuts_engine
 from src.api.v1.topology_l2 import _collect_live_topology_data
+from src.api.v1.traffic_flow import _analyze_connections
 from src.api.v1.webfig_common import get_router_and_client
 from src.core.audit import write_audit_log
 from src.core.config import settings
@@ -65,6 +66,12 @@ from src.services.mcp_tools.catalog import (
 from src.services.mcp_tools.catalog import (
     resolve_critical_action as _resolve_critical_action,
 )
+from src.services.mcp_tools.discovery import (
+    handle_get_operational_context,
+    handle_list_bandwidth_profiles,
+    handle_list_router_backups,
+    handle_search_subscribers,
+)
 from src.services.mcp_tools.docs_tools import (
     DEFAULT_SKILL_CANDIDATE_PATHS as _SKILL_CANDIDATE_PATHS,
 )
@@ -84,6 +91,9 @@ from src.services.mcp_tools.helpers import (
     extract_metric_by_name as _extract_metric_by_name,
 )
 from src.services.mcp_tools.helpers import (
+    filter_syslog_events as _filter_syslog_events,
+)
+from src.services.mcp_tools.helpers import (
     filter_topology_by_allowed_routers as _filter_topology_by_allowed_routers,
 )
 from src.services.mcp_tools.helpers import (
@@ -91,6 +101,9 @@ from src.services.mcp_tools.helpers import (
 )
 from src.services.mcp_tools.helpers import (
     format_topology_mcp_result as _format_topology_mcp_result,
+)
+from src.services.mcp_tools.helpers import (
+    is_sfp_interface_entry as _is_sfp_interface_entry,
 )
 from src.services.mcp_tools.helpers import (
     match_pppoe_entry as _match_pppoe_entry,
@@ -102,7 +115,13 @@ from src.services.mcp_tools.helpers import (
     matches_status_filter as _matches_status_filter,
 )
 from src.services.mcp_tools.helpers import (
+    normalize_router_local_log as _normalize_router_local_log,
+)
+from src.services.mcp_tools.helpers import (
     parse_rx_power as _parse_rx_power,
+)
+from src.services.mcp_tools.helpers import (
+    parse_sfp_monitor_entry as _parse_sfp_monitor_entry,
 )
 from src.services.mcp_tools.helpers import (
     serialize_incident as _serialize_incident,
@@ -113,6 +132,18 @@ from src.services.mcp_tools.helpers import (
 from src.services.mcp_tools.helpers import (
     should_filter_user_routers as _should_filter_user_routers,
 )
+from src.services.mcp_tools.helpers import (
+    summarize_ping_results as _summarize_ping_results,
+)
+from src.services.mcp_tools.helpers import (
+    summarize_traceroute_results as _summarize_traceroute_results,
+)
+from src.services.mcp_tools.isp_diagnostics import (
+    handle_detect_traffic_anomalies,
+    handle_inspect_interfaces_and_l1,
+    handle_inspect_isp_services,
+    handle_query_routeros_readonly,
+)
 from src.services.mcp_tools.protocol import (
     McpToolHandler,
     dispatch_mcp_method,
@@ -120,6 +151,7 @@ from src.services.mcp_tools.protocol import (
 )
 from src.services.mcp_tools.security import (
     check_mcp_rate_limit,
+    verify_mcp_feature_flag,
     verify_mcp_role,
     verify_mcp_tenant_enabled,
     verify_mcp_user_access,
@@ -141,6 +173,13 @@ from src.services.mcp_tools.security import (
 )
 from src.services.mcp_tools.security import (
     verify_tenant_resource_ownership as _verify_tenant_resource_ownership,
+)
+from src.services.mcp_tools.tier3_diagnostics import (
+    handle_inspect_routing_deep,
+    handle_profile_router_performance,
+    handle_query_historical_metrics,
+    handle_router_triage_snapshot,
+    handle_trace_subscriber_path,
 )
 from src.services.topology_l2 import (
     get_cached_topology,
@@ -229,25 +268,47 @@ async def _handle_get_router_health(
     }
 
 
+async def _monitor_single_sfp(client: Any, ifname: str) -> dict[str, Any]:
+    mon = await client.post("interface/ethernet/monitor", {"numbers": ifname, "once": "true"}) or {}
+    data = mon[0] if isinstance(mon, list) and mon else (mon if isinstance(mon, dict) else {})
+    return _parse_sfp_monitor_entry(ifname, data)
+
+
 async def _handle_check_sfp(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
     router_id = uuid.UUID(str(args["router_id"]))
     _, client = await get_router_and_client(router_id, claims, db)
-    ifname = args.get("interface_name", "sfp-sfpplus1")
+    ifname = str(args.get("interface_name") or "").strip()
     try:
-        mon = await client.post("interface/ethernet/monitor", {"numbers": ifname, "once": "true"}) or {}
+        if ifname:
+            entry = await _monitor_single_sfp(client, ifname)
+            return {"router_id": str(router_id), **entry}
+        eth_list = await client.get("interface/ethernet") or []
+        sfp_names = [
+            str(e.get("name"))
+            for e in (eth_list if isinstance(eth_list, list) else [])
+            if _is_sfp_interface_entry(e) and e.get("name")
+        ][:16]
+        if not sfp_names:
+            return {
+                "router_id": str(router_id),
+                "auto_discovered": True,
+                "status": "NO_SFP_INTERFACES_FOUND",
+                "total_sfp_interfaces": 0,
+                "alerts_count": 0,
+                "interfaces": [],
+            }
+        results = [await _monitor_single_sfp(client, name) for name in sfp_names]
     finally:
         await client.close()
-    data = mon[0] if isinstance(mon, list) and mon else (mon if isinstance(mon, dict) else {})
-    rx_val = _parse_rx_power(data.get("sfp-rx-power"))
-    tx_val = _parse_rx_power(data.get("sfp-tx-power"))
+    alerts = [r for r in results if r["optical_status"] not in {"OPTIMAL"}]
     return {
         "router_id": str(router_id),
-        "interface": ifname,
-        "sfp_rx_power_dbm": rx_val,
-        "sfp_tx_power_dbm": tx_val,
-        "optical_status": _classify_optical_rx(rx_val),
+        "auto_discovered": True,
+        "total_sfp_interfaces": len(results),
+        "alerts_count": len(alerts),
+        "interfaces": results,
     }
 
 
@@ -274,20 +335,62 @@ async def _handle_inspect_routing(
     }
 
 
+def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[str, Any]) -> dict[str, Any]:
+    body: dict[str, Any] = {"address": target, "count": str(cnt)}
+    if args.get("vrf"):
+        body["routing-table"] = str(args["vrf"]).strip()
+    if args.get("src_address"):
+        body["src-address"] = str(args["src_address"]).strip()
+    if args.get("interface"):
+        body["interface"] = str(args["interface"]).strip()
+    if args.get("size") is not None:
+        size = int(args["size"])
+        if size < 28 or size > 1500:
+            raise HTTPException(status_code=422, detail="size debe estar entre 28 y 1500 bytes")
+        body["size"] = str(size)
+    if args.get("do_not_fragment") is not None:
+        body["do-not-fragment"] = "yes" if bool(args["do_not_fragment"]) else "no"
+    if diag_tool == "traceroute" and args.get("max_hops") is not None:
+        max_hops = int(args["max_hops"])
+        if max_hops < 1 or max_hops > 30:
+            raise HTTPException(status_code=422, detail="max_hops debe estar entre 1 y 30")
+        body["max-hops"] = str(max_hops)
+    if args.get("ip_version"):
+        ip_ver = str(args["ip_version"]).strip().lower()
+        if ip_ver not in {"ipv4", "ipv6"}:
+            raise HTTPException(status_code=422, detail="ip_version debe ser 'ipv4' o 'ipv6'")
+        body["ip-version"] = ip_ver
+    return body
+
+
 async def _handle_live_diagnostic(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
     router_id = uuid.UUID(str(args["router_id"]))
-    _, client = await get_router_and_client(router_id, claims, db)
-    diag_tool = args["tool"]
-    target = args["target"]
+    diag_tool = str(args["tool"]).strip().lower()
+    if diag_tool not in {"ping", "traceroute"}:
+        raise HTTPException(status_code=422, detail="tool debe ser 'ping' o 'traceroute'")
+    target = str(args["target"]).strip()
+    if not target or any(ch in target for ch in ("\x00", "\r", "\n", " ")):
+        raise HTTPException(status_code=422, detail="target inválido")
     cnt = max(1, min(int(args.get("count", 4)), 5))
+    ros_body = _build_live_diag_payload(diag_tool, target, cnt, args)
     ep = "/ping" if diag_tool == "ping" else "/tool/traceroute"
+    _, client = await get_router_and_client(router_id, claims, db)
     try:
-        res = await client.post(ep, {"address": target, "count": str(cnt)})
+        res = await client.post(ep, ros_body)
     finally:
         await client.close()
-    return {"router_id": str(router_id), "tool": diag_tool, "target": target, "count": cnt, "results": res}
+    summary = _summarize_ping_results(res, cnt) if diag_tool == "ping" else _summarize_traceroute_results(res)
+    return {
+        "router_id": str(router_id),
+        "tool": diag_tool,
+        "target": target,
+        "count": cnt,
+        "parameters": ros_body,
+        "summary": summary,
+        "results": res,
+    }
 
 
 async def _handle_config_diff(
@@ -502,8 +605,43 @@ async def _handle_get_recent_syslog(
         raise HTTPException(status_code=422, detail="limit debe estar entre 1 y 500")
     await _verify_tenant_resource_ownership(db, Router, rid, tenant_id, "Router")
     await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
+    severity_min = args.get("severity_min")
+    topic_contains = args.get("topic_contains")
+    search_text = args.get("search_text")
+    since_minutes = int(args["since_minutes"]) if args.get("since_minutes") is not None else None
+    include_local = bool(args.get("include_router_local_log", False))
+
     events = await get_router_syslog_events(tenant_id, rid, limit=limit)
-    return {"router_id": str(rid), "total_events": len(events), "events": [e.model_dump(mode="json") for e in events]}
+    serialized = [e.model_dump(mode="json") for e in events]
+    filtered = _filter_syslog_events(
+        serialized,
+        severity_min=str(severity_min) if severity_min else None,
+        topic_contains=str(topic_contains) if topic_contains else None,
+        search_text=str(search_text) if search_text else None,
+        since_minutes=since_minutes,
+    )
+    response: dict[str, Any] = {
+        "router_id": str(rid),
+        "total_events": len(filtered),
+        "events": filtered,
+    }
+    if include_local:
+        _, client = await get_router_and_client(rid, claims, db)
+        try:
+            raw_local = await client.get("/log") or []
+        finally:
+            await client.close()
+        local_norm = _normalize_router_local_log(raw_local, limit=limit)
+        local_filtered = _filter_syslog_events(
+            local_norm,
+            severity_min=str(severity_min) if severity_min else None,
+            topic_contains=str(topic_contains) if topic_contains else None,
+            search_text=str(search_text) if search_text else None,
+            since_minutes=None,
+        )
+        response["router_local_events_count"] = len(local_filtered)
+        response["router_local_events"] = local_filtered
+    return response
 
 
 async def _handle_execute_poe_aware_upgrade(
@@ -553,6 +691,130 @@ async def _handle_get_platform_diagnostics(
     )
 
 
+async def _handle_search_subscribers(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_search_subscribers(db, tenant_id, user_id, claims, args)
+
+
+async def _handle_list_bandwidth_profiles(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_list_bandwidth_profiles(db, tenant_id, user_id, claims, args)
+
+
+async def _handle_list_router_backups(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_list_router_backups(db, tenant_id, user_id, claims, args)
+
+
+async def _handle_get_operational_context(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_get_operational_context(db, tenant_id, user_id, claims, args)
+
+
+async def _handle_query_routeros_readonly(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_query_routeros_readonly(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
+
+
+async def _handle_inspect_interfaces_and_l1(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_inspect_interfaces_and_l1(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
+
+
+async def _handle_detect_traffic_anomalies(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_detect_traffic_anomalies(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        get_router_and_client_fn=get_router_and_client,
+        analyze_connections_fn=_analyze_connections,
+    )
+
+
+async def _handle_inspect_isp_services(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_inspect_isp_services(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        get_router_and_client_fn=get_router_and_client,
+        verify_feature_flag_fn=verify_mcp_feature_flag,
+    )
+
+
+async def _handle_profile_router_performance(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_profile_router_performance(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
+
+
+async def _handle_inspect_routing_deep(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_inspect_routing_deep(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
+
+
+async def _handle_router_triage_snapshot(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_router_triage_snapshot(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        get_router_and_client_fn=get_router_and_client,
+        get_syslog_fn=get_router_syslog_events,
+    )
+
+
+async def _handle_trace_subscriber_path(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_trace_subscriber_path(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        get_router_and_client_fn=get_router_and_client,
+        get_syslog_fn=get_router_syslog_events,
+    )
+
+
+async def _handle_query_historical_metrics(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
+) -> dict[str, Any]:
+    return await handle_query_historical_metrics(db, tenant_id, user_id, claims, args, redis_factory=get_redis_client)
+
+
+async def _load_resource_l2_topology(
+    db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any]
+) -> dict[str, Any]:
+    return await _handle_get_l2_topology(db, tenant_id, user_id, claims, {"refresh": False})
+
+
 TOOL_HANDLERS_MAP: dict[str, McpToolHandler] = {
     "rosgrid_list_inventory": _handle_list_inventory,
     "rosgrid_get_router_health": _handle_get_router_health,
@@ -578,6 +840,19 @@ TOOL_HANDLERS_MAP: dict[str, McpToolHandler] = {
     "rosgrid_search_mikrotik_docs": _handle_search_mikrotik_docs,
     "rosgrid_get_mikrotik_doc_topic": _handle_get_mikrotik_doc_topic,
     "rosgrid_get_platform_diagnostics": _handle_get_platform_diagnostics,
+    "rosgrid_search_subscribers": _handle_search_subscribers,
+    "rosgrid_list_bandwidth_profiles": _handle_list_bandwidth_profiles,
+    "rosgrid_list_router_backups": _handle_list_router_backups,
+    "rosgrid_get_operational_context": _handle_get_operational_context,
+    "rosgrid_query_routeros_readonly": _handle_query_routeros_readonly,
+    "rosgrid_inspect_interfaces_and_l1": _handle_inspect_interfaces_and_l1,
+    "rosgrid_detect_traffic_anomalies": _handle_detect_traffic_anomalies,
+    "rosgrid_inspect_isp_services": _handle_inspect_isp_services,
+    "rosgrid_profile_router_performance": _handle_profile_router_performance,
+    "rosgrid_inspect_routing_deep": _handle_inspect_routing_deep,
+    "rosgrid_router_triage_snapshot": _handle_router_triage_snapshot,
+    "rosgrid_trace_subscriber_path": _handle_trace_subscriber_path,
+    "rosgrid_query_historical_metrics": _handle_query_historical_metrics,
 }
 
 
@@ -600,7 +875,7 @@ async def mcp_endpoint(
     claims: dict[str, Any] = Depends(get_current_user_claims),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> McpJsonRpcResponse:
-    """Punto de enlace MCP Streamable HTTP (JSON-RPC 2.0) protegido por RBAC, CIDR y WORM audit."""
+    """Punto de enlace MCP Streamable HTTP (JSON-RPC 2.0 v2) protegido por RBAC, CIDR y WORM audit."""
     if not settings.ROSGRID_MCP_ENABLED:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MCP endpoint is disabled")
     verify_mcp_role(claims)
@@ -609,7 +884,8 @@ async def mcp_endpoint(
     client_ip = _extract_client_ip(request)
     await verify_mcp_user_access(db, tenant_id, user_id, client_ip)
     await verify_mcp_tenant_enabled(db, tenant_id)
-    await check_mcp_rate_limit(tenant_id, user_id, redis_factory=get_redis_client)
+    is_mutation = body.method == "tools/call" and str(body.params.get("name") or "") in MCP_MUTATION_TOOLS
+    await check_mcp_rate_limit(tenant_id, user_id, redis_factory=get_redis_client, is_mutation=is_mutation)
     await set_tenant_context(db, tenant_id, is_superadmin=False)
     return await dispatch_mcp_method(
         body,
@@ -621,6 +897,8 @@ async def mcp_endpoint(
         handlers_map=TOOL_HANDLERS_MAP,
         feature_verifier=_verify_mcp_tenant_feature,
         audit_recorder=_record_mcp_audit,
+        load_skill_fn=_load_skill_markdown,
+        load_topology_fn=_load_resource_l2_topology,
     )
 
 

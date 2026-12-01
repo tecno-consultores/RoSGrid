@@ -148,10 +148,14 @@ class Settings(BaseSettings):
     # Model Context Protocol (MCP)
     ROSGRID_MCP_ENABLED: bool = False
     ROSGRID_MCP_RATE_LIMIT_PER_MIN: int = 30
+    ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN: int = 60
+    ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN: int = 15
 
-    # Syslog & Telemetría Prometheus (Spec 35)
+    # Syslog & Telemetría Prometheus (Spec 35 / Spec 119)
     ROSGRID_SYSLOG_PORT: int = 5514
     ROSGRID_PROMETHEUS_SCRAPE_TOKEN: str = ""
+    ROSGRID_PROMETHEUS_QUERY_URL: str = ""
+    ROSGRID_PROMETHEUS_QUERY_TOKEN: str = ""
 
     # Fuentes Oficiales de Boletines y Vulnerabilidades CVE
     ROSGRID_CVE_PRIMARY_SOURCE: str = "https://mikrotik.com/supportsec"

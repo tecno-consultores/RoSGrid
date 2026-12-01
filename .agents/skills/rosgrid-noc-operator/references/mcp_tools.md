@@ -1,6 +1,6 @@
 # RoSGrid MCP Tools Catalog (`/api/v1/mcp`)
 
-This document details the input parameters, schemas, and governance directives for all **23 MCP tools** exposed by the RoSGrid server (`POST /api/v1/mcp`) exclusively for `SERVICE_ACCOUNT` tokens with a non-empty `allowed_cidr_list`.
+This document details the input parameters, schemas, and governance directives for all **36 MCP tools** (30 Read-Only/Audit/Grounding/Composite + 6 Maker-Checker Mutations), **12 MCP Prompts** (`prompts/list`, `prompts/get`), and **4 MCP Resources** (`resources/list`, `resources/read`) exposed by the RoSGrid MCP v2 server (`POST /api/v1/mcp`) exclusively for `SERVICE_ACCOUNT` tokens with a non-empty `allowed_cidr_list`. Differentiated KeyDB rate limits: `60 req/min` reads (`ROSGRID_MCP_READ_RATE_LIMIT_PER_MIN`) and `15 req/min` mutations (`ROSGRID_MCP_MUTATION_RATE_LIMIT_PER_MIN`).
 
 ---
 
@@ -182,3 +182,28 @@ This document details the input parameters, schemas, and governance directives f
   - `poe_aware` (boolean, optional, default `true`): Process in inverse DAG topological stages avoiding power loss on dependent PDs.
   - `safety_stop_threshold_percent` (number, optional, range 0.1-100.0, default `1.0`): Failure percentage threshold to halt execution (also accepts alias `safety_stop_threshold_pct`).
   - `justification` (string, optional): Formal maintenance justification.
+
+---
+
+## 6. Discovery, Read-Only Universal, Tier-3 ISP & Composite Tools (#24–#36 — Read-Only)
+
+- **`rosgrid_search_subscribers`** (`isp_module_enabled`): Searches tenant `SubscriberDevice` records by `query` (PPPoE, IPv4, ONU serial, MAC, PON, NAP), `router_id`, `status`, `reachability_status`, `optical_box`, `limit` (1–50).
+- **`rosgrid_list_bandwidth_profiles`** (`isp_module_enabled`): Lists tenant `BandwidthProfile` entries sorted by `rate_down_kbps` (`query`, `limit` 1–100).
+- **`rosgrid_list_router_backups`**: Lists valid non-empty `.rsc` `RouterBackup` entries for a `router_id` (`limit` 1–50) to feed `rosgrid_compare_config_diff`.
+- **`rosgrid_get_operational_context`**: Consolidates sanitized `ApprovalRequest` items, active/upcoming 24h `MaintenanceWindow` entries, and sanitized WORM `AuditLog` events (`router_id`, `approval_request_id`, `status`, `since_hours` 1–168, `limit` 1–30).
+- **`rosgrid_query_routeros_readonly`**: Universal RouterOS v7 read-only engine (`router_id`, `ros_path`, `filters`, `proplist`, `limit` 1–100) with strict Zero-Trust denylist (`MCP_FORBIDDEN_ROS_PATHS`), high-cardinality anti-OOM guard (`HIGH_CARDINALITY_ROS_PATHS`), and recursive `[REDACTED]` sanitizer.
+- **`rosgrid_inspect_interfaces_and_l1`**: L1/L2 counters (`rx-fcs-error`, drops, MTU/L2MTU, speed, `link-downs`, automatic flags `LINK_DOWN`/`CRC_ERRORS`/`PACKET_DROPS`/`SPEED_DEGRADED_100M`/`FLAPPING_HIGH_LINK_DOWNS`) and `monitor-traffic` sampling (`router_id`, `interface_names`, `include_traffic_sample`, `only_anomalies`).
+- **`rosgrid_detect_traffic_anomalies`** (`ipfix_analytics_enabled`): DDoS/abuse scanner (`threshold_pps`, `threshold_conns`) + `/ip/firewall/connection/tracking` utilization semaphore (`OPTIMAL`/`WARNING >= 75%`/`CRITICAL >= 90%`).
+- **`rosgrid_inspect_isp_services`**: Scoped read-only diagnostics (`scope`: `ppp_bras`, `ipam_pools`, `qos_queues`, `sla_history`, `switching_rogue_dhcp`, `sdwan_tunnels`, `wifi_rf`, `optical_boxes`; optional `router_id`, `limit` 1–100) with dynamic tenant feature flag checks and strict negative invariants.
+- **`rosgrid_profile_router_performance`**: Per-core CPU saturation (`>= 90%`), FastPath/FastTrack, L3HW Offloading (CHR-safe), and bounded `/tool/profile` (`1..3s`) guarded automatically at CPU `>= 95%` unless `force_on_high_cpu=True`.
+- **`rosgrid_inspect_routing_deep`** (`bgp_looking_glass_enabled`): BFD sessions, sanitized BGP connections, routing filters, inactive IPv4/IPv6 routes, MPLS/LDP/VPLS (`mpls_package_installed` graceful degradation), sanitized RADIUS + monitor stats, and RFC-validated optional `dns_test_domain`.
+- **`rosgrid_router_triage_snapshot`**: 1-call composite NOC snapshot (hardware/CPU cores, L1 anomalies, degraded BGP/OSPF/BFD, Conntrack, top 5 drop queues, critical syslog, maintenance/approvals/audit).
+- **`rosgrid_trace_subscriber_path`** (`isp_module_enabled`): End-to-end subscriber correlation (`subscriber_device_id` | `pppoe_username` | `target_ip`) across IPAM, NAP/PON neighbor correlation (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE`), BRAS PPPoE/DHCP+ARP, `AISLADOS_TECNICO`, QoS queue, BRAS health, and syslog.
+- **`rosgrid_query_historical_metrics`**: Hybrid history (`window`: `15m|1h|6h|24h|7d`, `metric`: `all|sla|cpu|memory|temperature|voltage|uptime|status|syslog_critical`, optional `router_id`) combining PostgreSQL `SlaProbeMetric`, KeyDB state, and optional anti-SSRF Prometheus (`ROSGRID_PROMETHEUS_QUERY_URL`) with closed `rosgrid_*` PromQL templates.
+
+---
+
+## 7. MCP v2 Prompts (12 SOPs) & Resources (4 URIs)
+
+- **Prompts (`prompts/list`, `prompts/get`):** `sop_subscriber_degradation_triage`, `sop_mass_fiber_outage_correlation`, `sop_wan_routing_bgp_ospf_instability`, `sop_security_audit_and_config_drift`, `sop_governed_remediation_maker_checker`, `sop_topology_l2_and_poe_upgrade`, `sop_cve_and_syslog_incident_response`, `sop_mikrotik_docs_grounding`, `sop_cpu_saturation_triage`, `sop_cgnat_conntrack_exhaustion`, `sop_radius_pppoe_storm`, `sop_mpls_vpls_transport_check`.
+- **Resources (`resources/list`, `resources/read`, RLS + `UserRouterPermission`):** `rosgrid://skill/noc-operator`, `rosgrid://tenant/inventory/summary`, `rosgrid://tenant/topology/l2`, `rosgrid://tenant/maintenance/active`.

@@ -167,7 +167,7 @@ async def test_mcp_rate_limiting_exceeded_429(mcp_context: dict[str, Any]) -> No
 
     body = McpJsonRpcRequest(method="ping")
     fake_redis = AsyncMock()
-    fake_redis.incr.return_value = 35  # Supera límite de 30
+    fake_redis.incr.return_value = 65  # Supera límite de lecturas (60/min)
 
     with (
         patch.object(settings, "ROSGRID_MCP_ENABLED", True),
@@ -176,6 +176,20 @@ async def test_mcp_rate_limiting_exceeded_429(mcp_context: dict[str, Any]) -> No
         with pytest.raises(HTTPException) as exc_info:
             await api_mcp.mcp_endpoint(mcp_context["request"], body, mcp_context["claims"], db)
         assert exc_info.value.status_code == 429
+
+    # Mutación Maker-Checker: cuota separada 15/min (16 -> 429)
+    mut_body = McpJsonRpcRequest(
+        method="tools/call",
+        params={"name": "rosgrid_isolate_subscriber", "arguments": {"subscriber_device_id": str(uuid.uuid4())}},
+    )
+    fake_redis.incr.return_value = 16
+    with (
+        patch.object(settings, "ROSGRID_MCP_ENABLED", True),
+        patch("src.api.v1.mcp.get_redis_client", return_value=fake_redis),
+    ):
+        with pytest.raises(HTTPException) as exc_mut:
+            await api_mcp.mcp_endpoint(mcp_context["request"], mut_body, mcp_context["claims"], db)
+        assert exc_mut.value.status_code == 429
 
 
 # ============================================================================
@@ -204,6 +218,9 @@ async def test_mcp_initialize(mcp_context: dict[str, Any]) -> None:
         assert resp.result is not None
         assert resp.result["protocolVersion"] == "2025-03-26"
         assert resp.result["serverInfo"]["name"] == "rosgrid-mcp-server"
+        assert "tools" in resp.result["capabilities"]
+        assert "prompts" in resp.result["capabilities"]
+        assert "resources" in resp.result["capabilities"]
 
 
 @pytest.mark.asyncio
@@ -226,7 +243,7 @@ async def test_mcp_tools_list(mcp_context: dict[str, Any]) -> None:
         assert resp.id == 2
         assert resp.result is not None
         tools = resp.result.get("tools", [])
-        assert len(tools) == 23
+        assert len(tools) == 36
         names = {t["name"] for t in tools}
         assert "rosgrid_list_inventory" in names
         assert "rosgrid_get_platform_diagnostics" in names
@@ -251,6 +268,19 @@ async def test_mcp_tools_list(mcp_context: dict[str, Any]) -> None:
         assert "rosgrid_execute_poe_aware_upgrade" in names
         assert "rosgrid_search_mikrotik_docs" in names
         assert "rosgrid_get_mikrotik_doc_topic" in names
+        assert "rosgrid_search_subscribers" in names
+        assert "rosgrid_list_bandwidth_profiles" in names
+        assert "rosgrid_list_router_backups" in names
+        assert "rosgrid_get_operational_context" in names
+        assert "rosgrid_query_routeros_readonly" in names
+        assert "rosgrid_inspect_interfaces_and_l1" in names
+        assert "rosgrid_detect_traffic_anomalies" in names
+        assert "rosgrid_inspect_isp_services" in names
+        assert "rosgrid_profile_router_performance" in names
+        assert "rosgrid_inspect_routing_deep" in names
+        assert "rosgrid_router_triage_snapshot" in names
+        assert "rosgrid_trace_subscriber_path" in names
+        assert "rosgrid_query_historical_metrics" in names
 
 
 # ============================================================================
@@ -379,7 +409,7 @@ async def test_tool_rosgrid_check_sfp_optical_ddm(mcp_context: dict[str, Any]) -
         content = json.loads(resp.result["content"][0]["text"])
         data = content["data"]
         assert data["sfp_rx_power_dbm"] == -22.5
-        assert data["optical_status"] == "WARNING"
+        assert data["optical_status"] == "WARNING_LOW_LIGHT"
         mock_mcp_audit.assert_awaited_once()
 
 
@@ -613,9 +643,10 @@ async def test_tool_rosgrid_propose_network_change_maker_checker(mcp_context: di
 
 
 def test_helper_edge_cases() -> None:
-    assert api_mcp._classify_optical_rx(None) == "OPTIMAL"
+    assert api_mcp._classify_optical_rx(None) == "NO_SIGNAL_OR_UNSUPPORTED"
     assert api_mcp._classify_optical_rx(-28.0) == "CRITICAL_LOW_LIGHT"
-    assert api_mcp._classify_optical_rx(-21.0) == "WARNING"
+    assert api_mcp._classify_optical_rx(-24.0) == "WARNING_LOW_LIGHT"
+    assert api_mcp._classify_optical_rx(-2.0) == "WARNING_HIGH_POWER"
     assert api_mcp._classify_optical_rx(-15.0) == "OPTIMAL"
 
     assert api_mcp._parse_rx_power(None) is None

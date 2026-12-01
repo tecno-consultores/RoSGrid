@@ -89,18 +89,14 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_check_sfp_optical_ddm",
-        "description": "Consulta el diagnóstico óptico DDM (tx-power, rx-power en dBm, temperatura láser y clasificación OPTIMAL, WARNING, CRITICAL_LOW_LIGHT).",
+        "description": "Diagnóstico óptico DDM (tx/rx dBm, temperatura, voltaje, bias, longitud de onda y clasificación OPTIMAL/WARNING_LOW_LIGHT/CRITICAL_LOW_LIGHT/WARNING_HIGH_POWER/NO_SIGNAL_OR_UNSUPPORTED). Si se omite interface_name, autodescubre puertos SFP/QSFP.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
-                },
+                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router MikroTik"},
                 "interface_name": {
                     "type": "string",
-                    "description": "Nombre de la interfaz SFP (ej. sfp-sfpplus1)",
+                    "description": "Interfaz SFP opcional; si se omite evalúa hasta 16 puertos SFP/QSFP",
                 },
             },
             "required": ["router_id"],
@@ -129,31 +125,31 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_run_live_diagnostic",
-        "description": "Ejecuta ping o traceroute acotado desde el MikroTik y devuelve latencia min/avg/max y porcentaje de pérdida de paquetes.",
+        "description": "Ejecuta ping o traceroute acotado desde MikroTik con soporte opcional de VRF, src_address, interface, tamaño MTU, DF-bit, max_hops e IPv4/IPv6, devolviendo resumen min/avg/max/jitter/loss.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router MikroTik",
+                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router MikroTik"},
+                "tool": {"type": "string", "enum": ["ping", "traceroute"], "description": "Herramienta diagnóstica"},
+                "target": {"type": "string", "description": "IP o FQDN destino"},
+                "count": {"type": "integer", "minimum": 1, "maximum": 5, "default": 4},
+                "vrf": {"type": "string", "description": "Tabla de enrutamiento / VRF opcional"},
+                "src_address": {"type": "string", "description": "IP origen opcional"},
+                "interface": {"type": "string", "description": "Interfaz de salida opcional"},
+                "size": {
+                    "type": "integer",
+                    "minimum": 28,
+                    "maximum": 1500,
+                    "description": "Tamaño del paquete ICMP (28..1500)",
                 },
-                "tool": {
-                    "type": "string",
-                    "enum": ["ping", "traceroute"],
-                    "description": "Herramienta diagnóstica a ejecutar",
-                },
-                "target": {
-                    "type": "string",
-                    "description": "Dirección IP de destino o FQDN",
-                },
-                "count": {
+                "do_not_fragment": {"type": "boolean", "description": "Activa DF-bit para pruebas MTU"},
+                "max_hops": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 5,
-                    "default": 4,
-                    "description": "Número de paquetes de sondeo (1 a 5)",
+                    "maximum": 30,
+                    "description": "Máximo de saltos en traceroute",
                 },
+                "ip_version": {"type": "string", "enum": ["ipv4", "ipv6"], "description": "Familia IP opcional"},
             },
             "required": ["router_id", "tool", "target"],
         },
@@ -459,21 +455,20 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "rosgrid_get_recent_syslog",
-        "description": "Obtiene los últimos eventos Syslog (enlaces caídos, caídas BGP, fallos de login, etc.) almacenados en el RingBuffer efímero de KeyDB para un router.",
+        "description": "Obtiene eventos Syslog del RingBuffer KeyDB con filtros (severidad, tópico, texto, ventana) y opción de leer /rest/log local del router.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "router_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "UUID del router a consultar",
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 500,
-                    "default": 50,
-                    "description": "Cantidad máxima de eventos recientes a retornar",
+                "router_id": {"type": "string", "format": "uuid", "description": "UUID del router"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50},
+                "severity_min": {"type": "string", "enum": ["debug", "info", "notice", "warning", "error", "critical"]},
+                "topic_contains": {"type": "string", "description": "Filtro por subcadena en tópicos"},
+                "search_text": {"type": "string", "description": "Filtro de texto libre en mensaje"},
+                "since_minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+                "include_router_local_log": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Incluye /rest/log local",
                 },
             },
             "required": ["router_id"],
@@ -597,6 +592,219 @@ MCP_TOOLS_CATALOG: list[dict[str, Any]] = [
                     "description": "Nivel mínimo de severidad a incluir para las alertas del backend",
                 },
             },
+        },
+    },
+    {
+        "name": "rosgrid_search_subscribers",
+        "description": "Busca abonados del tenant por usuario PPPoE, IPv4, serial ONU, MAC, puerto PON o caja NAP devolviendo subscriber_device_id, router_id y perfil QoS.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Texto a buscar (PPPoE, IP, serial, MAC, PON, NAP)"},
+                "router_id": {"type": "string", "format": "uuid"},
+                "status": {"type": "string", "enum": ["ACTIVE", "PENDING_INSTALL", "SUSPENDED", "TERMINATED"]},
+                "reachability_status": {"type": "string", "enum": ["ONLINE", "OFFLINE", "UNKNOWN"]},
+                "optical_box": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "rosgrid_list_bandwidth_profiles",
+        "description": "Lista los perfiles de ancho de banda del tenant (bandwidth_profile_id, tasas down/up, burst y prioridad) para operar cambios QoS.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Filtro opcional por nombre del perfil"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "rosgrid_list_router_backups",
+        "description": "Lista los respaldos .rsc válidos más recientes de un router (backup_id, fecha, versión y tamaño) para alimentar rosgrid_compare_config_diff.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_get_operational_context",
+        "description": "Consolida solicitudes Maker-Checker, ventanas de mantenimiento activas/próximas (24h) y últimos eventos AuditLog WORM sanitizados.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "approval_request_id": {"type": "string", "format": "uuid"},
+                "status": {
+                    "type": "string",
+                    "description": "Estado opcional de ApprovalRequest (PENDING, REJECTED, etc.)",
+                },
+                "since_hours": {"type": "integer", "minimum": 1, "maximum": 168, "default": 24},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 30, "default": 15},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "rosgrid_query_routeros_readonly",
+        "description": "Consulta universal solo-lectura RouterOS v7 con .query/.proplist, denylist Zero-Trust, guardia anti-OOM y redacción [REDACTED] de secretos.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "ros_path": {
+                    "type": "string",
+                    "description": "Ruta RouterOS v7 (ej. ip/firewall/nat, queue/simple, routing/bgp/connection)",
+                },
+                "filters": {"type": "object", "description": "Filtros exactos {atributo: valor} compilados en .query"},
+                "proplist": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Columnas a proyectar en .proplist",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+            "required": ["router_id", "ros_path"],
+        },
+    },
+    {
+        "name": "rosgrid_inspect_interfaces_and_l1",
+        "description": "Inspecciona salud física L1/L2 (CRC/FCS, drops, MTU/L2MTU, velocidad, link-downs, flags automáticas y muestreo monitor-traffic).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "interface_names": {"type": "array", "items": {"type": "string"}},
+                "include_traffic_sample": {"type": "boolean", "default": True},
+                "only_anomalies": {"type": "boolean", "default": False},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_detect_traffic_anomalies",
+        "description": "Analiza conexiones activas para detectar DDoS/abuso (PPS y concurrencia) y evalúa saturación de /ip/firewall/connection/tracking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "threshold_pps": {"type": "integer", "minimum": 100, "maximum": 1000000, "default": 1000},
+                "threshold_conns": {"type": "integer", "minimum": 50, "maximum": 100000, "default": 500},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_inspect_isp_services",
+        "description": "Inspección unificada de subsistemas ISP por scope (ppp_bras, ipam_pools, qos_queues, sla_history, switching_rogue_dhcp, sdwan_tunnels, wifi_rf, optical_boxes).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "ppp_bras",
+                        "ipam_pools",
+                        "qos_queues",
+                        "sla_history",
+                        "switching_rogue_dhcp",
+                        "sdwan_tunnels",
+                        "wifi_rf",
+                        "optical_boxes",
+                    ],
+                },
+                "router_id": {"type": "string", "format": "uuid"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+            "required": ["scope"],
+        },
+    },
+    {
+        "name": "rosgrid_profile_router_performance",
+        "description": "Perfilado Tier-3 de rendimiento: CPU por núcleo, detección single-core >=90%, FastPath/FastTrack, L3HW Offloading y /tool/profile con guarda CPU>=95%.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "include_profile": {"type": "boolean", "default": True},
+                "duration_seconds": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
+                "force_on_high_cpu": {"type": "boolean", "default": False},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_inspect_routing_deep",
+        "description": "Inspección profunda de BFD, BGP connections (sanitizado), routing filters, rutas IPv4/IPv6 inactivas, MPLS/LDP/VPLS, RADIUS y prueba DNS.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "dns_test_domain": {
+                    "type": "string",
+                    "description": "Dominio RFC opcional para probar /tool/dns-lookup",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_router_triage_snapshot",
+        "description": "Snapshot NOC compuesto en 1 llamada: hardware/CPU por núcleo, anomalías L1, BGP/OSPF/BFD degradados, Conntrack, top 5 colas con drops, syslog crítico y contexto operativo.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+            },
+            "required": ["router_id"],
+        },
+    },
+    {
+        "name": "rosgrid_trace_subscriber_path",
+        "description": "Traza extremo a extremo un abonado: IPAM -> caja NAP/PON (aislado vs posible corte) -> sesión PPPoE/DHCP+ARP -> AISLADOS_TECNICO -> cola QoS -> salud BRAS -> syslog.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "subscriber_device_id": {"type": "string", "format": "uuid"},
+                "pppoe_username": {"type": "string"},
+                "target_ip": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "rosgrid_query_historical_metrics",
+        "description": "Consulta histórico híbrido (15m/1h/6h/24h/7d): SlaProbeMetric en PostgreSQL, estado KeyDB y series Prometheus/VictoriaMetrics opcionales con allowlist rosgrid_* anti-SSRF.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "router_id": {"type": "string", "format": "uuid"},
+                "window": {"type": "string", "enum": ["15m", "1h", "6h", "24h", "7d"], "default": "1h"},
+                "metric": {
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "sla",
+                        "cpu",
+                        "memory",
+                        "temperature",
+                        "voltage",
+                        "uptime",
+                        "status",
+                        "syslog_critical",
+                    ],
+                    "default": "all",
+                },
+            },
+            "required": [],
         },
     },
 ]

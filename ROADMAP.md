@@ -2,13 +2,13 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 29 COMPLETADOS (`100%`). En el **Hito 30 (`v1.3.0`)**, los subhitos `30.1` al `30.46` (`Spec 118`) y las Olas 1–4 del Plan Maestro (`Ola 1 P0` en `20344cb` / Gate 1 PASS, `Ola 2 P1` en `fa9da93` / Gate 2 PASS, `Ola 3 P2` en `e8c989c` / Gate 3 PASS, y `Ola 4 P3` integrada sobre `e8c989c` con sincronización documental `w4-release-sync`) están **implementados**. Permanece pendiente únicamente la ejecución serializada de **Gate 4** por `qa-verifier` (`fastapi qa-all`, `vue3 qa-all`, Trivy `0 HIGH/CRITICAL`, `probar-prod-local.sh`, SBOM CycloneDX, `make graphify` y `certify_task_completion.sh --strict`) y el Commit local #4.
-- **Fase Siguiente en Planificación:** Ejecución serializada de **Gate 4** (`qa-verifier`), Commit local #4 de cierre `v1.3.0` y publicación manual de imágenes multi-arquitectura (`./scripts/build.sh 1.3.0`).
+- **Hito Actual en Curso:** Hitos 0 al 29 y **Hito 31 (`Spec 119` — Servidor MCP v2 `23 → 36 Tools`, `12 Prompts`, `4 Resources`)** COMPLETADOS (`100%`). En el **Hito 30 (`v1.3.0`)**, los subhitos `30.1` al `30.47.4` están completados; en `30.47.5` (Gate 4) ya fueron certificados en Docker efímero `fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e` (`116+34`), `vue3 qa-lint/unit` (`119 suites / 916 tests`, `97.67%`), `qa-bats` (`29/29`), `verificar-secretos.sh` (`0`), `Trivy` (`0 HIGH/CRITICAL` IaC/FS/imágenes), `probar-prod-local.sh` (`19/19`), `SBOM CycloneDX`, `Graphify AST` (`3/3`) y `certify_task_completion.sh`, permaneciendo únicamente las suites pesadas de mutación/UI (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
+- **Fase Siguiente en Planificación:** Ejecución opcional de suites pesadas restantes de Gate 4 (`qa-mutation` backend/frontend, `qa-perf`, `qa-e2e`, `qa-ui`) y publicación manual de imágenes multi-arquitectura (`./scripts/build.sh`).
 - **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
 
 ---
 
-## 📊 Tabla de Resumen de Hitos (Hitos 0 al 30)
+## 📊 Tabla de Resumen de Hitos (Hitos 0 al 31)
 
 | Hito | Dominio / Módulo Principal | Especificaciones Guía | Estado | Progreso |
 | :--- | :--- | :--- | :---: | :---: |
@@ -43,6 +43,7 @@
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | `Specs 56–70, 73–78` | ✅ Completado | `100%` |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | `Specs 71–72` | ✅ Completado | `100%` |
 | **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Plan Maestro Olas 1–4 (`v1.3.0`) | `Specs 79–118` | 🚧 En Progreso | `99%` |
+| **Hito 31** | Evolución del Servidor MCP v2 — Cobertura Diagnóstica ISP Total (`36 Tools`, `12 Prompts`, `4 Resources`) | `Spec 119` | ✅ Completado | `100%` |
 
 ---
 
@@ -265,7 +266,25 @@
   - [x] **30.47.2 Ola 2 (P1 — Commit `fa9da93`, Gate 2 PASS):** Endurecimiento de contenedores/KeyDB/CI/`webhook_smtp_sink.py`, Alembic `0022` (`downgrade()`/`FORCE RLS` 26 tablas + `POLICY_MATRIX`), `MikrotikRestClient`/WS/10 workers, mapas Leaflet y `<canvas>` reales sin mocks en Vue 3 y pruebas reales PG17/KeyDB/ASGI (`17/17`), Playwright real (`8/8`), Karate API (`116+34`) / UI (`135/135`) y `qa-chaos` (`2743` reqs).
   - [x] **30.47.3 Ola 3 (P2 — Commit `e8c989c`, Gate 3 PASS):** Hardening de scripts Bash/Python + `29/29` BATS + `0` ShellCheck, restauración de `verify_dropped_columns_not_in_orm()` (`Spec 94`), `.qa-11x.json`/`rosgrid.calm.json`, `verify_rosgrid_docs_invariants.py`, `certify_task_completion.sh --strict` (`10/10`), `test_agents_scripts.unit.py` (`16/16`), manuales (`Spec 118`) y `docs/examples/` + Prometheus/Grafana.
   - [x] **30.47.4 Ola 4 (P3 — Implementación Integrada sobre `e8c989c`):** Umbrales Vitest (`95/95/85/80`), Stryker `12` targets (`break: 80`), LHCI `7` rutas, `generate:api-types` offline, migración de `vm.*`, `setTimeout` (`useManagedTimers`) y diálogos nativos (`RgConfirmModal`), paridad i18n (`3925` claves), `mutmut 3.8.0` acotado (`qa-mutation`), reparación de pruebas débiles/duplicadas y roles `SystemRoleEnum`, auditoría `except Exception:`, transacciones atómicas en `bulk_and_updates.py`/`ipam.py`, fallback DB `deps.py`, cableado `Makefile` (`diff-coverage`, `blast-radius`, `blast-select`, `release-gate`) y sincronización documental `w4-release-sync` (`CHANGELOG.md`, `TESTING.md`, `ROADMAP.md`, `.agents/ACTIVE_TASK.md`).
-  - [ ] **30.47.5 Gate 4 (`qa-verifier` + SBOM + Graphify + Commit Local #4):** Pendiente de ejecución serializada en Docker efímero (`make -C fastapi qa-all`, `make -C vue3 qa-all`, `./scripts/auditar-infra.sh`, `./scripts/verificar-secretos.sh --all`, `make build-local && ./scripts/probar-prod-local.sh --skip-build`, `./scripts/generar-sbom-cyclonedx.sh`, `make graphify` y `./.agents/scripts/certify_task_completion.sh --strict`) y registro del Commit local #4 sin `git push`.
+  - [ ] **30.47.5 Gate 4 (`qa-verifier` — Suites Pesadas Restantes de Mutación/UI):** Ya verificados en Docker efímero `fastapi qa-lint/unit/integration/bdd` (`216/216`), `qa-api-e2e` (`116+34`), `vue3 qa-lint/unit` (`119 suites / 916 tests`, `97.67%`), `qa-bats` (`29/29`), `verificar-secretos.sh` (`0`), `Trivy` (`0 HIGH/CRITICAL` IaC/FS/imágenes), `probar-prod-local.sh` (`19/19`), `SBOM CycloneDX`, `Graphify AST` (`3/3`) y `certify_task_completion.sh`; pendientes únicamente las suites pesadas `mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`.
+
+---
+
+## ✅ Hito 31: Evolución del Servidor MCP v2 — Cobertura Diagnóstica ISP Total (`23 → 36 Tools`), `12 Prompts` y `4 Resources` (`Spec 119`)
+
+> **Archivo Guía:** `docs/specs/119_MCP_ISP_FULL_DIAGNOSTICS_PROTOCOL_V2.md`
+
+- [x] **31.1** **Fase 1 — Correcciones Diagnósticas Críticas y Discovery ISP (`23 → 27 Tools`):**
+  - [x] **31.1.1 Corrección SFP DDM, Torch Dinámico, Ping/Traceroute Extendido y Syslog Filtrable (`helpers.py`, `diagnostics_360.py`, `api/v1/mcp.py`, `docs_tools.py`):** Corrección de `classify_optical_rx` (`NO_SIGNAL_OR_UNSUPPORTED` / `CRITICAL_LOW_LIGHT` / `WARNING_LOW_LIGHT` / `WARNING_HIGH_POWER` / `OPTIMAL`), auto-descubrimiento SFP en `rosgrid_check_sfp_optical_ddm`, resolución dinámica de interfaz Torch en `diagnostics_360.py` (erradicando fallback duro a `ether1`), parámetros `vrf`/`src_address`/`size`/`do_not_fragment` + resumen RTT/loss en `rosgrid_run_live_diagnostic`, filtros `severity`/`topic`/`search`/`since_minutes` + fallback `/rest/log` en `rosgrid_get_recent_syslog`, y ranking de palabra exacta en `docs_tools.py`.
+  - [x] **31.1.2 Nuevas Tools de Discovery Operativo (`fastapi/src/services/mcp_tools/discovery.py`):** Implementación de `#24 rosgrid_search_subscribers`, `#25 rosgrid_list_bandwidth_profiles`, `#26 rosgrid_list_router_backups` y `#27 rosgrid_get_operational_context` con aislamiento RLS y `UserRouterPermission` (0 acoplamientos `services -> api`).
+- [x] **31.2** **Fase 2 — Consulta Universal Read-Only Zero-Trust y Diagnóstico L1/L2/ISP (`27 → 31 Tools`):**
+  - [x] **31.2.1 Motor Universal Read-Only Sanitizado (`fastapi/src/services/mcp_tools/readonly_query.py`, `core/audit.py`):** Implementación de `#28 rosgrid_query_routeros_readonly` (`POST /rest/<path>/print` + `.proplist`) con normalización NFKC + unquote iterativo, denylist criptográfica (`/user`, `/certificate`, `/file`, `/system/script`, etc.), barrera anti-OOM en tablas de alta cardinalidad y redacción profunda `[REDACTED]` (incluyendo claves RouterOS con guiones).
+  - [x] **31.2.2 Diagnóstico L1/L2, Anomalías/Conntrack y 8 Ámbitos ISP (`fastapi/src/services/mcp_tools/isp_diagnostics.py`):** Implementación de `#29 rosgrid_inspect_interfaces_and_l1`, `#30 rosgrid_detect_traffic_anomalies` (con semáforo Conntrack `tracking_usage_pct`) y `#31 rosgrid_inspect_isp_services` (`dhcp_rogue`, `sdwan`, `sla`, `queues`, `nat_cgnat`, `ipv6`, `ipam`, `wifi` con feature flags dinámicos y degradación limpia en CHR).
+- [x] **31.3** **Fase 3 — Diagnóstico Tier-3 ISP y Snapshots Compuestos 1-Llamada (`31 → 36 Tools`):**
+  - [x] **31.3.1 Profiling CPU, Enrutamiento Profundo, Triaje, Trazado de Abonado e Histórico Híbrido (`fastapi/src/services/mcp_tools/tier3_diagnostics.py`):** Implementación de `#32 rosgrid_profile_router_performance` (guardia anti-saturación CPU `>= 95%`), `#33 rosgrid_inspect_routing_deep` (BFD/BGP sanitizado/filtros/rutas inactivas v4+v6/MPLS/RADIUS sanitizado/DNS), `#34 rosgrid_router_triage_snapshot`, `#35 rosgrid_trace_subscriber_path` (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE` + `AISLADOS_TECNICO`) y `#36 rosgrid_query_historical_metrics` (PG `SlaProbeMetric` + KeyDB + Prometheus opcional anti-SSRF con plantillas cerradas `rosgrid_*`).
+- [x] **31.4** **Fase 4 — Protocolo MCP v2 (`12 Prompts`, `4 Resources`), Rate-Limit Diferenciado, Frontend, Documentación y Certificación QA 11X:**
+  - [x] **31.4.1 Protocolo MCP v2 y Rate-Limit Diferenciado (`prompts.py`, `resources.py`, `protocol.py`, `security.py`, `catalog.py`, `schemas/mcp.py`, `core/config.py`):** Exposición de `prompts/list`, `prompts/get` (`12` SOP Playbooks `SOP-1..SOP-12`), `resources/list`, `resources/read` (`4` recursos con RLS + `UserRouterPermission`) y rate-limit diferenciado en KeyDB (`60 req/min` lecturas, `15 req/min` mutaciones).
+  - [x] **31.4.2 Sincronización Frontend, Skills, Documentación y Certificación Docker Efímera (`Rule Zero`):** Actualización de `RgMcpTokenModal.vue` (`en.json`/`es.json`), `SKILL.md` (paridad byte a byte `< 20 KB`), `docs/specs/119_*`, `docs/06_*`, `docs/07_*`, `docs/09_*`, `docs/FAQ.md`, `docs/RESOURCES.md`, `AGENTS.md`, `README.md` y `.env.example`; certificado en Docker efímero con `1089/1089` Pytest (`95.23%`), `17/17` PG17/KeyDB/ASGI integración, `216/216` Karate `api_test.feature` (Escenarios `200`–`202`), `116/116 + 34/34` `qa-api-e2e`, `119 suites / 916` Vitest (`97.67%`), `29/29` BATS + `0` ShellCheck, `Trivy 0 HIGH/CRITICAL`, `19/19` `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` (`3/3`) y `certify_task_completion.sh`.
 
 ---
 

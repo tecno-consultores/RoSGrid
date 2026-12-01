@@ -140,8 +140,10 @@ Consulta https://github.com/tecno-consultores/RoSGrid para la documentación ofi
 def _score_doc_item(item: dict[str, str], tokens: list[str], category_filter: str) -> int | None:
     if category_filter and category_filter not in item["category"].lower():
         return None
-    haystack = f"{item['title']} {item['category']} {item['summary']} {item['path']}".lower()
-    score = sum(2 if tok in item["title"].lower() else 1 for tok in tokens if tok in haystack)
+    title_lower = item["title"].lower()
+    title_words = set(re.findall(r"[a-z0-9]+", title_lower))
+    haystack = f"{title_lower} {item['category']} {item['summary']} {item['path']}".lower()
+    score = sum(3 if tok in title_words else (2 if tok in title_lower else 1) for tok in tokens if tok in haystack)
     return score if (score > 0 or not tokens) else None
 
 

@@ -254,7 +254,8 @@ describe('RgMcpTokenModal.vue — Emisión de Tokens MCP para Agentes IA', () =>
     expect(copiedLlms).toContain('- **goal**:');
     expect(copiedLlms).toContain('rosgrid_list_inventory');
     expect(copiedLlms).toContain('rosgrid_get_platform_diagnostics');
-    expect(copiedLlms).toContain('## 23 Registered MCP Tools');
+    expect(copiedLlms).toContain('rosgrid_router_triage_snapshot');
+    expect(copiedLlms).toContain('## 36 Registered MCP Tools');
 
     // Generar token con código TOTP de 6 dígitos y probar los 6 conectores de clientes MCP
     await wrapper.find('#mcp-totp-code').setValue('998877');
