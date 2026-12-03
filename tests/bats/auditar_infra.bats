@@ -113,3 +113,12 @@ EOF
 @test "vue3/Dockerfile: elimina /tmp/nginx.pid tras nginx -t en build para ejecución non-root (UID 101)" {
   grep -qE 'rm -rf .*/tmp/nginx\.pid' "${REPO_ROOT}/vue3/Dockerfile"
 }
+
+@test "Makefile qa-e2e-real: instala node_modules con sinfallas/base-node-ionic:26 sin invocar pnpm dentro de Playwright" {
+  local target_block
+  target_block="$(awk '/^qa-e2e-real:/,/^qa-bats:/' "${REPO_ROOT}/Makefile")"
+  [[ "${target_block}" == *"sinfallas/base-node-ionic:26"* ]]
+  [[ "${target_block}" == *"pnpm install --frozen-lockfile"* ]]
+  [[ "${target_block}" == *"--shm-size=1g"* ]]
+  ! grep -qE 'mcr\.microsoft\.com/playwright:[^ ]+ bash -c "[^"]*pnpm ' <<< "${target_block}"
+}

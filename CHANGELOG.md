@@ -7,6 +7,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 ## [Unreleased]
 
 ### Fixed
+- **Pipeline E2E Real en CI (`Makefile` `qa-e2e-real` / `03-e2e-real.yml`):** Pre-instalación de `vue3/node_modules` con `sinfallas/base-node-ionic:26` (`pnpm install --frozen-lockfile`) cuando falta `./node_modules/.bin/playwright` en checkouts limpios, incorporación de `--shm-size=1g` para Chromium y eliminación de la invocación fallida de `pnpm` dentro de `mcr.microsoft.com/playwright:v1.43.0-jammy`, más prueba de regresión en `tests/bats/auditar_infra.bats`.
 - **Consistencia de Gobernanza en CI (`.agents/scripts/verify_roadmap_consistency.py`):** Tolerancia determinista en checkouts limpios cuando `.agents/ACTIVE_TASK.md` está excluido en `.gitignore` (auditando la plantilla versionada `.agents/ACTIVE_TASK.md.example` y manteniendo la validación estricta si el archivo existe localmente o no está ignorado), con pruebas de regresión en `fastapi/tests/governance/test_agents_scripts.unit.py`.
 - **Imagen Frontend Nginx Non-Root (`vue3/Dockerfile`):** Eliminación de `/tmp/nginx.pid` (creado como `root:root` por `nginx -t` en fase de build) junto a `/tmp/nginx_*_temp` para permitir `nginx -t` como `UID 101` sin `--tmpfs /tmp` en CI (`02-frontend-qa.yml`) y despliegues standalone, más prueba de regresión en `tests/bats/auditar_infra.bats`.
 
