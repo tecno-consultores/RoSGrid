@@ -7,6 +7,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 ## [Unreleased]
 
 ### Fixed
+- **Consistencia de Gobernanza en CI (`.agents/scripts/verify_roadmap_consistency.py`):** Tolerancia determinista en checkouts limpios cuando `.agents/ACTIVE_TASK.md` está excluido en `.gitignore` (auditando la plantilla versionada `.agents/ACTIVE_TASK.md.example` y manteniendo la validación estricta si el archivo existe localmente o no está ignorado), con pruebas de regresión en `fastapi/tests/governance/test_agents_scripts.unit.py`.
 - **Imagen Frontend Nginx Non-Root (`vue3/Dockerfile`):** Eliminación de `/tmp/nginx.pid` (creado como `root:root` por `nginx -t` en fase de build) junto a `/tmp/nginx_*_temp` para permitir `nginx -t` como `UID 101` sin `--tmpfs /tmp` en CI (`02-frontend-qa.yml`) y despliegues standalone, más prueba de regresión en `tests/bats/auditar_infra.bats`.
 
 ---

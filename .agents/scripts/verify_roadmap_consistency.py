@@ -13,8 +13,11 @@ Audita de forma bidireccional y determinista:
    - Que un hito sin tareas completadas NO figure como Completado / 100%.
    - Que el encabezado de sección (## ✅ vs ## ⏳ vs ## 🚧) coincida con el estado.
 2. Coherencia operativa en .agents/ACTIVE_TASK.md:
-   - Que el archivo exista, no supere 40 líneas y declare un estado formal
-     (CERTIFIED_CLEAN / COMPLETED vs IN_PROGRESS).
+   - Cuando el archivo existe en disco, no debe superar 40 líneas y debe declarar
+     un estado formal (CERTIFIED_CLEAN / COMPLETED vs IN_PROGRESS).
+   - Si falta en un checkout limpio porque .gitignore lo excluye como scratchpad
+     efímero local, audita la plantilla versionada .agents/ACTIVE_TASK.md.example
+     (si existe); si NO está excluido en .gitignore, su ausencia sigue siendo error.
    - Que si está marcado como COMPLETED (100%) o CERTIFIED_CLEAN, no contenga '- [ ]'.
    - Que si está IN_PROGRESS, tenga tareas o fases declaradas.
 
@@ -233,11 +236,43 @@ def validate_roadmap_consistency(roadmap_path: Path) -> list[str]:
     return errors
 
 
-def validate_active_task(active_task_path: Path) -> list[str]:
+def is_active_task_gitignored(repo_root: Path) -> bool:
+    """Detecta de forma estática si .gitignore excluye .agents/ACTIVE_TASK.md."""
+    gitignore_path = repo_root / ".gitignore"
+    if not gitignore_path.is_file():
+        return False
+
+    ignored = False
+    matching_patterns = frozenset(
+        {
+            ".agents/ACTIVE_TASK.md",
+            "/.agents/ACTIVE_TASK.md",
+            "ACTIVE_TASK.md",
+            "**/ACTIVE_TASK.md",
+            ".agents/ACTIVE_TASK.*",
+            "/.agents/ACTIVE_TASK.*",
+        }
+    )
+    for raw_line in gitignore_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        is_negated = line.startswith("!")
+        pattern = line[1:].strip() if is_negated else line
+        if pattern in matching_patterns:
+            ignored = not is_negated
+    return ignored
+
+
+def validate_active_task(
+    active_task_path: Path,
+    *,
+    label: str = ".agents/ACTIVE_TASK.md",
+) -> list[str]:
     """Valida la estructura, límite <= 40 líneas y coherencia de .agents/ACTIVE_TASK.md."""
     if not active_task_path.is_file():
         return [
-            "Archivo obligatorio no encontrado: .agents/ACTIVE_TASK.md "
+            f"Archivo obligatorio no encontrado: {label} "
             "(requerido para trazabilidad operativa 11X)."
         ]
 
@@ -247,7 +282,7 @@ def validate_active_task(active_task_path: Path) -> list[str]:
 
     if len(lines) > 40:
         errors.append(
-            f".agents/ACTIVE_TASK.md excede el presupuesto máximo de 40 líneas ({len(lines)} líneas)."
+            f"{label} excede el presupuesto máximo de 40 líneas ({len(lines)} líneas)."
         )
 
     state_match = None
@@ -259,7 +294,7 @@ def validate_active_task(active_task_path: Path) -> list[str]:
 
     if not state_match:
         errors.append(
-            ".agents/ACTIVE_TASK.md carece del campo obligatorio '**Estado:**' "
+            f"{label} carece del campo obligatorio '**Estado:**' "
             "(ej. 'IN_PROGRESS (XX%)', 'COMPLETED (100%)' o 'CERTIFIED_CLEAN')."
         )
         return errors
@@ -274,7 +309,7 @@ def validate_active_task(active_task_path: Path) -> list[str]:
 
     if not (is_completed or is_in_progress):
         errors.append(
-            f".agents/ACTIVE_TASK.md declara un estado no reconocido '{state_match}' "
+            f"{label} declara un estado no reconocido '{state_match}' "
             "(debe ser IN_PROGRESS, COMPLETED o CERTIFIED_CLEAN)."
         )
 
@@ -287,13 +322,13 @@ def validate_active_task(active_task_path: Path) -> list[str]:
 
     if is_completed and pending_tasks:
         errors.append(
-            f".agents/ACTIVE_TASK.md figura como '{state_match}', pero aún contiene {len(pending_tasks)} "
+            f"{label} figura como '{state_match}', pero aún contiene {len(pending_tasks)} "
             f"casillas pendientes sin marcar '- [ ]'. Debe completarlas o actualizar el estado a IN_PROGRESS."
         )
 
     if is_in_progress and not (pending_tasks or completed_tasks):
         errors.append(
-            ".agents/ACTIVE_TASK.md figura como IN_PROGRESS pero no declara tareas ni fases ('- [ ]' / '- [x]')."
+            f"{label} figura como IN_PROGRESS pero no declara tareas ni fases ('- [ ]' / '- [x]')."
         )
 
     return errors
@@ -324,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
 
     roadmap_path = repo_root / "ROADMAP.md"
     active_task_path = repo_root / ".agents" / "ACTIVE_TASK.md"
+    active_task_example_path = repo_root / ".agents" / "ACTIVE_TASK.md.example"
 
     roadmap_errors: list[str] = []
     if roadmap_path.is_file():
@@ -332,8 +368,28 @@ def main(argv: list[str] | None = None) -> int:
     else:
         roadmap_errors = ["Archivo obligatorio no encontrado: ROADMAP.md"]
 
-    print("🔍 Auditando estado, presupuesto y casillas en .agents/ACTIVE_TASK.md...")
-    active_task_errors = validate_active_task(active_task_path)
+    active_task_errors: list[str] = []
+    if active_task_path.is_file():
+        print("🔍 Auditando estado, presupuesto y casillas en .agents/ACTIVE_TASK.md...")
+        active_task_errors = validate_active_task(active_task_path)
+    elif is_active_task_gitignored(repo_root):
+        if active_task_example_path.is_file():
+            print(
+                "ℹ️ .agents/ACTIVE_TASK.md ausente (efímero local en .gitignore); "
+                "auditando plantilla versionada .agents/ACTIVE_TASK.md.example..."
+            )
+            active_task_errors = validate_active_task(
+                active_task_example_path,
+                label=".agents/ACTIVE_TASK.md.example",
+            )
+        else:
+            print(
+                "ℹ️ .agents/ACTIVE_TASK.md ausente (efímero local en .gitignore); "
+                "omitido en checkout limpio."
+            )
+    else:
+        print("🔍 Auditando estado, presupuesto y casillas en .agents/ACTIVE_TASK.md...")
+        active_task_errors = validate_active_task(active_task_path)
 
     all_errors = roadmap_errors + active_task_errors
 

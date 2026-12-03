@@ -454,6 +454,60 @@ def test_roadmap_consistency_fails_on_missing_active_task_and_empty_table(tmp_pa
     assert mod.validate_active_task(active_ok) == []
 
 
+def test_roadmap_consistency_clean_ci_checkout_with_gitignored_active_task(tmp_path: Path) -> None:
+    mod = _load_script_module("verify_roadmap_consistency")
+    _write_text(
+        tmp_path / "ROADMAP.md",
+        (
+            "| Hito | Nombre | Spec | Estado | Progreso |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| **Hito 1** | Base | Spec 01 | ✅ Completado | 100% |\n\n"
+            "## ✅ Hito 1: Base\n"
+            "- [x] Tarea completada\n"
+        ),
+    )
+
+    # 1. Sin .gitignore y sin .agents/ACTIVE_TASK.md sigue siendo error obligatorio.
+    assert mod.is_active_task_gitignored(tmp_path) is False
+    assert mod.main(["--workspace", str(tmp_path)]) == 1
+
+    # 2. En checkout limpio con .gitignore excluyendo .agents/ACTIVE_TASK.md, audita la plantilla .example.
+    _write_text(tmp_path / ".gitignore", "# Ephemeral\n.agents/ACTIVE_TASK.md\n")
+    example_path = _write_text(
+        tmp_path / ".agents" / "ACTIVE_TASK.md.example",
+        "**Fecha:** 2026-12-03 | **Tarea:** `TASK-11X` | **Estado:** IN_PROGRESS\n- [x] F0\n",
+    )
+    assert mod.is_active_task_gitignored(tmp_path) is True
+    assert mod.main(["--workspace", str(tmp_path)]) == 0
+
+    # 3. Si la plantilla .example está corrupta (sin **Estado:**), falla.
+    _write_text(example_path, "# Plantilla sin estado\n- [x] F0\n")
+    assert mod.main(["--workspace", str(tmp_path)]) == 1
+
+    # 4. Restaurando .example válido, si .agents/ACTIVE_TASK.md existe localmente e incoherente, falla.
+    _write_text(
+        example_path,
+        "**Fecha:** 2026-12-03 | **Tarea:** `TASK-11X` | **Estado:** IN_PROGRESS\n- [x] F0\n",
+    )
+    local_active = _write_text(
+        tmp_path / ".agents" / "ACTIVE_TASK.md",
+        "**Fecha:** 2026-12-03 | **Tarea:** `T-01` | **Estado:** CERTIFIED_CLEAN\n- [ ] Pendiente\n",
+    )
+    assert mod.main(["--workspace", str(tmp_path)]) == 1
+
+    # 5. Si .gitignore revierte la exclusión con !.agents/ACTIVE_TASK.md y el archivo falta, falla.
+    local_active.unlink()
+    _write_text(
+        tmp_path / ".gitignore",
+        ".agents/ACTIVE_TASK.md\n!.agents/ACTIVE_TASK.md\n",
+    )
+    assert mod.is_active_task_gitignored(tmp_path) is False
+    assert mod.main(["--workspace", str(tmp_path)]) == 1
+
+    # 6. Repositorio real (tanto local con ACTIVE_TASK.md como checkout limpio CI).
+    assert mod.main(["--workspace", str(REPO_ROOT)]) == 0
+
+
 def test_zero_orphan_vue_requires_mount_and_real_assertion(tmp_path: Path) -> None:
     mod = _load_script_module("verify_zero_orphan_vue_components")
     comp = _write_text(tmp_path / "vue3" / "src" / "components" / "Widget.vue", "<template><div/></template>\n")
