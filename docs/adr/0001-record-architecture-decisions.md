@@ -4,7 +4,7 @@
 - **Estado:** Aceptado
 
 ## Contexto
-RoSGrid (`v1.3.0`, stacks: `fastapi`, `vue3`) opera como plataforma multi-tenant Zero-Trust para gestión centralizada de flotas MikroTik RouterOS v7.13+ (REST API `/rest/*`, PostgreSQL 17 RLS `NOBYPASSRLS`, KeyDB multi-hilo, auditoría WORM encadenada, bóveda AES-256-GCM, Safe Mode 60s, Maker-Checker y servidor MCP `/api/v1/mcp`).
+RoSGrid (`v1.4.0`, stacks: `fastapi`, `vue3`) opera como plataforma multi-tenant Zero-Trust para gestión centralizada de flotas MikroTik RouterOS v7.13+ (REST API `/rest/*`, PostgreSQL 17 RLS `NOBYPASSRLS`, KeyDB multi-hilo, auditoría WORM encadenada, bóveda AES-256-GCM, Safe Mode 60s, Maker-Checker y servidor MCP `/api/v1/mcp`).
 
 Para consolidar la trazabilidad técnica, la ejecución aislada en contenedores efímeros (Regla Cero) y las compuertas de calidad de máximo rigor (mutación `MSI >= 80%`, arquitectura declarativa FINOS CALM, fronteras AST Graphify y auditoría STIG V6R5 / OWASP v4.2), se adopta formalmente `@sinfallas/mcp-qa-11x` `v3.11.0` en tier `enterprise`.
 

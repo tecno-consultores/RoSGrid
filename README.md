@@ -193,7 +193,7 @@ rosgrid/
 ├── CONTRIBUTING.md                 # Guía de contribución y umbrales del estándar QA 11X
 ├── CODE_OF_CONDUCT.md              # Código de conducta de la comunidad (Contributor Covenant v2.1)
 ├── CHANGELOG.md                    # Historial de versiones (Keep a Changelog / SemVer)
-├── ROADMAP.md                      # Control granular de ejecución por hitos (Hitos 0 al 30 — Lanzamiento v1.3.0)
+├── ROADMAP.md                      # Control granular de ejecución por hitos (Hitos 0 al 31 — Lanzamiento v1.4.0)
 ├── TESTING.md                      # Bitácora Viva de certificación QA 11X
 ├── Makefile                        # Orquestador canónico en Docker (test, lint, qa-integration, qa-ui, certify)
 ├── docker-compose.yml              # Orquestador de entorno local / laboratorio EVE-NG (con KeyDB)

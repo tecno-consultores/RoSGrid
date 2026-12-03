@@ -299,7 +299,7 @@ Para construir y publicar imágenes de producción para Docker Hub cumpliendo la
 
 ```bash
 # Requiere privilegios de usuario regular (EUID != 0) con acceso al socket Docker
-./scripts/build.sh 1.3.0
+./scripts/build.sh 1.4.0
 ```
 
 El script `./scripts/build.sh`:

@@ -1,7 +1,7 @@
 {
   "unique-id": "rosgrid-enterprise-architecture",
   "name": "RoSGrid Multi-Tenant NOC Architecture (FINOS CALM)",
-  "description": "Declarative FINOS CALM architecture model and QA-11X Enterprise security controls for RoSGrid v1.3.0 (FastAPI, Vue 3, PostgreSQL 17 RLS, KeyDB, MikroTik RouterOS v7).",
+  "description": "Declarative FINOS CALM architecture model and QA-11X Enterprise security controls for RoSGrid v1.4.0 (FastAPI, Vue 3, PostgreSQL 17 RLS, KeyDB, MikroTik RouterOS v7).",
   "nodes": [
     {
       "unique-id": "rosgrid-ui-vue3",

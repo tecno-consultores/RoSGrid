@@ -1724,7 +1724,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   {
     "status": "healthy",
     "service": "rosgrid-api",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "database": "connected",
     "redis": "connected"
   }
@@ -1734,7 +1734,7 @@ RoSGrid despacha peticiones `POST` firmadas criptográficamente con `X-RoSGrid-S
   {
     "status": "unhealthy",
     "service": "rosgrid-api",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "database": "disconnected",
     "redis": "disconnected"
   }

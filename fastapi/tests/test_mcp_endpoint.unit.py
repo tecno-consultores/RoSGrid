@@ -1251,7 +1251,7 @@ async def test_get_mcp_skill_json() -> None:
         assert resp.status_code == 200
         data = json.loads(resp.body.decode("utf-8"))
         assert data["name"] == "rosgrid-noc-operator"
-        assert data["version"] == "1.3.0"
+        assert data["version"] == "1.4.0"
         assert "rosgrid-noc-operator" in data["content"]
 
 
@@ -1421,44 +1421,54 @@ async def test_mcp_strict_service_account_only_and_mandatory_cidr(mcp_context: d
 @pytest.mark.asyncio
 async def test_tools_21_and_22_mikrotik_docs_grounding(mcp_context: dict[str, Any]) -> None:
     """Verifica las herramientas #21 (rosgrid_search_mikrotik_docs) y #22 (rosgrid_get_mikrotik_doc_topic)."""
+    from src.services.mcp_tools import docs_tools
+
     db = AsyncMock()
     t_id = mcp_context["t_id"]
     u_id = mcp_context["u_id"]
     claims = mcp_context["claims"]
+    fake_redis = MagicMock()
+    fake_redis.get = AsyncMock(return_value=None)
 
-    # Tool 21: búsqueda exitosa y validación de query vacío
-    with pytest.raises(HTTPException) as exc_empty:
-        await api_mcp._handle_search_mikrotik_docs(db, t_id, u_id, claims, {"query": "   "})
-    assert exc_empty.value.status_code == 400
+    with (
+        patch.object(docs_tools, "_fetch_live_docs_index", AsyncMock(return_value=None)),
+        patch.object(docs_tools, "get_redis_client", return_value=fake_redis),
+        patch.object(docs_tools, "is_safe_outbound_url_async", AsyncMock(return_value=True)),
+        patch.object(docs_tools.httpx, "AsyncClient", side_effect=RuntimeError("offline unit test")),
+    ):
+        # Tool 21: búsqueda exitosa y validación de query vacío
+        with pytest.raises(HTTPException) as exc_empty:
+            await api_mcp._handle_search_mikrotik_docs(db, t_id, u_id, claims, {"query": "   "})
+        assert exc_empty.value.status_code == 400
 
-    res_search = await api_mcp._handle_search_mikrotik_docs(
-        db, t_id, u_id, claims, {"query": "bgp connection", "max_results": 3}
-    )
-    assert res_search["total_matches"] >= 1
-    assert any("BGP" in r["title"] for r in res_search["results"])
-
-    # Tool 22: lectura de tópico oficial y bloqueo anti-SSRF
-    res_topic = await api_mcp._handle_get_mikrotik_doc_topic(
-        db,
-        t_id,
-        u_id,
-        claims,
-        {"doc_path_or_url": "https://manual.mikrotik.com/docs/cli-reference/rest-api.md", "max_characters": 500},
-    )
-    assert res_topic["path"] == "/docs/cli-reference/rest-api.md"
-    assert "RouterOS v7" in res_topic["content_markdown"]
-
-    with pytest.raises(HTTPException) as exc_ssrf:
-        await api_mcp._handle_get_mikrotik_doc_topic(
-            db, t_id, u_id, claims, {"doc_path_or_url": "http://169.254.169.254/latest/meta-data"}
+        res_search = await api_mcp._handle_search_mikrotik_docs(
+            db, t_id, u_id, claims, {"query": "bgp connection", "max_results": 3}
         )
-    assert exc_ssrf.value.status_code == 400
+        assert res_search["total_matches"] >= 1
+        assert any("BGP" in r["title"] for r in res_search["results"])
 
-    with pytest.raises(HTTPException) as exc_traversal:
-        await api_mcp._handle_get_mikrotik_doc_topic(
-            db, t_id, u_id, claims, {"doc_path_or_url": "/docs/../../etc/passwd"}
+        # Tool 22: lectura de tópico oficial y bloqueo anti-SSRF
+        res_topic = await api_mcp._handle_get_mikrotik_doc_topic(
+            db,
+            t_id,
+            u_id,
+            claims,
+            {"doc_path_or_url": "https://manual.mikrotik.com/docs/cli-reference/rest-api.md", "max_characters": 500},
         )
-    assert exc_traversal.value.status_code == 400
+        assert res_topic["path"] == "/docs/cli-reference/rest-api.md"
+        assert "RouterOS v7" in res_topic["content_markdown"]
+
+        with pytest.raises(HTTPException) as exc_ssrf:
+            await api_mcp._handle_get_mikrotik_doc_topic(
+                db, t_id, u_id, claims, {"doc_path_or_url": "http://169.254.169.254/latest/meta-data"}
+            )
+        assert exc_ssrf.value.status_code == 400
+
+        with pytest.raises(HTTPException) as exc_traversal:
+            await api_mcp._handle_get_mikrotik_doc_topic(
+                db, t_id, u_id, claims, {"doc_path_or_url": "/docs/../../etc/passwd"}
+            )
+        assert exc_traversal.value.status_code == 400
 
 
 @pytest.mark.asyncio

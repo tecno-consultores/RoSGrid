@@ -40,7 +40,7 @@ function sanitizeReleaseUrl(raw?: string | null): string {
 export const useVersionCheckStore = defineStore('versionCheck', () => {
   const authStore = useAuthStore();
 
-  const currentVersion = ref('1.3.0');
+  const currentVersion = ref('1.4.0');
   const latestVersion = ref<string | null>(null);
   const updateAvailable = ref(false);
   const releaseUrl = ref(DEFAULT_RELEASE_URL);

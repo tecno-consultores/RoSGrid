@@ -2,7 +2,8 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Estado Actual:** Hitos 0 al 29 y **Hito 31 (`Spec 119` — Servidor MCP v2 `36 Tools` + `12 Prompts` + `4 Resources`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 (`fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e`, `vue3 qa-lint/unit`, `qa-bats`, `verificar-secretos.sh`, `Trivy` IaC/FS/imágenes, `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` y `certify_task_completion.sh`) están **PASSED**; permanecen pendientes únicamente las suites pesadas opcionales de Gate 4 (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
+**Versión Vigente:** `1.4.0` (`2026-12-03`)  
+**Estado Actual:** Hitos 0 al 29 y **Hito 31 (`Spec 119` / `v1.4.0` — Servidor MCP v2 `36 Tools` + `12 Prompts` + `4 Resources`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 (`fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e`, `vue3 qa-lint/unit`, `qa-bats`, `verificar-secretos.sh`, `Trivy` IaC/FS/imágenes, `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` y `certify_task_completion.sh`) están **PASSED**; permanecen pendientes únicamente las suites pesadas opcionales de Gate 4 (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---

@@ -35,7 +35,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
   it('inicializa con valores por defecto seguros', () => {
     const store = useVersionCheckStore();
-    expect(store.currentVersion).toBe('1.3.0');
+    expect(store.currentVersion).toBe('1.4.0');
     expect(store.latestVersion).toBeNull();
     expect(store.updateAvailable).toBe(false);
     expect(store.canSeeUpdateNotice).toBe(false);
@@ -85,20 +85,20 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     const store = useVersionCheckStore();
     store.applyStatus({
       enabled: true,
-      current_version: '1.3.0',
-      latest_version: '1.4.0',
+      current_version: '1.4.0',
+      latest_version: '1.5.0',
       update_available: true,
-      release_url: 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.4.0',
-      release_name: 'v1.4.0 Release',
+      release_url: 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.5.0',
+      release_name: 'v1.5.0 Release',
       published_at: '2026-11-20T00:00:00Z',
       last_checked_at: '2026-11-20T01:00:00Z',
       last_status: 'ok',
     });
 
-    expect(store.currentVersion).toBe('1.3.0');
-    expect(store.latestVersion).toBe('1.4.0');
+    expect(store.currentVersion).toBe('1.4.0');
+    expect(store.latestVersion).toBe('1.5.0');
     expect(store.updateAvailable).toBe(true);
-    expect(store.releaseName).toBe('v1.4.0 Release');
+    expect(store.releaseName).toBe('v1.5.0 Release');
 
     store.resetState();
     expect(store.latestVersion).toBeNull();
@@ -113,11 +113,11 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
       headers: new Headers(),
       data: {
         enabled: true,
-        current_version: '1.3.0',
-        latest_version: '1.4.0',
+        current_version: '1.4.0',
+        latest_version: '1.5.0',
         update_available: true,
         release_url: OFFICIAL_RELEASES_URL,
-        release_name: 'v1.4.0',
+        release_name: 'v1.5.0',
         published_at: '2026-12-01T00:00:00Z',
         last_checked_at: '2026-12-01T01:00:00Z',
         last_status: 'ok',
@@ -126,7 +126,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
     await store.fetchVersionStatus();
     expect(http.get).toHaveBeenCalledWith('/api/v1/system/version-check');
-    expect(store.latestVersion).toBe('1.4.0');
+    expect(store.latestVersion).toBe('1.5.0');
   });
 
   it('refreshVersionCheck llama al endpoint POST de refresh', async () => {
@@ -136,11 +136,11 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
       headers: new Headers(),
       data: {
         enabled: true,
-        current_version: '1.3.0',
-        latest_version: '1.5.0',
+        current_version: '1.4.0',
+        latest_version: '1.6.0',
         update_available: true,
         release_url: OFFICIAL_RELEASES_URL,
-        release_name: 'v1.5.0',
+        release_name: 'v1.6.0',
         published_at: '2026-12-05T00:00:00Z',
         last_checked_at: '2026-12-05T01:00:00Z',
         last_status: 'ok',
@@ -149,7 +149,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
     await store.refreshVersionCheck();
     expect(http.post).toHaveBeenCalledWith('/api/v1/system/version-check/refresh', {});
-    expect(store.latestVersion).toBe('1.5.0');
+    expect(store.latestVersion).toBe('1.6.0');
     expect(store.isRefreshing).toBe(false);
   });
 
@@ -157,7 +157,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     const store = useVersionCheckStore();
     store.applyStatus({
       enabled: true,
-      current_version: '1.3.0',
+      current_version: '1.4.0',
       latest_version: '1.6.0',
       update_available: true,
       release_url: 'https://evil.example.com/fake-rosgrid-release',
@@ -170,7 +170,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
     store.applyStatus({
       enabled: true,
-      current_version: '1.3.0',
+      current_version: '1.4.0',
       latest_version: '1.6.0',
       update_available: true,
       release_url: 'javascript:alert(1)',

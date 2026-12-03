@@ -17,7 +17,7 @@ setup() {
   cp "${REPO_ROOT}/fastapi/pyproject.toml" "${fx}/fastapi/pyproject.toml"
   cp "${REPO_ROOT}/.env.example" "${fx}/.env.example"
   cp "${REPO_ROOT}/docker-compose.prod.yml" "${fx}/docker-compose.prod.yml"
-  sed 's/"version": "1.3.0"/"version": "1.2.9"/' "${REPO_ROOT}/vue3/package.json" > "${fx}/vue3/package.json"
+  sed 's/"version": "1.4.0"/"version": "1.3.9"/' "${REPO_ROOT}/vue3/package.json" > "${fx}/vue3/package.json"
 
   run "${fx}/scripts/build.sh" --check-version-only
   [ "$status" -eq 1 ]

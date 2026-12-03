@@ -46,7 +46,7 @@ const ST_ONLINE = 'ONLINE';
 const ST_OFFLINE = 'OFFLINE';
 const ST_ACTIVE = 'ACTIVE';
 const ST_CERTIFIED = 'CERTIFIED';
-const VER_NEXT = '1.3.1';
+const VER_NEXT = '1.4.1';
 const FAM_V4 = 'IPv4';
 const ISO_TS = '2026-11-29T12:00:00Z';
 const OFFICIAL_REL_URL = 'https://github.com/tecno-consultores/RoSGrid/releases';
@@ -288,14 +288,14 @@ describe('Final Branches Boost — Stores & Composables', () => {
       last_checked_at: null,
       last_status: undefined as unknown as string,
     });
-    expect(store.currentVersion).toBe('1.3.0');
+    expect(store.currentVersion).toBe('1.4.0');
     expect(store.releaseUrl).toBe(OFFICIAL_REL_URL);
     expect(store.lastStatus).toBe('ok');
 
     store.applyStatus({
       enabled: true,
       current_version: VER_NEXT,
-      latest_version: '1.4.0',
+      latest_version: '1.5.0',
       update_available: false,
       release_url: 'http://github.com/tecno-consultores/RoSGrid/releases',
       release_name: 'R',

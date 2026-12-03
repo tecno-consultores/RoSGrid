@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:a46bad87-6884-4afb-bb02-6884f9556e35",
+  "serialNumber": "urn:uuid:4394eb69-40ad-4412-bdcd-923eb1d82a54",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-01T15:30:06+00:00",
+    "timestamp": "2026-12-03T13:30:31+00:00",
     "tools": {
       "components": [
         {
@@ -20,7 +20,7 @@
       ]
     },
     "component": {
-      "bom-ref": "1ac302e7-7b81-4f91-96d5-026cd42b64dc",
+      "bom-ref": "bd18ba0b-183a-4081-b0f6-d93643fd4e64",
       "type": "application",
       "name": "/workspace",
       "properties": [
@@ -33,7 +33,7 @@
   },
   "components": [
     {
-      "bom-ref": "acde6113-cc08-44f2-b3a5-b55644f4163b",
+      "bom-ref": "961c6de4-537b-4419-a432-b4916778efae",
       "type": "application",
       "name": "fastapi/uv.lock",
       "properties": [
@@ -48,7 +48,7 @@
       ]
     },
     {
-      "bom-ref": "b3ca2064-8628-4290-b002-01f0af75de62",
+      "bom-ref": "aa696b70-c3e7-4f12-a0a5-01196771deb2",
       "type": "application",
       "name": "vue3/pnpm-lock.yaml",
       "properties": [
@@ -2917,15 +2917,15 @@
       ]
     },
     {
-      "bom-ref": "pkg:pypi/rosgrid-backend@1.3.0",
+      "bom-ref": "pkg:pypi/rosgrid-backend@1.4.0",
       "type": "library",
       "name": "rosgrid-backend",
-      "version": "1.3.0",
-      "purl": "pkg:pypi/rosgrid-backend@1.3.0",
+      "version": "1.4.0",
+      "purl": "pkg:pypi/rosgrid-backend@1.4.0",
       "properties": [
         {
           "name": "aquasecurity:trivy:PkgID",
-          "value": "rosgrid-backend@1.3.0"
+          "value": "rosgrid-backend@1.4.0"
         },
         {
           "name": "aquasecurity:trivy:PkgType",
@@ -3446,20 +3446,13 @@
   ],
   "dependencies": [
     {
-      "ref": "1ac302e7-7b81-4f91-96d5-026cd42b64dc",
+      "ref": "961c6de4-537b-4419-a432-b4916778efae",
       "dependsOn": [
-        "acde6113-cc08-44f2-b3a5-b55644f4163b",
-        "b3ca2064-8628-4290-b002-01f0af75de62"
+        "pkg:pypi/rosgrid-backend@1.4.0"
       ]
     },
     {
-      "ref": "acde6113-cc08-44f2-b3a5-b55644f4163b",
-      "dependsOn": [
-        "pkg:pypi/rosgrid-backend@1.3.0"
-      ]
-    },
-    {
-      "ref": "b3ca2064-8628-4290-b002-01f0af75de62",
+      "ref": "aa696b70-c3e7-4f12-a0a5-01196771deb2",
       "dependsOn": [
         "pkg:npm/leaflet@1.9.4",
         "pkg:npm/pinia@2.3.1",
@@ -3467,6 +3460,13 @@
         "pkg:npm/typescript@5.4.5",
         "pkg:npm/vue-router@4.6.4",
         "pkg:npm/vue@3.5.44"
+      ]
+    },
+    {
+      "ref": "bd18ba0b-183a-4081-b0f6-d93643fd4e64",
+      "dependsOn": [
+        "961c6de4-537b-4419-a432-b4916778efae",
+        "aa696b70-c3e7-4f12-a0a5-01196771deb2"
       ]
     },
     {
@@ -4444,7 +4444,7 @@
       ]
     },
     {
-      "ref": "pkg:pypi/rosgrid-backend@1.3.0",
+      "ref": "pkg:pypi/rosgrid-backend@1.4.0",
       "dependsOn": [
         "pkg:pypi/alembic@1.20.0",
         "pkg:pypi/argon2-cffi@25.1.0",

@@ -224,8 +224,8 @@ describe('RgNotificationCenterBell, RgApiHealthBadge & TenantModulesAuditTab —
     ];
 
     const verStore = useVersionCheckStore();
-    verStore.currentVersion = '1.3.0';
-    verStore.latestVersion = '1.4.0';
+    verStore.currentVersion = '1.4.0';
+    verStore.latestVersion = '1.5.0';
     verStore.updateAvailable = true;
     verStore.releaseUrl = GITHUB_REL_URL;
     verStore.publishedAt = '';
