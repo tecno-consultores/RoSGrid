@@ -60,7 +60,7 @@ RUN printf '%s\n' \
     . /docker-entrypoint.d/15-rosgrid-csp.envsh && \
     envsubst '${ROSGRID_CSP_CONNECT_SRC}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && \
     nginx -t && \
-    rm -rf /tmp/nginx_*_temp && \
+    rm -rf /tmp/nginx_*_temp /tmp/nginx.pid && \
     chown -R 101:101 /etc/nginx/conf.d /var/cache/nginx /var/log/nginx /var/run /run/nginx /var/lib/nginx /usr/share/nginx/html
 
 USER 101:101

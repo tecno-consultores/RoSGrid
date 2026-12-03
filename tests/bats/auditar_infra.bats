@@ -109,3 +109,7 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"instalar-rosgrid.sh"* ]]
 }
+
+@test "vue3/Dockerfile: elimina /tmp/nginx.pid tras nginx -t en build para ejecución non-root (UID 101)" {
+  grep -qE 'rm -rf .*/tmp/nginx\.pid' "${REPO_ROOT}/vue3/Dockerfile"
+}

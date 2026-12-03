@@ -6,7 +6,8 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
-Sin cambios pendientes posteriores a la versión `1.4.0`.
+### Fixed
+- **Imagen Frontend Nginx Non-Root (`vue3/Dockerfile`):** Eliminación de `/tmp/nginx.pid` (creado como `root:root` por `nginx -t` en fase de build) junto a `/tmp/nginx_*_temp` para permitir `nginx -t` como `UID 101` sin `--tmpfs /tmp` en CI (`02-frontend-qa.yml`) y despliegues standalone, más prueba de regresión en `tests/bats/auditar_infra.bats`.
 
 ---
 
