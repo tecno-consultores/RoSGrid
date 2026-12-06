@@ -19,6 +19,9 @@
 *.sqlite
 *.sqlite3
 
+# Datos locales de prueba (CSVs de routers y clientes - nunca versionar)
+local-test-data/
+
 # Python & FastAPI
 venv/
 .venv/
