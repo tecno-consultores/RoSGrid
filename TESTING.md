@@ -425,3 +425,19 @@ make qa-e2e-real
 | **Secretos, Trivy & SBOM** | `verificar-secretos.sh --all`, `auditar-infra.sh` (IaC/FS/imágenes `local-test`), `generar-sbom-cyclonedx.sh` | **`0` secretos (`874` archivos)**, **Trivy `0 HIGH/CRITICAL`**, **SBOM `140 pypi + 58 npm`** | ✅ **PASS** |
 | **Producción Local (`probar-prod-local.sh --skip-build`)** | 6 fases sobre imágenes `local-test`, MCP JSON-RPC, Front-Back `29/29`, Syslog UDP `5514`, logs limpios | **`19/19 passed`** (`0` tracebacks) | ✅ **PASS** |
 | **AST Graphify & Certificación 11X (`--strict`)** | `actualizar-grafos-graphify.sh --all` + `certify_task_completion.sh --strict` (`CALM`, `boundaries`, Front-Back vivo, docs invariants, roadmap, anti-silo) | **`3/3` grafos AST** + compuerta **`10/10 PASSED`** (`0` skips) | ✅ **PASS** |
+
+---
+
+## 8. Certificación Integral de Flujo 2-CSV y Flota Real Conectada (`local-test-data/` + 7 Routers MikroTik)
+
+> **Higiene de Seguridad:** Los archivos CSV reales con credenciales/IPs de laboratorio viven exclusivamente en `local-test-data/` (excluida en `.gitignore` con permisos `700`). Todas las pruebas versionadas en Git utilizan exclusivamente fixtures sintéticos RFC 5737 (`fake-*`), y la validación contra los CSV locales se ejecuta vía `scripts/validar-flota-csv-completa.py` dentro del stack efímero `docker-compose.prod.local.yml`.
+
+| Compuerta / Suite Ejecutada en Docker Efímero (`Rule Zero`) | Alcance Verificado | Resultado Real Medido | Estado |
+| :--- | :--- | :--- | :---: |
+| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check/format`, `mypy --strict` (`151` archivos), `radon` Grado A (`4.95`), `bandit -lll`, `pip-audit` (`filelock 4.3.3`) | **`0` errores / `0` CVEs** | ✅ **PASS** |
+| **Backend Unitarias (`fastapi qa-unit`)** | Suite completa + `test_csv_fleet_and_subscribers_workflow.unit.py` (`routers.csv` -> `clientes.csv`, roles, tags, NAP, RBAC, esquema local) | **`1097/1097 passed`**, **`>= 95%` cobertura** | ✅ **PASS** |
+| **Integración Real (`fastapi qa-integration`)** | PG17 `FORCE RLS` + KeyDB + `test_csv_fleet_subscribers_live_db.unit.py` (2 CSV, propagación entre módulos, WORM `VERIFIED_INTACT`, aislamiento Tenant B) | **`19/19 passed`** | ✅ **PASS** |
+| **Karate API BDD + API E2E + UI CDP + Playwright Real** | `fastapi qa-bdd`, `qa-api-e2e`, `qa-e2e-real` (0 mocks), `qa-ui` (Chromium CDP) | **`216/216`**, **`116+34`**, **`8/8`**, **`136/136 passed`** | ✅ **PASS** |
+| **Frontend Lint & Unit + BATS + Trivy** | `vue3 qa-lint`, `vue3 qa-unit`, `qa-bats`, `auditar-infra.sh` | **`119 suites / 916 passed` (`97.67%`)**, **`31/31 BATS` (`0` ShellCheck)**, **Trivy `0 HIGH/CRITICAL`** | ✅ **PASS** |
+| **Validación Integral Flota Real (`validar-flota-csv-completa.py`)** | Importación viva de `local-test-data/{routers,clientes}.csv` (`7/7` routers `ONLINE` + SSL TOFU, `2/2` ONUs + `NAP-NORTE-01`), WebFig L1/L2, IPAM, Topología L2 (`7` nodos/`12` aristas), CAPsMAN (`r4` `0` falsos positivos), CIS `36` directivas, CVE, Diagnósticos 360, Updates CHR, WebSocket (`1991B`), MCP v2 (`36` tools/`12` SOPs/`4` recursos + denylist + Maker-Checker Step-Up 2FA TOTP rechazado), WORM (`58` registros) | **`152/152 passed` (`0` fallos)** | ✅ **PASS** |
+| **Smoke Test Oficial Flota Real (`validar-flota-real.py`)** | Syslog (`r1..r3` activos / `r4..r6, caps1` fábrica), CAPsMAN negativa `r4`, Topología L2, IPAM, Updates CHR | **`5/5 dominios (100% pasado)`** | ✅ **PASS** |

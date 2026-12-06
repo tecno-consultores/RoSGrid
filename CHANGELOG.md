@@ -8,6 +8,13 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ### Added
 - **Carpeta Local Ignorada para Pruebas CSV (`.gitignore`):** Exclusión de `local-test-data/` en `.gitignore` para alojar archivos CSV locales de routers y clientes sin riesgo de versionarlos ni exponerlos en Git.
+- **Suites de Pruebas Encadenadas 2-CSV (`routers.csv` + `clientes.csv`) y Validador Integral de Flota Real:**
+  - `fastapi/tests/api/test_csv_fleet_and_subscribers_workflow.unit.py`: pruebas unitarias del flujo encadenado de 7 routers multi-rol (`EDGE_BGP`, `core`, `L1`–`L4`, `caps`, etiquetas con `;`) -> 2 clientes FTTH con auto-creación de caja óptica `NAP-NORTE-01`, guardias anti-duplicados, RBAC (`403` a `NOC_MONITOR`), aserciones semánticas WORM y validación de esquema local opcional en `local-test-data/` sin exposición de secretos.
+  - `fastapi/tests/integration/test_csv_fleet_subscribers_live_db.unit.py`: prueba de integración real sobre PostgreSQL 17 (`FORCE RLS`) + KeyDB verificando persistencia transaccional de ambos CSV, propagación entre módulos (`/inventory/routers`, `/optical-boxes`, `/subscriber-devices`), integridad criptográfica WORM (`VERIFIED_INTACT`) y aislamiento estricto multi-tenant.
+  - `scripts/validar-flota-csv-completa.py`: validador integral no destructivo que importa los CSV locales contra el stack de producción local y certifica todas las funciones en vivo contra la flota MikroTik conectada (WebFig L1/L2, IPAM, Topología L2, CAPsMAN, CIS 36 directivas, CVE, Diagnósticos 360, Updates CHR, WebSocket telemetría en vivo, MCP v2 completo con 36 tools/12 SOPs/4 recursos y Maker-Checker con Step-Up 2FA TOTP rechazado sin alterar los equipos, más `validar-flota-real.py`).
+
+### Security
+- **Actualización Preventiva de Dependencia de Desarrollo (`fastapi/uv.lock`):** Actualización de `filelock` (`4.2.9 -> 4.3.3`) resolviendo 30 CVEs reportados por `pip-audit` (`0` vulnerabilidades).
 
 ### Fixed
 - **Pipeline E2E Real en CI (`Makefile` `qa-e2e-real` / `03-e2e-real.yml`):** Pre-instalación de `vue3/node_modules` con `sinfallas/base-node-ionic:26` (`pnpm install --frozen-lockfile`) cuando falta `./node_modules/.bin/playwright` en checkouts limpios, incorporación de `--shm-size=1g` para Chromium y eliminación de la invocación fallida de `pnpm` dentro de `mcr.microsoft.com/playwright:v1.43.0-jammy`, más prueba de regresión en `tests/bats/auditar_infra.bats`.
