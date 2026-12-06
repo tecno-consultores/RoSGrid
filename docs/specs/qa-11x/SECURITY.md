@@ -6,7 +6,7 @@ En **Tecno Consultores**, la seguridad de la infraestructura y del código de **
 
 ## 🛡️ Versiones Soportadas
 
-Las actualizaciones de seguridad de **RoSGrid** y sus entornos QA 11X se mantienen activas en la rama principal (`main`) y la línea vigente (`1.4.0`).
+Las actualizaciones de seguridad de **RoSGrid** y sus entornos QA 11X se mantienen activas en la rama principal (`main`) y la línea vigente (`1.4.1`).
 
 | Versión | Soportada |
 | ------- | --------- |

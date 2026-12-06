@@ -204,7 +204,7 @@ async def test_system_version_check_api_endpoints() -> None:
     """Verifica los endpoints FastAPI en /api/v1/system."""
     fake_status = {
         "enabled": True,
-        "current_version": "1.4.0",
+        "current_version": "1.4.1",
         "latest_version": "1.5.0",
         "update_available": True,
         "release_url": "https://github.com/tecno-consultores/RoSGrid/releases",
@@ -218,7 +218,7 @@ async def test_system_version_check_api_endpoints() -> None:
         resp_get = await read_version_check_status()
         assert isinstance(resp_get, VersionCheckStatusResponse)
         assert resp_get.update_available is True
-        assert resp_get.current_version == "1.4.0"
+        assert resp_get.current_version == "1.4.1"
 
     with patch("src.api.v1.system.check_github_release_once", AsyncMock(return_value=fake_status)):
         resp_post = await trigger_version_check_refresh()
@@ -237,7 +237,7 @@ async def test_version_check_worker_error_branches_and_sleep() -> None:
 
     # 1. Fallo en redis para save y cooldown
     with patch("src.workers.version_check_worker.get_redis_client", side_effect=RuntimeError("Redis down")):
-        await _save_version_check_result("ok", {"tag_name": "v1.4.0"})
+        await _save_version_check_result("ok", {"tag_name": "v1.4.1"})
         in_cd = await _check_cooldown_active(force=True)
         assert in_cd is False
 

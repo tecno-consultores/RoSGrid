@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:4394eb69-40ad-4412-bdcd-923eb1d82a54",
+  "serialNumber": "urn:uuid:c6e637c7-5d7c-417c-b39f-9e7329c42de6",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-03T13:30:31+00:00",
+    "timestamp": "2026-12-06T17:40:43+00:00",
     "tools": {
       "components": [
         {
@@ -20,7 +20,7 @@
       ]
     },
     "component": {
-      "bom-ref": "bd18ba0b-183a-4081-b0f6-d93643fd4e64",
+      "bom-ref": "ef47ca56-5e5b-4390-a991-32e4b103b192",
       "type": "application",
       "name": "/workspace",
       "properties": [
@@ -33,7 +33,7 @@
   },
   "components": [
     {
-      "bom-ref": "961c6de4-537b-4419-a432-b4916778efae",
+      "bom-ref": "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
       "type": "application",
       "name": "fastapi/uv.lock",
       "properties": [
@@ -48,7 +48,7 @@
       ]
     },
     {
-      "bom-ref": "aa696b70-c3e7-4f12-a0a5-01196771deb2",
+      "bom-ref": "6de6248e-3f7e-43ee-b2e6-a3726fd2811f",
       "type": "application",
       "name": "vue3/pnpm-lock.yaml",
       "properties": [
@@ -1557,15 +1557,15 @@
       ]
     },
     {
-      "bom-ref": "pkg:pypi/filelock@4.2.9",
+      "bom-ref": "pkg:pypi/filelock@4.3.3",
       "type": "library",
       "name": "filelock",
-      "version": "4.2.9",
-      "purl": "pkg:pypi/filelock@4.2.9",
+      "version": "4.3.3",
+      "purl": "pkg:pypi/filelock@4.3.3",
       "properties": [
         {
           "name": "aquasecurity:trivy:PkgID",
-          "value": "filelock@4.2.9"
+          "value": "filelock@4.3.3"
         },
         {
           "name": "aquasecurity:trivy:PkgType",
@@ -2917,15 +2917,15 @@
       ]
     },
     {
-      "bom-ref": "pkg:pypi/rosgrid-backend@1.4.0",
+      "bom-ref": "pkg:pypi/rosgrid-backend@1.4.1",
       "type": "library",
       "name": "rosgrid-backend",
-      "version": "1.4.0",
-      "purl": "pkg:pypi/rosgrid-backend@1.4.0",
+      "version": "1.4.1",
+      "purl": "pkg:pypi/rosgrid-backend@1.4.1",
       "properties": [
         {
           "name": "aquasecurity:trivy:PkgID",
-          "value": "rosgrid-backend@1.4.0"
+          "value": "rosgrid-backend@1.4.1"
         },
         {
           "name": "aquasecurity:trivy:PkgType",
@@ -3446,13 +3446,13 @@
   ],
   "dependencies": [
     {
-      "ref": "961c6de4-537b-4419-a432-b4916778efae",
+      "ref": "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
       "dependsOn": [
-        "pkg:pypi/rosgrid-backend@1.4.0"
+        "pkg:pypi/rosgrid-backend@1.4.1"
       ]
     },
     {
-      "ref": "aa696b70-c3e7-4f12-a0a5-01196771deb2",
+      "ref": "6de6248e-3f7e-43ee-b2e6-a3726fd2811f",
       "dependsOn": [
         "pkg:npm/leaflet@1.9.4",
         "pkg:npm/pinia@2.3.1",
@@ -3463,10 +3463,10 @@
       ]
     },
     {
-      "ref": "bd18ba0b-183a-4081-b0f6-d93643fd4e64",
+      "ref": "ef47ca56-5e5b-4390-a991-32e4b103b192",
       "dependsOn": [
-        "961c6de4-537b-4419-a432-b4916778efae",
-        "aa696b70-c3e7-4f12-a0a5-01196771deb2"
+        "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
+        "6de6248e-3f7e-43ee-b2e6-a3726fd2811f"
       ]
     },
     {
@@ -3882,7 +3882,7 @@
     {
       "ref": "pkg:pypi/cachecontrol@0.14.4",
       "dependsOn": [
-        "pkg:pypi/filelock@4.2.9",
+        "pkg:pypi/filelock@4.3.3",
         "pkg:pypi/msgpack@1.2.3",
         "pkg:pypi/requests@2.34.2"
       ]
@@ -3967,7 +3967,7 @@
       ]
     },
     {
-      "ref": "pkg:pypi/filelock@4.2.9",
+      "ref": "pkg:pypi/filelock@4.3.3",
       "dependsOn": []
     },
     {
@@ -4372,7 +4372,7 @@
     {
       "ref": "pkg:pypi/python-discovery@1.6.2",
       "dependsOn": [
-        "pkg:pypi/filelock@4.2.9"
+        "pkg:pypi/filelock@4.3.3"
       ]
     },
     {
@@ -4444,7 +4444,7 @@
       ]
     },
     {
-      "ref": "pkg:pypi/rosgrid-backend@1.4.0",
+      "ref": "pkg:pypi/rosgrid-backend@1.4.1",
       "dependsOn": [
         "pkg:pypi/alembic@1.20.0",
         "pkg:pypi/argon2-cffi@25.1.0",
@@ -4580,7 +4580,7 @@
       "dependsOn": [
         "pkg:pypi/cachetools@7.2.1",
         "pkg:pypi/colorama@0.4.6",
-        "pkg:pypi/filelock@4.2.9",
+        "pkg:pypi/filelock@4.3.3",
         "pkg:pypi/packaging@26.3",
         "pkg:pypi/platformdirs@4.13.0",
         "pkg:pypi/pluggy@1.6.0",
@@ -4633,7 +4633,7 @@
       "ref": "pkg:pypi/virtualenv@21.15.6",
       "dependsOn": [
         "pkg:pypi/distlib@0.4.3",
-        "pkg:pypi/filelock@4.2.9",
+        "pkg:pypi/filelock@4.3.3",
         "pkg:pypi/packaging@26.3",
         "pkg:pypi/platformdirs@4.13.0",
         "pkg:pypi/python-discovery@1.6.2"

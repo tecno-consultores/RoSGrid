@@ -179,7 +179,7 @@ Si deseas construir tus propias imágenes de producción a partir del código fu
 
 ```bash
 # Ejecutar como usuario normal (NO root)
-./scripts/build.sh 1.4.0
+./scripts/build.sh 1.4.1
 ```
 
 ---

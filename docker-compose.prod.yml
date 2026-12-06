@@ -121,7 +121,7 @@ services:
   #     - rosgrid_internal_net
 
   rosgrid-api:
-    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.4.0}"
+    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.4.1}"
     container_name: rosgrid_api
     hostname: rosgrid_api
     pull_policy: if_not_present
@@ -196,7 +196,7 @@ services:
       - rosgrid_internal_net
 
   rosgrid-worker:
-    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.4.0}"
+    image: "sinfallas/rosgrid-backend:${ROSGRID_IMAGE_TAG:-1.4.1}"
     container_name: rosgrid_worker
     hostname: rosgrid_worker
     pull_policy: if_not_present
@@ -264,7 +264,7 @@ services:
       - rosgrid_internal_net
 
   rosgrid-ui:
-    image: "sinfallas/rosgrid-frontend:${ROSGRID_IMAGE_TAG:-1.4.0}"
+    image: "sinfallas/rosgrid-frontend:${ROSGRID_IMAGE_TAG:-1.4.1}"
     container_name: rosgrid_ui
     hostname: rosgrid_ui
     user: "101:101"

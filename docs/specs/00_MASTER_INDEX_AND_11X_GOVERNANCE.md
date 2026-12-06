@@ -88,7 +88,7 @@ rosgrid/
 │   ├── e2e/                                 # Arneses Java/Node/Python para E2E CDP + RouterOS Mock
 │   ├── generar-sbom-cyclonedx.sh            # Generador SBOM CycloneDX 1.7 con Trivy en docs/sbom/
 │   ├── instalar-hooks.sh                    # Instalador de hooks Git (Lefthook) bajo Regla Cero
-│   ├── instalar-rosgrid.sh                  # Asistente de instalación No-Root para RoSGrid v1.4.0
+│   ├── instalar-rosgrid.sh                  # Asistente de instalación No-Root para RoSGrid v1.4.1
 │   ├── limpieza.sh                          # Limpieza y purga unificada de cachés, temporales y contenedores
 │   ├── make-docker.sh                       # Wrapper de objetivos Makefile dentro de Docker efímero (DooD)
 │   ├── probar-prod-local.sh                 # Pipeline de validación de producción local en 6 fases

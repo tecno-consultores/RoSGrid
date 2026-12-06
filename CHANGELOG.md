@@ -6,6 +6,12 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
+Sin cambios pendientes posteriores a la versión `1.4.1`.
+
+---
+
+## [1.4.1] - 2026-12-06
+
 ### Added
 - **Carpeta Local Ignorada para Pruebas CSV (`.gitignore`):** Exclusión de `local-test-data/` en `.gitignore` para alojar archivos CSV locales de routers y clientes sin riesgo de versionarlos ni exponerlos en Git.
 - **Suites de Pruebas Encadenadas 2-CSV (`routers.csv` + `clientes.csv`) y Validador Integral de Flota Real:**
@@ -16,6 +22,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 ### Changed
 - **Modularización Completa del Servidor MCP v2 (`fastapi/src/api/v1/mcp.py` → `services/mcp_tools/{router_ops,fleet_ops}.py`):** Extracción de todos los handlers de dominio residuales (inventario, salud, SFP DDM, routing BGP/OSPF, ping/traceroute, diff `.rsc`, reconexión PPPoE, Diagnósticos 360, BGP Looking Glass, Config Drift, CIS, cortes masivos FTTH, Topología L2, CVE, Syslog y diagnóstico de plataforma) desde `fastapi/src/api/v1/mcp.py` (`1,019 → 703` líneas, fachada delgada de enrutamiento e inyección de puertos sin lógica de negocio) hacia `fastapi/src/services/mcp_tools/router_ops.py` y `fleet_ops.py` con `0` acoplamientos `services -> api`/`workers`, nueva suite unitaria directa + guardia AST (`fastapi/tests/services/test_mcp_router_and_fleet_ops.unit.py`) y reducción de complejidad ciclomática promedio Radon (`4.95 → 4.92`, Grado A).
 - **Sincronización de Metadatos QA-11X `3.17.1` (`.agents/`, `AGENTS.md`):** Actualización de `.agents/.qa-11x-version`, `.agents/ACTIVE_TASK.md.example`, `.agents/schemas/session_checkpoint.schema.json` y conector thin-client en `AGENTS.md` preservando los scripts endurecidos de gobernanza local de RoSGrid.
+- **Corte Formal de Release `1.4.1` (`2026-12-06`):** Actualización SSOT de versión a `1.4.1` en `fastapi/pyproject.toml`, `fastapi/uv.lock`, `fastapi/src/core/config.py`, `vue3/package.json`, `vue3/src/stores/useVersionCheckStore.ts`, `vue3/src/views/LoginView.vue`, `.env.example`, `docker-compose.prod.yml`, `scripts/{build,generar-sbom-cyclonedx,instalar-rosgrid}.sh`, pruebas unitarias/Karate BDD/BATS, espejos `docs/examples/`, `SECURITY.md`, `architecture/rosgrid.calm.json`, manuales vigentes, SBOM CycloneDX `1.7` (`pkg:pypi/rosgrid-backend@1.4.1`), grafos AST Graphify y publicación multi-arquitectura (`linux/amd64`, `linux/arm64`) en Docker Hub (`sinfallas/rosgrid-backend:1.4.1` y `sinfallas/rosgrid-frontend:1.4.1`).
 
 ### Security
 - **Actualización Preventiva de Dependencia de Desarrollo (`fastapi/uv.lock`):** Actualización de `filelock` (`4.2.9 -> 4.3.3`) resolviendo 30 CVEs reportados por `pip-audit` (`0` vulnerabilidades).

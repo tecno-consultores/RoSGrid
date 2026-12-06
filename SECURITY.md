@@ -12,7 +12,7 @@ Actualmente reciben parches de seguridad activos las siguientes ramas e imágene
 
 | Versión | Estado de Soporte | Requisitos de Infraestructura |
 | :--- | :--- | :--- |
-| **1.4.0 (`latest`)** | ✅ Soporte Activo | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
+| **1.4.1 (`latest`)** | ✅ Soporte Activo | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **1.3.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **1.2.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |
 | **1.1.x** | ✅ Parches Críticos | RouterOS v7.13+, PostgreSQL 17, KeyDB Multi-Hilo (o DragonflyDB) |

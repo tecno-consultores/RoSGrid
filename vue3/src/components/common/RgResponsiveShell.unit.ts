@@ -784,7 +784,7 @@ describe('RgResponsiveShell.vue — Doble Contexto & Menú de Usuario 11X', () =
 
     versionStore.applyStatus({
       enabled: true,
-      current_version: '1.4.0',
+      current_version: '1.4.1',
       latest_version: '1.5.0',
       update_available: true,
       release_url: 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.5.0',

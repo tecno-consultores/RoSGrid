@@ -1,8 +1,8 @@
 ---
 title: "RoSGrid — Manual de Administrador e Instalador"
 subtitle: "Guía Oficial de Despliegue Inmutable, Preparación de MikroTik RouterOS v7, Seguridad Multi-Tenant y Operación de Plataforma"
-version: "1.4.0"
-date: "2026-12-03"
+version: "1.4.1"
+date: "2026-12-06"
 author: "Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)"
 license: "GPL-3.0-only"
 ---
@@ -145,7 +145,7 @@ cd RoSGrid
 | Variable | Descripción | Requisito / Valor Predeterminado |
 | :--- | :--- | :--- |
 | `ROSGRID_ENV` | Modo de ejecución (`production`) | Oculta Swagger/OpenAPI y aplica cookies seguras (`__Host-`). |
-| `ROSGRID_IMAGE_TAG` | Etiqueta de imágenes oficiales Docker (`1.4.0`) | Fija la versión desplegada de backend y frontend. |
+| `ROSGRID_IMAGE_TAG` | Etiqueta de imágenes oficiales Docker (`1.4.1`) | Fija la versión desplegada de backend y frontend. |
 | `ROSGRID_WEB_PORT` | Puerto web expuesto en el host (`8085`) | Mapea `${ROSGRID_WEB_PORT:-8085}` hacia `:8080` interno de Nginx non-root (alias legado `ROSGRID_HTTP_PORT`). |
 | `ROSGRID_SYSLOG_BIND_IP` | IP de enlace del receptor UDP Syslog (`0.0.0.0`) | Permite restringir la escucha a una interfaz LAN específica o `0.0.0.0`. |
 | `ROSGRID_SYSLOG_PORT` | Puerto UDP del colector Syslog (`5514`) | Recibe syslog BSD RFC 3164 (`${ROSGRID_SYSLOG_BIND_IP:-0.0.0.0}:${ROSGRID_SYSLOG_PORT:-5514}:${ROSGRID_SYSLOG_PORT:-5514}/udp`). |

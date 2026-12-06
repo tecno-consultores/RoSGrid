@@ -35,7 +35,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
   it('inicializa con valores por defecto seguros', () => {
     const store = useVersionCheckStore();
-    expect(store.currentVersion).toBe('1.4.0');
+    expect(store.currentVersion).toBe('1.4.1');
     expect(store.latestVersion).toBeNull();
     expect(store.updateAvailable).toBe(false);
     expect(store.canSeeUpdateNotice).toBe(false);
@@ -85,7 +85,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     const store = useVersionCheckStore();
     store.applyStatus({
       enabled: true,
-      current_version: '1.4.0',
+      current_version: '1.4.1',
       latest_version: '1.5.0',
       update_available: true,
       release_url: 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.5.0',
@@ -95,7 +95,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
       last_status: 'ok',
     });
 
-    expect(store.currentVersion).toBe('1.4.0');
+    expect(store.currentVersion).toBe('1.4.1');
     expect(store.latestVersion).toBe('1.5.0');
     expect(store.updateAvailable).toBe(true);
     expect(store.releaseName).toBe('v1.5.0 Release');
@@ -113,7 +113,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
       headers: new Headers(),
       data: {
         enabled: true,
-        current_version: '1.4.0',
+        current_version: '1.4.1',
         latest_version: '1.5.0',
         update_available: true,
         release_url: OFFICIAL_RELEASES_URL,
@@ -136,7 +136,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
       headers: new Headers(),
       data: {
         enabled: true,
-        current_version: '1.4.0',
+        current_version: '1.4.1',
         latest_version: '1.6.0',
         update_available: true,
         release_url: OFFICIAL_RELEASES_URL,
@@ -157,7 +157,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
     const store = useVersionCheckStore();
     store.applyStatus({
       enabled: true,
-      current_version: '1.4.0',
+      current_version: '1.4.1',
       latest_version: '1.6.0',
       update_available: true,
       release_url: 'https://evil.example.com/fake-rosgrid-release',
@@ -170,7 +170,7 @@ describe('useVersionCheckStore — Comprobador Pasivo de Versiones (Hito 30.42)'
 
     store.applyStatus({
       enabled: true,
-      current_version: '1.4.0',
+      current_version: '1.4.1',
       latest_version: '1.6.0',
       update_available: true,
       release_url: 'javascript:alert(1)',

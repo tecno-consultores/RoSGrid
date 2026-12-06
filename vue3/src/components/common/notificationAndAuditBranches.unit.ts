@@ -24,7 +24,7 @@ const EV_CLICK = 'click';
 const SEL_BELL_BTN = '#btn-notification-bell';
 const SEL_POPOVER = '#rg-notification-popover';
 const URL_APPROVALS = '/api/v1/operations/approvals';
-const GITHUB_REL_URL = 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.4.0';
+const GITHUB_REL_URL = 'https://github.com/tecno-consultores/RoSGrid/releases/tag/v1.4.1';
 const TENANT_UUID = '11111111-2222-3333-4444-555555555555';
 const ROLE_TA = 'TENANT_ADMIN';
 const IP_TENANT = '10.0.0.2';
@@ -224,7 +224,7 @@ describe('RgNotificationCenterBell, RgApiHealthBadge & TenantModulesAuditTab —
     ];
 
     const verStore = useVersionCheckStore();
-    verStore.currentVersion = '1.4.0';
+    verStore.currentVersion = '1.4.1';
     verStore.latestVersion = '1.5.0';
     verStore.updateAvailable = true;
     verStore.releaseUrl = GITHUB_REL_URL;

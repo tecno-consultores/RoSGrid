@@ -288,7 +288,7 @@ describe('Final Branches Boost — Stores & Composables', () => {
       last_checked_at: null,
       last_status: undefined as unknown as string,
     });
-    expect(store.currentVersion).toBe('1.4.0');
+    expect(store.currentVersion).toBe('1.4.1');
     expect(store.releaseUrl).toBe(OFFICIAL_REL_URL);
     expect(store.lastStatus).toBe('ok');
 

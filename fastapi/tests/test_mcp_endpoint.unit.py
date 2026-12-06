@@ -1251,7 +1251,7 @@ async def test_get_mcp_skill_json() -> None:
         assert resp.status_code == 200
         data = json.loads(resp.body.decode("utf-8"))
         assert data["name"] == "rosgrid-noc-operator"
-        assert data["version"] == "1.4.0"
+        assert data["version"] == "1.4.1"
         assert "rosgrid-noc-operator" in data["content"]
 
 
