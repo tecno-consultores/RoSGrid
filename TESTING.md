@@ -434,8 +434,8 @@ make qa-e2e-real
 
 | Compuerta / Suite Ejecutada en Docker Efímero (`Rule Zero`) | Alcance Verificado | Resultado Real Medido | Estado |
 | :--- | :--- | :--- | :---: |
-| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check/format`, `mypy --strict` (`151` archivos), `radon` Grado A (`4.95`), `bandit -lll`, `pip-audit` (`filelock 4.3.3`) | **`0` errores / `0` CVEs** | ✅ **PASS** |
-| **Backend Unitarias (`fastapi qa-unit`)** | Suite completa + `test_csv_fleet_and_subscribers_workflow.unit.py` (`routers.csv` -> `clientes.csv`, roles, tags, NAP, RBAC, esquema local y regresión `INET` `IPv4Address`/`IPv6Address` en `audit/logs/export`) | **`1098/1098 passed`**, **`95.45%` cobertura** | ✅ **PASS** |
+| **Backend Lint & SAST (`fastapi qa-lint`)** | `ruff check/format`, `mypy --strict` (`153` archivos), `radon` Grado A (`4.92`), `bandit -lll`, `pip-audit` (`filelock 4.3.3`) | **`0` errores / `0` CVEs** | ✅ **PASS** |
+| **Backend Unitarias (`fastapi qa-unit`)** | Suite completa + `test_csv_fleet_and_subscribers_workflow.unit.py` + `test_mcp_router_and_fleet_ops.unit.py` (modularización MCP `router_ops`/`fleet_ops` y guardia AST `0 services->api`) | **`1102/1102 passed`**, **`95.47%` cobertura** | ✅ **PASS** |
 | **Integración Real (`fastapi qa-integration`)** | PG17 `FORCE RLS` + KeyDB + `test_csv_fleet_subscribers_live_db.unit.py` (2 CSV, propagación entre módulos, WORM `VERIFIED_INTACT`, exportación forense JSON+CSV con `INET` real y aislamiento Tenant B) | **`19/19 passed`** | ✅ **PASS** |
 | **Karate API BDD + API E2E + UI CDP + Playwright Real** | `fastapi qa-bdd`, `qa-api-e2e`, `qa-e2e-real` (0 mocks), `qa-ui` (Chromium CDP) | **`216/216`**, **`116+34`**, **`8/8`**, **`136/136 passed`** | ✅ **PASS** |
 | **Frontend Lint & Unit + BATS + Trivy** | `vue3 qa-lint`, `vue3 qa-unit`, `qa-bats`, `auditar-infra.sh` | **`119 suites / 916 passed` (`97.67%`)**, **`31/31 BATS` (`0` ShellCheck)**, **Trivy `0 HIGH/CRITICAL`** | ✅ **PASS** |

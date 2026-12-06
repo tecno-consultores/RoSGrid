@@ -1,25 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
-"""Endpoint MCP Protegido (/api/v1/mcp JSON-RPC 2.0 Streamable HTTP) para agentes IA."""
+"""Endpoint MCP Protegido (/api/v1/mcp JSON-RPC 2.0 Streamable HTTP) para agentes IA.
 
-import ipaddress
-import logging
+Fachada delgada de enrutamiento e inyección de adaptadores: toda la lógica de negocio
+vive modularizada en ``src.services.mcp_tools`` respetando límites de capas (0 ``services -> api``).
+"""
+
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.api.deps import get_current_user_claims
 from src.api.v1.backups import (
     _compute_diff_stats,
     _decrypt_backup_rsc,
     _managed_client,
-    clean_rsc_export_comments,
 )
 from src.api.v1.bgp_looking_glass import (
     get_looking_glass_advertised,
@@ -36,29 +35,20 @@ from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.db.session import get_tenant_db_session, set_tenant_context
 from src.mikrotik.rsc_export import export_router_rsc
-from src.models.core import SystemRoleEnum, UserRouterPermission
-from src.models.inventory import Router
-from src.models.operations import CriticalActionTypeEnum, RouterBackup
+from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
-from src.schemas.diagnostics_360 import Endpoint360Request
 from src.schemas.mcp import McpJsonRpcRequest, McpJsonRpcResponse
 from src.schemas.topology_l2 import L2TopologyResponse
 from src.services.cve_matcher import (
-    evaluate_fleet_cves,
-    evaluate_router_cves,
     load_cve_catalog_async,
     load_unanalyzed_cves_async,
 )
 from src.services.mcp_tools.approvals import (
-    create_mcp_approval_request,
     handle_change_rate_limit,
     handle_execute_poe_aware_upgrade,
     handle_isolate_subscriber,
     handle_propose_network_change,
     handle_restore_subscriber,
-)
-from src.services.mcp_tools.catalog import (
-    ALLOWED_DIAG_LEVELS as _ALLOWED_DIAG_LEVELS,
 )
 from src.services.mcp_tools.catalog import (
     MCP_MUTATION_TOOLS,
@@ -77,10 +67,31 @@ from src.services.mcp_tools.docs_tools import (
     DEFAULT_SKILL_CANDIDATE_PATHS as _SKILL_CANDIDATE_PATHS,
 )
 from src.services.mcp_tools.docs_tools import (
+    handle_get_mikrotik_doc_topic_async,
+    handle_search_mikrotik_docs_async,
+)
+from src.services.mcp_tools.docs_tools import (
     load_skill_markdown as _svc_load_skill_markdown,
 )
 from src.services.mcp_tools.docs_tools import (
     normalize_mikrotik_doc_path as _normalize_mikrotik_doc_path,
+)
+from src.services.mcp_tools.fleet_ops import (
+    fetch_and_cache_live_topology as _svc_fetch_and_cache_live_topology,
+)
+from src.services.mcp_tools.fleet_ops import (
+    handle_check_config_drift,
+    handle_check_fleet_cves,
+    handle_detect_mass_outage,
+    handle_get_l2_topology,
+    handle_get_platform_diagnostics,
+    handle_get_recent_syslog,
+    handle_query_bgp_looking_glass,
+    handle_run_360_diagnostics,
+    handle_run_cis_audit,
+)
+from src.services.mcp_tools.fleet_ops import (
+    load_allowed_mcp_router_ids as _svc_load_allowed_mcp_router_ids,
 )
 from src.services.mcp_tools.helpers import (
     classify_optical_rx as _classify_optical_rx,
@@ -92,19 +103,10 @@ from src.services.mcp_tools.helpers import (
     extract_metric_by_name as _extract_metric_by_name,
 )
 from src.services.mcp_tools.helpers import (
-    filter_syslog_events as _filter_syslog_events,
-)
-from src.services.mcp_tools.helpers import (
-    filter_topology_by_allowed_routers as _filter_topology_by_allowed_routers,
-)
-from src.services.mcp_tools.helpers import (
     find_pppoe_item_id as _find_pppoe_item_id,
 )
 from src.services.mcp_tools.helpers import (
     format_topology_mcp_result as _format_topology_mcp_result,
-)
-from src.services.mcp_tools.helpers import (
-    is_sfp_interface_entry as _is_sfp_interface_entry,
 )
 from src.services.mcp_tools.helpers import (
     match_pppoe_entry as _match_pppoe_entry,
@@ -116,19 +118,7 @@ from src.services.mcp_tools.helpers import (
     matches_status_filter as _matches_status_filter,
 )
 from src.services.mcp_tools.helpers import (
-    normalize_router_local_log as _normalize_router_local_log,
-)
-from src.services.mcp_tools.helpers import (
-    parse_bool_arg as _parse_bool_arg,
-)
-from src.services.mcp_tools.helpers import (
-    parse_int_arg as _parse_int_arg,
-)
-from src.services.mcp_tools.helpers import (
     parse_rx_power as _parse_rx_power,
-)
-from src.services.mcp_tools.helpers import (
-    parse_sfp_monitor_entry as _parse_sfp_monitor_entry,
 )
 from src.services.mcp_tools.helpers import (
     serialize_incident as _serialize_incident,
@@ -138,12 +128,6 @@ from src.services.mcp_tools.helpers import (
 )
 from src.services.mcp_tools.helpers import (
     should_filter_user_routers as _should_filter_user_routers,
-)
-from src.services.mcp_tools.helpers import (
-    summarize_ping_results as _summarize_ping_results,
-)
-from src.services.mcp_tools.helpers import (
-    summarize_traceroute_results as _summarize_traceroute_results,
 )
 from src.services.mcp_tools.isp_diagnostics import (
     handle_detect_traffic_anomalies,
@@ -155,6 +139,21 @@ from src.services.mcp_tools.protocol import (
     McpToolHandler,
     dispatch_mcp_method,
     record_mcp_audit,
+)
+from src.services.mcp_tools.router_ops import (
+    fetch_backup_rsc_from_db as _svc_fetch_backup_rsc_from_db,
+)
+from src.services.mcp_tools.router_ops import (
+    fetch_live_rsc as _svc_fetch_live_rsc,
+)
+from src.services.mcp_tools.router_ops import (
+    handle_check_sfp,
+    handle_config_diff,
+    handle_get_router_health,
+    handle_inspect_routing,
+    handle_list_inventory,
+    handle_live_diagnostic,
+    handle_reconnect_pppoe,
 )
 from src.services.mcp_tools.security import (
     check_mcp_rate_limit,
@@ -190,306 +189,104 @@ from src.services.mcp_tools.tier3_diagnostics import (
 )
 from src.services.topology_l2 import (
     get_cached_topology,
-    process_topology_graph,
     save_cached_topology,
 )
 from src.workers.syslog_collector import get_router_syslog_events
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/mcp", tags=["Model Context Protocol (MCP)"])
 
 
 async def _fetch_live_rsc(router_id: uuid.UUID, claims: dict[str, Any], db: AsyncSession) -> str:
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with _managed_client(client) as active_client:
-        live = await export_router_rsc(active_client)
-        return clean_rsc_export_comments(live)
+    return await _svc_fetch_live_rsc(
+        router_id,
+        claims,
+        db,
+        get_router_and_client_fn=get_router_and_client,
+        managed_client_fn=_managed_client,
+        export_rsc_fn=export_router_rsc,
+    )
 
 
 async def _fetch_backup_rsc_from_db(
-    target_backup_id: str,
-    router_id: uuid.UUID,
-    tenant_id: uuid.UUID,
-    db: AsyncSession,
+    target_backup_id: str, router_id: uuid.UUID, tenant_id: uuid.UUID, db: AsyncSession
 ) -> str:
-    target_backup = await db.get(RouterBackup, uuid.UUID(target_backup_id))
-    if not target_backup or target_backup.tenant_id != tenant_id or target_backup.router_id != router_id:
-        raise HTTPException(status_code=404, detail="Respaldo objetivo no encontrado")
-    return clean_rsc_export_comments(_decrypt_backup_rsc(target_backup, tenant_id))
+    return await _svc_fetch_backup_rsc_from_db(
+        target_backup_id, router_id, tenant_id, db, decrypt_backup_rsc_fn=_decrypt_backup_rsc
+    )
 
 
-async def _fetch_target_rsc(
-    target_backup_id: str | None,
-    router_id: uuid.UUID,
-    tenant_id: uuid.UUID,
-    claims: dict[str, Any],
-    db: AsyncSession,
-) -> str:
-    if not target_backup_id or target_backup_id.upper() == "LIVE":
-        return await _fetch_live_rsc(router_id, claims, db)
-    return await _fetch_backup_rsc_from_db(target_backup_id, router_id, tenant_id, db)
+async def _fetch_and_cache_live_topology(db: AsyncSession, tenant_id: uuid.UUID) -> L2TopologyResponse:
+    return await _svc_fetch_and_cache_live_topology(
+        db,
+        tenant_id,
+        collect_live_topology_fn=_collect_live_topology_data,
+        save_cached_topology_fn=save_cached_topology,
+    )
+
+
+async def _load_allowed_mcp_router_ids(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID) -> set[uuid.UUID]:
+    return await _svc_load_allowed_mcp_router_ids(db, tenant_id, user_id)
 
 
 async def _handle_list_inventory(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    stmt = select(Router).options(selectinload(Router.tags)).where(Router.tenant_id == tenant_id)
-    if _should_filter_user_routers(claims):
-        perm_sub = select(UserRouterPermission.router_id).where(
-            UserRouterPermission.tenant_id == tenant_id,
-            UserRouterPermission.user_id == user_id,
-            UserRouterPermission.can_read.is_(True),
-        )
-        stmt = stmt.where(Router.id.in_(perm_sub))
-    routers = (await db.execute(stmt)).scalars().all()
-    s_filter = args.get("status_filter")
-    r_filter = args.get("role_filter")
-    result = [
-        _serialize_router_summary(r)
-        for r in routers
-        if _matches_status_filter(r.is_reachable, s_filter) and _matches_role_filter(r, r_filter)
-    ]
-    return {"total": len(result), "routers": result}
+    return await handle_list_inventory(db, tenant_id, user_id, claims, args)
 
 
 async def _handle_get_router_health(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    r, client = await get_router_and_client(router_id, claims, db)
-    try:
-        resource = await client.get("system/resource") or {}
-        health = await client.get("system/health") or []
-    finally:
-        await client.close()
-    temp, volt = _extract_health_metrics(health)
-    return {
-        "router_id": str(r.id),
-        "cpu_load": resource.get("cpu-load"),
-        "free_memory_mb": round(int(resource.get("free-memory", 0)) / (1024 * 1024), 2),
-        "total_memory_mb": round(int(resource.get("total-memory", 0)) / (1024 * 1024), 2),
-        "uptime": resource.get("uptime"),
-        "temperature_c": temp,
-        "voltage_v": volt,
-    }
-
-
-async def _monitor_single_sfp(client: Any, ifname: str) -> dict[str, Any]:
-    mon = await client.post("interface/ethernet/monitor", {"numbers": ifname, "once": "true"}) or {}
-    data = mon[0] if isinstance(mon, list) and mon else (mon if isinstance(mon, dict) else {})
-    return _parse_sfp_monitor_entry(ifname, data)
+    return await handle_get_router_health(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
 
 
 async def _handle_check_sfp(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    _, client = await get_router_and_client(router_id, claims, db)
-    ifname = str(args.get("interface_name") or "").strip()
-    try:
-        if ifname:
-            entry = await _monitor_single_sfp(client, ifname)
-            return {"router_id": str(router_id), **entry}
-        eth_list = await client.get("interface/ethernet") or []
-        sfp_names = [
-            str(e.get("name"))
-            for e in (eth_list if isinstance(eth_list, list) else [])
-            if _is_sfp_interface_entry(e) and e.get("name")
-        ][:16]
-        if not sfp_names:
-            return {
-                "router_id": str(router_id),
-                "auto_discovered": True,
-                "status": "NO_SFP_INTERFACES_FOUND",
-                "total_sfp_interfaces": 0,
-                "alerts_count": 0,
-                "interfaces": [],
-            }
-        results = [await _monitor_single_sfp(client, name) for name in sfp_names]
-    finally:
-        await client.close()
-    alerts = [
-        r
-        for r in results
-        if r["optical_status"] != "OPTIMAL" or r.get("sfp_rx_loss") is True or r.get("sfp_tx_fault") is True
-    ]
-    return {
-        "router_id": str(router_id),
-        "auto_discovered": True,
-        "total_sfp_interfaces": len(results),
-        "alerts_count": len(alerts),
-        "interfaces": results,
-    }
+    return await handle_check_sfp(db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client)
 
 
 async def _handle_inspect_routing(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    _, client = await get_router_and_client(router_id, claims, db)
-    proto = args.get("protocol", "all")
-    bgp_data: Any = []
-    ospf_data: Any = []
-    try:
-        if proto in ("bgp", "all"):
-            bgp_data = await client.get("routing/bgp/session") or []
-        if proto in ("ospf", "all"):
-            ospf_data = await client.get("routing/ospf/neighbor") or []
-    finally:
-        await client.close()
-    return {
-        "router_id": str(router_id),
-        "protocol": proto,
-        "bgp_sessions": bgp_data,
-        "ospf_neighbors": ospf_data,
-    }
-
-
-def _validate_ros_diag_token(raw_val: Any, field_name: str) -> str:
-    clean = str(raw_val).strip()
-    if not clean or len(clean) > 64 or any(ch in clean for ch in ("\x00", "\r", "\n", " ", "\t")):
-        raise HTTPException(status_code=422, detail=f"{field_name} inválido")
-    return clean
-
-
-def _validate_ip_family_consistency(target: str, src_addr: str | None, ip_ver: str | None) -> None:
-    if ip_ver is None:
-        return
-    expected_version = 4 if ip_ver == "ipv4" else 6
-    for label, candidate in (("target", target), ("src_address", src_addr)):
-        if not candidate:
-            continue
-        try:
-            ip_obj = ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-        if ip_obj.version != expected_version:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{label} '{candidate}' no coincide con ip_version='{ip_ver}'",
-            )
-
-
-def _build_live_diag_payload(diag_tool: str, target: str, cnt: int, args: dict[str, Any]) -> dict[str, Any]:
-    body: dict[str, Any] = {"address": target, "count": str(cnt)}
-    if args.get("vrf"):
-        body["vrf"] = _validate_ros_diag_token(args["vrf"], "vrf")
-    src_addr: str | None = None
-    if args.get("src_address"):
-        src_addr = str(args["src_address"]).strip()
-        try:
-            ipaddress.ip_address(src_addr)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=f"src_address inválido: {src_addr}") from exc
-        body["src-address"] = src_addr
-    if args.get("interface"):
-        body["interface"] = _validate_ros_diag_token(args["interface"], "interface")
-    if args.get("size") is not None:
-        size = _parse_int_arg(args["size"], "size", 0)
-        if size < 28 or size > 1500:
-            raise HTTPException(status_code=422, detail="size debe estar entre 28 y 1500 bytes")
-        body["size"] = str(size)
-    if args.get("do_not_fragment") is not None:
-        if _parse_bool_arg(args["do_not_fragment"], "do_not_fragment", False):
-            body["do-not-fragment"] = "yes"
-        elif diag_tool == "ping":
-            body["do-not-fragment"] = "no"
-    if diag_tool == "traceroute" and args.get("max_hops") is not None:
-        max_hops = _parse_int_arg(args["max_hops"], "max_hops", 0)
-        if max_hops < 1 or max_hops > 30:
-            raise HTTPException(status_code=422, detail="max_hops debe estar entre 1 y 30")
-        body["max-hops"] = str(max_hops)
-    if args.get("ip_version"):
-        ip_ver = str(args["ip_version"]).strip().lower()
-        if ip_ver not in {"ipv4", "ipv6"}:
-            raise HTTPException(status_code=422, detail="ip_version debe ser 'ipv4' o 'ipv6'")
-        _validate_ip_family_consistency(target, src_addr, ip_ver)
-    return body
+    return await handle_inspect_routing(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
 
 
 async def _handle_live_diagnostic(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    diag_tool = str(args["tool"]).strip().lower()
-    if diag_tool not in {"ping", "traceroute"}:
-        raise HTTPException(status_code=422, detail="tool debe ser 'ping' o 'traceroute'")
-    target = str(args["target"]).strip()
-    if not target or any(ch in target for ch in ("\x00", "\r", "\n", " ")):
-        raise HTTPException(status_code=422, detail="target inválido")
-    cnt = max(1, min(_parse_int_arg(args.get("count"), "count", 4), 5))
-    ros_body = _build_live_diag_payload(diag_tool, target, cnt, args)
-    ep = "/ping" if diag_tool == "ping" else "/tool/traceroute"
-    _, client = await get_router_and_client(router_id, claims, db)
-    try:
-        res = await client.post(ep, ros_body)
-    finally:
-        await client.close()
-    summary = _summarize_ping_results(res, cnt) if diag_tool == "ping" else _summarize_traceroute_results(res)
-    return {
-        "router_id": str(router_id),
-        "tool": diag_tool,
-        "target": target,
-        "count": cnt,
-        "parameters": ros_body,
-        "summary": summary,
-        "results": res,
-    }
+    return await handle_live_diagnostic(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
+    )
 
 
 async def _handle_config_diff(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
-    base_id = uuid.UUID(str(args["base_backup_id"]))
-    base_backup = await db.get(RouterBackup, base_id)
-    if not base_backup or base_backup.tenant_id != tenant_id or base_backup.router_id != router_id:
-        raise HTTPException(status_code=404, detail="Respaldo base no encontrado")
-    base_rsc = clean_rsc_export_comments(_decrypt_backup_rsc(base_backup, tenant_id))
-    target_rsc = await _fetch_target_rsc(args.get("target_backup_id"), router_id, tenant_id, claims, db)
-    added, removed, diff_lines = _compute_diff_stats(base_rsc.splitlines(), target_rsc.splitlines())
-    return {
-        "router_id": str(router_id),
-        "base_backup_id": str(base_id),
-        "lines_added": added,
-        "lines_removed": removed,
-        "unified_diff": diff_lines,
-    }
+    return await handle_config_diff(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        verify_router_perm_fn=_verify_mcp_router_permission,
+        decrypt_backup_rsc_fn=_decrypt_backup_rsc,
+        compute_diff_stats_fn=_compute_diff_stats,
+        get_router_and_client_fn=get_router_and_client,
+        managed_client_fn=_managed_client,
+        export_rsc_fn=export_router_rsc,
+    )
 
 
 async def _handle_reconnect_pppoe(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    _, client = await get_router_and_client(router_id, claims, db)
-    user_target = str(args["pppoe_username"])
-    try:
-        active = await client.get("ppp/active") or []
-    finally:
-        await client.close()
-    item_id = _find_pppoe_item_id(active, user_target)
-    if not item_id:
-        raise HTTPException(status_code=404, detail=f"Sesión PPPoE para {user_target} no encontrada")
-    reason = str(args.get("reason", "Operator request"))
-    return await create_mcp_approval_request(
-        db=db,
-        tenant_id=tenant_id,
-        user_id=user_id,
-        router_id=router_id,
-        action_type=CriticalActionTypeEnum.WAN_TRUNK_INTERFACE_OR_IP_CHANGE,
-        summary=f"MCP AI Reconnect PPPoE: {user_target}",
-        justification=reason,
-        ros_rest_method="POST",
-        ros_rest_path="/ppp/active/remove",
-        request_payload={
-            ".id": item_id,
-            "pppoe_username": user_target,
-            "mcp_tool": "rosgrid_reconnect_pppoe_client",
-        },
-        extra_fields={"router_id": str(router_id), "pppoe_username": user_target, "reason": reason},
-        publish_event_fn=None,
+    return await handle_reconnect_pppoe(
+        db, tenant_id, user_id, claims, args, get_router_and_client_fn=get_router_and_client
     )
 
 
@@ -502,14 +299,9 @@ async def _handle_propose_network_change(
 async def _handle_run_360_diagnostics(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    req = Endpoint360Request(
-        router_id=uuid.UUID(str(args["router_id"])),
-        target_ip=str(args["target_ip"]),
-        device_serial=args.get("device_serial"),
-        interface=args.get("interface"),
+    return await handle_run_360_diagnostics(
+        db, tenant_id, user_id, claims, args, run_360_fn=run_endpoint_360_diagnostics
     )
-    res = await run_endpoint_360_diagnostics(req, claims, db)
-    return res.model_dump(mode="json")
 
 
 async def _handle_isolate_subscriber(
@@ -533,176 +325,83 @@ async def _handle_change_rate_limit(
 async def _handle_query_bgp_looking_glass(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id = uuid.UUID(str(args["router_id"]))
-    qtype = str(args.get("query_type", "route")).lower()
-    refresh = _parse_bool_arg(args.get("refresh"), "refresh", False)
-    if qtype == "advertised":
-        peer = str(args.get("peer_session") or args.get("peer") or "")
-        return (await get_looking_glass_advertised(router_id, peer, refresh, claims, db)).model_dump(mode="json")
-    prefix = str(args.get("prefix", "0.0.0.0/0"))
-    return (await get_looking_glass_route(router_id, prefix, refresh, claims, db)).model_dump(mode="json")
+    return await handle_query_bgp_looking_glass(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        get_route_fn=get_looking_glass_route,
+        get_advertised_fn=get_looking_glass_advertised,
+    )
 
 
 async def _handle_check_config_drift(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return (await check_config_drift(uuid.UUID(str(args["router_id"])), db, claims)).model_dump(mode="json")
+    return await handle_check_config_drift(db, tenant_id, user_id, claims, args, check_drift_fn=check_config_drift)
 
 
 async def _handle_run_cis_audit(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    return (await run_cis_audit(uuid.UUID(str(args["router_id"])), db, claims)).model_dump(mode="json")
+    return await handle_run_cis_audit(db, tenant_id, user_id, claims, args, run_cis_fn=run_cis_audit)
 
 
 async def _handle_detect_mass_outage(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    threshold = _parse_int_arg(args.get("threshold_onus"), "threshold_onus", 3)
-    if threshold < 1:
-        raise HTTPException(status_code=422, detail="threshold_onus debe ser >= 1")
-    effective_claims = claims
-    requested_tid = args.get("tenant_id")
-    if requested_tid:
-        parsed_tid = uuid.UUID(str(requested_tid))
-        if str(claims.get("rol") or "") != SystemRoleEnum.SUPERADMIN_GLOBAL.value and parsed_tid != tenant_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Solo SUPERADMIN_GLOBAL puede consultar cortes masivos de otro Tenant.",
-            )
-        effective_claims = {**claims, "tid": str(parsed_tid)}
-    incidents = await detect_fiber_cuts_engine(threshold_onus=threshold, db=db, claims=effective_claims)
-    serialized = [_serialize_incident(i) for i in incidents]
-    return {"total_incidents": len(serialized), "incidents": serialized}
-
-
-async def _fetch_and_cache_live_topology(db: AsyncSession, tenant_id: uuid.UUID) -> L2TopologyResponse:
-    query = select(Router).options(selectinload(Router.vault)).where(Router.tenant_id == tenant_id)
-    routers = list((await db.execute(query)).scalars().all())
-    neighbors_map, poe_map = await _collect_live_topology_data(tenant_id, routers)
-    topology = process_topology_graph(routers, neighbors_map, poe_map)
-    await save_cached_topology(tenant_id, topology)
-    return topology
-
-
-async def _load_allowed_mcp_router_ids(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID) -> set[uuid.UUID]:
-    stmt = select(UserRouterPermission.router_id).where(
-        UserRouterPermission.tenant_id == tenant_id,
-        UserRouterPermission.user_id == user_id,
-        UserRouterPermission.can_read.is_(True),
+    return await handle_detect_mass_outage(
+        db, tenant_id, user_id, claims, args, detect_fiber_cuts_fn=detect_fiber_cuts_engine
     )
-    return set((await db.execute(stmt)).scalars().all())
 
 
 async def _handle_get_l2_topology(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id_str = args.get("router_id")
-    router_id = uuid.UUID(str(router_id_str)) if router_id_str else None
-    if router_id is not None:
-        await _verify_tenant_resource_ownership(db, Router, router_id, tenant_id, "Router")
-        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, router_id)
-    topology = None if _parse_bool_arg(args.get("refresh"), "refresh", False) else await get_cached_topology(tenant_id)
-    if not topology:
-        topology = await _fetch_and_cache_live_topology(db, tenant_id)
-    formatted = _format_topology_mcp_result(topology, router_id)
-    if _should_filter_user_routers(claims):
-        allowed_ids = {str(rid) for rid in await _load_allowed_mcp_router_ids(db, tenant_id, user_id)}
-        return _filter_topology_by_allowed_routers(formatted, allowed_ids)
-    return formatted
+    return await handle_get_l2_topology(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        verify_ownership_fn=_verify_tenant_resource_ownership,
+        verify_router_perm_fn=_verify_mcp_router_permission,
+        get_cached_topology_fn=get_cached_topology,
+        fetch_live_topology_fn=_fetch_and_cache_live_topology,
+        load_allowed_router_ids_fn=_load_allowed_mcp_router_ids,
+    )
 
 
 async def _handle_check_fleet_cves(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    catalog = await load_cve_catalog_async()
-    router_id_str = args.get("router_id")
-    if router_id_str:
-        rid = uuid.UUID(str(router_id_str))
-        r = (
-            await db.execute(select(Router).where(Router.id == rid, Router.tenant_id == tenant_id))
-        ).scalar_one_or_none()
-        if not r:
-            raise HTTPException(status_code=404, detail=f"Router {rid} no encontrado")
-        await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
-        return evaluate_router_cves(r.id, r.display_name, r.ros_version, catalog=catalog).model_dump(mode="json")
-
-    fleet_stmt = select(Router).where(Router.tenant_id == tenant_id)
-    if _should_filter_user_routers(claims):
-        perm_sub = select(UserRouterPermission.router_id).where(
-            UserRouterPermission.tenant_id == tenant_id,
-            UserRouterPermission.user_id == user_id,
-            UserRouterPermission.can_read.is_(True),
-        )
-        fleet_stmt = fleet_stmt.where(Router.id.in_(perm_sub))
-    routers = list((await db.execute(fleet_stmt)).scalars().all())
-    routers_data = [{"id": r.id, "display_name": r.display_name, "ros_version": r.ros_version} for r in routers]
-    unanalyzed = await load_unanalyzed_cves_async()
-    return evaluate_fleet_cves(routers_data, catalog=catalog, unanalyzed_cves=unanalyzed).model_dump(mode="json")
+    return await handle_check_fleet_cves(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        verify_router_perm_fn=_verify_mcp_router_permission,
+        load_cve_catalog_fn=load_cve_catalog_async,
+        load_unanalyzed_cves_fn=load_unanalyzed_cves_async,
+    )
 
 
 async def _handle_get_recent_syslog(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    router_id_str = args.get("router_id")
-    if not router_id_str:
-        raise HTTPException(status_code=400, detail="router_id es requerido")
-    rid = uuid.UUID(str(router_id_str))
-    limit = _parse_int_arg(args.get("limit"), "limit", 50)
-    if limit < 1 or limit > 500:
-        raise HTTPException(status_code=422, detail="limit debe estar entre 1 y 500")
-    since_minutes: int | None = None
-    if args.get("since_minutes") is not None:
-        since_minutes = _parse_int_arg(args["since_minutes"], "since_minutes", 0)
-        if since_minutes < 1 or since_minutes > 10080:
-            raise HTTPException(status_code=422, detail="since_minutes debe estar entre 1 y 10080")
-    await _verify_tenant_resource_ownership(db, Router, rid, tenant_id, "Router")
-    await _verify_mcp_router_permission(db, tenant_id, user_id, claims, rid)
-    severity_min = args.get("severity_min")
-    topic_contains = args.get("topic_contains")
-    search_text = args.get("search_text")
-    include_local = _parse_bool_arg(args.get("include_router_local_log"), "include_router_local_log", False)
-
-    events = await get_router_syslog_events(tenant_id, rid, limit=limit)
-    serialized = [e.model_dump(mode="json") for e in events]
-    filtered = _filter_syslog_events(
-        serialized,
-        severity_min=str(severity_min) if severity_min else None,
-        topic_contains=str(topic_contains) if topic_contains else None,
-        search_text=str(search_text) if search_text else None,
-        since_minutes=since_minutes,
+    return await handle_get_recent_syslog(
+        db,
+        tenant_id,
+        user_id,
+        claims,
+        args,
+        verify_ownership_fn=_verify_tenant_resource_ownership,
+        verify_router_perm_fn=_verify_mcp_router_permission,
+        get_syslog_fn=get_router_syslog_events,
+        get_router_and_client_fn=get_router_and_client,
     )
-    response: dict[str, Any] = {
-        "router_id": str(rid),
-        "total_events": len(filtered),
-        "events": filtered,
-    }
-    if include_local:
-        try:
-            _, client = await get_router_and_client(rid, claims, db)
-            try:
-                raw_local = await client.get("/log") or []
-            finally:
-                await client.close()
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.debug("Lectura /rest/log degradada en router %s: %s", rid, exc)
-            response["router_local_events_count"] = 0
-            response["router_local_events"] = []
-            response["router_local_log_error"] = "Router inaccesible para lectura de /rest/log"
-        else:
-            local_norm = _normalize_router_local_log(raw_local, limit=limit)
-            local_filtered = _filter_syslog_events(
-                local_norm,
-                severity_min=str(severity_min) if severity_min else None,
-                topic_contains=str(topic_contains) if topic_contains else None,
-                search_text=str(search_text) if search_text else None,
-                since_minutes=None,
-            )
-            response["router_local_events_count"] = len(local_filtered)
-            response["router_local_events"] = local_filtered
-    return response
 
 
 async def _handle_execute_poe_aware_upgrade(
@@ -722,34 +421,19 @@ async def _handle_execute_poe_aware_upgrade(
 async def _handle_search_mikrotik_docs(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    from src.services.mcp_tools.docs_tools import handle_search_mikrotik_docs_async
-
     return await handle_search_mikrotik_docs_async(args)
 
 
 async def _handle_get_mikrotik_doc_topic(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    from src.services.mcp_tools.docs_tools import handle_get_mikrotik_doc_topic_async
-
     return await handle_get_mikrotik_doc_topic_async(args)
 
 
 async def _handle_get_platform_diagnostics(
     db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, claims: dict[str, Any], args: dict[str, Any]
 ) -> dict[str, Any]:
-    from src.services.diagnostics_and_siem import get_tenant_platform_diagnostics_summary
-
-    max_events = min(max(_parse_int_arg(args.get("max_events"), "max_events", 25), 1), 50)
-    min_level = str(args.get("min_level") or "WARNING").strip().upper()
-    if min_level not in _ALLOWED_DIAG_LEVELS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"min_level inválido: {min_level} (use WARNING, ERROR o CRITICAL)",
-        )
-    return await get_tenant_platform_diagnostics_summary(
-        tenant_id=str(tenant_id), max_events=max_events, min_level=min_level
-    )
+    return await handle_get_platform_diagnostics(db, tenant_id, user_id, claims, args)
 
 
 async def _handle_search_subscribers(
