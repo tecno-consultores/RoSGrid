@@ -400,3 +400,70 @@ def test_local_test_data_csv_schema_and_live_validator_helpers() -> None:
         c_reader = csv.DictReader(io.StringIO(c_text))
         assert set(mod.ROUTERS_REQUIRED_COLUMNS).issubset(set(r_reader.fieldnames or []))
         assert set(mod.CLIENTES_REQUIRED_COLUMNS).issubset(set(c_reader.fieldnames or []))
+
+
+@pytest.mark.asyncio
+async def test_audit_logs_export_serializes_postgres_inet_ipv4_and_ipv6_addresses(
+    async_client: AsyncClient,
+    fake_redis: FakeAsyncRedis,
+) -> None:
+    """Regresión: GET /api/v1/audit/logs/export debe serializar IPv4Address/IPv6Address de PostgreSQL INET sin 500."""
+    import ipaddress
+
+    from src.models.operations import AuditLog
+
+    tid = uuid.uuid4()
+    headers = await _register_session_headers(fake_redis, tid)
+    now = datetime.now(UTC)
+
+    rec_v4 = AuditLog(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        seq_num=1,
+        actor_username="auditor_inet",
+        actor_role=SystemRoleEnum.TENANT_ADMIN,
+        actor_ip=ipaddress.IPv4Address("198.51.100.10"),  # type: ignore[arg-type]
+        event_category="INVENTORY",
+        event_action="ROUTER_IMPORT_CSV_COMMITTED",
+        router_display_name="r1",
+        status_code=200,
+        prev_record_hash="0" * 64,
+        record_sha256_hash="a" * 64,
+        created_at=now,
+    )
+    rec_v6 = AuditLog(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        seq_num=2,
+        actor_username="auditor_inet",
+        actor_role=SystemRoleEnum.TENANT_ADMIN,
+        actor_ip=ipaddress.IPv6Address("2001:db8::1"),  # type: ignore[arg-type]
+        event_category="SUBSCRIBERS",
+        event_action="SUBSCRIBERS_CSV_BULK_IMPORTED",
+        router_display_name="r1",
+        status_code=200,
+        prev_record_hash="a" * 64,
+        record_sha256_hash="b" * 64,
+        created_at=now,
+    )
+
+    class _AuditInetDb:
+        async def execute(self, _stmt: Any, *_args: Any, **_kwargs: Any) -> _MockResult:
+            return _MockResult(items=[rec_v6, rec_v4])
+
+    app.dependency_overrides[get_tenant_db_session] = lambda: _AuditInetDb()
+    try:
+        json_res = await async_client.get("/api/v1/audit/logs/export?format=json", headers=headers)
+        assert json_res.status_code == 200, json_res.text
+        assert "x-audit-digest" in json_res.headers
+        body = json_res.json()
+        assert body["total_records"] == 2
+        ips = {item["actor_ip"] for item in body["records"]}
+        assert ips == {"198.51.100.10", "2001:db8::1"}
+
+        csv_res = await async_client.get("/api/v1/audit/logs/export?format=csv", headers=headers)
+        assert csv_res.status_code == 200, csv_res.text
+        assert "198.51.100.10" in csv_res.text
+        assert "2001:db8::1" in csv_res.text
+    finally:
+        app.dependency_overrides.pop(get_tenant_db_session, None)

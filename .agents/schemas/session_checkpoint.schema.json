@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://qa-testing-blueprints.local/schemas/session_checkpoint.schema.json",
+  "$id": "https://qa-11x.local/schemas/session_checkpoint.schema.json",
   "title": "QA-11X Session Flight Recorder Checkpoint",
   "type": "object",
   "additionalProperties": false,

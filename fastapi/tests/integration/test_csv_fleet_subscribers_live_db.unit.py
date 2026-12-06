@@ -204,6 +204,18 @@ async def test_two_csv_import_end_to_end_persists_rls_cross_module_and_worm_chai
         assert worm_body.get("integrity_status") == "VERIFIED_INTACT"
         assert worm_body.get("verified_records_count", 0) >= 2
 
+        # Regresión real PG17 INET: exportar auditoría JSON y CSV sin TypeError por IPv4Address
+        exp_json = await client.get("/api/v1/audit/logs/export?format=json", headers=hdrs_a)
+        assert exp_json.status_code == 200, exp_json.text
+        assert "x-audit-digest" in exp_json.headers
+        exp_payload = exp_json.json()
+        assert exp_payload["total_records"] >= 2
+        assert all(isinstance(rec["actor_ip"], str) for rec in exp_payload["records"])
+
+        exp_csv = await client.get("/api/v1/audit/logs/export?format=csv", headers=hdrs_a)
+        assert exp_csv.status_code == 200, exp_csv.text
+        assert "ROUTER_IMPORT_CSV_COMMITTED" in exp_csv.text
+
         # 5. Aislamiento estricto FORCE RLS: Tenant B no ve routers, cajas NAP ni clientes de Tenant A
         inv_b = await client.get("/api/v1/inventory/routers", headers=hdrs_b)
         boxes_b = await client.get("/api/v1/optical-boxes", headers=hdrs_b)

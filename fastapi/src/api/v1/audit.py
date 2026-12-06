@@ -290,7 +290,7 @@ async def export_audit_logs(
                 "created_at": r.created_at.isoformat(),
                 "actor_username": r.actor_username,
                 "actor_role": r.actor_role.value if hasattr(r.actor_role, "value") else str(r.actor_role),
-                "actor_ip": r.actor_ip,
+                "actor_ip": str(r.actor_ip) if r.actor_ip is not None else "",
                 "event_category": r.event_category,
                 "event_action": r.event_action,
                 "router_name": r.router_display_name or "N/A",
