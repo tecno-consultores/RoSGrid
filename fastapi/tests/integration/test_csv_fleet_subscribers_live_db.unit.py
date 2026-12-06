@@ -69,6 +69,7 @@ async def _seed_tenant_admin() -> tuple[uuid.UUID, uuid.UUID, str, str]:
                         status=TenantStatusEnum.ACTIVE,
                         max_routers_quota=50,
                         max_users_quota=25,
+                        config_drift_monitoring_enabled=True,
                     )
                 )
                 s.add(
@@ -215,6 +216,38 @@ async def test_two_csv_import_end_to_end_persists_rls_cross_module_and_worm_chai
         exp_csv = await client.get("/api/v1/audit/logs/export?format=csv", headers=hdrs_a)
         assert exp_csv.status_code == 200, exp_csv.text
         assert "ROUTER_IMPORT_CSV_COMMITTED" in exp_csv.text
+
+        # Regresión real PG17: 2 Golden Templates con el mismo network_role no deben provocar MultipleResultsFound (500)
+        gt1 = await client.post(
+            "/api/v1/compliance/golden-templates",
+            headers={**hdrs_a, "Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "name": "Golden EDGE_BGP v1",
+                "network_role": "EDGE_BGP",
+                "baseline_rsc_content": "/ip service set telnet disabled=yes",
+                "enforce_strict_firewall": False,
+            },
+        )
+        gt2 = await client.post(
+            "/api/v1/compliance/golden-templates",
+            headers={**hdrs_a, "Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "name": "Golden EDGE_BGP v2",
+                "network_role": "EDGE_BGP",
+                "baseline_rsc_content": "/ip service set ftp disabled=yes",
+                "enforce_strict_firewall": False,
+            },
+        )
+        assert gt1.status_code == 201, gt1.text
+        assert gt2.status_code == 201, gt2.text
+        with patch(
+            "src.api.v1.compliance._fetch_live_router_export",
+            AsyncMock(return_value="/ip service set ftp disabled=yes"),
+        ):
+            drift_res = await client.get(f"/api/v1/compliance/config-drift/{r1['id']}", headers=hdrs_a)
+        assert drift_res.status_code == 200, drift_res.text
+        assert drift_res.json()["baseline_template_name"] == "Golden EDGE_BGP v2"
+        assert drift_res.json()["drift_detected"] is False
 
         # 5. Aislamiento estricto FORCE RLS: Tenant B no ve routers, cajas NAP ni clientes de Tenant A
         inv_b = await client.get("/api/v1/inventory/routers", headers=hdrs_b)

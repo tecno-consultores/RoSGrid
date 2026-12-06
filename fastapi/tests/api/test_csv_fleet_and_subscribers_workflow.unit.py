@@ -467,3 +467,58 @@ async def test_audit_logs_export_serializes_postgres_inet_ipv4_and_ipv6_addresse
         assert "2001:db8::1" in csv_res.text
     finally:
         app.dependency_overrides.pop(get_tenant_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_check_config_drift_query_orders_and_limits_golden_template_to_avoid_multiple_results() -> None:
+    """Regresión: check_config_drift debe ordenar y aplicar LIMIT 1 si un tenant crea múltiples Golden Templates del mismo rol."""
+    from datetime import UTC, datetime
+
+    from src.api.v1 import compliance as compliance_mod
+    from src.models.inventory import Router
+    from src.models.operations import GoldenConfigTemplate
+
+    tid = uuid.uuid4()
+    rid = uuid.uuid4()
+    now = datetime.now(UTC)
+    router_obj = Router(
+        id=rid,
+        tenant_id=tid,
+        display_name="r1",
+        network_role="EDGE_BGP",
+        api_base_url="https://198.51.100.1:443/rest",
+    )
+    newest_tpl = GoldenConfigTemplate(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        name="Golden EDGE_BGP Latest",
+        network_role="EDGE_BGP",
+        baseline_rsc_content="/ip service set telnet disabled=yes",
+        enforce_strict_firewall=False,
+        enforce_ntp_dns=False,
+        created_at=now,
+        updated_at=now,
+    )
+
+    executed_sql: list[str] = []
+
+    class _DriftDb:
+        async def execute(self, stmt: Any, *_args: Any, **_kwargs: Any) -> _MockResult:
+            sql_str = str(stmt)
+            executed_sql.append(sql_str)
+            if len(executed_sql) == 1:
+                return _MockResult(items=[router_obj])
+            return _MockResult(items=[newest_tpl])
+
+    claims = {"tid": str(tid), "sub": str(uuid.uuid4()), "rol": SystemRoleEnum.TENANT_ADMIN.value, "all_r": True}
+    with patch.object(
+        compliance_mod, "_fetch_live_router_export", AsyncMock(return_value="/ip service set telnet disabled=yes")
+    ):
+        res = await compliance_mod.check_config_drift(router_id=rid, db=_DriftDb(), claims=claims)  # type: ignore[arg-type]
+
+    assert res.baseline_template_name == "Golden EDGE_BGP Latest"
+    assert res.drift_detected is False
+    assert len(executed_sql) == 2
+    tpl_sql = executed_sql[1].upper()
+    assert "ORDER BY" in tpl_sql
+    assert "LIMIT" in tpl_sql

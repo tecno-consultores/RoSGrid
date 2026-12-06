@@ -297,9 +297,14 @@ async def check_config_drift(
     router_obj = await _fetch_tenant_router(db, router_id, tenant_id)
     role_str = _extract_router_role_str(router_obj)
 
-    t_stmt = select(GoldenConfigTemplate).where(
-        GoldenConfigTemplate.tenant_id == tenant_id,
-        GoldenConfigTemplate.network_role == role_str,
+    t_stmt = (
+        select(GoldenConfigTemplate)
+        .where(
+            GoldenConfigTemplate.tenant_id == tenant_id,
+            GoldenConfigTemplate.network_role == role_str,
+        )
+        .order_by(GoldenConfigTemplate.updated_at.desc(), GoldenConfigTemplate.created_at.desc())
+        .limit(1)
     )
     template = (await db.execute(t_stmt)).scalar_one_or_none()
     baseline_name = template.name if template else f"Baseline-{role_str}-Default"
