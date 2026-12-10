@@ -6,7 +6,11 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
-Sin cambios pendientes posteriores a la versión `1.4.1`.
+### Fixed
+- **Persistencia Real del `instance_id`, Registro Honesto de Fallos y Feedback UI del Beacon de Telemetría Anónima ([`fastapi/src/workers/telemetry_beacon_worker.py`](fastapi/src/workers/telemetry_beacon_worker.py), [`vue3/src/views/admin/TenantsManagementView.vue`](vue3/src/views/admin/TenantsManagementView.vue), [`fastapi/tests/workers/test_telemetry_beacon_worker.unit.py`](fastapi/tests/workers/test_telemetry_beacon_worker.unit.py), [`vue3/src/views/admin/tenantsManagementView.unit.ts`](vue3/src/views/admin/tenantsManagementView.unit.ts)):**
+  - **Estabilidad ante Reinicios de KeyDB Volátil (`--appendonly no --save ""`):** `_resolve_persistent_instance_id()` deriva ahora el hash irreversible `HMAC-SHA256` a partir del `system_identifier` inmutable del clúster PostgreSQL 17 (`SELECT system_identifier::text FROM pg_control_system()`), evitando la duplicación de instancias activas tras reinicios de KeyDB y usando `SET ... NX` atómico únicamente como fallback si PostgreSQL no está disponible.
+  - **Preservación de `last_sent_at` y Recálculo Vivo de `fleet_bucket`:** `send_telemetry_heartbeat_once()` devuelve `delivered: bool` y `last_attempt_at`, emite `logger.warning` ante rechazos remotos (`HTTP >= 400`) y evita sobrescribir `last_sent_at` cuando un latido falla (`offline_skipped` o `http_4xx`/`http_5xx`); `get_telemetry_beacon_status()` recalcula siempre `fleet_bucket` desde el conteo vivo de routers en `PRODUCTION`.
+  - **Eliminación de Falsos Positivos en `/admin/tenants` (`TenantsManagementView.vue`):** La tarjeta muestra `DESACTIVADO` (en lugar de `FAIL-SILENT`) y deshabilita `#btn-trigger-beacon` cuando `ROSGRID_TELEMETRY_BEACON_ENABLED=false`, despliega estado de entrega legible en `.beacon-delivery-status` sin códigos crudos y muestra banner de error real (`.banner--error`) en lugar de éxito verde si la entrega remota falla o está desactivada.
 
 ---
 

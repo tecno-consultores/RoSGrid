@@ -357,15 +357,62 @@
 
   type BeaconStatusPayload = {
     enabled: boolean;
+    delivered?: boolean;
     instance_id?: string;
     last_sent_at?: string | null;
     last_heartbeat_at?: string | null;
+    last_attempt_at?: string | null;
     fleet_bucket?: string;
     router_count?: number;
     last_status?: string;
     status?: string;
     message?: string;
   };
+
+  function formatBeaconDeliveryLabel(status?: BeaconStatusPayload | null): string {
+    if (!status || !status.enabled) return 'Desactivado (Opt-In en .env)';
+    const raw = String(status.last_status || 'untriggered');
+    if (raw === 'http_202' || raw === 'http_200' || raw === 'sent') return 'Entregado';
+    if (raw === 'offline_skipped') return 'Sin conexión (fail-silent)';
+    if (raw === 'disabled') return 'Desactivado';
+    if (raw.startsWith('http_')) return `Error remoto (HTTP ${raw.slice(5)})`;
+    return 'Pendiente de envío';
+  }
+
+  function resolveBeaconTriggerOutcome(
+    data: Partial<BeaconStatusPayload> | undefined,
+    fallbackEnabled: boolean,
+  ): { ok: boolean; text: string } {
+    const isEnabled = data?.enabled ?? fallbackEnabled;
+    const lastStatus = String(data?.last_status || '');
+    if (!isEnabled || lastStatus === 'disabled') {
+      return {
+        ok: false,
+        text: 'La telemetría anónima está desactivada (ROSGRID_TELEMETRY_BEACON_ENABLED=false).',
+      };
+    }
+    const isDelivered =
+      data?.delivered === true ||
+      lastStatus === 'http_202' ||
+      lastStatus === 'http_200' ||
+      lastStatus === 'sent';
+    if (isDelivered) {
+      return {
+        ok: true,
+        text: String(data?.message || '') || 'Latido de telemetría anónima emitido exitosamente.',
+      };
+    }
+    if (lastStatus === 'offline_skipped') {
+      return {
+        ok: false,
+        text: 'No se pudo contactar al receptor de telemetría (sin conexión / fail-silent).',
+      };
+    }
+    return {
+      ok: false,
+      text: `El receptor de telemetría rechazó el latido (${lastStatus || 'estado desconocido'}).`,
+    };
+  }
 
   async function loadBeaconStatus() {
     try {
@@ -379,6 +426,7 @@
   async function handleTriggerBeacon() {
     isTriggeringBeacon.value = true;
     errorMessage.value = '';
+    successMessage.value = '';
     try {
       const res = await http.post<Partial<BeaconStatusPayload>>(
         '/api/v1/system/telemetry-beacon/trigger',
@@ -390,8 +438,12 @@
           ...res.data,
         };
       }
-      successMessage.value =
-        String(res.data?.message || '') || 'Latido de telemetría anónima emitido exitosamente.';
+      const outcome = resolveBeaconTriggerOutcome(res.data, beaconStatus.value?.enabled ?? false);
+      if (outcome.ok) {
+        successMessage.value = outcome.text;
+      } else {
+        errorMessage.value = outcome.text;
+      }
       await loadBeaconStatus();
     } catch (err: unknown) {
       const error = err as { message?: string; detail?: string };
@@ -441,7 +493,7 @@
             class="badge-status"
             :class="beaconStatus?.enabled ? 'badge-status--active' : 'badge-status--silent'"
           >
-            {{ beaconStatus?.enabled ? 'ACTIVO' : 'FAIL-SILENT' }}
+            {{ beaconStatus?.enabled ? 'ACTIVO' : 'DESACTIVADO' }}
           </span>
         </div>
         <p class="beacon-card__meta">
@@ -452,6 +504,8 @@
               beaconStatus?.fleet_bucket || '0'
             }})</strong
           >
+          | Estado:
+          <span class="beacon-delivery-status">{{ formatBeaconDeliveryLabel(beaconStatus) }}</span>
           | Último Latido:
           <span class="beacon-timestamp">{{
             formatBeaconTimestamp(beaconStatus?.last_sent_at || beaconStatus?.last_heartbeat_at)
@@ -462,7 +516,12 @@
         id="btn-trigger-beacon"
         type="button"
         class="btn-beacon btn-rg btn-rg--cyan btn-sm"
-        :disabled="isTriggeringBeacon"
+        :disabled="isTriggeringBeacon || (beaconStatus !== null && !beaconStatus.enabled)"
+        :title="
+          beaconStatus !== null && !beaconStatus.enabled
+            ? 'Activa ROSGRID_TELEMETRY_BEACON_ENABLED=true en .env para emitir latidos'
+            : 'Emitir latido anónimo de telemetría ahora'
+        "
         @click="handleTriggerBeacon"
       >
         {{ isTriggeringBeacon ? 'Emitiendo...' : '📡 Emitir Latido Ahora' }}

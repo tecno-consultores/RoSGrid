@@ -401,6 +401,75 @@ describe('TenantsManagementView.vue — Gestión de Empresas Multi-Tenant', () =
       'Latido de telemetría emitido con éxito.',
     );
     expect(beaconCard.text()).toContain(new Date('2026-11-01T23:15:00Z').toLocaleString());
+    expect(beaconCard.find('.beacon-delivery-status').text()).toContain('Entregado');
+  });
+
+  it('muestra DESACTIVADO, bloquea el botón cuando el beacon está apagado y reporta error real si falla la entrega', async () => {
+    vi.spyOn(http, 'get').mockImplementation((url: string) => {
+      if (url.includes('/api/v1/system/telemetry-beacon/status')) {
+        return Promise.resolve({
+          status: 200,
+          data: {
+            enabled: false,
+            instance_id: 'abc123',
+            last_sent_at: null,
+            last_status: 'disabled',
+            fleet_bucket: '0',
+            router_count: 0,
+          },
+          headers: new Headers(),
+        });
+      }
+      return Promise.resolve({ status: 200, data: { items: [] }, headers: new Headers() });
+    });
+
+    const wrapperDisabled = mount(TenantsManagementView);
+    await flushPromises();
+
+    expect(wrapperDisabled.find('.badge-status').text()).toBe('DESACTIVADO');
+    expect(wrapperDisabled.find('#btn-trigger-beacon').attributes('disabled')).toBeDefined();
+    expect(wrapperDisabled.find('.beacon-delivery-status').text()).toContain('Desactivado');
+
+    // Escenario activo pero el disparo remoto falla (offline_skipped) -> banner de error, nunca éxito falso
+    vi.restoreAllMocks();
+    vi.spyOn(http, 'get').mockImplementation((url: string) => {
+      if (url.includes('/api/v1/system/telemetry-beacon/status')) {
+        return Promise.resolve({
+          status: 200,
+          data: {
+            enabled: true,
+            instance_id: 'abc123',
+            last_sent_at: null,
+            last_status: 'offline_skipped',
+            fleet_bucket: '1-10',
+            router_count: 2,
+          },
+          headers: new Headers(),
+        });
+      }
+      return Promise.resolve({ status: 200, data: { items: [] }, headers: new Headers() });
+    });
+    vi.spyOn(http, 'post').mockResolvedValue({
+      status: 200,
+      data: {
+        enabled: true,
+        delivered: false,
+        instance_id: 'abc123',
+        last_sent_at: null,
+        last_status: 'offline_skipped',
+        fleet_bucket: '1-10',
+        router_count: 2,
+      },
+      headers: new Headers(),
+    });
+
+    const wrapperOffline = mount(TenantsManagementView);
+    await flushPromises();
+    await wrapperOffline.find('#btn-trigger-beacon').trigger('click');
+    await flushPromises();
+
+    expect(wrapperOffline.find('.banner--success').exists()).toBe(false);
+    expect(wrapperOffline.find('.banner--error').text()).toContain('No se pudo contactar');
   });
 
   it('permite editar los datos y cuotas de una organización existente vía PATCH /api/v1/tenants/:id (Hito 28.11)', async () => {

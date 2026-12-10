@@ -118,12 +118,12 @@ async def test_get_telemetry_beacon_status_with_and_without_state() -> None:
         assert status["fleet_bucket"] == "1-10"
         assert status["router_count"] == 7
 
-    # Con datos previos
+    # Con datos previos (incluso si KeyDB tiene un fleet_bucket obsoleto, se recalcula desde router_count real)
     mock_redis.hgetall.return_value = {
         "instance_id": "custom_instance_id",
         "last_sent_at": "2026-11-01T12:00:00Z",
         "last_status": "http_202",
-        "fleet_bucket": "11-50",
+        "fleet_bucket": "0",
     }
     with (
         patch("src.workers.telemetry_beacon_worker.get_redis_client", return_value=mock_redis),
@@ -136,6 +136,58 @@ async def test_get_telemetry_beacon_status_with_and_without_state() -> None:
         assert status["last_status"] == "http_202"
         assert status["fleet_bucket"] == "11-50"
         assert status["router_count"] == 15
+
+
+@pytest.mark.asyncio
+async def test_resolve_persistent_instance_id_prefers_pg_cluster_and_survives_keydb_restart() -> None:
+    """Certifica que instance_id se derive de pg_control_system() y sobreviva reinicios de KeyDB volátil."""
+    from src.workers.telemetry_beacon_worker import _resolve_persistent_instance_id
+
+    mock_session = AsyncMock()
+    mock_res = MagicMock()
+    mock_res.scalar.return_value = "7412345678901234567"
+    mock_session.execute = AsyncMock(return_value=mock_res)
+
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_cm.__aexit__ = AsyncMock(return_value=None)
+
+    mock_redis_empty = AsyncMock()
+    mock_redis_empty.hgetall.return_value = {}
+    mock_redis_empty.get.return_value = None
+
+    with (
+        patch("src.workers.telemetry_beacon_worker.async_session_maker", return_value=mock_cm),
+        patch("src.workers.telemetry_beacon_worker.get_redis_client", return_value=mock_redis_empty),
+    ):
+        id_before_restart = await _resolve_persistent_instance_id()
+        id_after_restart = await _resolve_persistent_instance_id()
+
+    expected = compute_anonymous_instance_id("pg-cluster:7412345678901234567")
+    assert id_before_restart == expected
+    assert id_after_restart == expected
+    mock_redis_empty.set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resolve_persistent_instance_id_keydb_fallback_uses_atomic_nx() -> None:
+    """Certifica que el fallback de KeyDB use set(..., nx=True) para evitar carreras en arranque en frío."""
+    from src.workers.telemetry_beacon_worker import _resolve_persistent_instance_id
+
+    mock_redis = AsyncMock()
+    mock_redis.hgetall.return_value = {}
+    mock_redis.get.side_effect = [None, "winning-uuid-from-sibling"]
+
+    with (
+        patch("src.workers.telemetry_beacon_worker.async_session_maker", side_effect=RuntimeError("PG offline")),
+        patch("src.workers.telemetry_beacon_worker.get_redis_client", return_value=mock_redis),
+    ):
+        resolved = await _resolve_persistent_instance_id()
+
+    assert resolved == compute_anonymous_instance_id("winning-uuid-from-sibling")
+    assert mock_redis.set.await_count == 1
+    assert mock_redis.set.await_args is not None
+    assert mock_redis.set.await_args.kwargs.get("nx") is True
 
 
 @pytest.mark.asyncio
@@ -195,17 +247,49 @@ async def test_send_telemetry_heartbeat_once_waf_403_fallback_to_get() -> None:
 
 @pytest.mark.asyncio
 async def test_send_telemetry_heartbeat_once_network_error_fail_silent() -> None:
-    """Certifica que un fallo de red o timeout sea fail-silent y marque offline_skipped."""
+    """Certifica que un fallo de red o timeout sea fail-silent, marque delivered=False y no sobrescriba last_sent_at."""
     with (
         patch.object(settings, "ROSGRID_TELEMETRY_BEACON_ENABLED", True),
+        patch("src.workers.telemetry_beacon_worker.is_safe_outbound_url_async", AsyncMock(return_value=True)),
         patch("httpx.AsyncClient.post", side_effect=Exception("Connect timeout")),
         patch("src.workers.telemetry_beacon_worker._persist_beacon_state", new_callable=AsyncMock) as mock_persist,
     ):
         res = await send_telemetry_heartbeat_once(router_count=5)
         assert res["enabled"] is True
+        assert res["delivered"] is False
         assert res["last_status"] == "offline_skipped"
+        assert res["last_sent_at"] is None
+        assert res["last_heartbeat_at"] is None
+        assert res["last_attempt_at"] is not None
         assert res["fleet_bucket"] == "1-10"
         mock_persist.assert_awaited_once()
+        assert mock_persist.await_args is not None
+        assert mock_persist.await_args.args[1] is None
+
+
+@pytest.mark.asyncio
+async def test_send_telemetry_heartbeat_once_remote_http_error_marks_undelivered() -> None:
+    """Certifica que HTTP 403/500 del receptor remoto no se registre como entrega exitosa ni sobrescriba last_sent_at."""
+    mock_post_resp = MagicMock()
+    mock_post_resp.status_code = 500
+    mock_redis = AsyncMock()
+
+    with (
+        patch.object(settings, "ROSGRID_TELEMETRY_BEACON_ENABLED", True),
+        patch("src.workers.telemetry_beacon_worker.is_safe_outbound_url_async", AsyncMock(return_value=True)),
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_post_resp),
+        patch("src.workers.telemetry_beacon_worker.get_redis_client", return_value=mock_redis),
+    ):
+        res = await send_telemetry_heartbeat_once(router_count=5)
+        assert res["delivered"] is False
+        assert res["last_status"] == "http_500"
+        assert res["last_sent_at"] is None
+        assert mock_redis.hset.await_count == 1
+        assert mock_redis.hset.await_args is not None
+        mapping = mock_redis.hset.await_args.kwargs["mapping"]
+        assert "last_sent_at" not in mapping
+        assert mapping["last_status"] == "http_500"
+        assert "last_attempt_at" in mapping
 
 
 @pytest.mark.asyncio

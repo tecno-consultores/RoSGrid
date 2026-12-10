@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from src.core.config import settings
 from src.core.ssrf import is_safe_outbound_url_async
@@ -66,27 +66,33 @@ async def _count_active_routers_safe() -> int:
         return 0
 
 
+type _RedisScalar = bytes | bytearray | memoryview[int] | str | int | float
+
+
 async def _persist_beacon_state(
     instance_id: str,
-    now_iso: str,
+    now_iso: str | None,
     status_str: str,
     fleet_bucket: str = "0",
     router_count: int = 0,
+    attempt_iso: str | None = None,
 ) -> None:
-    """Guarda el último estado del latido en KeyDB sin fallar si KeyDB está mockeado (CC = 2)."""
+    """Guarda el estado del latido en KeyDB sin sobrescribir last_sent_at ante fallos (CC = 4)."""
     try:
         redis = get_redis_client()
-        await redis.hset(
-            BEACON_STATE_KEY,
-            mapping={
-                "instance_id": instance_id,
-                "last_sent_at": now_iso,
-                "last_status": status_str,
-                "fleet_bucket": fleet_bucket,
-                "router_count": str(router_count),
-                "beacon_url": settings.ROSGRID_TELEMETRY_BEACON_URL,
-            },
-        )
+        mapping: dict[_RedisScalar, _RedisScalar] = {
+            "instance_id": instance_id,
+            "last_status": status_str,
+            "fleet_bucket": fleet_bucket,
+            "router_count": str(router_count),
+            "beacon_url": settings.ROSGRID_TELEMETRY_BEACON_URL,
+        }
+        if now_iso:
+            mapping["last_sent_at"] = now_iso
+        effective_attempt = attempt_iso or now_iso
+        if effective_attempt:
+            mapping["last_attempt_at"] = effective_attempt
+        await redis.hset(BEACON_STATE_KEY, mapping=mapping)
     except Exception as exc:
         logger.debug("Persistencia de beacon en KeyDB omitida: %s", exc)
 
@@ -98,45 +104,84 @@ def _decode_redis_str(val: Any, default: str | None = None) -> str | None:
     return val.decode() if isinstance(val, bytes) else str(val)
 
 
+def _read_hash_field(raw_state: dict[Any, Any], key: str, default: str | None = None) -> str | None:
+    """Lee una clave de hash KeyDB soportando str o bytes (CC = 2)."""
+    val = raw_state.get(key)
+    if val is None:
+        val = raw_state.get(key.encode("utf-8"))
+    return _decode_redis_str(val, default)
+
+
+async def _read_pg_cluster_identifier_safe() -> str | None:
+    """Lee system_identifier inmutable de PostgreSQL 17 para semilla persistente del beacon (CC = 4)."""
+    try:
+        async with async_session_maker() as session:
+            res = await session.execute(text("SELECT system_identifier::text FROM pg_control_system()"))
+            raw_id = res.scalar()
+            clean_id = str(raw_id).strip() if raw_id is not None else ""
+            return f"pg-cluster:{clean_id}" if clean_id else None
+    except Exception as exc:
+        logger.debug("Semilla PostgreSQL de beacon no disponible; usando fallback KeyDB: %s", exc)
+        return None
+
+
+async def _read_cached_instance_id_from_keydb(redis: Any) -> str | None:
+    """Lee instance_id ya almacenado en el estado de KeyDB (CC = 2)."""
+    raw_state = await redis.hgetall(BEACON_STATE_KEY)
+    if not isinstance(raw_state, dict):
+        return None
+    return _read_hash_field(raw_state, "instance_id")
+
+
+async def _resolve_keydb_uuid_seed(redis: Any) -> str:
+    """Obtiene o crea atómicamente (NX) un UUID de respaldo en KeyDB (CC = 3)."""
+    seed = _decode_redis_str(await redis.get(BEACON_INSTANCE_UUID_KEY))
+    if seed:
+        return seed
+    candidate = str(uuid.uuid4())
+    await redis.set(BEACON_INSTANCE_UUID_KEY, candidate, nx=True)
+    return _decode_redis_str(await redis.get(BEACON_INSTANCE_UUID_KEY)) or candidate
+
+
 async def _resolve_persistent_instance_id() -> str:
-    """Resuelve un UUID persistido en KeyDB para derivar instance_id anónimo (nunca desde JWT_SECRET_KEY)."""
+    """Resuelve instance_id anónimo estable (PostgreSQL system_identifier -> KeyDB NX -> efímero) (CC = 4)."""
+    pg_seed = await _read_pg_cluster_identifier_safe()
+    if pg_seed:
+        return compute_anonymous_instance_id(pg_seed)
     try:
         redis = get_redis_client()
-        raw_state = await redis.hgetall(BEACON_STATE_KEY)
-        if isinstance(raw_state, dict):
-            existing_id = _decode_redis_str(raw_state.get("instance_id") or raw_state.get(b"instance_id"))
-            if existing_id:
-                return existing_id
-        seed = _decode_redis_str(await redis.get(BEACON_INSTANCE_UUID_KEY))
-        if not seed:
-            seed = str(uuid.uuid4())
-            await redis.set(BEACON_INSTANCE_UUID_KEY, seed)
+        existing_id = await _read_cached_instance_id_from_keydb(redis)
+        if existing_id:
+            return existing_id
+        seed = await _resolve_keydb_uuid_seed(redis)
         return compute_anonymous_instance_id(seed)
     except Exception as exc:
         logger.debug("Resolviendo instance_id efímero sin KeyDB: %s", exc)
         return compute_anonymous_instance_id(_FALLBACK_EPHEMERAL_UUID)
 
 
-async def get_telemetry_beacon_status() -> dict[str, Any]:
-    """Obtiene el estado actual del latido de telemetría para diagnósticos locales (CC = 4)."""
-    instance_id = await _resolve_persistent_instance_id()
-    last_sent_at: str | None = None
-    last_status = "untriggered"
-    fleet_bucket: str | None = None
-    router_count = await _count_active_routers_safe()
-
+async def _read_beacon_state_snapshot(default_instance_id: str) -> tuple[str, str | None, str | None, str]:
+    """Lee el snapshot de estado del beacon desde KeyDB en modo fail-silent (CC = 4)."""
     try:
         redis = get_redis_client()
         raw_state = await redis.hgetall(BEACON_STATE_KEY)
-        if isinstance(raw_state, dict) and raw_state:
-            instance_id = _decode_redis_str(raw_state.get("instance_id"), instance_id) or instance_id
-            last_sent_at = _decode_redis_str(raw_state.get("last_sent_at"), None)
-            last_status = _decode_redis_str(raw_state.get("last_status"), "untriggered") or "untriggered"
-            fleet_bucket = _decode_redis_str(raw_state.get("fleet_bucket"), None)
+        if not isinstance(raw_state, dict) or not raw_state:
+            return default_instance_id, None, None, "untriggered"
+        instance_id = _read_hash_field(raw_state, "instance_id", default_instance_id) or default_instance_id
+        last_sent_at = _read_hash_field(raw_state, "last_sent_at", None)
+        last_attempt_at = _read_hash_field(raw_state, "last_attempt_at", last_sent_at)
+        last_status = _read_hash_field(raw_state, "last_status", "untriggered") or "untriggered"
+        return instance_id, last_sent_at, last_attempt_at, last_status
     except Exception as exc:
         logger.debug("Lectura de estado de beacon en KeyDB omitida: %s", exc)
+        return default_instance_id, None, None, "untriggered"
 
-    resolved_bucket = fleet_bucket or resolve_fleet_bucket(router_count)
+
+async def get_telemetry_beacon_status() -> dict[str, Any]:
+    """Obtiene el estado actual del latido de telemetría para diagnósticos locales (CC = 1)."""
+    default_instance_id = await _resolve_persistent_instance_id()
+    router_count = await _count_active_routers_safe()
+    instance_id, last_sent_at, last_attempt_at, last_status = await _read_beacon_state_snapshot(default_instance_id)
     return {
         "enabled": settings.ROSGRID_TELEMETRY_BEACON_ENABLED,
         "instance_id": instance_id,
@@ -144,8 +189,9 @@ async def get_telemetry_beacon_status() -> dict[str, Any]:
         "interval_seconds": settings.ROSGRID_TELEMETRY_BEACON_INTERVAL_SECONDS,
         "last_sent_at": last_sent_at,
         "last_heartbeat_at": last_sent_at,
+        "last_attempt_at": last_attempt_at,
         "last_status": last_status,
-        "fleet_bucket": resolved_bucket,
+        "fleet_bucket": resolve_fleet_bucket(router_count),
         "router_count": router_count,
     }
 
@@ -160,6 +206,19 @@ async def _dispatch_beacon_http(payload: dict[str, Any]) -> int:
             query_params = {k: str(v) for k, v in payload.items()}
             resp = await client.get(settings.ROSGRID_TELEMETRY_BEACON_URL, params=query_params)
         return int(resp.status_code)
+
+
+async def _execute_beacon_dispatch(payload: dict[str, Any]) -> tuple[str, bool]:
+    """Despacha el latido en modo fail-silent y retorna (status_str, delivered) (CC = 3)."""
+    try:
+        code = await _dispatch_beacon_http(payload)
+        is_delivered = 200 <= code < 300
+        if not is_delivered:
+            logger.warning("Telemetry beacon rechazado por el receptor remoto (HTTP %d).", code)
+        return f"http_{code}", is_delivered
+    except Exception as exc:
+        logger.debug("Telemetry beacon fail-silent: %s", exc)
+        return "offline_skipped", False
 
 
 async def send_telemetry_heartbeat_once(router_count: int | None = None) -> dict[str, Any]:
@@ -181,32 +240,31 @@ async def send_telemetry_heartbeat_once(router_count: int | None = None) -> dict
     if not settings.ROSGRID_TELEMETRY_BEACON_ENABLED:
         return {
             "enabled": False,
+            "delivered": False,
             "instance_id": instance_id,
             "last_status": "disabled",
             "fleet_bucket": payload["fleet_bucket"],
             "router_count": router_count,
         }
 
-    status_str = "sent"
-    try:
-        code = await _dispatch_beacon_http(payload)
-        status_str = f"http_{code}"
-    except Exception as exc:
-        logger.debug("Telemetry beacon fail-silent: %s", exc)
-        status_str = "offline_skipped"
+    status_str, is_delivered = await _execute_beacon_dispatch(payload)
+    delivered_at = now_iso if is_delivered else None
 
     await _persist_beacon_state(
         instance_id,
-        now_iso,
+        delivered_at,
         status_str,
         fleet_bucket=str(payload["fleet_bucket"]),
         router_count=router_count,
+        attempt_iso=now_iso,
     )
     return {
         "enabled": True,
+        "delivered": is_delivered,
         "instance_id": instance_id,
-        "last_sent_at": now_iso,
-        "last_heartbeat_at": now_iso,
+        "last_sent_at": delivered_at,
+        "last_heartbeat_at": delivered_at,
+        "last_attempt_at": now_iso,
         "last_status": status_str,
         "fleet_bucket": payload["fleet_bucket"],
         "router_count": router_count,
