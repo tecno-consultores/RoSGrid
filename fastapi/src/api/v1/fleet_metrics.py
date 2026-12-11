@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import is_dev_environment, settings
-from src.db.session import get_tenant_db_session
+from src.db.session import get_db_session
 from src.models.core import Tenant, TenantStatusEnum
 from src.models.inventory import Router
 from src.redis_layer.client import get_redis_client
@@ -292,8 +292,8 @@ def _append_router_metrics(
 
 @router.get("", response_class=Response)
 async def get_prometheus_fleet_metrics(
-    db: AsyncSession = Depends(get_tenant_db_session),
     _auth: None = Depends(_validate_scrape_auth),
+    db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Exportador dinámico de telemetría de flota en formato estándar Prometheus (cero persistencia en Postgres)."""
     if isinstance(db, AsyncSession):

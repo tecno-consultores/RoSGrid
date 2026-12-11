@@ -224,6 +224,13 @@ def _download_rsc_via_ftp_sync(
     use_ssl: bool,
     expected_fp: str | None,
 ) -> str:
+    from src.core.config import settings
+
+    if not use_ssl and str(getattr(settings, "ROSGRID_ENV", "")).strip().lower() == "production":
+        raise RouterExportError(
+            "FTP en texto claro está prohibido en producción; utilice FTPS con verificación TOFU (REQ-004).",
+            status_code=400,
+        )
     buf = io.BytesIO()
     ftp_tls: ftplib.FTP_TLS | None = None
     if use_ssl:
@@ -234,9 +241,12 @@ def _download_rsc_via_ftp_sync(
         ftp = ftplib.FTP()  # nosec B321
     try:
         ftp.connect(host=host, port=port, timeout=15.0)
+        if ftp_tls is not None:
+            if hasattr(ftp_tls, "auth"):
+                ftp_tls.auth()
+            _verify_ftps_peer_fingerprint(ftp_tls, expected_fp)
         ftp.login(user=username, passwd=password)
         if ftp_tls is not None and hasattr(ftp_tls, "prot_p"):
-            _verify_ftps_peer_fingerprint(ftp_tls, expected_fp)
             ftp_tls.prot_p()
         ftp.retrbinary(f"RETR {remote_name}", buf.write)
         return buf.getvalue().decode("utf-8", errors="replace")
@@ -453,11 +463,13 @@ async def _write_rsc_audit_on_session(
     router_display_name: str | None,
     error_message: str,
 ) -> None:
+    from src.models.core import SystemRoleEnum
+
     await write_audit_log(
         session=session,
         tenant_id=tenant_id,
         actor_username=safe_actor,
-        actor_role="SYSTEM",
+        actor_role=SystemRoleEnum.SERVICE_ACCOUNT.value,
         actor_ip="127.0.0.1",
         event_category="BACKUP_EXPORT",
         event_action=event_action,
@@ -493,15 +505,16 @@ async def _emit_rsc_worm_event(
                 db, eff_tid, safe_actor, event_action, safe_rid, router_display_name, error_message
             )
             return
-        from src.db.session import async_session_maker
+        from src.db.session import async_session_maker, set_tenant_context
 
         async with async_session_maker() as session:
+            await set_tenant_context(session, eff_tid, is_superadmin=False)
             await _write_rsc_audit_on_session(
                 session, eff_tid, safe_actor, event_action, safe_rid, router_display_name, error_message
             )
             await session.commit()
     except Exception as audit_exc:
-        logger.debug("No se pudo persistir evento WORM en sesión para %s: %s", event_action, audit_exc)
+        logger.warning("No se pudo persistir evento WORM en sesión para %s: %s", event_action, audit_exc)
 
 
 async def _try_fallback_rsc_export(

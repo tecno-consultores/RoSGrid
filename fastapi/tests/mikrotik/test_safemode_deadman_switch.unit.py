@@ -357,7 +357,7 @@ def test_safemode_anti_injection_escaping_and_single_execution_scheduler() -> No
         action="create",
         before_state={"name": 'vlan1"]$[/quit]'},
     )
-    assert r'name="vlan1\"\]\$[/quit\]"' in cmd_create_injected
+    assert r'name="vlan1\"\]\$\[/quit\]"' in cmd_create_injected
 
     sched = build_scheduler_payload(
         job_name="rosgrid-sm-once",

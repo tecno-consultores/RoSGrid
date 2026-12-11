@@ -6,6 +6,7 @@ import logging
 import secrets
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import jwt
@@ -15,6 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import (
+    _load_role_and_user_overrides,
     commit_or_handle_integrity,
     flush_or_handle_integrity,
     get_client_ip,
@@ -34,8 +36,9 @@ from src.core.crypto import (
     verify_password_async,
 )
 from src.db.session import get_db_session, set_tenant_context
-from src.models.core import SystemRoleEnum, Tenant, User, UserRouterPermission
-from src.rbac.policy_matrix import POLICY_MATRIX
+from src.models.core import SystemRoleEnum, SystemRuntimeSetting, Tenant, User, UserRouterPermission
+from src.rbac.checker import evaluate_role_permission
+from src.rbac.policy_matrix import DENY, POLICY_MATRIX
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import kill_all_user_sessions
 from src.schemas.users import (
@@ -823,18 +826,36 @@ async def toggle_registration(
     claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL, SystemRoleEnum.TENANT_ADMIN)),
     db: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """Habilita o deshabilita el auto-registro público de usuarios en la plataforma."""
+    """Habilita o deshabilita el auto-registro público persistiendo en PG17 y caché L2 KeyDB (REQ-005)."""
     redis = get_redis_client()
     val = "true" if body.enabled else "false"
     is_sa = claims.get("rol") == SystemRoleEnum.SUPERADMIN_GLOBAL.value
     tenant_id = uuid.UUID(str(claims["tid"]))
-    if is_sa:
-        await redis.set("rg:config:public_registration_enabled", val)
-    else:
-        await redis.set(f"rg:{tenant_id}:config:public_registration_enabled", val)
     if db is not None and hasattr(db, "add") and hasattr(db, "commit"):
         if hasattr(db, "execute"):
             await set_tenant_context(db, tenant_id, is_superadmin=is_sa)
+        if isinstance(db, AsyncSession):
+            if is_sa:
+                setting_row = (
+                    await db.execute(
+                        select(SystemRuntimeSetting).where(SystemRuntimeSetting.key == "public_registration_enabled")
+                    )
+                ).scalar_one_or_none()
+                if setting_row is None:
+                    db.add(
+                        SystemRuntimeSetting(
+                            key="public_registration_enabled",
+                            value_json={"enabled": body.enabled},
+                            updated_at=datetime.now(UTC),
+                        )
+                    )
+                else:
+                    setting_row.value_json = {"enabled": body.enabled}
+                    setting_row.updated_at = datetime.now(UTC)
+            else:
+                tenant_row = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+                if tenant_row is not None:
+                    tenant_row.public_registration_enabled = body.enabled
         await write_audit_log(
             session=db,
             tenant_id=tenant_id,
@@ -848,6 +869,13 @@ async def toggle_registration(
             status_code=200,
         )
         await db.commit()
+    try:
+        if is_sa:
+            await redis.set("rg:config:public_registration_enabled", val, ex=86400)
+        else:
+            await redis.set(f"rg:{tenant_id}:config:public_registration_enabled", val, ex=86400)
+    except Exception as exc:
+        logger.warning("No se pudo actualizar caché L2 KeyDB de public_registration_enabled: %s", exc)
     return {"registration_enabled": body.enabled}
 
 
@@ -1193,6 +1221,33 @@ def _normalize_flag_override_value(raw_val: str | bool | None) -> str | None:
     return upper if upper in ("ALLOW", "MAKER_CHECKER", "READ_ONLY", "DENY") else None
 
 
+def _enforce_no_flag_privilege_escalation(
+    *,
+    actor_role: SystemRoleEnum,
+    actor_overrides: dict[str, str] | None,
+    incoming: dict[str, str | bool | None],
+) -> None:
+    """Bloquea escalación de privilegios en feature_flags_override (REQ-001 / CONS-06)."""
+    if actor_role == SystemRoleEnum.SUPERADMIN_GLOBAL:
+        return
+    for key, raw_val in incoming.items():
+        if key == "TENANT_MANAGEMENT":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo SUPERADMIN_GLOBAL puede asignar o modificar la acción TENANT_MANAGEMENT.",
+            )
+        if raw_val is None:
+            continue
+        norm = _normalize_flag_override_value(raw_val)
+        if norm is not None and norm != DENY:
+            actor_decision = evaluate_role_permission(actor_role, key, overrides=actor_overrides or None)
+            if actor_decision == DENY:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"No autorizado para otorgar la acción '{key}' que tu rol no posee.",
+                )
+
+
 def _sanitize_user_flag_overrides(
     existing: dict[str, str], incoming: dict[str, str | bool | None], valid_keys: set[str]
 ) -> dict[str, str]:
@@ -1293,6 +1348,20 @@ async def update_user_feature_flags(
     valid_keys = {action["key"] for action in ACTIONS_METADATA}
     old_overrides = dict(target_user.feature_flags_override or {})
     new_overrides = _sanitize_user_flag_overrides(old_overrides, body.feature_flags_override, valid_keys)
+    actor_role_enum = SystemRoleEnum(str(claims["rol"]))
+    actor_overrides: dict[str, str] = {}
+    if not is_sa:
+        actor_overrides = await _load_role_and_user_overrides(
+            str(tenant_id),
+            str(claims["sub"]),
+            actor_role_enum.value,
+            fail_closed=True,
+        )
+    _enforce_no_flag_privilege_escalation(
+        actor_role=actor_role_enum,
+        actor_overrides=actor_overrides,
+        incoming=body.feature_flags_override,
+    )
 
     target_user.feature_flags_override = new_overrides
 

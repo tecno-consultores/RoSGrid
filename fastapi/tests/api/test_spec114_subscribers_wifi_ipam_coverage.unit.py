@@ -1944,5 +1944,6 @@ async def test_auth_governor_and_syslog_collector_missing_branches() -> None:
         patch("asyncio.get_running_loop", return_value=fake_loop),
         patch("asyncio.sleep", AsyncMock(side_effect=[None, asyncio.CancelledError()])),
     ):
-        await syslog_collector_worker_loop()
+        with pytest.raises(asyncio.CancelledError):
+            await syslog_collector_worker_loop()
     fake_transport.close.assert_called_once()

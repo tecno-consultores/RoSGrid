@@ -52,22 +52,53 @@ WORKER_HEARTBEAT_REDIS_KEY = "rg:system:worker_heartbeat"
 _MAX_MANDATORY_WORKER_RESTARTS = 5
 _HEALTHY_FAILURE_RESET_SECONDS = 300.0
 OPTIONAL_WORKERS: frozenset[str] = frozenset({"WorkerHeartbeat", "TelemetryBeaconWorker", "VersionCheckWorker"})
+_WORKER_HEALTH_STATE: dict[str, dict[str, Any]] = {}
+
+
+def record_worker_cycle_health(
+    worker_name: str,
+    *,
+    ok: bool,
+    error: str | None = None,
+    now_monotonic: float | None = None,
+) -> None:
+    """Registra el resultado del último ciclo por worker obligatorio para supervisión real (REQ-010)."""
+    now = now_monotonic if now_monotonic is not None else time.monotonic()
+    state = _WORKER_HEALTH_STATE.setdefault(
+        worker_name,
+        {"last_ok_at": now, "consecutive_errors": 0, "last_error": None, "unexpected_exits": 0},
+    )
+    if ok:
+        state["last_ok_at"] = now
+        state["consecutive_errors"] = 0
+        state["last_error"] = None
+    else:
+        state["consecutive_errors"] = int(state.get("consecutive_errors", 0)) + 1
+        state["last_error"] = error
+
+
+def get_worker_health_snapshot() -> dict[str, dict[str, Any]]:
+    """Devuelve una copia del estado de salud acumulado por worker (REQ-010)."""
+    return {k: dict(v) for k, v in _WORKER_HEALTH_STATE.items()}
 
 
 def _is_sibling_worker_failed(task: asyncio.Task[Any]) -> bool:
-    """Determina si una tarea hermana cayó inesperadamente o falló con excepción (CC <= 4)."""
+    """Determina si un worker obligatorio cayó; aísla excepciones de OPTIONAL_WORKERS (REQ-010)."""
     if not task.done() or task.cancelled():
         return False
-    if task.exception() is not None:
-        return True
-    return task.get_name() not in OPTIONAL_WORKERS
+    if task.get_name() in OPTIONAL_WORKERS:
+        return False
+    return True
 
 
 def _has_failed_sibling(sibling_tasks: list[asyncio.Task[Any]] | None) -> bool:
-    """Evalúa si alguna tarea hermana reporta estado fallido (CC <= 3)."""
-    if not sibling_tasks:
-        return False
-    return any(_is_sibling_worker_failed(t) for t in sibling_tasks)
+    """Evalúa si alguna tarea hermana obligatoria cayó o superó la racha máxima de errores (REQ-010)."""
+    if sibling_tasks and any(_is_sibling_worker_failed(t) for t in sibling_tasks):
+        return True
+    for w_name, st in _WORKER_HEALTH_STATE.items():
+        if w_name not in OPTIONAL_WORKERS and int(st.get("consecutive_errors", 0)) >= _MAX_MANDATORY_WORKER_RESTARTS:
+            return True
+    return False
 
 
 def _write_heartbeat_tick() -> None:
@@ -106,19 +137,46 @@ async def _supervise_mandatory_worker(
     worker_factory: Callable[[], Coroutine[Any, Any, None]],
     stop_event: asyncio.Event,
 ) -> None:
-    """Supervisa un worker obligatorio reiniciándolo con backoff o deteniendo el runner tras fallos reiterados."""
+    """Supervisa un worker obligatorio contando excepciones y salidas limpias inesperadas (REQ-010)."""
     failures = 0
+    _WORKER_HEALTH_STATE[name] = {
+        "last_ok_at": 0.0,
+        "consecutive_errors": 0,
+        "last_error": None,
+        "unexpected_exits": 0,
+    }
     while not stop_event.is_set():
         started_at = time.monotonic()
         try:
             await worker_factory()
-            failures = _reset_failures_if_healthy(failures, started_at)
-            if await _wait_backoff_or_stop(stop_event, 0.5):
+            if stop_event.is_set():
+                break
+            failures = _reset_failures_if_healthy(failures, started_at) + 1
+            st = _WORKER_HEALTH_STATE[name]
+            st["unexpected_exits"] = int(st.get("unexpected_exits", 0)) + 1
+            st["consecutive_errors"] = failures
+            st["last_error"] = "unexpected_clean_exit"
+            logger.error(
+                "Worker obligatorio %s finalizó inesperadamente sin excepción (%d/%d).",
+                name,
+                failures,
+                _MAX_MANDATORY_WORKER_RESTARTS,
+            )
+            if failures >= _MAX_MANDATORY_WORKER_RESTARTS:
+                logger.critical(
+                    "Worker %s agotó reintentos tras salidas limpias inesperadas; iniciando parada controlada.",
+                    name,
+                )
+                stop_event.set()
+                break
+            backoff = min(float(2 ** (failures - 1)), 30.0)
+            if await _wait_backoff_or_stop(stop_event, backoff):
                 break
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             failures = _reset_failures_if_healthy(failures, started_at) + 1
+            record_worker_cycle_health(name, ok=False, error=f"{type(exc).__name__}: {exc}", now_monotonic=started_at)
             logger.error("Worker obligatorio %s falló (%d/%d): %s", name, failures, _MAX_MANDATORY_WORKER_RESTARTS, exc)
             if failures >= _MAX_MANDATORY_WORKER_RESTARTS:
                 logger.critical("Worker %s agotó reintentos; iniciando parada controlada.", name)

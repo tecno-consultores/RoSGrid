@@ -13,7 +13,7 @@
 | Hito | Dominio / Módulo Principal | Especificaciones Guía | Estado | Progreso |
 | :--- | :--- | :--- | :---: | :---: |
 | **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Plan Maestro Olas 1–4 (`v1.3.0`) | `Specs 79–118` | 🚧 En Progreso | `99%` |
-| **Hito 32** | Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+) | `SPEC-OLA0-HARDENING-RLS-QA` | ⏳ Pendiente | `0%` |
+| **Hito 32** | Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+) | `SPEC-OLA0-HARDENING-RLS-QA` | 🚧 En Progreso | `20%` |
 
 ---
 
@@ -240,12 +240,12 @@
 
 ---
 
-## ⏳ Hito 32: Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+)
+## 🚧 Hito 32: Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+)
 
 > **Especificación Guía:** [`docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md`](docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md)  
 > **Informe Base:** [`docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md`](docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md)
 
-- [ ] **32.1 Ola 0A — Contención de Críticas de Seguridad, Concurrencia y Persistencia (`REQ-001`–`REQ-008`, `REQ-010`):** Escalación `TENANT_ADMIN` (`CONS-06`), retiro de `/webfig/system/scripts*` (`CONS-24`), inyección CLI Safe Mode (`CONS-03`), pool MikroTik `in_flight` + TOFU fail-closed HTTPS/FTPS + bloqueo `http://`/FTP prod (`CONS-01`), migración `0023` (4 estados duraderos en PG17 + `pending_password_*` en Bóveda + RLS 27/27 en `tenants`), `IdempotencyMiddleware` con validación KeyDB y lock `>=210s` (`CONS-20`), retiro de decodificación JWT en `db/session.py` (`CONS-09`), truncado Syslog `<=2 KB` y supervisión real en `runner.py` (`CONS-14`/`CONS-22`).
+- [x] **32.1 Ola 0A — Contención de Críticas de Seguridad, Concurrencia y Persistencia (`REQ-001`–`REQ-008`, `REQ-010`):** Escalación `TENANT_ADMIN` (`CONS-06`), retiro de `/webfig/system/scripts*` (`CONS-24`), inyección CLI Safe Mode (`CONS-03`), pool MikroTik `in_flight` + TOFU fail-closed HTTPS/FTPS + bloqueo `http://`/FTP prod (`CONS-01`), migración `0023` (4 estados duraderos en PG17 + `pending_password_*` en Bóveda + RLS 27/27 en `tenants`), `IdempotencyMiddleware` con validación KeyDB y lock `>=210s` (`CONS-20`), retiro de decodificación JWT en `db/session.py` (`CONS-09`), truncado Syslog `<=2 KB` y supervisión real en `runner.py` (`CONS-14`/`CONS-22`).
 - [ ] **32.2 Ola 0B — Blindaje PG17 `rosgrid_runtime`, `X-Forwarded-For`, Pruebas Reales Sin Mocks y CI (`REQ-009`, `REQ-011`–`REQ-014`):** Rol runtime `LOGIN NOSUPERUSER NOBYPASSRLS` en Compose/CI + `deps.py:189`/`webfig_common.py:279`/`rsc_export.py`, `X-Forwarded-For` borde directo en Nginx/FastAPI (`CONS-17`), reescritura real de los 12/14 tests trimodales (`CONS-08`), parche centralizado `_redis_client` (`CONS-13`), pruebas de integración sin mocks (RLS 27/27, flush KeyDB, crash Bóveda, `SEC-16` HTTP, Syslog UDP `5514`, XFF), `@axe-core/playwright` en 3 viewports + 3 temas sobre stack real (`CONS-07`), `api_test.feature` en PR, smoke `rosgrid-worker` en `01-backend-qa.yml`, BATS `15-rosgrid-csp.envsh` y workflow Nightly para `ui_business_flow.feature` (`136` escenarios).
 - [ ] **32.3 Ola 1A — Seguridad Residual y Configuración Runtime (Planificada):** `/runtime-config.js` + CSP estricto (`CONS-11`/`CONS-34`), 7 env vars desconectadas + `verify_env_compose_parity.py` (`CONS-16`), Maker-Checker `/maintenance` + anti-escalación `/rbac/roles` + MCP DB refresh (`CONS-18`), SSRF IP pinning (`CONS-19`), 2FA lockout/O(1)/Step-Up (`CONS-21`), MCP oráculo/denylist/`ai-evals/` + SDK (`CONS-23`), Safe Mode honesto (`CONS-30`), `ROSGRID_ENV` fail-closed/WORM HMAC (`CONS-31`), NFKC (`CONS-32`) y cuota CSV (`CONS-33`).
 - [ ] **32.4 Ola 1B — Concurrencia, Compose QA Consolidado y Supply Chain (Planificada):** Hub WS Pub/Sub multiplexado (`CONS-10`), tuning pool PG17 + alertas/backups paralelos (`CONS-12`), 3 redes Docker + KeyDB ACL + Secrets (`CONS-14` restante, manteniendo 1 instancia KeyDB), `persist-credentials`/digests `@sha256`/Playwright `1.65+`/`build.sh`/`instalar-rosgrid.sh` (`CONS-35`), `docker-compose.qa.yml` raíz único con `profiles` retirando los 2 sub-compose + `lefthook.yml`/Screenplay (`CONS-36`/`CONS-38`), LHCI autenticado (`CONS-26`), `--cov-branch`/`mutmut`/`Stryker`/Nightly L05–L12 (`CONS-28`) y guardrails `.agents/scripts/` (`CONS-37`).

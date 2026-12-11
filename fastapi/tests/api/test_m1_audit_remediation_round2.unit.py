@@ -1580,6 +1580,7 @@ async def test_iteration4_csv_commit_nan_inf_and_production_422_anti_enumeration
 
     with (
         patch("src.api.deps.validate_and_touch_session_activity", AsyncMock(return_value=(True, None))),
+        patch("src.redis_layer.idempotency.validate_and_touch_session_activity", AsyncMock(return_value=(True, None))),
         patch("src.api.deps.cancel_session_closing", AsyncMock(return_value=None)),
         patch("src.api.deps.resolve_tenant_feature", AsyncMock(return_value=True)),
         patch.object(inventory, "_check_tenant_router_quota", AsyncMock(return_value=None)),

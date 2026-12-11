@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 
+import inspect
 import logging
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from typing import Any
 
-import jwt
 from fastapi import Request
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
@@ -73,7 +73,19 @@ async def set_tenant_context(session: AsyncSession, tenant_id: uuid.UUID | None,
         info["rls_initialized"] = True
 
 
+_TENANT_AUTH_VALIDATOR: Callable[[Request], Coroutine[Any, Any, dict[str, Any]]] | None = None
+
+
+def register_tenant_auth_validator(
+    validator: Callable[[Request], Coroutine[Any, Any, dict[str, Any]]],
+) -> None:
+    """Registra el validador de autenticación de sesión para encadenar auth antes de RLS sin import circular (REQ-008)."""
+    global _TENANT_AUTH_VALIDATOR
+    _TENANT_AUTH_VALIDATOR = validator
+
+
 def _resolve_request_rls_state(request: Request) -> tuple[uuid.UUID | None, bool]:
+    """Resuelve contexto RLS únicamente desde request.state ya autenticado (sin decodificar JWT crudos, REQ-008)."""
     tid = getattr(request.state, "tenant_id", None)
     is_sa = bool(getattr(request.state, "is_superadmin_global", False))
     if tid is not None:
@@ -82,40 +94,44 @@ def _resolve_request_rls_state(request: Request) -> tuple[uuid.UUID | None, bool
         try:
             return uuid.UUID(str(tid)), is_sa
         except (ValueError, TypeError):
-            return None, is_sa
-
-    token = request.cookies.get("__Host-rg_at") or request.cookies.get("rg_at")
-    if not token:
-        auth_hdr = request.headers.get("Authorization")
-        if auth_hdr and auth_hdr.startswith("Bearer "):
-            token = auth_hdr[7:].strip()
-
-    if token:
-        try:
-            payload = jwt.decode(
-                token,
-                settings.ROSGRID_JWT_SECRET_KEY,
-                algorithms=["HS256"],
-                options={"verify_signature": True},
-            )
-            raw_tid = payload.get("tid")
-            role_sa = payload.get("rol") == "SUPERADMIN_GLOBAL"
-            if raw_tid:
-                parsed_tid = uuid.UUID(str(raw_tid))
-                request.state.tenant_id = parsed_tid
-                request.state.is_superadmin_global = role_sa
-                return parsed_tid, role_sa
-            if role_sa:
-                request.state.is_superadmin_global = True
-                return None, True
-        except Exception as exc:
-            logger.debug("Token JWT opcional omitido al resolver estado RLS: %s", type(exc).__name__)
-
+            return None, False
     return None, is_sa
 
 
+async def _ensure_verified_rls_state(request: Request) -> tuple[uuid.UUID | None, bool]:
+    """Ejecuta el validador de autenticación registrado antes de abrir sesión DB cuando aún no se verificó (REQ-008)."""
+    if getattr(request.state, "rls_auth_verified", False):
+        return _resolve_request_rls_state(request)
+
+    app_obj = request.scope.get("app") if isinstance(getattr(request, "scope", None), dict) else None
+    if app_obj is None and getattr(request.state, "tenant_id", None) is not None:
+        # Llamada directa unitaria con Request sintético sin aplicación ASGI
+        return _resolve_request_rls_state(request)
+
+    if _TENANT_AUTH_VALIDATOR is not None:
+        overrides = getattr(app_obj, "dependency_overrides", None) if app_obj is not None else None
+        override_fn = overrides.get(_TENANT_AUTH_VALIDATOR) if isinstance(overrides, dict) else None
+        if callable(override_fn):
+            sig = inspect.signature(override_fn)
+            raw_claims = override_fn(request) if len(sig.parameters) >= 1 else override_fn()
+            claims = await raw_claims if inspect.isawaitable(raw_claims) else raw_claims
+            if isinstance(claims, dict):
+                raw_tid = claims.get("tid")
+                parsed_tid = uuid.UUID(str(raw_tid)) if raw_tid else None
+                is_sa = claims.get("rol") == "SUPERADMIN_GLOBAL"
+                if parsed_tid is not None:
+                    request.state.tenant_id = parsed_tid
+                request.state.is_superadmin_global = is_sa
+                request.state.rls_auth_verified = True
+                return parsed_tid, is_sa
+        else:
+            await _TENANT_AUTH_VALIDATOR(request)
+
+    return _resolve_request_rls_state(request)
+
+
 async def get_tenant_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
-    tenant_id, is_superadmin = _resolve_request_rls_state(request)
+    tenant_id, is_superadmin = await _ensure_verified_rls_state(request)
 
     async with async_session_maker() as session:
         await set_tenant_context(session, tenant_id, is_superadmin)

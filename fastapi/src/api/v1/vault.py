@@ -215,15 +215,19 @@ async def _rotate_on_device(
     old_pass: str,
     new_pass: str,
     previous_pass: str | None = None,
+    pending_pass: str | None = None,
 ) -> None:
     host = _extract_vault_host(r.api_base_url)
+    use_ssl = not str(r.api_base_url or "").strip().lower().startswith("http://")
     async with MikrotikRestClient(
         host=host,
         port=r.api_port,
         username=vault.api_username,
         password=old_pass,
         previous_password=previous_pass,
+        pending_password=pending_pass,
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
+        use_ssl=use_ssl,
         timeout=10.0,
     ) as client:
         await client.patch(f"/user/{vault.api_username}", json_data={"password": new_pass})
@@ -235,6 +239,7 @@ async def _rotate_on_device(
         password=new_pass,
         previous_password=old_pass,
         ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
+        use_ssl=use_ssl,
         timeout=10.0,
     ) as verify_client:
         res = await verify_client.get("/system/identity")
@@ -249,6 +254,7 @@ async def _revert_manual_rotation_on_device(
     orig_pass: str,
 ) -> bool:
     host = _extract_vault_host(r.api_base_url)
+    use_ssl = not str(r.api_base_url or "").strip().lower().startswith("http://")
     try:
         async with MikrotikRestClient(
             host=host,
@@ -257,6 +263,7 @@ async def _revert_manual_rotation_on_device(
             password=new_pass,
             previous_password=orig_pass,
             ssl_pinned_fingerprint=r.ssl_sha256_fingerprint,
+            use_ssl=use_ssl,
             timeout=10.0,
         ) as revert_client:
             await revert_client.patch(f"/user/{vault.api_username}", json_data={"password": orig_pass})
@@ -311,92 +318,147 @@ async def rotate_now(
     await _verify_admin_totp(db, tenant_id, user_id, payload.totp_code)
     await _check_router_permission(db, tenant_id, user_id, router_id, claims, require_write=True)
 
-    query = (
-        select(Router).options(selectinload(Router.vault)).where(Router.id == router_id, Router.tenant_id == tenant_id)
-    )
-    r = (await db.execute(query)).scalar_one_or_none()
-    if not r or not r.vault:
-        raise HTTPException(status_code=404, detail="Router o credenciales no encontradas")
+    from src.workers.vault_rotation_worker import acquire_vault_rotation_lock, release_vault_rotation_lock
 
-    cur_pass, prev_pass = _decrypt_vault_passwords(r.vault, tenant_id, r.id)
-    new_pass = _generate_safe_ros_password(32)
-    aad = f"{tenant_id}:{r.id}".encode()
-    new_ct, new_iv, new_tag = encrypt_aes_gcm(new_pass.encode("utf-8"), aad)
-
-    orig_current = (
-        r.vault.current_password_ciphertext,
-        r.vault.current_password_iv,
-        r.vault.current_password_tag,
-    )
-    orig_previous = (
-        r.vault.previous_password_ciphertext,
-        r.vault.previous_password_iv,
-        r.vault.previous_password_tag,
-    )
-
-    # Fase 1 anti-lockout: persistir credencial pendiente en previous_password antes de mutar RouterOS
-    r.vault.previous_password_ciphertext = new_ct
-    r.vault.previous_password_iv = new_iv
-    r.vault.previous_password_tag = new_tag
-    r.vault.last_rotation_status = "PENDING"
-    r.vault.updated_by = user_id
-    await db.commit()
+    lock_token = await acquire_vault_rotation_lock(tenant_id, router_id)
+    if not lock_token:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ya existe una rotación de bóveda en curso para este router. Intenta nuevamente en unos segundos.",
+        )
 
     try:
-        await _rotate_on_device(r, r.vault, cur_pass, new_pass, previous_pass=prev_pass)
-    except Exception:
-        reverted = await _revert_manual_rotation_on_device(r, r.vault, new_pass, cur_pass)
-        if reverted:
-            r.vault.previous_password_ciphertext = orig_previous[0]
-            r.vault.previous_password_iv = orig_previous[1]
-            r.vault.previous_password_tag = orig_previous[2]
-            r.vault.last_rotation_status = "FAILED"
-        else:
-            r.vault.previous_password_ciphertext = new_ct
-            r.vault.previous_password_iv = new_iv
-            r.vault.previous_password_tag = new_tag
-            r.vault.last_rotation_status = "ROTATION_VERIFY_FAILED"
+        query = (
+            select(Router)
+            .options(selectinload(Router.vault))
+            .where(Router.id == router_id, Router.tenant_id == tenant_id)
+        )
+        r = (await db.execute(query)).scalar_one_or_none()
+        if not r or not r.vault:
+            raise HTTPException(status_code=404, detail="Router o credenciales no encontradas")
+
+        if isinstance(db, AsyncSession):
+            locked_vault = (
+                await db.execute(
+                    select(RouterCredentialsVault)
+                    .where(
+                        RouterCredentialsVault.router_id == router_id,
+                        RouterCredentialsVault.tenant_id == tenant_id,
+                    )
+                    .with_for_update(skip_locked=True)
+                )
+            ).scalar_one_or_none()
+            if locked_vault is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="La bóveda del router está bloqueada por otra rotación concurrente.",
+                )
+
+        cur_pass, prev_pass = _decrypt_vault_passwords(r.vault, tenant_id, r.id)
+        existing_pending: str | None = None
+        if (
+            getattr(r.vault, "pending_password_ciphertext", None)
+            and getattr(r.vault, "pending_password_iv", None)
+            and getattr(r.vault, "pending_password_tag", None)
+        ):
+            try:
+                existing_pending = decrypt_aes_gcm(
+                    r.vault.pending_password_ciphertext,  # type: ignore[arg-type]
+                    r.vault.pending_password_iv,  # type: ignore[arg-type]
+                    r.vault.pending_password_tag,  # type: ignore[arg-type]
+                    f"{tenant_id}:{r.id}".encode(),
+                ).decode("utf-8")
+            except Exception:
+                existing_pending = None
+
+        new_pass = _generate_safe_ros_password(32)
+        aad = f"{tenant_id}:{r.id}".encode()
+        new_ct, new_iv, new_tag = encrypt_aes_gcm(new_pass.encode("utf-8"), aad)
+
+        orig_current = (
+            r.vault.current_password_ciphertext,
+            r.vault.current_password_iv,
+            r.vault.current_password_tag,
+        )
+
+        # Fase 1 anti-lockout (REQ-006): persistir candidato en pending_password_* sin sobrescribir previous_password_*
+        r.vault.pending_password_ciphertext = new_ct
+        r.vault.pending_password_iv = new_iv
+        r.vault.pending_password_tag = new_tag
+        r.vault.pending_rotation_started_at = datetime.now(UTC)
+        r.vault.last_rotation_status = "PENDING"
         r.vault.updated_by = user_id
         await db.commit()
-        raise
 
-    # Fase 2: promover nueva credencial a current_password y conservar original en previous_password
-    now_utc = datetime.now(UTC)
-    interval_days = r.vault.rotation_interval_days or 30
-    r.vault.previous_password_ciphertext = orig_current[0]
-    r.vault.previous_password_iv = orig_current[1]
-    r.vault.previous_password_tag = orig_current[2]
-    r.vault.current_password_ciphertext = new_ct
-    r.vault.current_password_iv = new_iv
-    r.vault.current_password_tag = new_tag
-    r.vault.last_rotated_at = now_utc
-    r.vault.next_rotation_due_at = now_utc + timedelta(days=interval_days)
-    r.vault.last_rotation_status = "SUCCESS"
-    r.vault.updated_by = user_id
+        try:
+            await _rotate_on_device(
+                r,
+                r.vault,
+                cur_pass,
+                new_pass,
+                previous_pass=prev_pass,
+                pending_pass=existing_pending,
+            )
+        except Exception:
+            reverted = await _revert_manual_rotation_on_device(r, r.vault, new_pass, cur_pass)
+            if reverted:
+                r.vault.pending_password_ciphertext = None
+                r.vault.pending_password_iv = None
+                r.vault.pending_password_tag = None
+                r.vault.pending_rotation_started_at = None
+                r.vault.last_rotation_status = "FAILED"
+            else:
+                r.vault.pending_password_ciphertext = new_ct
+                r.vault.pending_password_iv = new_iv
+                r.vault.pending_password_tag = new_tag
+                r.vault.last_rotation_status = "ROTATION_VERIFY_FAILED"
+            r.vault.updated_by = user_id
+            await db.commit()
+            raise
 
-    ip_addr = get_client_ip(request)
-    ua = request.headers.get("User-Agent")
-    actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
-    await write_audit_log(
-        session=db,
-        tenant_id=tenant_id,
-        actor_user_id=user_id,
-        actor_username=actor_username,
-        actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
-        actor_ip=ip_addr,
-        actor_user_agent=ua,
-        event_category="SECURITY",
-        event_action="CREDENTIAL_AUTO_ROTATED",
-        router_id=r.id,
-        router_display_name=r.display_name,
-    )
-    await db.commit()
+        # Fase 2: promover nueva credencial a current_password, mover orig_current a previous y limpiar pending
+        now_utc = datetime.now(UTC)
+        interval_days = r.vault.rotation_interval_days or 30
+        r.vault.previous_password_ciphertext = orig_current[0]
+        r.vault.previous_password_iv = orig_current[1]
+        r.vault.previous_password_tag = orig_current[2]
+        r.vault.current_password_ciphertext = new_ct
+        r.vault.current_password_iv = new_iv
+        r.vault.current_password_tag = new_tag
+        r.vault.pending_password_ciphertext = None
+        r.vault.pending_password_iv = None
+        r.vault.pending_password_tag = None
+        r.vault.pending_rotation_started_at = None
+        r.vault.last_rotated_at = now_utc
+        r.vault.next_rotation_due_at = now_utc + timedelta(days=interval_days)
+        r.vault.last_rotation_status = "SUCCESS"
+        r.vault.updated_by = user_id
 
-    return VaultRotateResponse(
-        router_id=r.id,
-        status="SUCCESS",
-        last_rotated_at=r.vault.last_rotated_at,
-    )
+        ip_addr = get_client_ip(request)
+        ua = request.headers.get("User-Agent")
+        actor_username = str(claims.get("preferred_username") or claims.get("username") or claims.get("sub") or "admin")
+        await write_audit_log(
+            session=db,
+            tenant_id=tenant_id,
+            actor_user_id=user_id,
+            actor_username=actor_username,
+            actor_role=claims.get("rol", SystemRoleEnum.TENANT_ADMIN),
+            actor_ip=ip_addr,
+            actor_user_agent=ua,
+            event_category="SECURITY",
+            event_action="CREDENTIAL_AUTO_ROTATED",
+            router_id=r.id,
+            router_display_name=r.display_name,
+        )
+        await db.commit()
+
+        return VaultRotateResponse(
+            router_id=r.id,
+            status="SUCCESS",
+            last_rotated_at=r.vault.last_rotated_at,
+        )
+    finally:
+        await release_vault_rotation_lock(tenant_id, router_id, lock_token)
 
 
 rotate_api_key_now_alias = rotate_now

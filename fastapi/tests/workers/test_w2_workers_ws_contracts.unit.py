@@ -957,6 +957,18 @@ async def test_session_lifecycle_worker_prunes_empty_tenants(fake_redis: FakeAsy
 
 
 def test_db_session_preserves_superadmin_when_tid_is_none_or_empty() -> None:
+    """REQ-008: _resolve_request_rls_state lee solo request.state ya autenticado y nunca decodifica JWT crudos."""
+    # 1. Request con request.state ya verificado como SUPERADMIN_GLOBAL y tid=None -> preserva is_superadmin=True
+    req_sa_state = SimpleNamespace(
+        state=SimpleNamespace(tenant_id=None, is_superadmin_global=True),
+        cookies={},
+        headers={},
+    )
+    tid_sa, is_sa = _resolve_request_rls_state(req_sa_state)  # type: ignore[arg-type]
+    assert tid_sa is None
+    assert is_sa is True
+
+    # 2. JWT crudo SUPERADMIN_GLOBAL en cookie/Authorization SIN request.state verificado -> NO eleva RLS
     sa_tok_none = jwt.encode(
         {"sub": str(uuid.uuid4()), "rol": "SUPERADMIN_GLOBAL", "tid": None},
         settings.ROSGRID_JWT_SECRET_KEY,
@@ -969,23 +981,8 @@ def test_db_session_preserves_superadmin_when_tid_is_none_or_empty() -> None:
     )
     tid1, is_sa1 = _resolve_request_rls_state(req1)  # type: ignore[arg-type]
     assert tid1 is None
-    assert is_sa1 is True
-    assert req1.state.is_superadmin_global is True
-
-    sa_tok_empty = jwt.encode(
-        {"sub": str(uuid.uuid4()), "rol": "SUPERADMIN_GLOBAL", "tid": ""},
-        settings.ROSGRID_JWT_SECRET_KEY,
-        algorithm="HS256",
-    )
-    req2 = SimpleNamespace(
-        state=SimpleNamespace(),
-        cookies={},
-        headers={"Authorization": f"Bearer {sa_tok_empty}"},
-    )
-    tid2, is_sa2 = _resolve_request_rls_state(req2)  # type: ignore[arg-type]
-    assert tid2 is None
-    assert is_sa2 is True
-    assert req2.state.is_superadmin_global is True
+    assert is_sa1 is False
+    assert getattr(req1.state, "is_superadmin_global", False) is False
 
     op_tok = jwt.encode(
         {"sub": str(uuid.uuid4()), "rol": "SUPPORT_L2", "tid": None},

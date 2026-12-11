@@ -327,6 +327,24 @@ async def kill_session(
     return True
 
 
+async def _purge_user_idempotency_cache(redis: Any, tenant_id: str, user_id: str) -> None:
+    """Purga respuestas cacheadas de idempotencia del usuario al ejecutar Kill-Switch global (REQ-007)."""
+    pattern = f"rg:{tenant_id}:idemp:{user_id}:*"
+    keys_to_delete: list[str] = []
+    try:
+        if hasattr(redis, "scan_iter"):
+            async for raw_key in redis.scan_iter(match=pattern, count=200):
+                keys_to_delete.append(_decode_redis_field(raw_key))
+        elif hasattr(redis, "keys"):
+            raw_keys = await _maybe_await_call(redis.keys, pattern)
+            if raw_keys:
+                keys_to_delete.extend(_decode_redis_field(k) for k in raw_keys)
+        if keys_to_delete and hasattr(redis, "delete"):
+            await _maybe_await_call(redis.delete, *keys_to_delete)
+    except Exception as exc:
+        logger.debug("Purga de caché de idempotencia omitida para %s:%s: %s", tenant_id, user_id, exc)
+
+
 async def kill_all_user_sessions(
     tenant_id: str, user_id: str, killed_by: str = "SYSTEM", reason: str = "Kill-Switch global de usuario"
 ) -> int:
@@ -338,6 +356,7 @@ async def kill_all_user_sessions(
     for sid in session_ids:
         if await kill_session(tenant_id, str(sid), killed_by=killed_by, reason=reason):
             count += 1
+    await _purge_user_idempotency_cache(redis, tenant_id, user_id)
     return count
 
 

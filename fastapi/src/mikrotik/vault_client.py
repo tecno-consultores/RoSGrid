@@ -28,12 +28,17 @@ def _extract_host_from_base_url(api_base_url: str) -> str:
 
 
 def _resolve_use_ssl(router_obj: Any) -> bool:
-    """Determina si el cliente REST debe usar TLS según atributo explícito o esquema de api_base_url."""
+    """Determina si el cliente REST debe usar TLS y bloquea http:// en producción (REQ-004)."""
+    is_prod = str(getattr(settings, "ROSGRID_ENV", "")).strip().lower() == "production"
     explicit = getattr(router_obj, "use_ssl", None)
     if isinstance(explicit, bool):
+        if not explicit and is_prod:
+            raise ValueError("El protocolo HTTP en texto claro hacia RouterOS está prohibido en producción (REQ-004).")
         return explicit
     raw_url = str(getattr(router_obj, "api_base_url", "") or "").strip().lower()
     if raw_url.startswith("http://"):
+        if is_prod:
+            raise ValueError("El protocolo HTTP en texto claro hacia RouterOS está prohibido en producción (REQ-004).")
         return False
     return True
 
@@ -61,6 +66,17 @@ def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikR
             aad,
         ).decode("utf-8")
 
+    pending_pass: str | None = None
+    p_ct = getattr(vault, "pending_password_ciphertext", None)
+    p_iv = getattr(vault, "pending_password_iv", None)
+    p_tag = getattr(vault, "pending_password_tag", None)
+    if (
+        isinstance(p_ct, (bytes, bytearray))
+        and isinstance(p_iv, (bytes, bytearray))
+        and isinstance(p_tag, (bytes, bytearray))
+    ):
+        pending_pass = decrypt_aes_gcm(bytes(p_ct), bytes(p_iv), bytes(p_tag), aad).decode("utf-8")
+
     host = _extract_host_from_base_url(str(router_obj.api_base_url))
     return MikrotikRestClient(
         host=host,
@@ -68,6 +84,7 @@ def create_client_from_vault(router_obj: Any, tenant_id: uuid.UUID) -> MikrotikR
         username=vault.api_username,
         password=cur_pass,
         previous_password=prev_pass,
+        pending_password=pending_pass,
         ssl_pinned_fingerprint=router_obj.ssl_sha256_fingerprint,
         timeout=float(settings.ROSGRID_MIKROTIK_TIMEOUT_SECONDS),
         use_ssl=_resolve_use_ssl(router_obj),

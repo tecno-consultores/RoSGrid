@@ -32,6 +32,7 @@ _CATALOG_PATH = Path(__file__).parent.parent / "data" / "cve_catalog_ros.json"
 CVE_CATALOG_REDIS_KEY = "rg:system:cve_catalog"
 CVE_UNANALYZED_REDIS_KEY = "rg:system:cve_unanalyzed"
 _CATALOG_MEM_TTL_SECONDS = 300.0
+_CVE_CACHE_TTL_SECONDS = 86400
 _CACHED_CATALOG: list[CveItem] | None = None
 _CACHED_CATALOG_LOADED_AT: float | None = None
 _CACHED_UNANALYZED: list[UnanalyzedCveItem] | None = None
@@ -155,8 +156,66 @@ def load_cve_catalog(force_reload: bool = False) -> list[CveItem]:
     return items
 
 
+async def _load_cve_rows_from_pg() -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """Lee el catálogo CVE duradero y boletines pendientes desde PostgreSQL 17 (REQ-005 / CONS-02)."""
+    from sqlalchemy import select
+
+    from src.db.session import async_session_maker
+    from src.models.core import SystemCveCatalog
+
+    try:
+        async with async_session_maker() as session:
+            row = (await session.execute(select(SystemCveCatalog).where(SystemCveCatalog.id == 1))).scalar_one_or_none()
+            if row is None:
+                return None
+            cat = list(row.catalog_json) if isinstance(row.catalog_json, list) else []
+            unan = list(row.unanalyzed_json) if isinstance(row.unanalyzed_json, list) else []
+            return cat, unan
+    except Exception as exc:
+        logger.debug("Lectura PG17 de catálogo CVE omitida: %s", exc)
+        return None
+
+
+async def _upsert_cve_rows_pg(
+    *,
+    catalog_dicts: list[dict[str, Any]] | None = None,
+    unanalyzed_dicts: list[dict[str, Any]] | None = None,
+    source_url: str | None = None,
+) -> None:
+    """Persiste el catálogo CVE sincronizado en PostgreSQL 17 (SystemCveCatalog singleton id=1)."""
+    from sqlalchemy import select
+
+    from src.db.session import async_session_maker, set_tenant_context
+    from src.models.core import SystemCveCatalog
+
+    try:
+        async with async_session_maker() as session:
+            await set_tenant_context(session, None, is_superadmin=True)
+            row = (await session.execute(select(SystemCveCatalog).where(SystemCveCatalog.id == 1))).scalar_one_or_none()
+            if row is None:
+                row = SystemCveCatalog(
+                    id=1,
+                    catalog_json=catalog_dicts or [],
+                    unanalyzed_json=unanalyzed_dicts or [],
+                    source_url=source_url,
+                    updated_at=datetime.now(timezone.utc),
+                )
+                session.add(row)
+            else:
+                if catalog_dicts is not None:
+                    row.catalog_json = catalog_dicts
+                if unanalyzed_dicts is not None:
+                    row.unanalyzed_json = unanalyzed_dicts
+                if source_url is not None:
+                    row.source_url = source_url
+                row.updated_at = datetime.now(timezone.utc)
+            await session.commit()
+    except Exception as exc:
+        logger.debug("Persistencia PG17 de catálogo CVE omitida: %s", exc)
+
+
 async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
-    """Carga el catálogo CVE desde KeyDB o disco con TTL en memoria de 5 minutos."""
+    """Carga el catálogo CVE desde caché L2 KeyDB, PG17 (rehidratando L2) o disco (REQ-005)."""
     global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
     if not force_reload and _is_catalog_cache_fresh() and _CACHED_CATALOG is not None:
         return _CACHED_CATALOG
@@ -173,6 +232,22 @@ async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
                 return items
     except Exception as exc:
         logger.debug("Lectura de catálogo CVE en KeyDB omitida: %s", exc)
+
+    pg_rows = await _load_cve_rows_from_pg()
+    if pg_rows is not None and pg_rows[0]:
+        try:
+            items = [CveItem(**item) for item in pg_rows[0]]
+            _CACHED_CATALOG = items
+            _CACHED_CATALOG_LOADED_AT = time.monotonic()
+            try:
+                redis = get_redis_client()
+                await redis.set(CVE_CATALOG_REDIS_KEY, json.dumps(pg_rows[0]), ex=_CVE_CACHE_TTL_SECONDS)
+            except Exception as r_exc:
+                logger.debug("Rehidratación KeyDB de catálogo CVE omitida: %s", r_exc)
+            return items
+        except Exception as p_exc:
+            logger.debug("Deserialización PG17 de catálogo CVE omitida: %s", p_exc)
+
     items = await asyncio.to_thread(_read_catalog_from_disk)
     if items:
         _CACHED_CATALOG = items
@@ -181,7 +256,7 @@ async def load_cve_catalog_async(force_reload: bool = False) -> list[CveItem]:
 
 
 async def load_unanalyzed_cves_async(force_reload: bool = False) -> list[UnanalyzedCveItem]:
-    """Carga los boletines NVD recientes pendientes de análisis CPE desde KeyDB."""
+    """Carga los boletines NVD pendientes de análisis CPE desde KeyDB L2 o PG17 (REQ-005)."""
     global _CACHED_UNANALYZED
     if _CACHED_UNANALYZED is not None and not force_reload:
         return _CACHED_UNANALYZED
@@ -197,6 +272,21 @@ async def load_unanalyzed_cves_async(force_reload: bool = False) -> list[Unanaly
                 return items
     except Exception as exc:
         logger.debug("Lectura de CVEs pendientes de análisis en KeyDB omitida: %s", exc)
+
+    pg_rows = await _load_cve_rows_from_pg()
+    if pg_rows is not None and pg_rows[1]:
+        try:
+            items = [UnanalyzedCveItem(**item) for item in pg_rows[1]]
+            _CACHED_UNANALYZED = items
+            try:
+                redis = get_redis_client()
+                await redis.set(CVE_UNANALYZED_REDIS_KEY, json.dumps(pg_rows[1]), ex=_CVE_CACHE_TTL_SECONDS)
+            except Exception as r_exc:
+                logger.debug("Rehidratación KeyDB de CVEs pendientes omitida: %s", r_exc)
+            return items
+        except Exception as p_exc:
+            logger.debug("Deserialización PG17 de CVEs pendientes omitida: %s", p_exc)
+
     return list(_CACHED_UNANALYZED or [])
 
 
@@ -779,26 +869,28 @@ def _persist_catalog_safe(items: list[CveItem]) -> None:
 
 
 async def _persist_catalog_keydb(items: list[CveItem]) -> None:
-    """Persiste el catálogo CVE sincronizado en KeyDB y en memoria (sin escritura en disco src/data/)."""
+    """Persiste el catálogo CVE sincronizado en PG17, caché L2 KeyDB y memoria (REQ-005)."""
     global _CACHED_CATALOG, _CACHED_CATALOG_LOADED_AT
     _CACHED_CATALOG = items
     _CACHED_CATALOG_LOADED_AT = time.monotonic()
+    serialized = [i.model_dump() for i in items]
+    await _upsert_cve_rows_pg(catalog_dicts=serialized)
     try:
         redis = get_redis_client()
-        payload = json.dumps([i.model_dump() for i in items])
-        await redis.set(CVE_CATALOG_REDIS_KEY, payload)
+        await redis.set(CVE_CATALOG_REDIS_KEY, json.dumps(serialized), ex=_CVE_CACHE_TTL_SECONDS)
     except Exception as exc:
         logger.debug("No se pudo persistir catálogo CVE en KeyDB: %s", exc)
 
 
 async def _persist_unanalyzed_keydb(items: list[UnanalyzedCveItem]) -> None:
-    """Persiste la bandeja de CVEs recientes sin análisis CPE en KeyDB y en caché de memoria."""
+    """Persiste la bandeja de CVEs recientes sin análisis CPE en PG17, caché L2 KeyDB y memoria (REQ-005)."""
     global _CACHED_UNANALYZED
     _CACHED_UNANALYZED = items
+    serialized = [i.model_dump() for i in items]
+    await _upsert_cve_rows_pg(unanalyzed_dicts=serialized)
     try:
         redis = get_redis_client()
-        payload = json.dumps([i.model_dump() for i in items])
-        await redis.set(CVE_UNANALYZED_REDIS_KEY, payload)
+        await redis.set(CVE_UNANALYZED_REDIS_KEY, json.dumps(serialized), ex=_CVE_CACHE_TTL_SECONDS)
     except Exception as exc:
         logger.debug("No se pudo persistir bandeja CVE unanalyzed en KeyDB: %s", exc)
 

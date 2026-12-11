@@ -420,7 +420,7 @@ def test_rosgrid_docs_invariants_live_counts_and_qa11x_on_real_repo() -> None:
     mod = _load_script_module("verify_rosgrid_docs_invariants")
     counts = mod.derive_live_code_counts(REPO_ROOT)
     assert counts.cis_directives == 36
-    assert counts.alembic_migrations == 22
+    assert counts.alembic_migrations == 23
     assert counts.mcp_tools == 36
     assert counts.tenant_features == 27
     assert counts.fleet_metrics == 9

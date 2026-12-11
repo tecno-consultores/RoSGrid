@@ -3,7 +3,9 @@
 
 from src.models.base import Base
 from src.models.core import (
+    SystemCveCatalog,
     SystemRoleEnum,
+    SystemRuntimeSetting,
     Tenant,
     TenantRbacRoleOverride,
     TenantStatusEnum,
@@ -98,7 +100,9 @@ __all__ = [
     "SdwanSpokeTunnel",
     "SlaProbeMetric",
     "SubscriberDevice",
+    "SystemCveCatalog",
     "SystemRoleEnum",
+    "SystemRuntimeSetting",
     "Tenant",
     "TenantCustomRole",
     "TenantRbacRoleOverride",

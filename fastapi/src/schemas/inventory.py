@@ -55,11 +55,21 @@ class NetworkRolesListResponse(StrictBaseModel):
 
 
 def validate_router_target_url(v: str | None) -> str | None:
-    """Valida la URL/IP destino del router bloqueando SSRF hacia loopback, metadatos e infra interna."""
+    """Valida la URL/IP destino del router bloqueando SSRF y http:// en producción (REQ-004)."""
     if not v or not v.strip():
         return v
     v = unicodedata.normalize("NFKC", v)
     v_str = v.strip()
+    if "://" in v_str:
+        scheme = urlparse(v_str).scheme.lower()
+        if scheme not in {"https", "http"}:
+            raise ValueError(f"Esquema de URL RouterOS no permitido: '{scheme}'. Use https://.")
+        from src.core.config import settings
+
+        if scheme == "http" and str(getattr(settings, "ROSGRID_ENV", "")).strip().lower() == "production":
+            raise ValueError(
+                "No se permite registrar routers con http:// en producción; utilice https:// con pinning TOFU."
+            )
     parsed = urlparse(v_str if "://" in v_str else f"https://{v_str}")
     host = (parsed.hostname or v_str).strip()
     if host:

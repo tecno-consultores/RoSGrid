@@ -78,8 +78,6 @@ services:
           --rename-command FLUSHDB "" \
           --rename-command CONFIG "" \
           --rename-command DEBUG ""
-    volumes:
-      - rosgrid_redis_data_dev:/data
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" keydb-cli ping | grep -q PONG"]
       interval: 5s
@@ -367,8 +365,6 @@ networks:
 volumes:
   rosgrid_pg_data_dev:
     name: rosgrid_pg_data_dev
-  rosgrid_redis_data_dev:
-    name: rosgrid_redis_data_dev
   rosgrid_uv_cache_dev:
     name: fastapi_uv_cache_dev
   rosgrid_pnpm_store_dev:

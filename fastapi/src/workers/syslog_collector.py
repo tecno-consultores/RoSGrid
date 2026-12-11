@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 SYSLOG_RINGBUFFER_MAXLEN = 500
 SYSLOG_KEY_TTL_SECONDS = 86400  # 24 horas de auto-limpieza en RAM ante inactividad
+SYSLOG_MAX_DATAGRAM_BYTES = 2048  # Límite estricto por datagrama UDP para proteger KeyDB volatile-lru (REQ-010)
 _SYSLOG_MAX_CONCURRENT_TASKS = 64
 _SYSLOG_TASK_SEMAPHORE = asyncio.Semaphore(_SYSLOG_MAX_CONCURRENT_TASKS)
 _ROUTER_DISPLAY_NAMES: dict[uuid.UUID, str] = {}
@@ -44,8 +45,9 @@ BSD_SYSLOG_PATTERN = re.compile(
 
 
 def parse_syslog_message(raw_text: str) -> SyslogEvent:
-    """Parsea un mensaje Syslog estilo BSD emitido por MikroTik RouterOS v7."""
-    clean = raw_text.strip()
+    """Parsea un mensaje Syslog estilo BSD emitido por MikroTik RouterOS v7 acotado a <= 2048 bytes (REQ-010)."""
+    bounded_bytes = raw_text.encode("utf-8", errors="replace")[:SYSLOG_MAX_DATAGRAM_BYTES]
+    clean = bounded_bytes.decode("utf-8", errors="ignore").strip()
     m = BSD_SYSLOG_PATTERN.match(clean)
     if m:
         pri = int(m.group("pri")) if m.group("pri") else 13
@@ -253,7 +255,8 @@ class SyslogUdpProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         src_ip = addr[0]
-        clean = data.decode("utf-8", errors="replace").strip()
+        bounded_data = data[:SYSLOG_MAX_DATAGRAM_BYTES]
+        clean = bounded_data.decode("utf-8", errors="replace").strip()
         mapping = self._resolve_target(src_ip, clean)
         if not mapping:
             logger.debug("Descarte Syslog: no se encontró mapeo único para origen %s: %s", src_ip, clean[:80])
@@ -471,6 +474,7 @@ async def syslog_collector_worker_loop() -> None:
             _refresh_protocol_maps(protocol, new_ip_map, new_name_map)
     except asyncio.CancelledError:
         logger.info("Cerrando listener Syslog UDP 0.0.0.0:%d...", port)
+        raise
     finally:
         if transport and not transport.is_closing():
             transport.close()

@@ -40,16 +40,16 @@
 
 | REQ-ID | Priority | Status | Implementation | Verification Test | Notes |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| REQ-001 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-06` (`SEC-01`) |
-| REQ-002 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-24` (retiro `/webfig/system/scripts*`) |
-| REQ-003 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-03` (`SEC-02` Safe Mode CLI) |
-| REQ-004 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-01` (pool `in_flight` + TOFU FTPS/REST + no `http://` prod) |
-| REQ-005 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-02` (4 estados KeyDB → PG17 + retiro volumen muerto) |
-| REQ-006 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-05` (bóveda atómica + `FOR UPDATE SKIP LOCKED` + `pending_password`) |
-| REQ-007 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-20` (`IdempotencyMiddleware` KeyDB + lock `>=210s`) |
-| REQ-008 | MUST | PENDING | `TBD` | `TBD` | Ola 0A — `CONS-09` (retiro JWT de `db/session.py` + orden dependencias) |
+| REQ-001 | MUST | PASS | `fastapi/src/api/v1/users.py:L1348`, `fastapi/src/api/v1/tenants.py:L380` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L93` | Ola 0A — `CONS-06` (`SEC-01`) |
+| REQ-002 | MUST | PASS | `fastapi/src/api/v1/webfig_system_tools.py:L1`, `.agents/scripts/verify_no_orphan_api_endpoints.py:L65` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L119` | Ola 0A — `CONS-24` (retiro `/webfig/system/scripts*`) |
+| REQ-003 | MUST | PASS | `fastapi/src/mikrotik/safemode.py:L130`, `fastapi/src/api/v1/webfig_firewall.py:L1`, `fastapi/src/api/v1/webfig_layer2.py:L1` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L129` | Ola 0A — `CONS-03` (`SEC-02` Safe Mode CLI) |
+| REQ-004 | MUST | PASS | `fastapi/src/mikrotik/client.py:L129`, `fastapi/src/mikrotik/rsc_export.py:L218`, `fastapi/src/schemas/inventory.py:L1` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L163` | Ola 0A — `CONS-01` (pool `in_flight` + TOFU FTPS/REST + no `http://` prod) |
+| REQ-005 | MUST | PASS | `fastapi/migrations/versions/0023_ola0_durable_state_vault_and_tenants_rls.py:L24`, `fastapi/src/services/diagnostics_and_siem.py:L210` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L268` | Ola 0A — `CONS-02` (4 estados KeyDB → PG17 + retiro volumen muerto) |
+| REQ-006 | MUST | PASS | `fastapi/src/workers/vault_rotation_worker.py:L40`, `fastapi/src/api/v1/vault.py:L287` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L390` | Ola 0A — `CONS-05` (bóveda atómica + `FOR UPDATE SKIP LOCKED` + `pending_password`) |
+| REQ-007 | MUST | PASS | `fastapi/src/redis_layer/idempotency.py:L268`, `fastapi/src/redis_layer/sessions.py:L330` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L510` | Ola 0A — `CONS-20` (`IdempotencyMiddleware` KeyDB + lock `>=210s`) |
+| REQ-008 | MUST | PASS | `fastapi/src/db/session.py:L76`, `fastapi/src/api/deps.py:L120`, `fastapi/src/api/v1/fleet_metrics.py:L293` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L569` | Ola 0A — `CONS-09` (retiro JWT de `db/session.py` + orden dependencias) |
 | REQ-009 | MUST | PENDING | `TBD` | `TBD` | Ola 0B — `CONS-04` (PG17 `rosgrid_runtime` + RLS `27/27` + `rsc_export.py`) |
-| REQ-010 | MUST | PENDING | `TBD` | `TBD` | Ola 0A/0B — `CONS-14`/`CONS-22` (Syslog `<=2KB`, `CancelledError`, `runner.py`) |
+| REQ-010 | MUST | PASS | `fastapi/src/workers/syslog_collector.py:L23`, `fastapi/src/workers/runner.py:L58` | `fastapi/tests/api/test_ola0a_hardening_contracts.unit.py:L620` | Ola 0A/0B — `CONS-14`/`CONS-22` (Syslog `<=2KB`, `CancelledError`, `runner.py`) |
 | REQ-011 | MUST | PENDING | `TBD` | `TBD` | Ola 0B — `CONS-17` (`X-Forwarded-For` borde directo Nginx + FastAPI) |
 | REQ-012 | MUST | PENDING | `TBD` | `TBD` | Ola 0B — `CONS-08`/`CONS-13`/`CONS-25` (12/14 trimodales reales + `conftest` + integración sin mocks) |
 | REQ-013 | MUST | PENDING | `TBD` | `TBD` | Ola 0B — `CONS-07`/`CONS-25`/`CONS-27` (WCAG 3 viewports/temas + `api_test` + worker smoke + Nightly UI) |

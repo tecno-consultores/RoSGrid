@@ -822,18 +822,24 @@ async def test_idempotency_middleware_full_lifecycle_streaming_and_errors(
     await idemp_mod._cache_completed_idempotency(fake_redis, "rg:t1:idemp:u1:e5", Response(status_code=502))
     await idemp_mod._cache_completed_idempotency(fake_redis, "rg:t1:idemp:u1:e4", Response(status_code=400))
 
-    # _extract_raw_token_idemp / _decode_actors_from_token / _read_bounded_request_body
+    # _extract_raw_token_idemp / _decode_actors_from_token / _read_bounded_request_body (REQ-007)
     tid = str(uuid.uuid4())
     uid = str(uuid.uuid4())
+    sid = "sess-idemp-w1"
+    await fake_redis.hset(
+        f"rg:{tid}:sess:{sid}",
+        mapping={"session_id": sid, "user_id": uid, "role": "SUPERADMIN_GLOBAL"},
+    )
     sa_tok = jwt.encode(
-        {"tid": tid, "sub": uid, "rol": "SUPERADMIN_GLOBAL"},
+        {"tid": tid, "sub": uid, "sid": sid, "rol": "SUPERADMIN_GLOBAL", "typ": "access"},
         settings.ROSGRID_JWT_SECRET_KEY,
         algorithm="HS256",
     )
     req_bearer = _make_idemp_request(headers=[(b"authorization", f"Bearer {sa_tok}".encode())])
     t_res, u_res = idemp_mod._resolve_idempotency_actors(req_bearer)
     assert (t_res, u_res) == (tid, uid)
-    assert req_bearer.state.is_superadmin_global is True
+    # REQ-008: IdempotencyMiddleware no eleva prematuramente request.state.is_superadmin_global
+    assert getattr(req_bearer.state, "is_superadmin_global", False) is False
 
     assert idemp_mod._decode_actors_from_token("invalid.jwt.tok") == (None, None, False)
     req_cl_big = _make_idemp_request(headers=[(b"content-length", b"99999999")])

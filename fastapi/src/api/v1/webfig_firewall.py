@@ -21,6 +21,7 @@ from src.api.v1.webfig_common import (
 )
 from src.core.dispatch_security import assert_no_reserved_internal_keys, validate_ros_item_id
 from src.db.session import get_tenant_db_session
+from src.mikrotik.safemode import validate_ros_attribute_key
 from src.models.core import SystemRoleEnum
 from src.models.operations import CriticalActionTypeEnum
 from src.redis_layer.client import get_redis_client
@@ -66,8 +67,20 @@ def _check_input_chain_permission(chain: str | None, role: str) -> None:
             )
 
 
+def _validate_extra_firewall_keys(extra_params: dict[str, Any]) -> None:
+    """Valida claves dinámicas de extra_params contra inyección CLI RouterOS (REQ-003)."""
+    for k in extra_params:
+        if k.strip().lower() in _RESERVED_FIREWALL_FIELDS:
+            continue
+        try:
+            validate_ros_attribute_key(k, field_name="extra_params")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
 def _build_firewall_patch_data(payload: FirewallRuleUpdateRequest) -> dict[str, Any]:
     assert_no_reserved_internal_keys(payload.extra_params, field_name="extra_params")
+    _validate_extra_firewall_keys(payload.extra_params)
     mapping: dict[str, Any] = {
         "chain": payload.chain,
         "action": payload.action,
@@ -512,6 +525,7 @@ async def create_rule(
     if payload.to_ports:
         body["to-ports"] = payload.to_ports
     assert_no_reserved_internal_keys(payload.extra_params, field_name="extra_params")
+    _validate_extra_firewall_keys(payload.extra_params)
     for k, v in payload.extra_params.items():
         if k.strip().lower() not in _RESERVED_FIREWALL_FIELDS:
             body[k] = v

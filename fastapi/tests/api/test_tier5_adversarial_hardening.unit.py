@@ -2243,94 +2243,14 @@ async def test_reboot_maker_checker_omits_reason_from_routeros_post_body() -> No
 
 
 @pytest.mark.asyncio
-async def test_g10_run_script_maker_checker_preserves_dot_id_on_approval() -> None:
-    tid = uuid.uuid4()
-    maker_id = uuid.uuid4()
-    checker_id = uuid.uuid4()
-    rid = uuid.uuid4()
-    router_obj = Router(id=rid, tenant_id=tid, display_name="CCR-G10-Script")
-
-    fake_redis = FakeAsyncRedis()
-    await fake_redis.hset(f"rg:{tid}:features", mapping={"enforce_maker_checker": "1"})
-    await fake_redis.set(
-        f"rg:{tid}:rbac:{SystemRoleEnum.SUPPORT_L3.value}",
-        json.dumps({"RESTORE_BACKUP_CUSTOM_SCRIPT": "MAKER_CHECKER"}),
-    )
-
-    maker_claims = {
-        "tid": str(tid),
-        "sub": str(maker_id),
-        "rol": SystemRoleEnum.SUPPORT_L3.value,
-        "all_r": True,
-        "preferred_username": "l3_script_maker",
-    }
-    checker_claims = {
-        "tid": str(tid),
-        "sub": str(checker_id),
-        "rol": SystemRoleEnum.TENANT_ADMIN.value,
-        "all_r": True,
-        "preferred_username": "admin_script_checker",
-    }
-
-    mock_app, ros_state = _make_stateful_ros_mock_app()
-
-    stored: list[ApprovalRequest] = []
-    db_maker = AsyncMock()
-    perm_res = MagicMock()
-    perm_res.scalar_one_or_none.return_value = None
-    dup_res = MagicMock()
-    dup_res.scalars.return_value.all.return_value = []
-    db_maker.execute = AsyncMock(side_effect=[perm_res, dup_res])
-    db_maker.add = MagicMock(side_effect=lambda obj: stored.append(obj))
-    db_maker.commit = AsyncMock()
-
-    with (
-        patch(
-            "src.api.v1.webfig_system_tools.get_router_and_client",
-            AsyncMock(return_value=(router_obj, _make_asgi_ros_client(mock_app))),
-        ),
-        patch("src.api.v1.webfig_common.publish_maker_checker_event", AsyncMock()),
-        patch("src.api.deps.get_redis_client", return_value=fake_redis),
-    ):
-        res_202 = await api_systools.run_script(
-            router_id=rid,
-            item_id="*1",
-            claims=maker_claims,
-            db=db_maker,
-        )
-
-    assert isinstance(res_202, JSONResponse) and res_202.status_code == 202
-    assert len(stored) == 1
-    assert stored[0].request_payload == {".id": "*1"}
-
-    app_db = AsyncMock()
-    app_db.get = AsyncMock(return_value=stored[0])
-    req_http = MagicMock()
-    req_http.client.host = "127.0.0.1"
-    with (
-        patch(
-            "src.api.v1.approvals.get_router_and_client",
-            AsyncMock(return_value=(router_obj, _make_asgi_ros_client(mock_app))),
-        ),
-        patch("src.api.v1.approvals.invalidate_webfig_cache", AsyncMock()),
-        patch("src.api.v1.approvals.publish_maker_checker_event", AsyncMock()),
-        patch("src.api.v1.approvals.get_redis_client", return_value=fake_redis),
-        patch("src.api.v1.approvals.write_audit_log", make_asserting_audit_mock()) as mock_g10_audit,
-    ):
-        resp = await api_approvals.approve_request(
-            approval_id=stored[0].id,
-            payload=ApproveRequestPayload(review_comment="Approve script run"),
-            request=req_http,
-            claims=checker_claims,
-            db=app_db,
-        )
-
-    assert resp.status == ApprovalStatusEnum.APPROVED_AND_EXECUTED.value
-    mock_g10_audit.assert_awaited_once()
-    assert mock_g10_audit.await_args is not None
-    assert mock_g10_audit.await_args.kwargs["router_display_name"] == "CCR-G10-Script"
-    script_calls = [(m, p, b) for m, p, b in ros_state["requests"] if p == "/system/script/run"]
-    assert script_calls == [("POST", "/system/script/run", {".id": "*1"})]
+async def test_g10_system_scripts_endpoints_permanently_removed_per_security_policy() -> None:
+    """REQ-002 (CONS-24): verifica retiro permanente de /webfig/system/scripts* según SECURITY.md §3.7."""
+    assert not hasattr(api_systools, "list_scripts")
+    assert not hasattr(api_systools, "create_script")
+    assert not hasattr(api_systools, "run_script")
+    registered_paths = {getattr(route, "path", "") for route in app.routes}
+    assert "/api/v1/routers/{router_id}/webfig/system/scripts" not in registered_paths
+    assert "/api/v1/routers/{router_id}/webfig/system/scripts/{item_id}/run" not in registered_paths
 
 
 @pytest.mark.asyncio
@@ -3593,7 +3513,6 @@ async def test_g15_l1_webfig_and_wifi_reject_path_traversal_and_query_injection_
         ("PATCH", f"/api/v1/routers/{rid}/webfig/firewall/ip/address-lists/%2E%2E", {"comment": "x"}),
         ("DELETE", f"/api/v1/routers/{rid}/webfig/firewall/connections/*1%3Ffoo=bar", None),
         ("PATCH", f"/api/v1/routers/{rid}/webfig/system/users/%2E%2E", {"comment": "x"}),
-        ("POST", f"/api/v1/routers/{rid}/webfig/system/scripts/*1%23frag/run", None),
         ("PATCH", f"/api/v1/routers/{rid}/webfig/interfaces/%2E%2E", {"comment": "x"}),
         ("PATCH", f"/api/v1/routers/{rid}/webfig/ipv6/addresses/*1%3Fx=1", {"comment": "x"}),
         ("DELETE", f"/api/v1/routers/{rid}/webfig/ppp/active/*1%23x", None),

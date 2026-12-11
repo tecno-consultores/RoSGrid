@@ -17,6 +17,7 @@ import socket
 import ssl
 import tarfile
 import time
+import uuid
 import zipfile
 from collections import deque
 from datetime import UTC, datetime
@@ -24,6 +25,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
 from src.core.crypto import decrypt_aes_gcm, encrypt_aes_gcm
@@ -205,25 +208,100 @@ def _decrypt_siem_token(tenant_id: str, raw_cfg: dict[str, Any]) -> str:
     return str(raw_cfg.get("auth_token") or "")
 
 
-async def _load_raw_siem_config(tenant_id: str) -> dict[str, Any]:
-    """Lee desde KeyDB la configuración SIEM del tenant con descifrado AES-GCM y fallback seguro (CC = 3)."""
+_SIEM_CACHE_TTL_SECONDS = 86400
+
+
+def _try_parse_tenant_uuid(tenant_id: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(tenant_id))
+    except (ValueError, TypeError):
+        return None
+
+
+async def _load_siem_config_pg(tenant_id: str, db: AsyncSession | None = None) -> dict[str, Any] | None:
+    """Lee la configuración SIEM duradera desde PostgreSQL 17 (Tenant.siem_config_json) bajo RLS."""
+    tid_uuid = _try_parse_tenant_uuid(tenant_id)
+    if tid_uuid is None:
+        return None
+    from src.db.session import async_session_maker, set_tenant_context
+    from src.models.core import Tenant
+
+    try:
+        if isinstance(db, AsyncSession):
+            row = (await db.execute(select(Tenant.siem_config_json).where(Tenant.id == tid_uuid))).scalar_one_or_none()
+            return dict(row) if isinstance(row, dict) else None
+        async with async_session_maker() as session:
+            await set_tenant_context(session, tid_uuid, is_superadmin=False)
+            row = (
+                await session.execute(select(Tenant.siem_config_json).where(Tenant.id == tid_uuid))
+            ).scalar_one_or_none()
+            return dict(row) if isinstance(row, dict) else None
+    except Exception as exc:
+        logger.debug("Lectura SIEM en PostgreSQL omitida para tenant %s: %s", tenant_id, exc)
+        return None
+
+
+async def _persist_siem_config_pg(
+    tenant_id: str,
+    persisted: dict[str, Any],
+    db: AsyncSession | None = None,
+) -> None:
+    """Persiste de forma duradera Tenant.siem_config_json en PostgreSQL 17 (REQ-005 / CONS-02)."""
+    tid_uuid = _try_parse_tenant_uuid(tenant_id)
+    if tid_uuid is None:
+        return
+    from src.db.session import async_session_maker, set_tenant_context
+    from src.models.core import Tenant
+
+    if isinstance(db, AsyncSession):
+        tenant_row = (await db.execute(select(Tenant).where(Tenant.id == tid_uuid))).scalar_one_or_none()
+        if tenant_row is not None:
+            tenant_row.siem_config_json = dict(persisted)
+        return
+    try:
+        async with async_session_maker() as session:
+            await set_tenant_context(session, tid_uuid, is_superadmin=False)
+            tenant_row = (await session.execute(select(Tenant).where(Tenant.id == tid_uuid))).scalar_one_or_none()
+            if tenant_row is not None:
+                tenant_row.siem_config_json = dict(persisted)
+                await session.commit()
+    except Exception as exc:
+        logger.debug("Persistencia SIEM en PostgreSQL omitida para tenant %s: %s", tenant_id, exc)
+
+
+async def _load_raw_siem_config(tenant_id: str, db: AsyncSession | None = None) -> dict[str, Any]:
+    """Lee configuración SIEM desde caché L2 KeyDB o rehidrata desde PG17 (REQ-005 / CONS-02)."""
     base = _default_siem_config_dict()
+    loaded: dict[str, Any] | None = None
     try:
         r = get_redis_client()
         raw_json = await r.get(_siem_config_redis_key(tenant_id))
         if raw_json:
-            loaded = json.loads(raw_json)
-            if isinstance(loaded, dict):
-                base.update(loaded)
-                base["auth_token"] = _decrypt_siem_token(tenant_id, loaded)
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                loaded = parsed
     except Exception as exc:
-        logger.debug("Fallback a configuración SIEM por defecto: %s", exc)
+        logger.debug("Fallback a lectura PG17/defecto para configuración SIEM: %s", exc)
+
+    if loaded is None:
+        pg_cfg = await _load_siem_config_pg(tenant_id, db=db)
+        if pg_cfg is not None:
+            loaded = pg_cfg
+            try:
+                r = get_redis_client()
+                await r.set(_siem_config_redis_key(tenant_id), json.dumps(pg_cfg), ex=_SIEM_CACHE_TTL_SECONDS)
+            except Exception as exc:
+                logger.debug("No se pudo rehidratar caché KeyDB de SIEM: %s", exc)
+
+    if loaded is not None:
+        base.update(loaded)
+        base["auth_token"] = _decrypt_siem_token(tenant_id, loaded)
     return base
 
 
-async def get_siem_forwarder_config(tenant_id: str) -> SiemForwarderConfigResponse:
+async def get_siem_forwarder_config(tenant_id: str, db: AsyncSession | None = None) -> SiemForwarderConfigResponse:
     """Obtiene la configuración actual del conector SIEM del ISP (CC = 1)."""
-    raw_cfg = await _load_raw_siem_config(tenant_id)
+    raw_cfg = await _load_raw_siem_config(tenant_id, db=db)
     return _to_siem_config_response(raw_cfg)
 
 
@@ -255,19 +333,21 @@ def _build_updated_siem_dict(current: dict[str, Any], payload: SiemForwarderConf
 async def update_siem_forwarder_config(
     tenant_id: str,
     payload: SiemForwarderConfigUpdateRequest,
+    db: AsyncSession | None = None,
 ) -> SiemForwarderConfigResponse:
-    """Persiste en KeyDB la configuración del conector SIEM del ISP preservando el token si no cambia (CC = 2)."""
-    current = await _load_raw_siem_config(tenant_id)
+    """Persiste en PG17 y caché L2 KeyDB la configuración del conector SIEM preservando el token (REQ-005)."""
+    current = await _load_raw_siem_config(tenant_id, db=db)
     updated = _build_updated_siem_dict(current, payload)
     persisted = {**updated, "auth_token": ""}
     enc_token = _encrypt_siem_token(tenant_id, str(updated.get("auth_token") or ""))
     if enc_token is not None:
         persisted["auth_token_enc"] = enc_token
+    await _persist_siem_config_pg(tenant_id, persisted, db=db)
     try:
         r = get_redis_client()
-        await r.set(_siem_config_redis_key(tenant_id), json.dumps(persisted))
+        await r.set(_siem_config_redis_key(tenant_id), json.dumps(persisted), ex=_SIEM_CACHE_TTL_SECONDS)
     except Exception as exc:
-        logger.warning("No se pudo persistir configuración SIEM en KeyDB: %s", exc)
+        logger.warning("No se pudo actualizar caché L2 KeyDB de SIEM: %s", exc)
     append_diagnostic_log_line(
         "INFO",
         "siem.config",
@@ -663,9 +743,9 @@ async def forward_event_to_isp_siem_if_enabled(
         return False
 
 
-async def send_siem_test_event(tenant_id: str) -> SiemTestDeliveryResponse:
+async def send_siem_test_event(tenant_id: str, db: AsyncSession | None = None) -> SiemTestDeliveryResponse:
     """Dispara un evento de prueba hacia el colector SIEM configurado y mide la latencia (CC = 2)."""
-    cfg = await _load_raw_siem_config(tenant_id)
+    cfg = await _load_raw_siem_config(tenant_id, db=db)
     proto = cfg.get("protocol", "GELF_UDP")
     start = time.perf_counter()
     try:

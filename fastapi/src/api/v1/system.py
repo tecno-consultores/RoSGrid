@@ -135,9 +135,11 @@ async def create_diagnostic_support_bundle(
 )
 async def read_isp_siem_config(
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SiemForwarderConfigResponse:
     """Consulta la configuración SIEM del tenant actual (CC = 1)."""
-    return await get_siem_forwarder_config(_resolve_tenant_key(claims))
+    db_session = db if isinstance(db, AsyncSession) else None
+    return await get_siem_forwarder_config(_resolve_tenant_key(claims), db=db_session)
 
 
 @router.put(
@@ -156,8 +158,9 @@ async def save_isp_siem_config(
     claims: dict[str, Any] = Depends(get_current_user_claims),
     db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SiemForwarderConfigResponse:
-    """Actualiza la configuración SIEM del tenant actual en KeyDB y registra auditoría WORM (CC = 3)."""
-    res = await update_siem_forwarder_config(_resolve_tenant_key(claims), payload)
+    """Actualiza la configuración SIEM del tenant actual en PG17/KeyDB y registra auditoría WORM (CC = 3)."""
+    db_session = db if isinstance(db, AsyncSession) else None
+    res = await update_siem_forwarder_config(_resolve_tenant_key(claims), payload, db=db_session)
     tid_raw = claims.get("tid")
     if tid_raw and db is not None and hasattr(db, "add"):
         actor_username = str(claims.get("preferred_username") or claims.get("username") or "admin")
@@ -196,9 +199,11 @@ async def save_isp_siem_config(
 )
 async def test_isp_siem_delivery(
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
 ) -> SiemTestDeliveryResponse:
     """Ejecuta la prueba de entrega hacia el colector SIEM del ISP (CC = 1)."""
-    return await send_siem_test_event(_resolve_tenant_key(claims))
+    db_session = db if isinstance(db, AsyncSession) else None
+    return await send_siem_test_event(_resolve_tenant_key(claims), db=db_session)
 
 
 @router.get(

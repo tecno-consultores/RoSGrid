@@ -33,6 +33,7 @@ from src.core.audit import extract_client_ip, write_audit_log
 from src.core.crypto import decrypt_aes_gcm
 from src.core.dispatch_security import assert_no_reserved_internal_keys, validate_ros_item_id
 from src.db.session import get_tenant_db_session
+from src.mikrotik.safemode import validate_ros_attribute_key
 from src.models.core import SystemRoleEnum, UserRouterPermission
 from src.models.operations import CriticalActionTypeEnum, RouterBackup
 from src.schemas.webfig_layer2 import (
@@ -101,7 +102,19 @@ _KNOWN_SINGLETON_PATHS = {
 
 
 def _strip_identity_keys(attrs: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in attrs.items() if str(k).strip().lower() not in {".id", "id"}}
+    cleaned: dict[str, Any] = {}
+    for k, v in attrs.items():
+        if str(k).strip().lower() in {".id", "id"}:
+            continue
+        if k == "enable_safemode":
+            cleaned[k] = v
+            continue
+        try:
+            validate_ros_attribute_key(str(k), field_name="attributes")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        cleaned[k] = v
+    return cleaned
 
 
 def _extract_attributes_and_safemode(payload: Any) -> tuple[dict[str, Any], bool]:

@@ -68,7 +68,6 @@ from src.schemas.webfig_ops import (
     RouterTracerouteRequest,
     SystemIdentityUpdateRequest,
     SystemRebootRequest,
-    SystemScriptCreateRequest,
     SystemUserCreateRequest,
     SystemUserUpdateRequest,
 )
@@ -544,12 +543,10 @@ async def test_webfig_system_tools_and_l2(fake_client_and_router: tuple[Router, 
             r.id, "*1", SystemUserUpdateRequest(comment="noc"), claims=claims, db=db
         ) == {"ret": "*1"}
 
-        client.get.return_value = [{"name": "test_script"}]
-        assert await api_wf_systools.list_scripts(r.id, claims=claims, db=db) == [{"name": "test_script"}]
-        assert await api_wf_systools.create_script(
-            r.id, SystemScriptCreateRequest(name="test_script", source=":put hello"), claims=claims, db=db
-        ) == {"ret": "*1"}
-        assert await api_wf_systools.run_script(r.id, "*1", claims=claims, db=db) == {"ret": "*1"}
+        # REQ-002 (CONS-24): endpoints /webfig/system/scripts* eliminados permanentemente (SECURITY.md §3.7)
+        assert not hasattr(api_wf_systools, "list_scripts")
+        assert not hasattr(api_wf_systools, "create_script")
+        assert not hasattr(api_wf_systools, "run_script")
 
         client.get.return_value = [{"name": "sched1"}]
         assert await api_wf_systools.list_schedulers(r.id, claims=claims, db=db) == [{"name": "sched1"}]

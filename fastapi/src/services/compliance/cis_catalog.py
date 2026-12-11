@@ -531,9 +531,15 @@ def _merge_missing_catalog_rules(saved_rules: list[CisPolicyRule], profile: str)
     return merged
 
 
+_CIS_CACHE_TTL_SECONDS = 86400
+
+
 def _parse_cached_cis_policies(raw: Any, tenant_id: uuid.UUID) -> CisPoliciesConfigResponse:
-    raw_text = raw.decode() if isinstance(raw, bytes) else str(raw)
-    data = json.loads(raw_text)
+    if isinstance(raw, dict):
+        data = raw
+    else:
+        raw_text = raw.decode() if isinstance(raw, bytes) else str(raw)
+        data = json.loads(raw_text)
     profile = str(data.get("profile", "CORPORATE"))
     saved_rules = _merge_missing_catalog_rules([CisPolicyRule(**r) for r in data.get("rules", [])], profile)
     return CisPoliciesConfigResponse(
@@ -544,19 +550,55 @@ def _parse_cached_cis_policies(raw: Any, tenant_id: uuid.UUID) -> CisPoliciesCon
     )
 
 
+async def _load_cis_policies_pg(tenant_id: uuid.UUID, db: Any = None) -> dict[str, Any] | None:
+    """Lee Tenant.cis_policies_config_json desde PostgreSQL 17 bajo RLS (REQ-005 / CONS-02)."""
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.db.session import async_session_maker, set_tenant_context
+    from src.models.core import Tenant
+
+    try:
+        if isinstance(db, AsyncSession):
+            row = (
+                await db.execute(select(Tenant.cis_policies_config_json).where(Tenant.id == tenant_id))
+            ).scalar_one_or_none()
+            return dict(row) if isinstance(row, dict) else None
+        async with async_session_maker() as session:
+            await set_tenant_context(session, tenant_id, is_superadmin=False)
+            row = (
+                await session.execute(select(Tenant.cis_policies_config_json).where(Tenant.id == tenant_id))
+            ).scalar_one_or_none()
+            return dict(row) if isinstance(row, dict) else None
+    except Exception as exc:
+        logger.debug("Lectura PG17 de políticas CIS omitida para tenant %s: %s", tenant_id, exc)
+        return None
+
+
 async def get_tenant_cis_policies(
     tenant_id: uuid.UUID,
     redis_factory: Callable[[], Any] | None = None,
+    db: Any = None,
 ) -> CisPoliciesConfigResponse:
-    """Recupera la política CIS personalizada del tenant desde KeyDB o genera el baseline de 36 directivas."""
+    """Recupera la política CIS personalizada desde caché L2 KeyDB o rehidrata desde PG17 (REQ-005)."""
     default_rules = build_default_cis_rules("CORPORATE")
+    cache_key = f"rg:{tenant_id}:cis_policies_config"
     try:
         redis = (redis_factory or get_redis_client)()
-        raw = await redis.get(f"rg:{tenant_id}:cis_policies_config")
+        raw = await redis.get(cache_key)
         if raw:
             return _parse_cached_cis_policies(raw, tenant_id)
     except Exception as exc:
         logger.debug("Error leyendo políticas CIS de KeyDB para tenant %s: %s", tenant_id, exc)
+
+    pg_data = await _load_cis_policies_pg(tenant_id, db=db)
+    if pg_data is not None:
+        try:
+            redis = (redis_factory or get_redis_client)()
+            await redis.set(cache_key, json.dumps(pg_data, ensure_ascii=False), ex=_CIS_CACHE_TTL_SECONDS)
+        except Exception as exc:
+            logger.debug("No se pudo rehidratar caché KeyDB de políticas CIS: %s", exc)
+        return _parse_cached_cis_policies(pg_data, tenant_id)
 
     return CisPoliciesConfigResponse(
         tenant_id=tenant_id,

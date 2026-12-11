@@ -1132,13 +1132,13 @@ async def test_runner_worker_heartbeat_loop_monitoring() -> None:
     mock_optional_disabled.exception.return_value = None
     assert _is_sibling_worker_failed(mock_optional_disabled) is False
 
-    # Worker opcional que crashea con excepción -> SÍ es fallo
+    # Worker opcional que crashea con excepción -> NO tumba heartbeat global (REQ-010 / CONS-22)
     mock_optional_crashed = MagicMock()
     mock_optional_crashed.get_name.return_value = "TelemetryBeaconWorker"
     mock_optional_crashed.done.return_value = True
     mock_optional_crashed.cancelled.return_value = False
     mock_optional_crashed.exception.return_value = RuntimeError("Crash")
-    assert _is_sibling_worker_failed(mock_optional_crashed) is True
+    assert _is_sibling_worker_failed(mock_optional_crashed) is False
 
     # Worker cancelado durante apagado ordenado -> NO es fallo
     mock_cancelled = MagicMock()

@@ -105,6 +105,11 @@ class Tenant(Base):
     )
     cpu_sustained_cycles: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=4, server_default=text("4"))
 
+    # Estado de negocio duradero migrado desde KeyDB (Ola 0 / REQ-005)
+    siem_config_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, default=None)
+    cis_policies_config_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, default=None)
+    public_registration_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
 
@@ -219,4 +224,28 @@ class TenantRbacRoleOverride(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class SystemRuntimeSetting(Base):
+    __tablename__ = "system_runtime_settings"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class SystemCveCatalog(Base):
+    __tablename__ = "system_cve_catalog"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
+    catalog_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    unanalyzed_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    source_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

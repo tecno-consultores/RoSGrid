@@ -112,29 +112,54 @@ def _escape_ros_selector_val(val: str) -> str:
         .replace('"', '\\"')
         .replace("$", "\\$")
         .replace("?", "\\?")
+        .replace("[", "\\[")
         .replace("]", "\\]")
         .replace("\r", " ")
         .replace("\n", " ")
     )
 
 
+_ROS_ATTR_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_ROS_MENU_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,127}$")
+
+
 def _normalize_ros_key(key: str) -> str:
     return key.replace("_", "-")
+
+
+def validate_ros_attribute_key(key: str, *, field_name: str = "attribute") -> str:
+    """Valida que una clave de atributo RouterOS sea un identificador seguro sin metacaracteres CLI (REQ-003)."""
+    raw = str(key).strip()
+    norm = _normalize_ros_key(raw)
+    if not _ROS_ATTR_KEY_RE.fullmatch(norm):
+        raise ValueError(
+            f"Clave de atributo RouterOS inválida en '{field_name}': {raw!r}. "
+            "Solo se permiten identificadores alfanuméricos en minúsculas, '.', '_' y '-'."
+        )
+    return norm
+
+
+def _validate_ros_menu(clean_menu: str) -> str:
+    if not _ROS_MENU_RE.fullmatch(clean_menu):
+        raise ValueError(f"Ruta de menú RouterOS inválida para Safe Mode: {clean_menu!r}")
+    return clean_menu
 
 
 def _extract_writable_pairs(
     before_state: dict[str, Any],
     mutated_keys: set[str] | list[str] | None = None,
 ) -> list[str]:
-    """Filtra atributos de solo lectura y restringe a mutated_keys si se definen."""
+    """Filtra atributos de solo lectura y restringe a mutated_keys validando claves contra inyección CLI."""
     allowed_norm = (
-        {_normalize_ros_key(k) for k in mutated_keys if k not in _READONLY_ROS_KEYS} if mutated_keys else None
+        {validate_ros_attribute_key(k, field_name="mutated_keys") for k in mutated_keys if k not in _READONLY_ROS_KEYS}
+        if mutated_keys
+        else None
     )
     items: list[str] = []
     for raw_k, v in before_state.items():
-        norm_k = _normalize_ros_key(raw_k)
-        if norm_k in _READONLY_ROS_KEYS or raw_k in _READONLY_ROS_KEYS or v is None:
+        if raw_k in _READONLY_ROS_KEYS or _normalize_ros_key(raw_k) in _READONLY_ROS_KEYS or v is None:
             continue
+        norm_k = validate_ros_attribute_key(raw_k, field_name="before_state")
         if allowed_norm is not None and norm_k not in allowed_norm and raw_k not in (mutated_keys or set()):
             continue
         items.append(f"{norm_k}={_format_cli_val(v)}")
@@ -164,10 +189,11 @@ def _build_set_command(
     items = _extract_writable_pairs(before_state, mutated_keys)
     if not items and mutated_keys:
         for mk in mutated_keys:
-            norm_k = _normalize_ros_key(mk)
-            if norm_k not in _READONLY_ROS_KEYS:
-                prev_val = before_state.get(norm_k, before_state.get(mk, ""))
-                items.append(f"{norm_k}={_format_cli_val(prev_val)}")
+            if mk in _READONLY_ROS_KEYS or _normalize_ros_key(mk) in _READONLY_ROS_KEYS:
+                continue
+            norm_k = validate_ros_attribute_key(mk, field_name="mutated_keys")
+            prev_val = before_state.get(norm_k, before_state.get(mk, ""))
+            items.append(f"{norm_k}={_format_cli_val(prev_val)}")
     params_str = " ".join(items)
     if not params_str:
         return ":nothing"
@@ -218,7 +244,13 @@ def _build_create_command(clean_menu: str, item_id: str | None, before_state: di
     if item_id:
         return f"/{clean_menu}/remove {_format_id_selector(str(item_id))}"
     if before_state:
-        norm_state = {_normalize_ros_key(k): v for k, v in before_state.items() if v is not None and str(v) != ""}
+        norm_state: dict[str, Any] = {}
+        for k, v in before_state.items():
+            if v is None or str(v) == "":
+                continue
+            if k in _READONLY_ROS_KEYS or _normalize_ros_key(k) in _READONLY_ROS_KEYS:
+                continue
+            norm_state[validate_ros_attribute_key(k, field_name="before_state")] = v
         name = norm_state.get("name")
         if name is not None:
             return f'/{clean_menu}/remove [find name="{_escape_ros_selector_val(str(name))}"]'
@@ -267,7 +299,7 @@ def build_rollback_command(
     allow_noop: bool = False,
 ) -> str:
     """Construye la instrucción CLI de RouterOS para revertir una operación de Safe Mode."""
-    clean_menu = menu_path.strip("/")
+    clean_menu = _validate_ros_menu(menu_path.strip("/"))
     act = action.lower()
     cmd = ":nothing"
     if act in {"set", "modify", "patch", "update", "update_singleton"} and before_state is not None:

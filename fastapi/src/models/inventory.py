@@ -22,7 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import CHAR, UUID
+from sqlalchemy.dialects.postgresql import CHAR, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.base import Base
@@ -105,6 +105,7 @@ class Router(Base):
     last_connection_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     cpu_warning_threshold_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     cpu_critical_threshold_pct: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    cis_applied_state_json: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True, default=None)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -153,6 +154,11 @@ class RouterCredentialsVault(Base):
     previous_password_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     previous_password_iv: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     previous_password_tag: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+    pending_password_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pending_password_iv: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pending_password_tag: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pending_rotation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     auto_rotate_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     rotation_interval_days: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=30)

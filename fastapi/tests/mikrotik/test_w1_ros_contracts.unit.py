@@ -497,7 +497,7 @@ async def test_vault_401_header_and_revert_failure_keeps_new_pass(fake_redis: Fa
     ):
         await rotate_now(rid, req, claims=claims, db=db, payload=VaultRotateRequest(totp_code=valid_code))
     assert vault.last_rotation_status == "ROTATION_VERIFY_FAILED"
-    assert vault.previous_password_ciphertext is not None
+    assert vault.pending_password_ciphertext is not None
 
     # Éxito -> next_rotation_due_at actualizado a +45 días
     code2 = pyotp.TOTP(totp_sec).at(int(time.time()) + 30)
@@ -562,7 +562,7 @@ async def test_vault_rotation_worker_preserves_previous_before_patch_and_reappli
     with patch("src.workers.vault_rotation_worker.set_tenant_context", AsyncMock()) as mock_rls:
         await _persist_rotation_failure(real_like_session, vault, router)
     real_like_session.rollback.assert_awaited_once()
-    mock_rls.assert_awaited_once_with(real_like_session, None, is_superadmin=True)
+    mock_rls.assert_awaited_once_with(real_like_session, tid, is_superadmin=False)
 
 
 # ============================================================================

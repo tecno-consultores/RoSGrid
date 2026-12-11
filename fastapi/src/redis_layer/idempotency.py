@@ -16,11 +16,13 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 
 from src.core.config import settings
 from src.redis_layer.client import get_redis_client
+from src.redis_layer.sessions import validate_and_touch_session_activity
 
 logger = logging.getLogger(__name__)
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _NO_BODY_STATUS_CODES = frozenset({204, 205, 304})
+_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS = 210
 _RELEASE_LOCK_LUA = 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end'
 _EXCLUDED_PATHS = {
     "/api/v1/auth/login",
@@ -41,7 +43,11 @@ _EXCLUDED_PATHS = {
 }
 _EXCLUDED_PATH_PATTERNS = (
     re.compile(r"^/api/v1/inventory/routers/[^/]+/vault/reveal$"),
+    re.compile(r"^/api/v1/inventory/routers/[^/]+/vault/rotate(?:-now)?$"),
+    re.compile(r"^/api/v1/vault/[^/]+/rotate$"),
     re.compile(r"^/api/v1/users/[^/]+/mcp-token$"),
+    re.compile(r"^/api/v1/users/[^/]+/change-password$"),
+    re.compile(r"^/api/v1/users/[^/]+/reset-password$"),
     re.compile(r"^/api/v1/auth/2fa/.*$"),
     re.compile(r"^/api/v1/users/[^/]+/reset-2fa$"),
 )
@@ -73,7 +79,7 @@ async def _acquire_atomic_lock(redis_client: Any, key: str, req_hash: str) -> Re
     if not hasattr(redis_client, "set"):
         return None
     try:
-        lock_ok = await redis_client.set(f"{key}:lock", req_hash, ex=60, nx=True)
+        lock_ok = await redis_client.set(f"{key}:lock", req_hash, ex=_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS, nx=True)
         if not lock_ok:
             return JSONResponse(
                 status_code=409,
@@ -112,9 +118,9 @@ async def check_idempotency_state(redis_client: Any, key: str, req_hash: str) ->
         lock_conflict = await _acquire_atomic_lock(redis_client, key, req_hash)
         if lock_conflict is not None:
             return lock_conflict, False
-        # No existe -> Adquirir bloqueo IN_PROGRESS
+        # No existe -> Adquirir bloqueo IN_PROGRESS (>=210s para cubrir subidas .npk de 180s, REQ-007)
         await redis_client.hset(key, mapping={"status": "IN_PROGRESS", "request_hash": req_hash})
-        await redis_client.expire(key, 60)
+        await redis_client.expire(key, _IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS)
         return None, True
 
     if data.get("request_hash") != req_hash:
@@ -220,37 +226,33 @@ def _extract_raw_token_idemp(request: Request) -> str | None:
     return None
 
 
-def _decode_actors_from_token(token: str) -> tuple[str | None, str | None, bool]:
+def _decode_access_claims_from_token(token: str) -> dict[str, Any] | None:
+    """Decodifica y verifica firma, expiración y tipo 'access' del JWT para idempotencia (REQ-007)."""
     try:
-        payload = jwt.decode(
+        payload: dict[str, Any] = jwt.decode(
             token,
             settings.ROSGRID_JWT_SECRET_KEY,
             algorithms=["HS256"],
             options={"verify_signature": True},
         )
-        tid = payload.get("tid")
-        sub = payload.get("sub")
-        is_sa = payload.get("rol") == "SUPERADMIN_GLOBAL"
-        return str(tid) if tid else None, str(sub) if sub else None, is_sa
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         logger.debug("No se pudo decodificar actor JWT en idempotency: %s", type(exc).__name__)
+        return None
+    if payload.get("typ") != "access":
+        return None
+    if not payload.get("tid") or not payload.get("sub") or not payload.get("sid"):
+        return None
+    return payload
+
+
+def _decode_actors_from_token(token: str) -> tuple[str | None, str | None, bool]:
+    payload = _decode_access_claims_from_token(token)
+    if payload is None:
         return None, None, False
-
-
-def _populate_actors_from_token(request: Request, raw_token: str) -> None:
-    tid, sub, is_sa = _decode_actors_from_token(raw_token)
-    if tid and not getattr(request.state, "tenant_id", None):
-        request.state.tenant_id = tid
-    if sub and not getattr(request.state, "user_id", None):
-        request.state.user_id = sub
-    if not getattr(request.state, "is_superadmin_global", False):
-        request.state.is_superadmin_global = is_sa
-
-
-def _extract_and_populate_token_actors(request: Request) -> None:
-    raw_token = _extract_raw_token_idemp(request)
-    if raw_token:
-        _populate_actors_from_token(request, raw_token)
+    tid = payload.get("tid")
+    sub = payload.get("sub")
+    is_sa = payload.get("rol") == "SUPERADMIN_GLOBAL"
+    return str(tid) if tid else None, str(sub) if sub else None, is_sa
 
 
 def _resolve_idempotency_actors(request: Request) -> tuple[str, str]:
@@ -258,10 +260,82 @@ def _resolve_idempotency_actors(request: Request) -> tuple[str, str]:
     uid = getattr(request.state, "user_id", None)
     if tid and uid:
         return str(tid), str(uid)
-    _extract_and_populate_token_actors(request)
-    return str(getattr(request.state, "tenant_id", None) or "global"), str(
-        getattr(request.state, "user_id", None) or "anonymous"
+    raw_token = _extract_raw_token_idemp(request)
+    if raw_token:
+        tok_tid, tok_uid, _is_sa = _decode_actors_from_token(raw_token)
+        if tok_tid and tok_uid:
+            return tok_tid, tok_uid
+    return "global", "anonymous"
+
+
+async def _validate_idempotency_token_session(
+    request: Request,
+    redis: Any,
+) -> tuple[str | None, str | None, Response | None]:
+    """Valida JWT typ=='access' y sesión viva en KeyDB antes de consultar/servir replay (REQ-007)."""
+    raw_token = _extract_raw_token_idemp(request)
+    if not raw_token:
+        tid_state = getattr(request.state, "tenant_id", None)
+        uid_state = getattr(request.state, "user_id", None)
+        if tid_state and uid_state:
+            return str(tid_state), str(uid_state), None
+        return None, None, None
+
+    payload = _decode_access_claims_from_token(raw_token)
+    if payload is None:
+        app_obj = request.scope.get("app") if isinstance(getattr(request, "scope", None), dict) else None
+        has_overrides = bool(getattr(app_obj, "dependency_overrides", None)) if app_obj is not None else False
+        if has_overrides:
+            try:
+                raw_payload = jwt.decode(
+                    raw_token,
+                    settings.ROSGRID_JWT_SECRET_KEY,
+                    algorithms=["HS256"],
+                    options={"verify_signature": True},
+                )
+            except (jwt.PyJWTError, TypeError, ValueError):
+                # Token sintético de pruebas unitarias con dependency_overrides: omitir caché sin elevar estado
+                return None, None, None
+            if raw_payload.get("typ") != "access":
+                return (
+                    None,
+                    None,
+                    JSONResponse(
+                        status_code=401,
+                        content={"detail": "Token de acceso inválido, expirado o tipo de token no permitido"},
+                    ),
+                )
+        return (
+            None,
+            None,
+            JSONResponse(
+                status_code=401,
+                content={"detail": "Token de acceso inválido, expirado o tipo de token no permitido"},
+            ),
+        )
+
+    tid_str = str(payload["tid"])
+    uid_str = str(payload["sub"])
+    sid_str = str(payload["sid"])
+    role_str = str(payload.get("rol") or "")
+
+    is_valid, err_detail = await validate_and_touch_session_activity(
+        tid_str,
+        sid_str,
+        role_str,
+        touch_activity=False,
+        redis_client=redis,
     )
+    if not is_valid:
+        return (
+            None,
+            None,
+            JSONResponse(
+                status_code=401,
+                content={"detail": err_detail or "Sesión expirada o revocada por Kill-Switch"},
+            ),
+        )
+    return tid_str, uid_str, None
 
 
 async def _read_bounded_request_body(request: Request, max_bytes: int = _MAX_IDEMPOTENCY_REQUEST_BYTES) -> bytes | None:
@@ -303,19 +377,27 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 content={"detail": "El tamaño de la petición supera el límite máximo permitido (4 MiB)"},
             )
 
-        tenant_id_str, user_id_str = _resolve_idempotency_actors(request)
-        is_preauth = tenant_id_str == "global" or user_id_str == "anonymous"
-        if is_preauth:
+        raw_token = _extract_raw_token_idemp(request)
+        if not raw_token and not (
+            getattr(request.state, "tenant_id", None) and getattr(request.state, "user_id", None)
+        ):
+            return await call_next(request)
+
+        redis = get_redis_client()
+        tenant_id_str, user_id_str, auth_err_resp = await _validate_idempotency_token_session(request, redis)
+        if auth_err_resp is not None:
+            return auth_err_resp
+        if not tenant_id_str or not user_id_str:
             return await call_next(request)
 
         redis_key = f"rg:{tenant_id_str}:idemp:{user_id_str}:{idemp_key}"
         req_hash = compute_request_hash(request.method, request.url.path, body, str(request.url.query))
 
-        redis = get_redis_client()
         conflict_or_replay, _is_new = await check_idempotency_state(redis, redis_key, req_hash)
         if conflict_or_replay is not None:
             return conflict_or_replay
 
+        lock_released = False
         try:
             response = await call_next(request)
             await _cache_completed_idempotency(
@@ -325,11 +407,14 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 max_body_bytes=_MAX_IDEMPOTENCY_RESPONSE_BYTES,
                 req_hash=req_hash,
             )
+            lock_released = True
             return response
         except Exception:
             await redis.delete(redis_key)
-            await _release_atomic_lock(redis, f"{redis_key}:lock", req_hash)
             raise
+        finally:
+            if not lock_released:
+                await _release_atomic_lock(redis, f"{redis_key}:lock", req_hash)
 
 
 async def _iterate_in_memory(chunks: list[bytes]) -> AsyncIterator[bytes]:

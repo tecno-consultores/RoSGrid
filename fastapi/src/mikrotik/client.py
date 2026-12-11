@@ -15,6 +15,7 @@ from urllib.parse import unquote
 
 import httpx
 
+from src.core.config import settings
 from src.core.ssrf import verify_router_host_ssrf_async
 from src.mikrotik.ssl_tofu import MikrotikClientError as MikrotikClientError
 from src.mikrotik.ssl_tofu import (
@@ -101,6 +102,8 @@ class _PooledTargetClient:
     expected_fp: str | None = None
     created_at: float = field(default_factory=time.monotonic)
     last_used_at: float = field(default_factory=time.monotonic)
+    in_flight: int = 0
+    draining: bool = False
 
 
 _SHARED_CLIENT_POOL: OrderedDict[tuple[int, str, str], _PooledTargetClient] = OrderedDict()
@@ -128,6 +131,10 @@ def _collect_evictable_client(
     current_loop: asyncio.AbstractEventLoop,
     evicted: list[httpx.AsyncClient],
 ) -> None:
+    """Marca la entrada como draining y solo la cierra inmediatamente si in_flight == 0 (REQ-004)."""
+    entry.draining = True
+    if entry.in_flight > 0:
+        return
     if entry.loop is current_loop and not entry.loop.is_closed() and not entry.client.is_closed:
         evicted.append(entry.client)
 
@@ -138,7 +145,7 @@ def _prune_stale_pool_entries(current_loop: asyncio.AbstractEventLoop) -> list[h
     stale_keys = [
         key
         for key, entry in list(_SHARED_CLIENT_POOL.items())
-        if entry.loop.is_closed() or entry.client.is_closed or _is_entry_expired(entry, now)
+        if entry.loop.is_closed() or entry.client.is_closed or (_is_entry_expired(entry, now) and entry.in_flight == 0)
     ]
     for key in stale_keys:
         entry = _SHARED_CLIENT_POOL.pop(key, None)
@@ -173,15 +180,19 @@ class MikrotikRestClient:
         username: str = "",
         password: str = "",  # nosec B107
         previous_password: str | None = None,
+        pending_password: str | None = None,
         ssl_pinned_fingerprint: str | None = None,
         timeout: float = 10.0,
         use_ssl: bool = True,
     ) -> None:
+        if not use_ssl and str(getattr(settings, "ROSGRID_ENV", "")).strip().lower() == "production":
+            raise ValueError("Conexiones HTTP en texto claro hacia RouterOS están prohibidas en producción (REQ-004).")
         self.host = host
         self.port = port
         self.username = username
         self.password = password
         self.previous_password = previous_password
+        self.pending_password = pending_password
         self.ssl_pinned_fingerprint = ssl_pinned_fingerprint
         self.timeout = timeout
         self.use_ssl = use_ssl
@@ -246,11 +257,20 @@ class MikrotikRestClient:
 
     def _build_pooled_httpx_client(self, entry_holder: list[_PooledTargetClient]) -> httpx.AsyncClient:
         ssl_ctx = create_tofu_ssl_context() if self.use_ssl else None
-        limits = httpx.Limits(max_keepalive_connections=20, max_connections=100, keepalive_expiry=60.0)
+        limits = httpx.Limits(
+            max_keepalive_connections=_PER_TARGET_CONCURRENCY,
+            max_connections=100,
+            keepalive_expiry=60.0,
+        )
         transport = httpx.AsyncHTTPTransport(verify=ssl_ctx if ssl_ctx else False, limits=limits)
-        pool = getattr(transport, "_pool", None)
-        inner_backend = getattr(pool, "_network_backend", None)
-        if self.use_ssl and pool is not None and inner_backend is not None:
+        if self.use_ssl:
+            pool = getattr(transport, "_pool", None)
+            inner_backend = getattr(pool, "_network_backend", None)
+            if pool is None or inner_backend is None:
+                raise RuntimeError(
+                    "Invariante TOFU fail-closed: httpx.AsyncHTTPTransport no expone _pool._network_backend "
+                    "para validación de certificado pre-transmisión (REQ-004)."
+                )
 
             def _verify_cb(der_cert: bytes) -> None:
                 fp = entry_holder[0].expected_fp if entry_holder else None
@@ -309,17 +329,21 @@ class MikrotikRestClient:
         return entry
 
     async def _get_client_and_semaphore(self) -> tuple[httpx.AsyncClient, asyncio.Semaphore | None]:
-        if self._client is not None and not self._client.is_closed:
+        if (
+            self._client is not None
+            and not self._client.is_closed
+            and (self._pool_entry is None or not self._pool_entry.draining)
+        ):
             if self._pool_entry is not None:
                 self._pool_entry.last_used_at = time.monotonic()
             sem = self._pool_entry.semaphore if self._pool_entry is not None else None
             return self._client, sem
         entry, evicted = self._acquire_pool_entry_with_evictions()
-        if evicted:
-            await _close_evicted_clients(evicted)
         self._client = entry.client
         self._pool_entry = entry
         self._owns_client = False
+        if evicted:
+            await _close_evicted_clients(evicted)
         return entry.client, entry.semaphore
 
     async def _get_client(self) -> httpx.AsyncClient:
@@ -373,6 +397,9 @@ class MikrotikRestClient:
         if self.use_ssl and not self._ssl_verified:
             await self.ensure_ssl_verified()
         client, sem = await self._get_client_and_semaphore()
+        active_entry = self._pool_entry
+        if active_entry is not None:
+            active_entry.in_flight += 1
         auth = httpx.BasicAuth(username=self.username, password=password)
         effective_timeout = timeout if timeout is not None else self.timeout
         try:
@@ -396,6 +423,11 @@ class MikrotikRestClient:
             raise MikrotikTimeoutError(f"Timeout en {method} {url} tras {effective_timeout}s") from exc
         except (httpx.NetworkError, httpx.TransportError, httpx.HTTPError) as exc:
             raise MikrotikConnectionError(f"Error de red al conectar a {self.host}:{self.port}: {exc}") from exc
+        finally:
+            if active_entry is not None:
+                active_entry.in_flight = max(0, active_entry.in_flight - 1)
+                if active_entry.draining and active_entry.in_flight == 0 and not active_entry.client.is_closed:
+                    await _close_evicted_clients([active_entry.client])
 
     async def _execute_with_auth_fallback(
         self,
@@ -415,17 +447,26 @@ class MikrotikRestClient:
         if timeout is not None:
             raw_kwargs["timeout"] = timeout
         response = await self._raw_send(**raw_kwargs)
-        if response.status_code != 401 or not self.previous_password:
+        if response.status_code != 401:
             return response
 
-        logger.warning(
-            "HTTP 401 recibido para %s@%s. Intentando fallback con previous_password",
-            self.username,
-            self.host,
-        )
-        raw_kwargs["password"] = self.previous_password
-        fallback_res = await self._raw_send(**raw_kwargs)
-        return fallback_res
+        for label, candidate in (
+            ("previous_password", self.previous_password),
+            ("pending_password", self.pending_password),
+        ):
+            if not candidate:
+                continue
+            logger.warning(
+                "HTTP 401 recibido para %s@%s. Intentando fallback con %s",
+                self.username,
+                self.host,
+                label,
+            )
+            raw_kwargs["password"] = candidate
+            response = await self._raw_send(**raw_kwargs)
+            if response.status_code != 401:
+                return response
+        return response
 
     async def request(
         self,

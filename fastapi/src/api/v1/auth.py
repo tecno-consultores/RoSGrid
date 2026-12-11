@@ -33,7 +33,7 @@ from src.core.crypto import (
 )
 from src.core.csrf import generate_csrf_token
 from src.db.session import get_db_session, set_tenant_context
-from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User, UserRouterPermission
+from src.models.core import SystemRoleEnum, SystemRuntimeSetting, Tenant, TenantStatusEnum, User, UserRouterPermission
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import (
     CLOSING_GRACE_PERIOD_SECONDS,
@@ -143,6 +143,8 @@ def set_auth_cookies(
 
 
 async def _get_active_tenant(db: AsyncSession, slug: str) -> Tenant:
+    if isinstance(db, AsyncSession):
+        await set_tenant_context(db, None, is_superadmin=True)
     clean_slug = (slug or "").strip().lower()
     tenant: Tenant | None = None
     if clean_slug:
@@ -162,6 +164,8 @@ async def _get_active_tenant(db: AsyncSession, slug: str) -> Tenant:
             stmt_single = select(Tenant).where(Tenant.status == TenantStatusEnum.ACTIVE)
             tenant = (await db.execute(stmt_single)).scalar_one_or_none()
     if not tenant:
+        if isinstance(db, AsyncSession):
+            await set_tenant_context(db, None, is_superadmin=False)
         raise HTTPException(status_code=401, detail="Credenciales inválidas o empresa no encontrada")
     return tenant
 
@@ -1380,18 +1384,82 @@ def _parse_bool_flag(raw_val: Any) -> bool | None:
     return val.lower() not in ("0", "false", "off", "no")
 
 
-async def _resolve_public_registration_enabled(redis: Any, tenant_id: uuid.UUID | None = None) -> bool:
-    """Consulta rg:{tenant_id}:config:public_registration_enabled, luego clave global, default seguro en producción."""
+async def _read_public_registration_pg(
+    tenant_id: uuid.UUID | None,
+    db: AsyncSession | None = None,
+) -> tuple[bool | None, bool | None]:
+    """Consulta Tenant.public_registration_enabled y SystemRuntimeSetting en PG17 (REQ-005 / CONS-02)."""
+    from src.db.session import async_session_maker
+
+    async def _query(session: AsyncSession) -> tuple[bool | None, bool | None]:
+        t_val: bool | None = None
+        if tenant_id is not None:
+            raw_t = (
+                await session.execute(select(Tenant.public_registration_enabled).where(Tenant.id == tenant_id))
+            ).scalar_one_or_none()
+            if isinstance(raw_t, bool):
+                t_val = raw_t
+        g_row = (
+            await session.execute(
+                select(SystemRuntimeSetting.value_json).where(SystemRuntimeSetting.key == "public_registration_enabled")
+            )
+        ).scalar_one_or_none()
+        g_val = g_row.get("enabled") if isinstance(g_row, dict) and isinstance(g_row.get("enabled"), bool) else None
+        return t_val, g_val
+
+    try:
+        if isinstance(db, AsyncSession):
+            return await _query(db)
+        async with async_session_maker() as session:
+            await set_tenant_context(session, None, is_superadmin=True)
+            return await _query(session)
+    except Exception as exc:
+        logger.debug("Lectura PG17 de public_registration_enabled omitida: %s", exc)
+        return None, None
+
+
+async def _resolve_public_registration_enabled(
+    redis: Any,
+    tenant_id: uuid.UUID | None = None,
+    db: AsyncSession | None = None,
+) -> bool:
+    """Consulta KeyDB L2 -> PG17 (rehidratando L2) -> default seguro en producción (REQ-005)."""
     get_fn = getattr(redis, "get", None)
+    if callable(get_fn):
+        if tenant_id is not None:
+            tenant_flag = _parse_bool_flag(await get_fn(f"rg:{tenant_id}:config:public_registration_enabled"))
+            if tenant_flag is not None:
+                return tenant_flag
+        global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
+        if global_flag is not None:
+            return global_flag
+
+    pg_tenant_flag, pg_global_flag = await _read_public_registration_pg(tenant_id, db=db)
+    set_fn = getattr(redis, "set", None)
+    if pg_tenant_flag is not None and tenant_id is not None:
+        if callable(set_fn):
+            try:
+                await set_fn(
+                    f"rg:{tenant_id}:config:public_registration_enabled",
+                    "true" if pg_tenant_flag else "false",
+                    ex=86400,
+                )
+            except Exception as exc:
+                logger.debug("No se pudo rehidratar caché KeyDB tenant public_registration: %s", exc)
+        return pg_tenant_flag
+    if pg_global_flag is not None:
+        if callable(set_fn):
+            try:
+                await set_fn(
+                    "rg:config:public_registration_enabled",
+                    "true" if pg_global_flag else "false",
+                    ex=86400,
+                )
+            except Exception as exc:
+                logger.debug("No se pudo rehidratar caché KeyDB global public_registration: %s", exc)
+        return pg_global_flag
     if not callable(get_fn):
         return False
-    if tenant_id is not None:
-        tenant_flag = _parse_bool_flag(await get_fn(f"rg:{tenant_id}:config:public_registration_enabled"))
-        if tenant_flag is not None:
-            return tenant_flag
-    global_flag = _parse_bool_flag(await get_fn("rg:config:public_registration_enabled"))
-    if global_flag is not None:
-        return global_flag
     return is_dev_environment()
 
 
@@ -1416,7 +1484,7 @@ async def get_bootstrap_status(
             default_tenant_slug = single_tenant.slug
             default_tenant_name = single_tenant.name
 
-    reg_enabled = await _resolve_public_registration_enabled(redis, single_tenant_id)
+    reg_enabled = await _resolve_public_registration_enabled(redis, single_tenant_id, db=db)
 
     return BootstrapStatusResponse(
         is_bootstrapped=is_bootstrapped,
@@ -1477,7 +1545,7 @@ async def register_user(
         )
 
     # 2. Verificar si el auto-registro está habilitado (clave del tenant -> clave global)
-    if not await _resolve_public_registration_enabled(redis, tenant.id):
+    if not await _resolve_public_registration_enabled(redis, tenant.id, db=db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="El auto-registro de usuarios ha sido deshabilitado por el Administrador.",

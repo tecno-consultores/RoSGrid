@@ -17,6 +17,7 @@ from src.api.deps import (
     flush_or_handle_integrity,
     get_current_user_claims,
     require_action,
+    require_roles,
 )
 from src.api.v1.audit import serialize_audit_log_record
 from src.core.audit import write_audit_log
@@ -378,11 +379,12 @@ async def complete_tenant_onboarding(
     "",
     response_model=TenantResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
 )
 async def create_tenant(
     body: CreateTenantRequest,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(require_action("TENANT_MANAGEMENT")),
+    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantResponse:
     await set_tenant_context(db, None, is_superadmin=True)
@@ -491,12 +493,16 @@ async def _apply_tenant_updates(db: AsyncSession, tenant: Tenant, update_data: d
     return before_state
 
 
-@router.patch("/{tenant_id}", response_model=TenantResponse)
+@router.patch(
+    "/{tenant_id}",
+    response_model=TenantResponse,
+    dependencies=[Depends(require_action("TENANT_MANAGEMENT"))],
+)
 async def update_tenant(
     tenant_id: uuid.UUID,
     body: UpdateTenantRequest,
     request: Request = None,  # type: ignore[assignment]
-    claims: dict[str, Any] = Depends(require_action("TENANT_MANAGEMENT")),
+    claims: dict[str, Any] = Depends(require_roles(SystemRoleEnum.SUPERADMIN_GLOBAL)),
     db: AsyncSession = Depends(get_db_session),
 ) -> TenantResponse:
     tenant = await _load_tenant_or_404(db, tenant_id)

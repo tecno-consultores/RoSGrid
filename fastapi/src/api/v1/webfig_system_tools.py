@@ -45,7 +45,6 @@ from src.schemas.webfig_ops import (
     RouterTracerouteRequest,
     SystemIdentityUpdateRequest,
     SystemRebootRequest,
-    SystemScriptCreateRequest,
     SystemUserCreateRequest,
     SystemUserUpdateRequest,
 )
@@ -369,109 +368,6 @@ async def update_system_user(
         ros_rest_endpoint=f"/rest/user/{item_id}",
         before_state=before if isinstance(before, dict) else None,
         after_state=redacted_patch,
-    )
-    return res
-
-
-@system_router.get("/scripts", dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS", allow_read_only=True))])
-async def list_scripts(
-    router_id: uuid.UUID,
-    claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES, SystemRoleEnum.SUPPORT_L2)),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Lista scripts guardados en el router."""
-    _, client = await get_router_and_client(router_id, claims, db)
-    async with client:
-        return await client.get("/system/script")
-
-
-@system_router.post(
-    "/scripts",
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_action("CRITICAL_NETWORK_ACTIONS"))],
-)
-async def create_script(
-    router_id: uuid.UUID,
-    payload: SystemScriptCreateRequest,
-    claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Crea un script en el MikroTik bajo Safe Mode y Maker-Checker."""
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
-    body = {"name": payload.name, "source": payload.source, "policy": payload.policy}
-    async with client:
-        intercepted = await intercept_maker_checker_if_needed(
-            db=db,
-            claims=claims,
-            router_id=router_id,
-            summary=f"Crear script RouterOS '{payload.name}'",
-            ros_rest_method="PUT",
-            ros_rest_path="/system/script",
-            request_payload=body,
-            action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
-        )
-        if intercepted is not None:
-            return intercepted
-
-        res = await execute_safe_mutation(
-            client=client,
-            menu="system/script",
-            action="create",
-            before_state=body,
-            coro_fn=lambda: client.put("/system/script", json_data=body),
-        )
-    await _audit_webfig_mutation(
-        db,
-        claims,
-        router_id=router_id,
-        event_action="ROUTEROS_SCRIPT_CREATED",
-        ros_rest_method="PUT",
-        ros_rest_endpoint="/rest/system/script",
-        after_state={"name": payload.name, "policy": payload.policy},
-        status_code=201,
-    )
-    return res
-
-
-@system_router.post("/scripts/{item_id}/run", dependencies=[Depends(require_action("RESTORE_BACKUP_CUSTOM_SCRIPT"))])
-async def run_script(
-    router_id: uuid.UUID,
-    item_id: str,
-    claims: dict[str, Any] = Depends(require_roles(*_SYSTEM_ADMIN_ROLES)),
-    db: AsyncSession = Depends(get_tenant_db_session),
-) -> Any:
-    """Ejecuta un script interno bajo Safe Mode y Maker-Checker."""
-    item_id = validate_ros_item_id(item_id)
-    _, client = await get_router_and_client(router_id, claims, db, require_write=True)
-    async with client:
-        intercepted = await intercept_maker_checker_if_needed(
-            db=db,
-            claims=claims,
-            router_id=router_id,
-            summary=f"Ejecutar script RouterOS ({item_id})",
-            ros_rest_method="POST",
-            ros_rest_path="/system/script/run",
-            request_payload={".id": item_id},
-            action_type=CriticalActionTypeEnum.BACKUP_RESTORE_OR_CUSTOM_SCRIPT,
-        )
-        if intercepted is not None:
-            return intercepted
-
-        res = await execute_safe_mutation(
-            client=client,
-            menu="system/script",
-            action="run",
-            coro_fn=lambda: client.post("/system/script/run", json_data={".id": item_id}),
-            allow_noop=True,
-        )
-    await _audit_webfig_mutation(
-        db,
-        claims,
-        router_id=router_id,
-        event_action="ROUTEROS_SCRIPT_EXECUTED",
-        ros_rest_method="POST",
-        ros_rest_endpoint="/rest/system/script/run",
-        after_state={"script_id": item_id},
     )
     return res
 

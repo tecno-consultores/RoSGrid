@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import settings
 from src.core.nul_guard import is_pg_nul_byte_error
+from src.db.session import register_tenant_auth_validator
 from src.models.core import SystemRoleEnum
 from src.redis_layer.client import get_redis_client
 from src.redis_layer.sessions import cancel_session_closing, validate_and_touch_session_activity
@@ -40,6 +41,10 @@ def extract_token_from_request(request: Request) -> str | None:
 
 
 async def get_current_user_claims(request: Request) -> dict[str, Any]:
+    cached_claims = getattr(request.state, "_verified_claims", None)
+    if getattr(request.state, "rls_auth_verified", False) and isinstance(cached_claims, dict):
+        return cached_claims
+
     token = extract_token_from_request(request)
     if not token:
         raise HTTPException(
@@ -118,8 +123,13 @@ async def get_current_user_claims(request: Request) -> dict[str, Any]:
     request.state.session_id = str(session_id)
     request.state.user_id = uuid.UUID(str(user_id))
     request.state.is_superadmin_global = role == SystemRoleEnum.SUPERADMIN_GLOBAL.value
+    request.state.rls_auth_verified = True
+    request.state._verified_claims = payload
 
     return payload
+
+
+register_tenant_auth_validator(get_current_user_claims)
 
 
 def require_roles(

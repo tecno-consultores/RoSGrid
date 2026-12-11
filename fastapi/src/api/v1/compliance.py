@@ -26,7 +26,7 @@ from src.api.v1.backups import export_router_rsc
 from src.api.v1.webfig_common import execute_safe_mutation, get_router_and_client
 from src.core.audit import write_audit_log
 from src.db.session import get_tenant_db_session
-from src.models.core import SystemRoleEnum
+from src.models.core import SystemRoleEnum, Tenant
 from src.models.inventory import Router
 from src.models.operations import GoldenConfigTemplate
 from src.redis_layer.client import get_redis_client
@@ -436,9 +436,14 @@ async def revert_config_drift(
     )
 
 
-async def get_tenant_cis_policies_helper(tenant_id: uuid.UUID) -> CisPoliciesConfigResponse:
-    """Recupera la política CIS del tenant delegando en el servicio modular con el cliente Redis local."""
-    return await get_tenant_cis_policies(tenant_id, redis_factory=get_redis_client)
+_CIS_CACHE_TTL_SECONDS = 86400
+
+
+async def get_tenant_cis_policies_helper(
+    tenant_id: uuid.UUID, db: AsyncSession | None = None
+) -> CisPoliciesConfigResponse:
+    """Recupera la política CIS del tenant delegando en el servicio modular con soporte PG17 + KeyDB L2."""
+    return await get_tenant_cis_policies(tenant_id, redis_factory=get_redis_client, db=db)
 
 
 @router.get(
@@ -468,8 +473,10 @@ async def get_cis_catalog() -> list[CisPolicyRule]:
 )
 async def get_cis_policies(
     claims: dict[str, Any] = Depends(get_current_user_claims),
+    db: AsyncSession = Depends(get_tenant_db_session),
 ) -> CisPoliciesConfigResponse:
-    return await get_tenant_cis_policies_helper(uuid.UUID(str(claims["tid"])))
+    db_session = db if isinstance(db, AsyncSession) else None
+    return await get_tenant_cis_policies_helper(uuid.UUID(str(claims["tid"])), db=db_session)
 
 
 @router.put(
@@ -492,7 +499,18 @@ async def update_cis_policies(
     redis = get_redis_client()
     now_str = datetime.now(UTC).isoformat()
     doc_data = {"profile": payload.profile, "updated_at": now_str, "rules": [r.model_dump() for r in payload.rules]}
-    await redis.set(f"rg:{tenant_id}:cis_policies_config", json.dumps(doc_data, ensure_ascii=False))
+    if isinstance(db, AsyncSession):
+        tenant_row = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+        if tenant_row is not None:
+            tenant_row.cis_policies_config_json = doc_data
+    try:
+        await redis.set(
+            f"rg:{tenant_id}:cis_policies_config",
+            json.dumps(doc_data, ensure_ascii=False),
+            ex=_CIS_CACHE_TTL_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning("No se pudo actualizar caché L2 KeyDB de políticas CIS: %s", exc)
 
     actor = build_audit_actor(claims, request)
     await write_audit_log(
@@ -515,14 +533,55 @@ async def update_cis_policies(
     )
 
 
-async def _load_applied_cis_codes(tenant_id: uuid.UUID, router_id: uuid.UUID) -> set[str]:
+async def _load_applied_cis_codes(
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+    db: AsyncSession | None = None,
+) -> set[str]:
+    cache_key = f"rg:{tenant_id}:router:{router_id}:cis_applied"
     try:
-        members = await get_redis_client().smembers(f"rg:{tenant_id}:router:{router_id}:cis_applied")
+        members = await get_redis_client().smembers(cache_key)
         if members:
             return {m.decode() if isinstance(m, bytes) else str(m) for m in members}
     except Exception as exc:
         logger.debug("Error leyendo KeyDB cis_applied: %s", exc)
-    return set()
+
+    from src.db.session import async_session_maker, set_tenant_context
+
+    pg_codes: list[str] = []
+    try:
+        if isinstance(db, AsyncSession):
+            raw_pg = (
+                await db.execute(
+                    select(Router.cis_applied_state_json).where(Router.id == router_id, Router.tenant_id == tenant_id)
+                )
+            ).scalar_one_or_none()
+            if isinstance(raw_pg, list):
+                pg_codes = [str(c) for c in raw_pg if isinstance(c, str)]
+        else:
+            async with async_session_maker() as session:
+                await set_tenant_context(session, tenant_id, is_superadmin=False)
+                raw_pg = (
+                    await session.execute(
+                        select(Router.cis_applied_state_json).where(
+                            Router.id == router_id, Router.tenant_id == tenant_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if isinstance(raw_pg, list):
+                    pg_codes = [str(c) for c in raw_pg if isinstance(c, str)]
+    except Exception as exc:
+        logger.debug("Lectura PG17 de cis_applied omitida para router %s: %s", router_id, exc)
+
+    if pg_codes:
+        try:
+            redis = get_redis_client()
+            await redis.sadd(cache_key, *pg_codes)
+            if hasattr(redis, "expire"):
+                await redis.expire(cache_key, _CIS_CACHE_TTL_SECONDS)
+        except Exception as exc:
+            logger.debug("No se pudo rehidratar caché KeyDB cis_applied: %s", exc)
+    return set(pg_codes)
 
 
 async def _probe_cis_state_for_router(
@@ -569,8 +628,8 @@ async def run_cis_audit(
 ) -> CisAuditResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
     router_obj = await _fetch_tenant_router(db, router_id, tenant_id)
-    tenant_policies = await get_tenant_cis_policies_helper(tenant_id)
-    applied_codes = await _load_applied_cis_codes(tenant_id, router_id)
+    tenant_policies = await get_tenant_cis_policies_helper(tenant_id, db=db)
+    applied_codes = await _load_applied_cis_codes(tenant_id, router_id, db=db)
     state = await _probe_cis_state_for_router(router_id, claims, db)
     results, earned_weight, active_weight, passed_count, rules_count = evaluate_cis_rules(
         tenant_policies.rules, applied_codes, state
@@ -590,11 +649,27 @@ async def run_cis_audit(
     )
 
 
-async def _persist_cis_applied_codes(tenant_id: uuid.UUID, router_id: uuid.UUID, target_codes: list[str]) -> None:
+async def _persist_cis_applied_codes(
+    tenant_id: uuid.UUID,
+    router_id: uuid.UUID,
+    target_codes: list[str],
+    db: AsyncSession | None = None,
+) -> None:
     if not target_codes:
         return
+    if isinstance(db, AsyncSession):
+        router_row = (
+            await db.execute(select(Router).where(Router.id == router_id, Router.tenant_id == tenant_id))
+        ).scalar_one_or_none()
+        if router_row is not None:
+            existing = router_row.cis_applied_state_json if isinstance(router_row.cis_applied_state_json, list) else []
+            router_row.cis_applied_state_json = sorted({*existing, *target_codes})
     try:
-        await get_redis_client().sadd(f"rg:{tenant_id}:router:{router_id}:cis_applied", *target_codes)
+        redis = get_redis_client()
+        cache_key = f"rg:{tenant_id}:router:{router_id}:cis_applied"
+        await redis.sadd(cache_key, *target_codes)
+        if hasattr(redis, "expire"):
+            await redis.expire(cache_key, _CIS_CACHE_TTL_SECONDS)
     except Exception as exc:
         logger.warning("No se pudo persistir en KeyDB cis_applied: %s", exc)
 
@@ -641,7 +716,7 @@ async def auto_harden_router(
 ) -> CisAutoHardenResponse:
     tenant_id = uuid.UUID(str(claims["tid"]))
     router_obj = await _fetch_tenant_router(db, router_id, tenant_id)
-    tenant_policies = await get_tenant_cis_policies_helper(tenant_id)
+    tenant_policies = await get_tenant_cis_policies_helper(tenant_id, db=db)
     enabled_rules_map = {r.code: r for r in tenant_policies.rules if r.enabled}
     target_codes = (
         [c for c in payload.directive_codes_to_apply if c in enabled_rules_map]
@@ -688,7 +763,7 @@ async def auto_harden_router(
         succeeded_codes = [c for c in raw_applied if isinstance(c, str) and c in enabled_rules_map]
     else:
         succeeded_codes = [c for c in target_codes if c in CIS_REMEDIATION_HANDLERS and c in enabled_rules_map]
-    await _persist_cis_applied_codes(tenant_id, router_id, succeeded_codes)
+    await _persist_cis_applied_codes(tenant_id, router_id, succeeded_codes, db=db)
     new_score, pending_reaudit = await _resolve_post_harden_audit_score(router_id, db, claims)
     applied_cmds = [enabled_rules_map[c].remediation_cmd for c in succeeded_codes]
     precondition_codes = harden_result.get("precondition_required_codes", [])
