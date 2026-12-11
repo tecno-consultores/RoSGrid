@@ -208,9 +208,11 @@ services:
       HOME: /tmp
       TZ: "America/Caracas"
       ROSGRID_ENV: "production"
-      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_runtime:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:-cambiar_en_entorno_local}}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
+      ROSGRID_FORWARDED_ALLOW_IPS: "127.0.0.1,::1/128,172.16.0.0/12"
+      ROSGRID_TRUSTED_PROXIES: '["127.0.0.1/32","::1/128","172.16.0.0/12"]'
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
       ROSGRID_JWT_SECRET_KEY: "${ROSGRID_JWT_SECRET_KEY:-local_prod_validation_jwt_secret_key_ephemeral_only}"
       ROSGRID_CSRF_HMAC_SECRET: "${ROSGRID_CSRF_HMAC_SECRET:-local_prod_validation_csrf_hmac_secret_ephemeral_only}"
@@ -304,7 +306,7 @@ services:
       HOME: /tmp
       TZ: "America/Caracas"
       ROSGRID_ENV: "production"
-      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
+      ROSGRID_DATABASE_URL: "postgresql+asyncpg://rosgrid_runtime:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:-cambiar_en_entorno_local}}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_SYNC_DATABASE_URL: "postgresql://rosgrid_user:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_db:5432/rosgrid"
       ROSGRID_REDIS_URL: "redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@rosgrid_e2e_redis:6379/0"
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
@@ -470,7 +472,7 @@ services:
       [
         "sh",
         "-c",
-        "mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/r1_r2_opaque_audit.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000 && mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/v130_tier1_4_gaps.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000",
+        "mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/r1_r2_opaque_audit.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000 && mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/e2e/v130_tier1_4_gaps.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000 && mvn -B test \"-Dkarate.options=--tags $${KARATE_TAGS:-~@ignore} classpath:examples/test/api_test.feature\" -DAPI_BASE_URL=http://rosgrid-api:8000",
       ]
     networks:
       - rosgrid_e2e_net

@@ -806,16 +806,16 @@
   }
 
   .badge--online {
-    background: rgba(16, 185, 129, 0.2);
-    color: #6ee7b7;
+    background: var(--rg-status-online-bg, rgba(16, 185, 129, 0.2));
+    color: var(--rg-status-online-text, #6ee7b7);
   }
   .badge--warning {
-    background: rgba(245, 158, 11, 0.2);
-    color: #fde68a;
+    background: var(--rg-status-warning-bg, rgba(245, 158, 11, 0.2));
+    color: var(--rg-status-warning-text, #fde68a);
   }
   .badge--critical {
-    background: rgba(239, 68, 68, 0.2);
-    color: #fca5a5;
+    background: var(--rg-status-critical-bg, rgba(239, 68, 68, 0.2));
+    color: var(--rg-status-critical-text, #fca5a5);
   }
 
   .kpi-micro-status {
@@ -827,14 +827,14 @@
   }
 
   .micro-online {
-    color: #6ee7b7;
+    color: var(--rg-status-online-text, #6ee7b7);
   }
   .micro-maintenance {
-    color: #fbbf24;
+    color: var(--rg-status-warning-text, #fbbf24);
     font-weight: 700;
   }
   .micro-offline {
-    color: #f87171;
+    color: var(--rg-status-critical-text, #f87171);
   }
   .micro-sep {
     color: var(--rg-border-panel, #334155);
@@ -973,21 +973,21 @@
   }
 
   .tile-badge--critical {
-    background: rgba(239, 68, 68, 0.2);
-    border: 1px solid #ef4444;
-    color: #fca5a5;
+    background: var(--rg-status-critical-bg, rgba(239, 68, 68, 0.2));
+    border: 1px solid var(--rg-status-critical, #ef4444);
+    color: var(--rg-status-critical-text, #fca5a5);
   }
 
   .tile-badge--warning {
-    background: rgba(245, 158, 11, 0.2);
-    border: 1px solid #f59e0b;
-    color: #fde68a;
+    background: var(--rg-status-warning-bg, rgba(245, 158, 11, 0.2));
+    border: 1px solid var(--rg-status-warning, #f59e0b);
+    color: var(--rg-status-warning-text, #fde68a);
   }
 
   .tile-badge--info {
-    background: rgba(56, 189, 248, 0.2);
-    border: 1px solid #38bdf8;
-    color: #bae6fd;
+    background: var(--rg-status-info-bg, rgba(56, 189, 248, 0.2));
+    border: 1px solid var(--rg-status-info, #38bdf8);
+    color: var(--rg-status-info-text, #bae6fd);
   }
 
   .tile-description {

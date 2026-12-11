@@ -12,7 +12,8 @@ from src.redis_layer.client import close_redis_client, get_redis_client
 
 
 @pytest.mark.asyncio
-async def test_redis_client_lifecycle() -> None:
+async def test_redis_client_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.redis_layer.client._redis_client_factory", None)
     # 1. Obtener cliente cuando no está inicializado
     with patch("redis.asyncio.from_url") as mock_from_url:
         mock_instance = AsyncMock()

@@ -902,7 +902,7 @@
 
   .brand-version {
     font-size: 10px;
-    color: var(--rg-accent-cyan);
+    color: var(--rg-status-info-text);
     font-family: var(--rg-font-mono);
     background: var(--rg-status-info-bg);
     padding: 1px 4px;
@@ -939,7 +939,7 @@
     justify-content: center;
     width: 28px;
     height: 28px;
-    background: rgba(15, 23, 42, 0.6);
+    background: var(--rg-bg-canvas, rgba(15, 23, 42, 0.6));
     border: 1px solid var(--rg-border-panel, rgba(56, 189, 248, 0.25));
     border-radius: 6px;
     color: var(--rg-accent-cyan, #00f0ff);
@@ -1164,7 +1164,7 @@
 
   .toggle-btn--active {
     background: var(--rg-accent-cyan, #00f3ff) !important;
-    color: #000 !important;
+    color: var(--rg-btn-primary-fg, #000) !important;
     font-weight: 700;
   }
 

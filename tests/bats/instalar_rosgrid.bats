@@ -14,7 +14,7 @@ setup() {
   ' _ "${REPO_ROOT}"
 
   [ "$status" -eq 0 ]
-  [ "$output" = '["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"]' ]
+  [ "$output" = '["127.0.0.1/32","::1/128","172.16.0.0/12"]' ]
 }
 
 @test "instalar-rosgrid: read_env_var preserva URLs con ampersand (&) sin bifurcación de subshell" {

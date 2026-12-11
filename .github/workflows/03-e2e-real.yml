@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: 📥 Checkout del código de RoSGrid
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: 🐳 Construir imágenes locales y preparar imágenes base E2E
         run: |
@@ -36,7 +38,7 @@ jobs:
           docker pull sinfallas/karatelabs:1.5.1
           docker pull sinfallas/base-bash-qa:latest
 
-      - name: 📚 Ejecutar Karate API BDD (r1_r2 & v130)
+      - name: 📚 Ejecutar Karate API BDD Completo (r1_r2, v130 & api_test.feature)
         run: make qa-api-e2e
 
       - name: 🎭 Ejecutar Karate UI BDD (@smoke)

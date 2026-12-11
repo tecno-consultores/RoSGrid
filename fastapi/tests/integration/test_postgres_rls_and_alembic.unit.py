@@ -74,6 +74,7 @@ from src.models.operations import (
 pytestmark = pytest.mark.integration
 
 EXPECTED_RLS_TABLES: tuple[str, ...] = (
+    "tenants",
     "users",
     "user_router_permissions",
     "routers",
@@ -102,11 +103,26 @@ EXPECTED_RLS_TABLES: tuple[str, ...] = (
     "sla_probe_metrics",
 )
 
+EXPECTED_SYSTEM_RLS_TABLES: tuple[str, ...] = (
+    "system_runtime_settings",
+    "system_cve_catalog",
+)
+
 
 def _db_url() -> str:
     return os.environ.get(
         "ROSGRID_DATABASE_URL",
-        "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+        "postgresql+asyncpg://rosgrid_runtime:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+    )
+
+
+def _admin_db_url() -> str:
+    sync_url = os.environ.get(
+        "ROSGRID_SYNC_DATABASE_URL",
+        "postgresql+psycopg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+    )
+    return sync_url.replace("postgresql+psycopg://", "postgresql+asyncpg://").replace(
+        "postgresql://", "postgresql+asyncpg://"
     )
 
 
@@ -115,7 +131,8 @@ def _run_alembic(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 async def _seed_all_26_tables_for_tenant(session: AsyncSession, tenant_id: uuid.UUID, tag: str) -> dict[str, uuid.UUID]:
-    """Siembra 1 fila válida en cada una de las 26 tablas RLS para un tenant dado."""
+    """Siembra 1 fila válida en cada una de las 27 tablas RLS (incluida `tenants`) para un tenant dado."""
+    await set_tenant_context(session, tenant_id, is_superadmin=True)
     now = datetime.now(UTC)
     tenant = Tenant(id=tenant_id, slug=f"rls-{tag}", name=f"RLS Tenant {tag}")
     session.add(tenant)
@@ -442,6 +459,7 @@ async def _seed_all_26_tables_for_tenant(session: AsyncSession, tenant_id: uuid.
     await session.flush()
 
     return {
+        "tenants": tenant_id,
         "users": user_id,
         "user_router_permissions": perm_id,
         "routers": r1_id,
@@ -483,6 +501,16 @@ async def test_alembic_full_cycle_upgrade_downgrade_upgrade() -> None:
     res_up2 = _run_alembic("upgrade", "head")
     assert res_up2.returncode == 0, f"Fallo en alembic upgrade head tras downgrade base: {res_up2.stderr}"
 
+    res_prov = subprocess.run(
+        ["python3", "scripts/provision_runtime_role.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_prov.returncode == 0, (
+        f"Fallo re-aprovisionando rosgrid_runtime tras downgrade/upgrade: {res_prov.stderr}"
+    )
+
     res_cur = _run_alembic("current")
     assert res_cur.returncode == 0
     assert "(head)" in res_cur.stdout, f"Alembic no quedó en head: {res_cur.stdout}"
@@ -490,13 +518,22 @@ async def test_alembic_full_cycle_upgrade_downgrade_upgrade() -> None:
 
 @pytest.mark.asyncio
 async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
-    """Verifica que `alembic upgrade head` aplique limpiamente y las 26 tablas tengan RLS FORCE activo."""
+    """REQ-009: Verifica `alembic upgrade head`, rol runtime sin privilegios y 27/27 + 2 tablas sistema con FORCE RLS."""
     res = _run_alembic("upgrade", "head")
     assert res.returncode == 0, f"Fallo en alembic upgrade head: {res.stderr}"
 
     engine = create_async_engine(_db_url(), echo=False)
     try:
         async with engine.connect() as conn:
+            role_row = (
+                await conn.execute(
+                    text("SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+                )
+            ).fetchone()
+            assert role_row is not None
+            assert role_row[0] == "rosgrid_runtime", f"Runtime debe conectar como rosgrid_runtime, no {role_row[0]}"
+            assert role_row[1] is False, "rosgrid_runtime NO puede ser SUPERUSER"
+            assert role_row[2] is False, "rosgrid_runtime NO puede tener BYPASSRLS"
             rows = (
                 (
                     await conn.execute(
@@ -546,7 +583,7 @@ async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
             assert cpu_cols.get(("routers", "cpu_warning_threshold_pct")) == "YES"
             assert cpu_cols.get(("routers", "cpu_critical_threshold_pct")) == "YES"
 
-            for rls_table in EXPECTED_RLS_TABLES:
+            for rls_table in (*EXPECTED_RLS_TABLES, *EXPECTED_SYSTEM_RLS_TABLES):
                 assert rls_table in pg_table_map, f"Tabla RLS '{rls_table}' ausente en PostgreSQL"
                 assert pg_table_map[rls_table]["rowsecurity"] is True, f"RLS inactivo en {rls_table}"
                 assert pg_table_map[rls_table]["forcerowsecurity"] is True, f"FORCE RLS inactivo en {rls_table}"
@@ -560,15 +597,19 @@ async def test_postgres_alembic_head_and_rls_policies_enforced() -> None:
                 .mappings()
                 .all()
             )
-            pol_by_table = {r["tablename"]: r for r in pol_rows}
+            pol_by_table: dict[str, list[dict[str, Any]]] = {}
+            for r in pol_rows:
+                pol_by_table.setdefault(str(r["tablename"]), []).append(dict(r))
 
             for rls_table in EXPECTED_RLS_TABLES:
                 assert rls_table in pol_by_table, f"Sin política RLS registrada en pg_policies para {rls_table}"
-                qual_expr = str(pol_by_table[rls_table]["qual"] or "")
+                qual_expr = " ".join(str(p.get("qual") or "") for p in pol_by_table[rls_table])
                 assert "app.current_tenant_id" in qual_expr, f"Política en {rls_table} no filtra por tenant_id"
                 assert "app.is_superadmin_global" in qual_expr, (
                     f"Política en {rls_table} no incluye cláusula app.is_superadmin_global"
                 )
+            for sys_table in EXPECTED_SYSTEM_RLS_TABLES:
+                assert sys_table in pol_by_table, f"Sin política RLS en tabla de sistema {sys_table}"
     finally:
         await engine.dispose()
 
@@ -598,19 +639,24 @@ async def test_postgres_rls_crud_all_26_tables_under_rosgrid_app_role() -> None:
                 {"tid": str(tenant_a)},
             )
 
-            # 1. SELECT: 26/26 tablas ven solo Tenant A y 0 filas de Tenant B
+            # 1. SELECT: 27/27 tablas (incluida `tenants`) ven solo Tenant A y 0 filas de Tenant B
             for tbl in EXPECTED_RLS_TABLES:
+                tid_col = "id" if tbl == "tenants" else "tenant_id"
                 own_cnt = (
-                    await conn_a.execute(text(f"SELECT count(*) FROM {tbl} WHERE tenant_id = :ta"), {"ta": tenant_a})
+                    await conn_a.execute(text(f"SELECT count(*) FROM {tbl} WHERE {tid_col} = :ta"), {"ta": tenant_a})
                 ).scalar()
                 foreign_cnt = (
-                    await conn_a.execute(text(f"SELECT count(*) FROM {tbl} WHERE tenant_id = :tb"), {"tb": tenant_b})
+                    await conn_a.execute(text(f"SELECT count(*) FROM {tbl} WHERE {tid_col} = :tb"), {"tb": tenant_b})
                 ).scalar()
                 assert own_cnt >= 1, f"Tenant A no ve su propia fila en {tbl}"
                 assert foreign_cnt == 0, f"Fuga RLS SELECT en {tbl}: Tenant A vio {foreign_cnt} filas de Tenant B"
 
-            # 2. INSERT WITH CHECK: insertar con tenant_id = tenant_b desde sesión Tenant A falla por RLS
+            # 2. INSERT WITH CHECK: insertar fila de Tenant B (o crear tenant sin superadmin) falla por RLS
             insert_probes: dict[str, tuple[str, dict[str, Any]]] = {
+                "tenants": (
+                    "INSERT INTO tenants (id, slug, name) VALUES (:id, :slug, 'Unauthorized Tenant')",
+                    {"id": uuid.uuid4(), "slug": f"bad-tenant-{tag_a}"},
+                ),
                 "users": (
                     "INSERT INTO users (id, tenant_id, username, email, full_name, password_hash, role) "
                     "VALUES (:id, :tb, :u, :e, 'X', 'hash', 'SUPPORT_L1')",
@@ -773,28 +819,34 @@ async def test_postgres_rls_crud_all_26_tables_under_rosgrid_app_role() -> None:
                     f"INSERT cross-tenant en {tbl} no fue bloqueado por RLS WITH CHECK: {exc_info.value}"
                 )
 
-            # 3. UPDATE y DELETE en las 25 tablas mutables: 0 filas afectadas para Tenant B, 1 para Tenant A
+            # 3. UPDATE y DELETE en las 26 tablas mutables (audit_logs es WORM; tenants prohíbe DELETE)
             mutable_tables = [t for t in EXPECTED_RLS_TABLES if t != "audit_logs"]
             for tbl in mutable_tables:
                 pk_col = "router_id" if tbl == "router_credentials_vault" else "id"
+                upd_col = "name" if tbl == "tenants" else "tenant_id"
                 upd_foreign = await conn_a.execute(
-                    text(f"UPDATE {tbl} SET tenant_id = tenant_id WHERE {pk_col} = :pk"),
+                    text(f"UPDATE {tbl} SET {upd_col} = {upd_col} WHERE {pk_col} = :pk"),
                     {"pk": ids_b[tbl]},
                 )
                 assert upd_foreign.rowcount == 0, f"Fuga RLS UPDATE en {tbl}: modificó fila de Tenant B"
 
                 async with conn_a.begin_nested():
                     upd_own = await conn_a.execute(
-                        text(f"UPDATE {tbl} SET tenant_id = tenant_id WHERE {pk_col} = :pk"),
+                        text(f"UPDATE {tbl} SET {upd_col} = {upd_col} WHERE {pk_col} = :pk"),
                         {"pk": ids_a[tbl]},
                     )
                     assert upd_own.rowcount == 1, f"Tenant A no pudo actualizar su propia fila en {tbl}"
 
-                del_foreign = await conn_a.execute(
-                    text(f"DELETE FROM {tbl} WHERE {pk_col} = :pk"),
-                    {"pk": ids_b[tbl]},
-                )
-                assert del_foreign.rowcount == 0, f"Fuga RLS DELETE en {tbl}: eliminó fila de Tenant B"
+                if tbl == "tenants":
+                    with pytest.raises((ProgrammingError, DBAPIError)):
+                        async with conn_a.begin_nested():
+                            await conn_a.execute(text("DELETE FROM tenants WHERE id = :pk"), {"pk": ids_b[tbl]})
+                else:
+                    del_foreign = await conn_a.execute(
+                        text(f"DELETE FROM {tbl} WHERE {pk_col} = :pk"),
+                        {"pk": ids_b[tbl]},
+                    )
+                    assert del_foreign.rowcount == 0, f"Fuga RLS DELETE en {tbl}: eliminó fila de Tenant B"
     finally:
         await engine.dispose()
 
@@ -809,6 +861,7 @@ async def test_postgres_audit_logs_worm_trigger_and_seq_num_concurrency() -> Non
     try:
         async with AsyncSession(engine, expire_on_commit=False) as seed_session:
             async with seed_session.begin():
+                await set_tenant_context(seed_session, tenant_id, is_superadmin=True)
                 seed_session.add(Tenant(id=tenant_id, slug=f"worm-{suffix}", name=f"WORM {suffix}"))
 
         async def _insert_concurrent_audit(idx: int) -> uuid.UUID:
@@ -830,7 +883,14 @@ async def test_postgres_audit_logs_worm_trigger_and_seq_num_concurrency() -> Non
         audit_ids = list(await asyncio.gather(*[_insert_concurrent_audit(i) for i in range(10)]))
         assert len(audit_ids) == 10
 
-        async with engine.connect() as conn:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "SELECT set_config('app.current_tenant_id', :tid, true), "
+                    "set_config('app.is_superadmin_global', 'false', true)"
+                ),
+                {"tid": str(tenant_id)},
+            )
             seq_rows = (
                 await conn.execute(
                     text("SELECT id, seq_num FROM audit_logs WHERE tenant_id = :tid ORDER BY seq_num ASC"),
@@ -866,21 +926,32 @@ async def test_postgres_audit_logs_worm_trigger_and_seq_num_concurrency() -> Non
                     )
 
         # 2. Rechazo real por trigger WORM (trg_immutable_audit_logs) incluso como propietario de la tabla
-        async with engine.begin() as owner_conn:
-            with pytest.raises(DBAPIError) as upd_exc:
-                async with owner_conn.begin_nested():
-                    await owner_conn.execute(
-                        text("UPDATE audit_logs SET status_code = 500 WHERE id = :aid"),
-                        {"aid": target_audit_id},
-                    )
-            assert "inmutable" in str(upd_exc.value).lower() or "worm" in str(upd_exc.value).lower()
+        owner_engine = create_async_engine(_admin_db_url(), echo=False)
+        try:
+            async with owner_engine.begin() as owner_conn:
+                await owner_conn.execute(
+                    text(
+                        "SELECT set_config('app.current_tenant_id', :tid, true), "
+                        "set_config('app.is_superadmin_global', 'true', true)"
+                    ),
+                    {"tid": str(tenant_id)},
+                )
+                with pytest.raises(DBAPIError) as upd_exc:
+                    async with owner_conn.begin_nested():
+                        await owner_conn.execute(
+                            text("UPDATE audit_logs SET status_code = 500 WHERE id = :aid"),
+                            {"aid": target_audit_id},
+                        )
+                assert "inmutable" in str(upd_exc.value).lower() or "worm" in str(upd_exc.value).lower()
 
-            with pytest.raises(DBAPIError) as del_exc:
-                async with owner_conn.begin_nested():
-                    await owner_conn.execute(
-                        text("DELETE FROM audit_logs WHERE id = :aid"),
-                        {"aid": target_audit_id},
-                    )
-            assert "inmutable" in str(del_exc.value).lower() or "worm" in str(del_exc.value).lower()
+                with pytest.raises(DBAPIError) as del_exc:
+                    async with owner_conn.begin_nested():
+                        await owner_conn.execute(
+                            text("DELETE FROM audit_logs WHERE id = :aid"),
+                            {"aid": target_audit_id},
+                        )
+                assert "inmutable" in str(del_exc.value).lower() or "worm" in str(del_exc.value).lower()
+        finally:
+            await owner_engine.dispose()
     finally:
         await engine.dispose()

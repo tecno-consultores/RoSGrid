@@ -496,9 +496,9 @@
   }
 
   .btn-refresh-approvals {
-    background: rgba(34, 211, 238, 0.12);
+    background: var(--rg-status-info-bg, rgba(34, 211, 238, 0.12));
     border: 1px solid var(--rg-accent-cyan, #22d3ee);
-    color: var(--rg-accent-cyan, #22d3ee);
+    color: var(--rg-status-info-text, #22d3ee);
     padding: 6px 12px;
     border-radius: 6px;
     font-size: 0.78rem;
@@ -553,19 +553,19 @@
 
   .banner--success {
     padding: 10px 14px;
-    background: rgba(16, 185, 129, 0.15);
-    border: 1px solid #10b981;
+    background: var(--rg-status-online-bg, rgba(16, 185, 129, 0.15));
+    border: 1px solid var(--rg-status-online, #10b981);
     border-radius: 6px;
-    color: #10b981;
+    color: var(--rg-status-online-text, #10b981);
     font-size: 0.85rem;
   }
 
   .banner--warning {
     padding: 8px 12px;
-    background: rgba(245, 158, 11, 0.15);
-    border: 1px solid #f59e0b;
+    background: var(--rg-status-warning-bg, rgba(245, 158, 11, 0.15));
+    border: 1px solid var(--rg-status-warning, #f59e0b);
     border-radius: 6px;
-    color: #f59e0b;
+    color: var(--rg-status-warning-text, #f59e0b);
     font-size: 0.8rem;
   }
 
@@ -609,8 +609,8 @@
   }
 
   .badge-action {
-    background: rgba(6, 182, 212, 0.15);
-    color: var(--rg-accent-cyan);
+    background: var(--rg-status-info-bg, rgba(6, 182, 212, 0.15));
+    color: var(--rg-status-info-text, var(--rg-accent-cyan));
     padding: 2px 6px;
     border-radius: 4px;
     font-size: 0.72rem;
@@ -647,7 +647,7 @@
   }
 
   .self-flag {
-    color: #f59e0b;
+    color: var(--rg-status-warning-text, #f59e0b);
   }
 
   .inspector-panel {
@@ -763,10 +763,10 @@
 
   .btn-reject {
     padding: 8px 16px;
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid #ef4444;
+    background: var(--rg-status-critical-bg, rgba(239, 68, 68, 0.15));
+    border: 1px solid var(--rg-status-critical, #ef4444);
     border-radius: 6px;
-    color: #f87171;
+    color: var(--rg-status-critical-text, #f87171);
     font-weight: 600;
     cursor: pointer;
   }
@@ -776,7 +776,7 @@
     background: var(--rg-accent-cyan);
     border: none;
     border-radius: 6px;
-    color: #0b0f19;
+    color: var(--rg-btn-primary-fg, #0b0f19);
     font-weight: 700;
     cursor: pointer;
   }

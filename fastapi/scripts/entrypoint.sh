@@ -49,6 +49,11 @@ for attempt in range(1, 31):
                     if result.returncode != 0:
                         sys.exit(result.returncode)
                     print("[RoSGrid] Migraciones aplicadas exitosamente (head).")
+                    runtime_url = os.environ.get("ROSGRID_DATABASE_URL", "").strip()
+                    if runtime_url and os.path.exists("scripts/provision_runtime_role.py"):
+                        prov = subprocess.run(["python3", "scripts/provision_runtime_role.py"], check=False)
+                        if prov.returncode != 0:
+                            sys.exit(prov.returncode)
                 finally:
                     cur.execute("SELECT pg_advisory_unlock(%s);", (ADVISORY_LOCK_ID,))
         break
@@ -67,4 +72,4 @@ exec uvicorn src.main:app \
     --loop uvloop \
     --http httptools \
     --proxy-headers \
-    --forwarded-allow-ips="${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+    --forwarded-allow-ips="${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,172.16.0.0/12}"

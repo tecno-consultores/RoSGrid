@@ -3,7 +3,7 @@
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
 **Versión Vigente:** `1.4.1` (`2026-12-06`)  
-**Estado Actual:** Hitos 0 al 29, **Hito 31 (`Spec 119` / `v1.4.0`)** y **Parche de Mantenimiento y Validación EVE-NG (`v1.4.1`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 (`fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e`, `vue3 qa-lint/unit`, `qa-bats`, `verificar-secretos.sh`, `Trivy` IaC/FS/imágenes, `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` y `certify_task_completion.sh`) están **PASSED**; permanecen pendientes únicamente las suites pesadas opcionales de Gate 4 (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
+**Estado Actual:** Hitos 0 al 29, **Hito 31 (`Spec 119` / `v1.4.0`)**, **Parche de Mantenimiento y Validación EVE-NG (`v1.4.1`)** y **Hito 32.1–32.2 (`SPEC-OLA0-HARDENING-RLS-QA` — Ola 0A + Ola 0B, `14/14` requisitos `PASS`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 están **PASSED**; en **Hito 32**, permanecen planificadas las Olas 1A, 1B y 1C.
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---
@@ -50,12 +50,13 @@
   - `@axe-core/playwright` (`vue3/e2e/`): 0 violaciones WCAG 2.1 A/AA, un único hito `<main>` por vista, etiquetas `aria-label` y `scope="col"`.
   - **Lighthouse CI (`7` rutas):** `/`, `/login`, `/inventory`, `/noc-wallboard`, `/enterprise/compliance`, `/ipam` y `/audit-logs` con `Performance >= 0.90`, `Accessibility >= 0.95`, `Best-Practices >= 0.90` y `SEO >= 0.90`.
 - **Integración Real, E2E Full-Stack y Caos:**
-  - **Integración PostgreSQL 17 + KeyDB + ASGI (`make -C fastapi qa-integration`, `5` archivos en `fastapi/tests/integration/`):** `alembic downgrade base && upgrade head` (`0001`–`0022`), `FORCE RLS` en `26/26` tablas multi-tenant, scripts Lua/PubSub en KeyDB real, WebSockets ASGI + `IdempotencyMiddleware` y auditoría WORM.
-  - **Playwright Real sin Mocks API/WS (`make qa-e2e-real`, `vue3/playwright.real.config.ts`):** `real_stack_workflows.e2e.ts` (`Flows 1–8` contra stack completo con `rosgrid-worker`, `mikrotik-mock` y `webhook-smtp-sink`, verificando `.leaflet-pane`, `<canvas>` no vacíos y alerta CPU → HMAC Webhook + SMTP + WS).
-  - **Karate Labs BDD (`make qa-api-e2e` / `make -C fastapi qa-bdd` y `make qa-ui` / `make qa-ui-smoke`):** `r1_r2`, `v130`, `api_test.feature` y `ui_business_flow.feature`.
+  - **Integración PostgreSQL 17 + KeyDB + ASGI (`make qa-integration` / `make -C fastapi qa-integration`, `6` archivos / `26` pruebas en `fastapi/tests/integration/`):** `alembic downgrade base && upgrade head` (`0001`–`0023`), rol runtime dedicado `rosgrid_runtime` (`LOGIN NOSUPERUSER NOBYPASSRLS`), `FORCE RLS` en **`27/27` tablas multi-tenant** (incluyendo `tenants`) + `2` tablas globales (`system_cve_catalog`, `system_runtime_settings`), rehidratación tras `FLUSHALL` KeyDB, contención Lua + reconciliación `PENDING` de Bóveda, rechazo post-Kill-Switch en `IdempotencyMiddleware`, socket TLS efímero TOFU (`0` bytes antes de abortar), flujo HTTP `SEC-16` (`/login → /2fa → /me → /refresh → /logout`) con rechazo XFF `10.0.0.5` auditado en `audit_logs`, socket UDP Syslog real (`<= 2048 B` con TTL en KeyDB `volatile-lru`) y auditoría WORM.
+  - **Playwright Real sin Mocks API/WS (`make qa-e2e-real`, `vue3/playwright.real.config.ts`, `10/10` pruebas):** `real_stack_wcag_matrix.e2e.ts` (`@axe-core/playwright` `0` violaciones WCAG 2.1 AA y `0` overflow horizontal en `3` viewports × `3` temas × `4` rutas = `36` combinaciones vivas) + `real_stack_workflows.e2e.ts` (`Flows 1–8` contra stack completo con `rosgrid_runtime`, `rosgrid-worker`, `mikrotik-mock` y `webhook-smtp-sink`).
+  - **Karate Labs BDD (`make qa-api-e2e` / `make -C fastapi qa-bdd` y `make qa-ui` / `make qa-ui-smoke`):** `r1_r2`, `v130`, `api_test.feature` (`216/216` escenarios activos en `docker-compose.e2e.yml`) y `ui_business_flow.feature` (`136` escenarios programados además en `.github/workflows/04-nightly-full-qa.yml`).
   - **Ingeniería del Caos (`make -C fastapi qa-chaos`):** Pumba + Prometheus + Locust sobre `fastapi/docker-compose.qa.yml`.
 - **Regla Cero de Host:** Cero ejecuciones de entornos en el host local; ejecución 100% encapsulada en contenedores Docker efímeros (`sinfallas/rosgrid-backend:local-test` y `sinfallas/base-node-ionic:26`).
-- **Auditoría Estática y Funcional de Scripts Bash (`make qa-bats`):** `29` pruebas funcionales BATS (`tests/bats/*.bats` en `7` suites) + **0** errores/advertencias en `ShellCheck` (`sinfallas/base-bash-qa:latest` sobre `scripts/*.sh`, `fastapi/scripts/*.sh`, `vue3/scripts/*.sh`, `vue3/nginx/15-rosgrid-csp.envsh` y `.agents/scripts/*.sh`).
+- **Auditoría Estática y Funcional de Scripts Bash (`make qa-bats`):** `36` pruebas funcionales BATS (`tests/bats/*.bats` en `8` suites, incluyendo `15_rosgrid_csp_envsh.bats`) + **0** errores/advertencias en `ShellCheck` (`sinfallas/base-bash-qa:latest` sobre `scripts/*.sh`, `fastapi/scripts/*.sh`, `vue3/scripts/*.sh`, `vue3/nginx/15-rosgrid-csp.envsh` y `.agents/scripts/*.sh`).
+- **CI Endurecido (`.github/workflows/`):** `persist-credentials: false` en los 4 workflows, smoke real de `rosgrid-worker` (latido dual archivo+KeyDB y socket UDP `5514`) + `verify_spec_conformance.py` en `01-backend-qa.yml` y ejecución Nightly/push-to-main completa de `make qa-ui` en `04-nightly-full-qa.yml`.
 - **Salud Topológica, Cobertura Diferencial y Gobernanza 11X:** `verify_topological_health.py` (Graphify AST), `validate_calm_architecture.sh`, `verify_alembic_orm_parity.py --exit-skipped-code 1`, `verify_no_orphan_api_endpoints.py`, `make diff-coverage`, `make blast-select`, `make release-gate` y `./.agents/scripts/certify_task_completion.sh --strict` (`10/10` sin skips).
 - **Compuerta de Validación Integral de Producción Local (`probar-prod-local.sh`):** Ejecución obligatoria de las 6 fases de validación pre-publicación (`./scripts/probar-prod-local.sh`) y de [docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md](docs/09_PLAN_MAESTRO_PRUEBAS_MANUALES_UAT.md).
 
@@ -70,7 +71,7 @@
 ./scripts/auditar-infra.sh
 ./scripts/verificar-secretos.sh --all
 
-# 2. Auditoría Estática ShellCheck + Suite BATS (29 pruebas en Docker sinfallas/base-bash-qa)
+# 2. Auditoría Estática ShellCheck + Suite BATS (36 pruebas en Docker sinfallas/base-bash-qa)
 make qa-bats
 
 # 3. Actualización Incremental de Grafos de Conocimiento AST (Graphify en Docker) y SBOM
@@ -128,6 +129,7 @@ make qa-e2e-real
 | **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | >= 95% | STIG V6R5 + OWASP v4.2 + CycloneDX SBOM | ✅ Certificado |
 | **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | >= 95% | Zero-Leak Bundle + Multi-Protocol SIEM | ✅ Certificado |
 | **Hito 30** | Refinamientos UAT Fase II, Gobernanza MCP Zero-Trust, Karate `195`/`134`, Auditoría Pre-Prod (`0020`) | 95.03% Back (`908`) / 95.68% Front (`744`) | RLS + WORM + WCAG 2.1 AA (`52/52`) + SBOM `1.7` + Certify `10/10` | ✅ **Certificado** |
+| **Hito 32 (Ola 0A+0B)** | Remediación Auditoría Adversarial QA-11X (`SPEC-OLA0-HARDENING-RLS-QA` `14/14`, PG17 `rosgrid_runtime` + RLS `27/27`, XFF borde directo, QA real sin mocks) | **95.18%** Back (`1,111` unit + `26/26` int) / **119/119** Front (`917`) | `mypy --strict 0` + `ruff 0` + `eslint 0` + `BATS 36/36` + `Karate API 216/216` + `Playwright Real 10/10` (`36` WCAG 2.1 AA) | ✅ **Certificado** |
 
 ---
 

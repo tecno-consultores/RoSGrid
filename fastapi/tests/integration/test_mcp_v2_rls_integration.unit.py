@@ -29,6 +29,7 @@ from src.api.v1.auth import create_jwt_access_token
 from src.core.audit import write_audit_log
 from src.core.config import settings
 from src.core.crypto import hash_password
+from src.db.session import set_tenant_context
 from src.main import app
 from src.models.core import (
     SystemRoleEnum,
@@ -72,7 +73,7 @@ pytestmark = pytest.mark.integration
 def _db_url() -> str:
     return os.environ.get(
         "ROSGRID_DATABASE_URL",
-        "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+        "postgresql+asyncpg://rosgrid_runtime:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
     )
 
 
@@ -187,6 +188,7 @@ async def _seed_mcp_rls_fixture() -> dict[str, Any]:
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid_a, is_superadmin=True)
                 s.add_all(
                     [
                         Tenant(
@@ -661,7 +663,6 @@ async def test_mcp_v2_restricted_service_account_rls_and_router_isolation(
             # 7. #35 resolución de abonado en PG17 con INET /24 (R1) vs /32 en router prohibido (R2)
             from fastapi import HTTPException
 
-            from src.db.session import set_tenant_context
             from src.services.mcp_tools.tier3_diagnostics import _resolve_target_subscriber
 
             engine_chk = create_async_engine(_db_url(), echo=False)

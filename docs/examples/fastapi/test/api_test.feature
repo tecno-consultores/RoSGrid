@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
+# Trazabilidad EARS: REQ-013 (Suite API BDD completa ejecutada en docker-compose.e2e.yml / make qa-api-e2e)
 
 Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Seguridad Multi-Tenant
 
@@ -26,8 +27,14 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response.database == '#string'
     And match response.redis == '#string'
 
-  Scenario: 2. Métricas del sistema expuestas en formato estándar Prometheus
+  Scenario: 2. Métricas del sistema expuestas en formato estándar Prometheus (protegidas con Bearer)
+    * def scrapeToken = karate.properties['ROSGRID_PROMETHEUS_SCRAPE_TOKEN'] || java.lang.System.getenv('ROSGRID_PROMETHEUS_SCRAPE_TOKEN') || 'e2e_prometheus_scrape_token_2026'
     Given path '/metrics'
+    When method get
+    Then status 401
+
+    Given path '/metrics'
+    And header Authorization = 'Bearer ' + scrapeToken
     When method get
     Then status 200
     And match response contains 'http_requests_total'
@@ -128,8 +135,14 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     Then status 400
     And match response == { detail: 'Cabecera Idempotency-Key (UUID) obligatoria para operaciones mutables' }
 
-  Scenario: 60. Endpoint de métricas de flota en formato OpenMetrics Prometheus /api/v1/metrics/fleet
+  Scenario: 60. Endpoint de métricas de flota en formato OpenMetrics Prometheus /api/v1/metrics/fleet (protegido con Bearer)
+    * def scrapeToken = karate.properties['ROSGRID_PROMETHEUS_SCRAPE_TOKEN'] || java.lang.System.getenv('ROSGRID_PROMETHEUS_SCRAPE_TOKEN') || 'e2e_prometheus_scrape_token_2026'
     Given path '/api/v1/metrics/fleet'
+    When method get
+    Then status 401
+
+    Given path '/api/v1/metrics/fleet'
+    And header Authorization = 'Bearer ' + scrapeToken
     When method get
     Then status 200
     And match response contains 'rosgrid_router_status'
@@ -433,14 +446,14 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And match response == { detail: 'Autenticación de sesión requerida para registrar cierre' }
 
   Scenario: 194. Guardia ASGI NulByteGuardMiddleware rechaza bytes NUL en JSON, query y ruta con HTTP 422 (Tier 5 G37)
+    * def assertNulDetail = function(res, expectedLoc){ if (typeof res.detail === 'string') { if (res.detail.indexOf('NUL') < 0) karate.fail('Detalle 422 producción sin aviso NUL: ' + res.detail); } else { if (res.detail[0].type !== 'value_error' || res.detail[0].loc.indexOf(expectedLoc) < 0) karate.fail('Detalle 422 dev inválido: ' + karate.pretty(res)); } }
     * def nulLoginBody = '{"tenant_slug":"demo\\u0000evil","username_or_email":"admin","password":"fake-Password12345!"}'
     Given path '/api/v1/auth/login'
     And header Idempotency-Key = java.util.UUID.randomUUID() + ''
     And request nulLoginBody
     When method post
     Then status 422
-    And match response.detail[0].type == 'value_error'
-    And match response.detail[0].loc contains 'tenant_slug'
+    * assertNulDetail(response, 'tenant_slug')
 
     * def nulRegisterBody = '{"tenant_slug":"demo","username":"usr\\u0000bad","email":"fake@example.invalid","full_name":"Fake User","password":"fake-Password12345!"}'
     Given path '/api/v1/auth/register'
@@ -448,22 +461,20 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And request nulRegisterBody
     When method post
     Then status 422
-    And match response.detail[0].type == 'value_error'
-    And match response.detail[0].loc contains 'username'
+    * assertNulDetail(response, 'username')
 
     Given url baseUrl + '/api/v1/auth/bootstrap-status?q=test%00evil'
     When method get
     Then status 422
-    And match response.detail[0].type == 'value_error'
-    And match response.detail[0].loc contains 'query'
+    * assertNulDetail(response, 'query')
 
     Given url baseUrl + '/api/v1/auth/bootstrap-status%00'
     When method get
     Then status 422
-    And match response.detail[0].type == 'value_error'
-    And match response.detail[0].loc contains 'path'
+    * assertNulDetail(response, 'path')
 
   Scenario: 195. Guardia ASGI NulByteGuardMiddleware rechaza form-urlencoded con %00 y preserva peticiones válidas (Tier 5 G37)
+    * def assertNulDetail = function(res, expectedLoc){ if (typeof res.detail === 'string') { if (res.detail.indexOf('NUL') < 0) karate.fail('Detalle 422 producción sin aviso NUL: ' + res.detail); } else { if (res.detail[0].type !== 'value_error' || res.detail[0].loc.indexOf(expectedLoc) < 0) karate.fail('Detalle 422 dev inválido: ' + karate.pretty(res)); } }
     Given path '/api/v1/auth/bootstrap-status'
     When method get
     Then status 200
@@ -475,8 +486,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
     And request 'tenant_slug=demo%00evil&username=admin'
     When method post
     Then status 422
-    And match response.detail[0].type == 'value_error'
-    And match response.detail[0].loc contains 'tenant_slug'
+    * assertNulDetail(response, 'tenant_slug')
 
   # ==============================================================================
   # Consolidación Parametrizada de Protección 401 (Zero-Trust Fail-Closed)
@@ -1396,13 +1406,13 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
 
     Given path '/api/v1/mcp'
     And header Authorization = 'Bearer ' + mcpToken
-    And request { jsonrpc: '2.0', id: 'z5', method: 'tools/call', params: { name: 'rosgrid_search_subscribers', arguments: { router_id: '00000000-0000-0000-0000-000000000001' } } }
+    And request { jsonrpc: '2.0', id: 'z5', method: 'tools/call', params: { name: 'rosgrid_search_subscribers', arguments: { router_id: '00000000-0000-0000-0000-000000009999' } } }
     When method post
     Then status 404
 
     Given path '/api/v1/mcp'
     And header Authorization = 'Bearer ' + mcpToken
-    And request { jsonrpc: '2.0', id: 'z6', method: 'tools/call', params: { name: 'rosgrid_inspect_isp_services', arguments: { scope: 'optical_boxes', router_id: '00000000-0000-0000-0000-000000000001' } } }
+    And request { jsonrpc: '2.0', id: 'z6', method: 'tools/call', params: { name: 'rosgrid_inspect_isp_services', arguments: { scope: 'optical_boxes', router_id: '00000000-0000-0000-0000-000000009999' } } }
     When method post
     Then status 404
 
@@ -1432,7 +1442,7 @@ Feature: Validación BDD Caja Negra de la API REST FastAPI de RoSGrid y Segurida
 
     Given path '/api/v1/mcp'
     And header Authorization = 'Bearer ' + mcpToken
-    And request { jsonrpc: '2.0', id: 'z11', method: 'tools/call', params: { name: 'rosgrid_get_l2_topology', arguments: { router_id: '00000000-0000-0000-0000-000000000001' } } }
+    And request { jsonrpc: '2.0', id: 'z11', method: 'tools/call', params: { name: 'rosgrid_get_l2_topology', arguments: { router_id: '00000000-0000-0000-0000-000000009999' } } }
     When method post
     Then status 404
 

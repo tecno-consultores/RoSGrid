@@ -189,15 +189,16 @@ async def _store_cached_feature(cache_key: str, flag_name: str, enabled: bool) -
 
 
 async def _read_db_feature(tenant_id: uuid.UUID, flag_name: str) -> bool:
-    """Consulta el flag en PostgreSQL vía ORM (columna validada contra la lista blanca)."""
+    """Consulta el flag en PostgreSQL bajo contexto RLS de tenant (REQ-009 / CONS-04)."""
     from sqlalchemy import select
 
-    from src.db.session import engine
+    from src.db.session import async_session_maker, set_tenant_context
     from src.models.core import Tenant
 
     column = getattr(Tenant, flag_name)
-    async with engine.connect() as conn:
-        result = await conn.execute(select(column).where(Tenant.id == tenant_id))
+    async with async_session_maker() as session:
+        await set_tenant_context(session, tenant_id, is_superadmin=False)
+        result = await session.execute(select(column).where(Tenant.id == tenant_id))
         row = result.fetchone()
     return bool(row and row[0])
 

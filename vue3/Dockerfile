@@ -50,7 +50,7 @@ RUN printf '%s\n' \
         'set -e' \
         'if [ "${1:-}" = "nginx" ]; then' \
         '    . /docker-entrypoint.d/15-rosgrid-csp.envsh' \
-        '    envsubst '\''${ROSGRID_CSP_CONNECT_SRC}'\'' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf' \
+        '    envsubst '\''${ROSGRID_CSP_CONNECT_SRC} ${ROSGRID_NGINX_TRUSTED_PROXIES_BLOCK}'\'' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf' \
         'fi' \
         'exec "$@"' \
         > /usr/local/bin/docker-entrypoint.sh && \
@@ -58,7 +58,7 @@ RUN printf '%s\n' \
     chmod -R a+rX /usr/share/nginx/html /etc/nginx/templates /etc/nginx/snippets && \
     mkdir -p /etc/nginx/conf.d /var/cache/nginx /var/log/nginx /var/run /run/nginx /var/lib/nginx/tmp && \
     . /docker-entrypoint.d/15-rosgrid-csp.envsh && \
-    envsubst '${ROSGRID_CSP_CONNECT_SRC}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && \
+    envsubst '${ROSGRID_CSP_CONNECT_SRC} ${ROSGRID_NGINX_TRUSTED_PROXIES_BLOCK}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && \
     nginx -t && \
     rm -rf /tmp/nginx_*_temp /tmp/nginx.pid && \
     chown -R 101:101 /etc/nginx/conf.d /var/cache/nginx /var/log/nginx /var/run /run/nginx /var/lib/nginx /usr/share/nginx/html

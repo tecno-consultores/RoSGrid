@@ -284,7 +284,7 @@ async def test_req_005_durable_pg17_write_through_and_rehydration_on_keydb_miss(
             port=3100,
             endpoint_path="/loki/api/v1/push",
             use_tls=True,
-            auth_token="siem-secret-token",
+            auth_token="placeholder-siem-token",
         )
         # Simular miss inicial y escritura write-through
         pg_db.execute = AsyncMock(side_effect=[_ScalarResult(item=None), _ScalarResult(item=tenant_row)])
@@ -298,7 +298,7 @@ async def test_req_005_durable_pg17_write_through_and_rehydration_on_keydb_miss(
         loaded = await siem_mod._load_raw_siem_config(str(tid), db=pg_db)
         assert loaded["enabled"] is True
         assert loaded["host"] == "loki.isp.local"
-        assert loaded["auth_token"] == "siem-secret-token"
+        assert loaded["auth_token"] == "placeholder-siem-token"
         assert await fake_redis.get(siem_mod._siem_config_redis_key(str(tid))) is not None
 
     # 2. CIS policies + applied codes PG17 write-through & rehydration

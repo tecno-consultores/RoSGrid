@@ -972,7 +972,7 @@
 
   .btn-toggle--active {
     background: var(--rg-accent-cyan, #22d3ee);
-    color: #0b0f19;
+    color: var(--rg-btn-primary-fg, #0b0f19);
     font-weight: 700;
     box-shadow: var(--rg-shadow-sm);
   }
@@ -1045,7 +1045,7 @@
     cursor: pointer;
     padding: 0;
     text-decoration: underline;
-    opacity: 0.85;
+    opacity: 1;
     transition: opacity 0.15s;
   }
 
@@ -1239,9 +1239,9 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: rgba(34, 211, 238, 0.12);
+    background: var(--rg-status-info-bg, rgba(34, 211, 238, 0.12));
     border: 1px solid var(--rg-accent-cyan, #22d3ee);
-    color: var(--rg-accent-cyan, #22d3ee);
+    color: var(--rg-status-info-text, #22d3ee);
     padding: 8px 14px;
     border-radius: 6px;
     font-size: 0.85rem;
@@ -1276,7 +1276,7 @@
     padding: 6px 4px;
     background: transparent;
     border: none;
-    color: #34d399;
+    color: var(--rg-status-online-text, #34d399);
     font-size: 0.85rem;
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -1286,7 +1286,7 @@
   .status-indicator.success .status-icon {
     font-size: 0.95rem;
     font-weight: 800;
-    color: #10b981;
+    color: var(--rg-status-online-text, #10b981);
     display: inline-flex;
     align-items: center;
     justify-content: center;

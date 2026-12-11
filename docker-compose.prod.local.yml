@@ -105,7 +105,7 @@ services:
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       ROSGRID_ENV: "${ROSGRID_ENV:-production}"
-      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_APP_USER:-rosgrid_runtime}:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:-cambiar_en_entorno_local}}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
@@ -143,8 +143,8 @@ services:
       ROSGRID_USER_IDLE_TIMEOUT_SECONDS: "${ROSGRID_USER_IDLE_TIMEOUT_SECONDS:-900}"
       ROSGRID_PASSWORD_HISTORY_GENERATIONS: "${ROSGRID_PASSWORD_HISTORY_GENERATIONS:-5}"
       ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS: "${ROSGRID_REFRESH_TOKEN_GRACE_PERIOD_SECONDS:-5}"
-      ROSGRID_FORWARDED_ALLOW_IPS: "${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
-      ROSGRID_TRUSTED_PROXIES: '${ROSGRID_TRUSTED_PROXIES:-["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7"]}'
+      ROSGRID_FORWARDED_ALLOW_IPS: "${ROSGRID_FORWARDED_ALLOW_IPS:-127.0.0.1,::1/128,172.16.0.0/12}"
+      ROSGRID_TRUSTED_PROXIES: '${ROSGRID_TRUSTED_PROXIES:-["127.0.0.1/32","::1/128","172.16.0.0/12"]}'
       ROSGRID_MIKROTIK_FETCH_VERIFY_TLS: "${ROSGRID_MIKROTIK_FETCH_VERIFY_TLS:-true}"
       ROSGRID_OUTBOUND_ALLOWED_CIDRS: "${ROSGRID_OUTBOUND_ALLOWED_CIDRS:-}"
     security_opt:
@@ -180,7 +180,7 @@ services:
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       ROSGRID_ENV: "${ROSGRID_ENV:-production}"
-      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
+      ROSGRID_DATABASE_URL: "${ROSGRID_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_APP_USER:-rosgrid_runtime}:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:-cambiar_en_entorno_local}}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_SYNC_DATABASE_URL: "${ROSGRID_SYNC_DATABASE_URL:-postgresql://${POSTGRES_USER:-rosgrid_user}:${POSTGRES_PASSWORD:-cambiar_en_entorno_local}@${POSTGRES_HOST:-rosgrid_db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-rosgrid}}"
       ROSGRID_REDIS_URL: "${ROSGRID_REDIS_URL:-redis://:${REDIS_PASSWORD:-cambiar_en_entorno_local}@${REDIS_HOST:-rosgrid_redis}:${REDIS_PORT:-6379}/0}"
       ROSGRID_MASTER_VAULT_KEY: "${ROSGRID_MASTER_VAULT_KEY:-bG9jYWxfcHJvZF92YWxpZGF0aW9uX3ZhdWx0X2tleV8=}"
@@ -260,6 +260,7 @@ services:
     environment:
       TZ: "${TZDATA:-America/Caracas}"
       VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+      ROSGRID_UPSTREAM_PROXY_CIDRS: "${ROSGRID_UPSTREAM_PROXY_CIDRS:-}"
     tmpfs:
       - /tmp:size=32M,mode=1777,noexec,nosuid,nodev
       - /etc/nginx/conf.d:size=8M,mode=1777,noexec,nosuid,nodev

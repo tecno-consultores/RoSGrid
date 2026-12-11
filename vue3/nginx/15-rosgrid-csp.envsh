@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 # Entrypoint envsh para nginx:alpine (/docker-entrypoint.d/15-rosgrid-csp.envsh).
-# Calcula ROSGRID_CSP_CONNECT_SRC a partir de VITE_API_BASE_URL antes de 20-envsubst-on-templates.sh.
+# Calcula ROSGRID_CSP_CONNECT_SRC (desde VITE_API_BASE_URL) y ROSGRID_NGINX_TRUSTED_PROXIES_BLOCK
+# (desde ROSGRID_UPSTREAM_PROXY_CIDRS; vacío = modo borde directo que sobrescribe X-Forwarded-For con $remote_addr).
 
 csp_connect="'self' ws: wss:"
 api_base="${VITE_API_BASE_URL:-}"
@@ -32,5 +33,35 @@ case "$api_base" in
         ;;
 esac
 
+# REQ-011 (CONS-17): Lista explícita de CIDRs de proxies inversos aguas arriba confiables.
+# Si está vacía (por defecto), Nginx opera en modo borde directo y sobrescribe X-Forwarded-For con $remote_addr.
+trusted_proxies_block=""
+raw_cidrs="${ROSGRID_UPSTREAM_PROXY_CIDRS:-}"
+if [ -n "$raw_cidrs" ]; then
+    old_ifs="$IFS"
+    IFS=','
+    for raw_item in $raw_cidrs; do
+        cidr="$(printf '%s' "$raw_item" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        case "$cidr" in
+            "" | *[!0-9A-Fa-f.:/]*)
+                continue
+                ;;
+        esac
+        # Exigir al menos un punto (IPv4) o dos puntos (IPv6)
+        case "$cidr" in
+            *.* | *:*)
+                if [ -n "$trusted_proxies_block" ]; then
+                    trusted_proxies_block="${trusted_proxies_block}
+    ${cidr} 1;"
+                else
+                    trusted_proxies_block="${cidr} 1;"
+                fi
+                ;;
+        esac
+    done
+    IFS="$old_ifs"
+fi
+
 export ROSGRID_CSP_CONNECT_SRC="$csp_connect"
-export NGINX_ENVSUBST_FILTER="^ROSGRID_CSP_CONNECT_SRC$"
+export ROSGRID_NGINX_TRUSTED_PROXIES_BLOCK="$trusted_proxies_block"
+export NGINX_ENVSUBST_FILTER="^ROSGRID_(CSP_CONNECT_SRC|NGINX_TRUSTED_PROXIES_BLOCK)$"

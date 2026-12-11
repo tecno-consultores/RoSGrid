@@ -272,11 +272,12 @@ async def _resolve_tenant_governance_flag(tenant_id: uuid.UUID, flag_name: str) 
     try:
         from sqlalchemy import select
 
-        from src.db.session import async_session_maker
+        from src.db.session import async_session_maker, set_tenant_context
         from src.models.core import Tenant
 
         column = getattr(Tenant, flag_name)
         async with async_session_maker() as session:
+            await set_tenant_context(session, tenant_id, is_superadmin=False)
             row = (await session.execute(select(column).where(Tenant.id == tenant_id))).fetchone()
         if row is not None and isinstance(row[0], bool):
             await _store_cached_feature(cache_key, flag_name, row[0])

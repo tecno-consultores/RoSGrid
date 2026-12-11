@@ -44,39 +44,7 @@ async def fake_redis(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[aioredis
     primary_client = _get_real_client()
     await primary_client.ping()
     monkeypatch.setattr(redis_client_mod, "_redis_client", primary_client)
-
-    targets = (
-        "src.main.get_redis_client",
-        "src.redis_layer.client.get_redis_client",
-        "src.redis_layer.sessions.get_redis_client",
-        "src.redis_layer.idempotency.get_redis_client",
-        "src.api.deps.get_redis_client",
-        "src.api.v1.auth.get_redis_client",
-        "src.api.v1.sessions.get_redis_client",
-        "src.api.v1.inventory.get_redis_client",
-        "src.api.v1.vault.get_redis_client",
-        "src.api.v1.users.get_redis_client",
-        "src.api.v1.tenants.get_redis_client",
-        "src.api.v1.websockets.get_redis_client",
-        "src.api.v1.ipam.get_redis_client",
-        "src.api.v1.approvals.get_redis_client",
-        "src.services.telemetry_multiplexer.get_redis_client",
-        "src.workers.syslog_collector.get_redis_client",
-        "src.services.topology_l2.get_redis_client",
-        "src.api.v1.fleet_metrics.get_redis_client",
-        "src.api.v1.webfig_queues.get_redis_client",
-        "src.services.diagnostic_governor.get_redis_client",
-        "src.workers.session_lifecycle_worker.get_redis_client",
-        "src.workers.runner.get_redis_client",
-        "src.workers.telemetry_beacon_worker.get_redis_client",
-        "src.services.diagnostics_and_siem.get_redis_client",
-        "src.services.cve_matcher.get_redis_client",
-        "src.api.v1.mcp.get_redis_client",
-        "src.services.mcp_tools.security.get_redis_client",
-        "src.services.mcp_tools.tier3_diagnostics.get_redis_client",
-    )
-    for target in targets:
-        monkeypatch.setattr(target, _get_real_client, raising=False)
+    monkeypatch.setattr(redis_client_mod, "_redis_client_factory", _get_real_client)
 
     try:
         yield primary_client
@@ -88,6 +56,7 @@ async def fake_redis(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[aioredis
                 pass
         loop_clients.clear()
         monkeypatch.setattr(redis_client_mod, "_redis_client", None)
+        monkeypatch.setattr(redis_client_mod, "_redis_client_factory", None)
         from src.db.session import engine
 
         await engine.dispose()

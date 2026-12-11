@@ -275,7 +275,7 @@
   }
 
   .rg-health-badge--online .status-val {
-    color: var(--rg-status-online, #10b981);
+    color: var(--rg-status-online-text, #6ee7b7);
   }
 
   .rg-health-badge--offline {
@@ -284,7 +284,7 @@
   }
 
   .rg-health-badge--offline .status-val {
-    color: var(--rg-status-critical, #ef4444);
+    color: var(--rg-status-critical-text, #fca5a5);
     font-weight: 800;
   }
 
@@ -294,7 +294,7 @@
   }
 
   .rg-health-badge--degraded .status-val {
-    color: var(--rg-status-warning, #f59e0b);
+    color: var(--rg-status-warning-text, #fde68a);
   }
 
   .rg-health-badge--checking {

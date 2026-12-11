@@ -1512,7 +1512,7 @@
     width: 100%;
     padding: 12px;
     background-color: var(--rg-accent-cyan, #22d3ee);
-    color: #0b0f19;
+    color: var(--rg-btn-primary-fg, #0b0f19);
     border: none;
     border-radius: var(--rg-radius-md, 6px);
     font-weight: 700;
@@ -1526,7 +1526,8 @@
 
   .btn-submit:hover:not(:disabled),
   .btn-primary:hover:not(:disabled) {
-    background-color: #38bdf8;
+    background-color: var(--rg-accent-cyan-dark, #38bdf8);
+    color: var(--rg-btn-primary-fg, #0b0f19);
     box-shadow: var(--rg-cyan-glow, 0 0 12px rgba(6, 182, 212, 0.28));
   }
 

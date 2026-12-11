@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from src.api.v1.auth import create_jwt_access_token
 from src.core.crypto import encrypt_aes_gcm, hash_password
 from src.core.csrf import generate_csrf_token
+from src.db.session import set_tenant_context
 from src.main import app
 from src.models.core import SystemRoleEnum, Tenant, TenantStatusEnum, User
 from src.models.inventory import (
@@ -49,7 +50,7 @@ pytestmark = pytest.mark.integration
 def _db_url() -> str:
     return os.environ.get(
         "ROSGRID_DATABASE_URL",
-        "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+        "postgresql+asyncpg://rosgrid_runtime:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
     )
 
 
@@ -65,6 +66,7 @@ async def _seed_tenant_and_admin(
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=True)
                 s.add(Tenant(id=tid, slug=slug, name=f"Endpoint Tenant {tag}", status=TenantStatusEnum.ACTIVE))
                 s.add(
                     User(
@@ -121,7 +123,14 @@ async def test_logout_sets_rls_context_writes_worm_audit_and_deletes_session(fak
 
     engine = create_async_engine(_db_url(), echo=False)
     try:
-        async with engine.connect() as conn:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "SELECT set_config('app.current_tenant_id', :tid, true), "
+                    "set_config('app.is_superadmin_global', 'false', true)"
+                ),
+                {"tid": str(tid)},
+            )
             cnt = (
                 await conn.execute(
                     text(
@@ -149,6 +158,7 @@ async def test_reject_user_with_fk_constraint_recovers_rls_and_soft_deletes(fake
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=False)
                 s.add(
                     User(
                         id=target_uid,
@@ -211,7 +221,14 @@ async def test_reject_user_with_fk_constraint_recovers_rls_and_soft_deletes(fake
 
         engine_chk = create_async_engine(_db_url(), echo=False)
         try:
-            async with engine_chk.connect() as conn:
+            async with engine_chk.begin() as conn:
+                await conn.execute(
+                    text(
+                        "SELECT set_config('app.current_tenant_id', :tid, true), "
+                        "set_config('app.is_superadmin_global', 'false', true)"
+                    ),
+                    {"tid": str(tid)},
+                )
                 row = (
                     await conn.execute(
                         text("SELECT is_active, is_locked FROM users WHERE id = :uid"),
@@ -254,6 +271,7 @@ async def test_tenant_admin_cannot_kill_superadmin_session(fake_redis: aioredis.
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=False)
                 s.add(
                     User(
                         id=sa_uid,
@@ -344,6 +362,7 @@ async def test_ipam_next_available_readonly_vs_reserve_next_pg17(fake_redis: aio
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=False)
                 s.add(IPAMVrf(id=vrf_id, tenant_id=tid, name=f"VRF-D6-{tid.hex[:6]}"))
                 await s.flush()
                 s.add(
@@ -406,7 +425,14 @@ async def test_ipam_next_available_readonly_vs_reserve_next_pg17(fake_redis: aio
 
             engine_chk = create_async_engine(_db_url(), echo=False)
             try:
-                async with engine_chk.connect() as conn:
+                async with engine_chk.begin() as conn:
+                    await conn.execute(
+                        text(
+                            "SELECT set_config('app.current_tenant_id', :tid, true), "
+                            "set_config('app.is_superadmin_global', 'false', true)"
+                        ),
+                        {"tid": str(tid)},
+                    )
                     cnt_after_get = (
                         await conn.execute(
                             text("SELECT count(*) FROM ipam_ip_addresses WHERE prefix_id = :pid"),
@@ -459,6 +485,7 @@ async def test_vault_rotation_worker_rollback_rls_and_success_pg17(
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=True)
                 s.add(Tenant(id=tid, slug=f"vlt-{tag}", name=f"Vault {tag}", status=TenantStatusEnum.ACTIVE))
                 await s.flush()
                 s.add(
@@ -505,6 +532,7 @@ async def test_vault_rotation_worker_rollback_rls_and_success_pg17(
     engine_chk1 = create_async_engine(_db_url(), echo=False)
     try:
         async with AsyncSession(engine_chk1, expire_on_commit=False) as s:
+            await set_tenant_context(s, tid, is_superadmin=False)
             v1 = (
                 await s.execute(select(RouterCredentialsVault).where(RouterCredentialsVault.router_id == rid))
             ).scalar_one()
@@ -530,6 +558,7 @@ async def test_vault_rotation_worker_rollback_rls_and_success_pg17(
     engine_chk2 = create_async_engine(_db_url(), echo=False)
     try:
         async with AsyncSession(engine_chk2, expire_on_commit=False) as s:
+            await set_tenant_context(s, tid, is_superadmin=False)
             v2 = (
                 await s.execute(select(RouterCredentialsVault).where(RouterCredentialsVault.router_id == rid))
             ).scalar_one()

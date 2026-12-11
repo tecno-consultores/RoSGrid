@@ -471,30 +471,11 @@ def configure_test_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def fake_redis(monkeypatch: pytest.MonkeyPatch) -> FakeAsyncRedis:
+    import src.redis_layer.client as redis_client_mod
+
     fake = FakeAsyncRedis()
-    monkeypatch.setattr("src.main.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.redis_layer.client.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.redis_layer.sessions.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.redis_layer.idempotency.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.deps.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.auth.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.sessions.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.inventory.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.vault.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.users.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.tenants.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.websockets.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.services.telemetry_multiplexer.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.workers.syslog_collector.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.services.topology_l2.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.fleet_metrics.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.api.v1.webfig_queues.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.services.diagnostic_governor.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.workers.session_lifecycle_worker.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.workers.runner.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.workers.telemetry_beacon_worker.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.services.diagnostics_and_siem.get_redis_client", lambda: fake)
-    monkeypatch.setattr("src.services.cve_matcher.get_redis_client", lambda: fake)
+    monkeypatch.setattr(redis_client_mod, "_redis_client", fake)
+    monkeypatch.setattr(redis_client_mod, "_redis_client_factory", lambda: fake)
     return fake
 
 
@@ -514,7 +495,9 @@ def fake_unit_rbac_db_session(request: pytest.FixtureRequest, monkeypatch: pytes
         def __init__(self) -> None:
             self.info: dict[str, Any] = {}
 
-        async def execute(self, *_args: Any, **_kwargs: Any) -> _DummyExecResult:
+        async def execute(self, stmt: Any = None, *_args: Any, **_kwargs: Any) -> _DummyExecResult:
+            if stmt is not None and "FROM tenants" in str(stmt):
+                raise ConnectionRefusedError("Unit test dummy session: sin tabla tenants en vivo")
             return _DummyExecResult()
 
     class _DummySessionCtx:

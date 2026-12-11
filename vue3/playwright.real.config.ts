@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/real_stack_workflows.e2e.ts',
+  testMatch: ['**/real_stack_workflows.e2e.ts', '**/real_stack_wcag_matrix.e2e.ts'],
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,

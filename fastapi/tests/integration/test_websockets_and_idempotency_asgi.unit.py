@@ -28,6 +28,7 @@ from starlette.websockets import WebSocketDisconnect
 from src.api.v1.auth import create_jwt_access_token
 from src.core.crypto import hash_password
 from src.core.csrf import generate_csrf_token
+from src.db.session import set_tenant_context
 from src.main import app
 from src.models.core import SystemRoleEnum, Tenant, User
 from src.models.inventory import Router
@@ -39,7 +40,7 @@ pytestmark = pytest.mark.integration
 def _db_url() -> str:
     return os.environ.get(
         "ROSGRID_DATABASE_URL",
-        "postgresql+asyncpg://rosgrid_user:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
+        "postgresql+asyncpg://rosgrid_runtime:cambiar_en_entorno_local@rosgrid_db:5432/rosgrid",
     )
 
 
@@ -58,6 +59,7 @@ async def _seed_tenant_user_router() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, s
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             async with s.begin():
+                await set_tenant_context(s, tid, is_superadmin=True)
                 s.add(Tenant(id=tid, slug=slug, name=f"WS Tenant {tag}"))
                 await s.flush()
                 s.add(

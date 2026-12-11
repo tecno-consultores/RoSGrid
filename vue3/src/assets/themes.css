@@ -23,6 +23,7 @@
   --rg-brand-electric-orange: #FF8400;
   --rg-btn-action-bg: #1E293B;
   --rg-btn-action-fg: #CBD5E1;
+  --rg-btn-primary-fg: #0B0F19;
   --rg-btn-action-border: #334155;
   --rg-btn-action-danger-fg: #FCA5A5;
   --rg-btn-action-danger-border: rgba(239, 68, 68, 0.45);
@@ -154,6 +155,7 @@
   --rg-brand-electric-orange: #C2410C;
   --rg-btn-action-bg: #F1F5F9;
   --rg-btn-action-fg: #1E293B;
+  --rg-btn-primary-fg: #FFFFFF;
   --rg-btn-action-border: #CBD5E1;
   --rg-btn-action-danger-fg: #B91C1C;
   --rg-btn-action-danger-border: #FCA5A5;
@@ -238,6 +240,7 @@
   --rg-brand-electric-orange: #FF9900;
   --rg-btn-action-bg: #0A0A0A;
   --rg-btn-action-fg: #FFFFFF;
+  --rg-btn-primary-fg: #000000;
   --rg-btn-action-border: #22D3EE;
   --rg-btn-action-danger-fg: #F87171;
   --rg-btn-action-danger-border: #F87171;
