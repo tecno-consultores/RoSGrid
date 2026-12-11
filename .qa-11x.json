@@ -5,7 +5,9 @@
   "lang": "es",
   "stacks": [
     "fastapi",
-    "vue3"
+    "vue3",
+    "bash-scripts",
+    "java"
   ],
   "governanceDocs": {
     ".agents/boundaries.json": "enabled",

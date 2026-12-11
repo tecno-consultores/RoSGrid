@@ -104,6 +104,19 @@
       "maxLength": 140,
       "pattern": "^[^\\r\\n]+$"
     },
+    "spec_path": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*)(?:/(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*))*\\.[mM][dD]$"
+        }
+      ]
+    },
     "last_script_run": {
       "oneOf": [
         {

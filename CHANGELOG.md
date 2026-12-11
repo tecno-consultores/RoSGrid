@@ -6,6 +6,11 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
+### Added
+- **Auditoría Adversarial QA-11X, Spec EARS de Ola 0 y Sincronización QA-11X `3.19.0` ([`docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md`](docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md), [`docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md`](docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md), `.agents/`, `.qa-11x.json`, `ROADMAP.md`):**
+  - Consolidación de la auditoría multi-agente (`arquitectura`, `seguridad`, `qa`) con 41 hallazgos confirmados por consenso y especificación EARS aprobada `SPEC-OLA0-HARDENING-RLS-QA` (`REQ-001`–`REQ-014`) + hoja de ruta Ola 1+.
+  - Sincronización de metadatos, esquemas (`boundaries.schema.json`, `session_checkpoint.schema.json`) y `verify_spec_conformance.py` de QA-11X `3.19.0` preservando los validadores endurecidos de RoSGrid, actualización de `stacks` en `.qa-11x.json` y graduación formal del Hito 31 (`Spec 119`) y tabla activa en `ROADMAP.md` (Hitos 30 y 32).
+
 ### Fixed
 - **Persistencia Real del `instance_id`, Registro Honesto de Fallos y Feedback UI del Beacon de Telemetría Anónima ([`fastapi/src/workers/telemetry_beacon_worker.py`](fastapi/src/workers/telemetry_beacon_worker.py), [`vue3/src/views/admin/TenantsManagementView.vue`](vue3/src/views/admin/TenantsManagementView.vue), [`fastapi/tests/workers/test_telemetry_beacon_worker.unit.py`](fastapi/tests/workers/test_telemetry_beacon_worker.unit.py), [`vue3/src/views/admin/tenantsManagementView.unit.ts`](vue3/src/views/admin/tenantsManagementView.unit.ts)):**
   - **Estabilidad ante Reinicios de KeyDB Volátil (`--appendonly no --save ""`):** `_resolve_persistent_instance_id()` deriva ahora el hash irreversible `HMAC-SHA256` a partir del `system_identifier` inmutable del clúster PostgreSQL 17 (`SELECT system_identifier::text FROM pg_control_system()`), evitando la duplicación de instancias activas tras reinicios de KeyDB y usando `SET ... NX` atómico únicamente como fallback si PostgreSQL no está disponible.

@@ -2,48 +2,18 @@
 
 ## 📍 Punto de Control Actual (Checkpoint)
 
-- **Hito Actual en Curso:** Hitos 0 al 29 y **Hito 31 (`Spec 119` — Servidor MCP v2 `23 → 36 Tools`, `12 Prompts`, `4 Resources`)** COMPLETADOS (`100%`). En el **Hito 30 (`v1.3.0`)**, los subhitos `30.1` al `30.47.4` están completados; en `30.47.5` (Gate 4) ya fueron certificados en Docker efímero `fastapi qa-lint/unit/integration/bdd`, `qa-api-e2e` (`116+34`), `vue3 qa-lint/unit` (`119 suites / 916 tests`, `97.67%`), `qa-bats` (`29/29`), `verificar-secretos.sh` (`0`), `Trivy` (`0 HIGH/CRITICAL` IaC/FS/imágenes), `probar-prod-local.sh` (`19/19`), `SBOM CycloneDX`, `Graphify AST` (`3/3`) y `certify_task_completion.sh`, permaneciendo únicamente las suites pesadas de mutación/UI (`mutmut`, `Stryker 12 targets`, `LHCI 7 rutas`, `Playwright` y `Karate UI`).
-- **Fase Siguiente en Planificación:** Ejecución opcional de suites pesadas restantes de Gate 4 (`qa-mutation` backend/frontend, `qa-perf`, `qa-e2e`, `qa-ui`) y publicación manual de imágenes multi-arquitectura (`./scripts/build.sh`).
-- **Archivo Histórico de Hitos Cerrados (`0` al `29`):** Consulta el desglose granular histórico en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md).
+- **Hito Actual en Curso:** Hitos 0 al 29 y **Hito 31 (`Spec 119` — Servidor MCP v2 `23 → 36 Tools`, `12 Prompts`, `4 Resources`)** completados y graduados a [`CHANGELOG.md`](CHANGELOG.md) (`v1.4.0` / `v1.4.1`). En el **Hito 30 (`v1.3.0`)**, los subhitos `30.1` al `30.47.4` están completados (`99%`). Se inicia **Hito 32 (Remediación Integral de Auditoría Adversarial QA-11X — Ola 0A, Ola 0B y Hoja de Ruta Ola 1+)** gobernado por [`docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md`](docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md) y respaldado por [`docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md`](docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md).
+- **Fase Siguiente en Planificación:** Ejecución secuencial de Ola 0A (contención de críticas de seguridad/concurrencia/persistencia), Ola 0B (PG17 `rosgrid_runtime` `NOSUPERUSER NOBYPASSRLS` + RLS 27/27, `X-Forwarded-For`, pruebas reales sin mocks y CI) y planificación estructurada de Ola 1+.
+- **Archivo Histórico de Hitos Graduados (`0` al `29` y `31`):** Consulta el desglose histórico de Hitos 0–29 en [`docs/archive/ROADMAP_HITOS_00-29.md`](docs/archive/ROADMAP_HITOS_00-29.md) y el cierre completo del Hito 31 (`Spec 119`) en [`CHANGELOG.md`](CHANGELOG.md) (`## [1.4.0]`).
 
 ---
 
-## 📊 Tabla de Resumen de Hitos (Hitos 0 al 31)
+## 📊 Tabla de Resumen de Hitos Activos (Hitos 30 y 32)
 
 | Hito | Dominio / Módulo Principal | Especificaciones Guía | Estado | Progreso |
 | :--- | :--- | :--- | :---: | :---: |
-| **Hito 0** | Gobernanza 11X, Infraestructura Docker Inmutable y Fusión Base | `Specs 00–01` | ✅ Completado | `100%` |
-| **Hito 1** | Esquema PostgreSQL 17, Multi-Tenant RLS, Bóveda y Auditoría WORM | `Specs 02–04` | ✅ Completado | `100%` |
-| **Hito 2** | Capa KeyDB Multi-Hilo — Idempotencia, Sesiones Kill-Switch y Zero-Metrics | `Spec 05` | ✅ Completado | `100%` |
-| **Hito 3** | Seguridad Split-Credential, 2FA TOTP, Step-Up Auth y Matriz RBAC (11 Roles) | `Specs 06–07` | ✅ Completado | `100%` |
-| **Hito 4** | Conector Asíncrono RouterOS v7 (`/rest/*`), Pinning SSL TOFU y Safe Mode 60s | `Spec 08` | ✅ Completado | `100%` |
-| **Hito 5** | Esqueleto FastAPI, Observabilidad `/metrics`, Auth, Usuarios y Kill-Switch | `Specs 09–10` | ✅ Completado | `100%` |
-| **Hito 6** | Inventario MikroTik, Importador CSV, Bóveda Step-Up (30s) y Rotación | `Spec 11` | ✅ Completado | `100%` |
-| **Hito 7** | WebFig Capa 1 (Parte A) — Interfaces, SFP DDM, VLAN, WireGuard e IP | `Spec 12` | ✅ Completado | `100%` |
-| **Hito 8** | WebFig Capa 1 (Partes B y C) — Firewall, BGP/OSPF, PPPoE, Queues y Tools | `Specs 13–14` | ✅ Completado | `100%` |
-| **Hito 9** | Motor Universal WebFig Capa 2, Maker-Checker, Backups Diff Git y Bulk-Ops | `Specs 15–16` | ✅ Completado | `100%` |
-| **Hito 10** | Multiplexor WebSocket, Workers, Dockerfile y Grafo AST Backend | `Spec 17` | ✅ Completado | `100%` |
-| **Hito 11** | Frontend Vue 3 Base — Zero-Trust, Pinia `shallowRef` y WCAG Virtual Scroll | `Specs 18–20` | ✅ Completado | `100%` |
-| **Hito 12** | Vistas Frontend (Parte A) — Login 2FA, Usuarios/RBAC, OSM y Bóveda | `Spec 21` | ✅ Completado | `100%` |
-| **Hito 13** | Vistas Frontend (Parte B), Servidor MCP IA (`/api/v1/mcp`) y Dockerfiles | `Specs 22–23` | ✅ Completado | `100%` |
-| **Hito 14** | Manuales Oficiales en `docs/`, Referencia API y Guía MCP | `Spec 24` | ✅ Completado | `100%` |
-| **Hito 15** | Certificación Integral QA 11X (Unit, BDD, DAST, Caos, E2E, Axe, LHCI) | `Spec 25` | ✅ Completado | `100%` |
-| **Hito 16** | Gobernanza Modular, 19 Feature Flags booleanos por Tenant (+ 4 parámetros operativos/GPS) y Purga de Datos | `Spec 26` | ✅ Completado | `100%` |
-| **Hito 17** | QoS Técnico, Aprovisionamiento Idempotente y Webhooks HMAC | `Spec 27` | ✅ Completado | `100%` |
-| **Hito 18** | Diagnóstico 360°, BGP Looking Glass y Mitigación de Tráfico IPFIX | `Spec 28` | ✅ Completado | `100%` |
-| **Hito 19** | Mapas Separados, Telemetría Efímera, Técnicos de Campo e i18n | `Spec 29` | ✅ Completado | `100%` |
-| **Hito 20** | Suite Corporativa — Config Drift, CIS, SD-WAN, Rogue DHCP, SLA y WiFi | `Spec 30` | ✅ Completado | `100%` |
-| **Hito 21** | Servidor MCP Ampliado para Agentes IA y Certificación QA 11X | `Specs 23, 30` | ✅ Completado | `100%` |
-| **Hito 22** | Endurecimiento Docker/IaC, Instalador Standalone, BDD 100% y Skill NOC | `Specs 31–34` | ✅ Completado | `100%` |
-| **Hito 23** | Topología L2, Syslog UDP 5514, Cruce CVE, Prometheus Flota y Mapa Unificado | `Specs 35–42` | ✅ Completado | `100%` |
-| **Hito 24** | Fixtures Trimodales Ground-Truth (8 Dominios) y Smoke Tests de Flota Real | `Spec 43` | ✅ Completado | `100%` |
-| **Hito 25** | Conmutador Rápido de Tenants (SuperAdmin), Footer In-Flow e i18n Total | `Spec 44` | ✅ Completado | `100%` |
-| **Hito 26** | Gobernanza B2B DAG Hard Lock, Modo Contingencia y Auditoría con Rollback | `Spec 45` | ✅ Completado | `100%` |
-| **Hito 27** | WebFig v7 Táctico Total, 28 Directivas CIS, RBAC 30×11 y Observabilidad Dual | `Specs 46–55` | ✅ Completado | `100%` |
-| **Hito 28** | Estabilización UAT Fase I, Safe Mode 2 Fases, Paridad 0 Huérfanos y STIG V6R5 | `Specs 56–70, 73–78` | ✅ Completado | `100%` |
-| **Hito 29** | Conector NIST NVD v2.0, Support Bundle 1-Click Sanitizado y Conector SIEM ISP | `Specs 71–72` | ✅ Completado | `100%` |
 | **Hito 30** | Refinamientos Operativos UAT Fase II, Zero-Trust MCP y Plan Maestro Olas 1–4 (`v1.3.0`) | `Specs 79–118` | 🚧 En Progreso | `99%` |
-| **Hito 31** | Evolución del Servidor MCP v2 — Cobertura Diagnóstica ISP Total (`36 Tools`, `12 Prompts`, `4 Resources`) | `Spec 119` | ✅ Completado | `100%` |
+| **Hito 32** | Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+) | `SPEC-OLA0-HARDENING-RLS-QA` | ⏳ Pendiente | `0%` |
 
 ---
 
@@ -270,21 +240,16 @@
 
 ---
 
-## ✅ Hito 31: Evolución del Servidor MCP v2 — Cobertura Diagnóstica ISP Total (`23 → 36 Tools`), `12 Prompts` y `4 Resources` (`Spec 119`)
+## ⏳ Hito 32: Remediación Integral Auditoría Adversarial QA-11X (Ola 0A, Ola 0B y Hoja de Ruta Ola 1+)
 
-> **Archivo Guía:** `docs/specs/119_MCP_ISP_FULL_DIAGNOSTICS_PROTOCOL_V2.md`
+> **Especificación Guía:** [`docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md`](docs/specs/features/ola0-hardening-rls-and-real-qa.spec.md)  
+> **Informe Base:** [`docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md`](docs/audits/2026-12-11_AUDITORIA_DEBATE_QA11X.md)
 
-- [x] **31.1** **Fase 1 — Correcciones Diagnósticas Críticas y Discovery ISP (`23 → 27 Tools`):**
-  - [x] **31.1.1 Corrección SFP DDM, Torch Dinámico, Ping/Traceroute Extendido y Syslog Filtrable (`helpers.py`, `diagnostics_360.py`, `api/v1/mcp.py`, `docs_tools.py`):** Corrección de `classify_optical_rx` (`NO_SIGNAL_OR_UNSUPPORTED` / `CRITICAL_LOW_LIGHT` / `WARNING_LOW_LIGHT` / `WARNING_HIGH_POWER` / `OPTIMAL`), auto-descubrimiento SFP en `rosgrid_check_sfp_optical_ddm`, resolución dinámica de interfaz Torch en `diagnostics_360.py` (erradicando fallback duro a `ether1`), parámetros `vrf`/`src_address`/`size`/`do_not_fragment` + resumen RTT/loss en `rosgrid_run_live_diagnostic`, filtros `severity`/`topic`/`search`/`since_minutes` + fallback `/rest/log` en `rosgrid_get_recent_syslog`, y ranking de palabra exacta en `docs_tools.py`.
-  - [x] **31.1.2 Nuevas Tools de Discovery Operativo (`fastapi/src/services/mcp_tools/discovery.py`):** Implementación de `#24 rosgrid_search_subscribers`, `#25 rosgrid_list_bandwidth_profiles`, `#26 rosgrid_list_router_backups` y `#27 rosgrid_get_operational_context` con aislamiento RLS y `UserRouterPermission` (0 acoplamientos `services -> api`).
-- [x] **31.2** **Fase 2 — Consulta Universal Read-Only Zero-Trust y Diagnóstico L1/L2/ISP (`27 → 31 Tools`):**
-  - [x] **31.2.1 Motor Universal Read-Only Sanitizado (`fastapi/src/services/mcp_tools/readonly_query.py`, `core/audit.py`):** Implementación de `#28 rosgrid_query_routeros_readonly` (`POST /rest/<path>/print` + `.proplist`) con normalización NFKC + unquote iterativo, denylist criptográfica (`/user`, `/certificate`, `/file`, `/system/script`, etc.), barrera anti-OOM en tablas de alta cardinalidad y redacción profunda `[REDACTED]` (incluyendo claves RouterOS con guiones).
-  - [x] **31.2.2 Diagnóstico L1/L2, Anomalías/Conntrack y 8 Ámbitos ISP (`fastapi/src/services/mcp_tools/isp_diagnostics.py`):** Implementación de `#29 rosgrid_inspect_interfaces_and_l1`, `#30 rosgrid_detect_traffic_anomalies` (con semáforo Conntrack `conntrack.utilization_pct`) y `#31 rosgrid_inspect_isp_services` (`ppp_bras`, `ipam_pools`, `qos_queues`, `sla_history`, `switching_rogue_dhcp`, `sdwan_tunnels`, `wifi_rf`, `optical_boxes` con feature flags dinámicos, `UserRouterPermission` y degradación limpia en CHR).
-- [x] **31.3** **Fase 3 — Diagnóstico Tier-3 ISP y Snapshots Compuestos 1-Llamada (`31 → 36 Tools`):**
-  - [x] **31.3.1 Profiling CPU, Enrutamiento Profundo, Triaje, Trazado de Abonado e Histórico Híbrido (`fastapi/src/services/mcp_tools/tier3_diagnostics.py`):** Implementación de `#32 rosgrid_profile_router_performance` (guardia anti-saturación CPU `>= 95%`), `#33 rosgrid_inspect_routing_deep` (BFD/BGP sanitizado/filtros/rutas inactivas v4+v6/MPLS/RADIUS sanitizado/DNS), `#34 rosgrid_router_triage_snapshot`, `#35 rosgrid_trace_subscriber_path` (`ISOLATED_SUBSCRIBER` vs `POSSIBLE_NAP_OR_PON_OUTAGE` + `AISLADOS_TECNICO`) y `#36 rosgrid_query_historical_metrics` (PG `SlaProbeMetric` + KeyDB + Prometheus opcional anti-SSRF con plantillas cerradas `rosgrid_*`).
-- [x] **31.4** **Fase 4 — Protocolo MCP v2 (`12 Prompts`, `4 Resources`), Rate-Limit Diferenciado, Frontend, Documentación y Certificación QA 11X:**
-  - [x] **31.4.1 Protocolo MCP v2 y Rate-Limit Diferenciado (`prompts.py`, `resources.py`, `protocol.py`, `security.py`, `catalog.py`, `schemas/mcp.py`, `core/config.py`):** Exposición de `prompts/list`, `prompts/get` (`12` SOP Playbooks `SOP-1..SOP-12`), `resources/list`, `resources/read` (`4` recursos con RLS + `UserRouterPermission`) y rate-limit diferenciado en KeyDB (`60 req/min` lecturas, `15 req/min` mutaciones).
-  - [x] **31.4.2 Sincronización Frontend, Skills, Documentación y Certificación Docker Efímera (`Rule Zero`):** Actualización y alineación `SOP-5..SOP-7` en `RgMcpTokenModal.vue` (`en.json`/`es.json`), ambos `SKILL.md` (paridad byte a byte `< 20 KB`), `references/mcp_tools.md`, `hermes_agent.yaml`, `docs/specs/119_*`, `docs/06_*`, `docs/07_*` (`#1`–`#36` completas), `docs/09_*`, `docs/FAQ.md`, `docs/RESOURCES.md`, `.agents/README.md`, `AGENTS.md`, `README.md` y `.env.example`; endurecimiento multi-tenant (`404` en `#17`/`#18`/`#24`/`#31` verificado con `all_r=True` y `all_r=False` en PG17), rechazo estricto `422` de `bool`/`float`/`NaN`/`Inf` y `"false"` en banderas críticas, `.query` BRAS con IP viva PPPoE en `#35`, fallback `ip/dns/cache/print` ante vacío/error en `#33` y evaluador RPN en `mikrotik_mock_server.py`; certificado en Docker efímero con `1093/1093` Pytest (`95.45%`), `18/18` PG17 `FORCE RLS`/KeyDB/ASGI integración (incl. MCP v2), `216/216` Karate `api_test.feature` (Escenarios `181`, `200`–`202`), `116/116 + 34/34` `qa-api-e2e`, `119 suites / 916` Vitest (`97.67%`), `29/29` BATS + `0` ShellCheck, `Trivy 0 HIGH/CRITICAL`, `19/19` `probar-prod-local.sh`, `SBOM CycloneDX`, `Graphify AST` (`3/3`) y `certify_task_completion.sh --strict` (`10/10`).
+- [ ] **32.1 Ola 0A — Contención de Críticas de Seguridad, Concurrencia y Persistencia (`REQ-001`–`REQ-008`, `REQ-010`):** Escalación `TENANT_ADMIN` (`CONS-06`), retiro de `/webfig/system/scripts*` (`CONS-24`), inyección CLI Safe Mode (`CONS-03`), pool MikroTik `in_flight` + TOFU fail-closed HTTPS/FTPS + bloqueo `http://`/FTP prod (`CONS-01`), migración `0023` (4 estados duraderos en PG17 + `pending_password_*` en Bóveda + RLS 27/27 en `tenants`), `IdempotencyMiddleware` con validación KeyDB y lock `>=210s` (`CONS-20`), retiro de decodificación JWT en `db/session.py` (`CONS-09`), truncado Syslog `<=2 KB` y supervisión real en `runner.py` (`CONS-14`/`CONS-22`).
+- [ ] **32.2 Ola 0B — Blindaje PG17 `rosgrid_runtime`, `X-Forwarded-For`, Pruebas Reales Sin Mocks y CI (`REQ-009`, `REQ-011`–`REQ-014`):** Rol runtime `LOGIN NOSUPERUSER NOBYPASSRLS` en Compose/CI + `deps.py:189`/`webfig_common.py:279`/`rsc_export.py`, `X-Forwarded-For` borde directo en Nginx/FastAPI (`CONS-17`), reescritura real de los 12/14 tests trimodales (`CONS-08`), parche centralizado `_redis_client` (`CONS-13`), pruebas de integración sin mocks (RLS 27/27, flush KeyDB, crash Bóveda, `SEC-16` HTTP, Syslog UDP `5514`, XFF), `@axe-core/playwright` en 3 viewports + 3 temas sobre stack real (`CONS-07`), `api_test.feature` en PR, smoke `rosgrid-worker` en `01-backend-qa.yml`, BATS `15-rosgrid-csp.envsh` y workflow Nightly para `ui_business_flow.feature` (`136` escenarios).
+- [ ] **32.3 Ola 1A — Seguridad Residual y Configuración Runtime (Planificada):** `/runtime-config.js` + CSP estricto (`CONS-11`/`CONS-34`), 7 env vars desconectadas + `verify_env_compose_parity.py` (`CONS-16`), Maker-Checker `/maintenance` + anti-escalación `/rbac/roles` + MCP DB refresh (`CONS-18`), SSRF IP pinning (`CONS-19`), 2FA lockout/O(1)/Step-Up (`CONS-21`), MCP oráculo/denylist/`ai-evals/` + SDK (`CONS-23`), Safe Mode honesto (`CONS-30`), `ROSGRID_ENV` fail-closed/WORM HMAC (`CONS-31`), NFKC (`CONS-32`) y cuota CSV (`CONS-33`).
+- [ ] **32.4 Ola 1B — Concurrencia, Compose QA Consolidado y Supply Chain (Planificada):** Hub WS Pub/Sub multiplexado (`CONS-10`), tuning pool PG17 + alertas/backups paralelos (`CONS-12`), 3 redes Docker + KeyDB ACL + Secrets (`CONS-14` restante, manteniendo 1 instancia KeyDB), `persist-credentials`/digests `@sha256`/Playwright `1.65+`/`build.sh`/`instalar-rosgrid.sh` (`CONS-35`), `docker-compose.qa.yml` raíz único con `profiles` retirando los 2 sub-compose + `lefthook.yml`/Screenplay (`CONS-36`/`CONS-38`), LHCI autenticado (`CONS-26`), `--cov-branch`/`mutmut`/`Stryker`/Nightly L05–L12 (`CONS-28`) y guardrails `.agents/scripts/` (`CONS-37`).
+- [ ] **32.5 Ola 1C — Descomposición Incremental de Monolitos, Higiene y Docs (Planificada):** Expansión de `.agents/boundaries.json` (`CONS-09` restante), descomposición de hotspots `>500L` y tipado backend (`CONS-15`), retiro de código muerto (`CONS-29`), actualización CALM/`README.md`/`TESTING.md` (`CONS-39`), i18n/Dual Refresh (`CONS-40`) y portabilidad `NGINX_DNS_RESOLVER` (`CONS-41`).
 
 ---
 

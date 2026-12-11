@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qa-11x.tecnoconsultores.net/schemas/boundaries.schema.json",
+  "title": "QA-11X Architectural Layer Boundaries",
+  "description": "Formal JSON Schema for .agents/boundaries.json consumed by verify_topological_health.py and certify_11x_gate.",
+  "type": "object",
+  "required": ["rules_sets"],
+  "additionalProperties": false,
+  "properties": {
+    "rules_sets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind", "root", "layers"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "layers" },
+              "root": { "type": "string", "minLength": 1 },
+              "layers": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "modules"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "independence" },
+              "modules": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "rules"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "forbidden" },
+              "rules": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["source", "forbidden"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": { "type": "string", "minLength": 1 },
+                    "forbidden": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
