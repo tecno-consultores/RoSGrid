@@ -978,10 +978,12 @@ Feature: Cobertura Funcional y Flujos BDD de la Interfaz Web Vue 3 de RoSGrid
     And waitFor(".rg-table")
     When click(".btn-rg--cyan.btn-sm")
     Then waitFor("#modal-pair-subscriber")
+    And waitFor("#modal-pair-subscriber .text-green")
     And waitFor("#pair-proto-select")
     When select("#pair-proto-select", "DHCP")
-    And clear("#pair-assigned-ipv4")
+    And script("(() => { const el = document.querySelector('#pair-assigned-ipv4'); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); })()")
     And input("#pair-assigned-ipv4", "10.250.3.55")
+    And match value("#pair-assigned-ipv4") == '10.250.3.55'
     And click("#btn-save-pair-subscriber")
     Then waitUntil("!document.querySelector('#modal-pair-subscriber')")
 

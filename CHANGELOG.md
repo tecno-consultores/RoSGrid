@@ -7,6 +7,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 ## [Unreleased]
 
 ### Fixed
+- **Determinismo del escenario 85 Karate UI BDD (`ui_business_flow.feature`):** Espera explícita a la resolución de `live-candidates` (`#modal-pair-subscriber .text-green`) y despacho de evento `input` al limpiar `#pair-assigned-ipv4` en [`vue3/test/ui_business_flow.feature`](vue3/test/ui_business_flow.feature) y su espejo en [`docs/examples/vue3/test/ui_business_flow.feature`](docs/examples/vue3/test/ui_business_flow.feature), eliminando la condición de carrera con el re-render de Vue `v-model` que concatenaba la IP previa y provocaba `HTTP 422` en `PATCH /api/v1/subscriber-devices/{id}`.
 - **Imágenes operativas `sinfallas/*:latest` en scripts de gobernanza y CI:** Reemplazo de digests `@sha256:` rotados en [`.agents/scripts/validate_calm_architecture.sh`](.agents/scripts/validate_calm_architecture.sh) (`sinfallas/base-node-ionic:latest`), [`scripts/actualizar-grafos-graphify.sh`](scripts/actualizar-grafos-graphify.sh) (`sinfallas/remote-graphify:latest`), [`scripts/auditar-pagespeed.sh`](scripts/auditar-pagespeed.sh) (`sinfallas/base-python-uv:latest`) y [`scripts/{verificar-secretos,audit-edge,make-docker}.sh`](scripts/verificar-secretos.sh) (`sinfallas/base-bash-qa:latest`), evitando fallos `not found` en GitHub Actions al reconstruirse las imágenes base.
 
 ---
