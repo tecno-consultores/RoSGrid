@@ -6,7 +6,7 @@
 LC_ALL=C
 set -euo pipefail
 
-BASH_QA_IMAGE="${QA_BASH_IMAGE:-sinfallas/base-bash-qa@sha256:9aa9aff39303b33268917378585f1706cfec079a02aaabc6bf29c8df2cd5059d}"
+BASH_QA_IMAGE="${QA_BASH_IMAGE:-sinfallas/base-bash-qa:latest}"
 QA_DOCKERENV_FILE="${QA11X_DOCKERENV_PATH:-/.dockerenv}"
 CALLER_PWD="$(pwd -P)"
 if command -v git >/dev/null 2>&1 && git -c safe.directory='*' rev-parse --show-toplevel >/dev/null 2>&1; then

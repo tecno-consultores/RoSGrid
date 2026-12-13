@@ -6,7 +6,8 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
-Sin cambios pendientes posteriores a la versión `1.5.0`.
+### Fixed
+- **Imágenes operativas `sinfallas/*:latest` en scripts de gobernanza y CI:** Reemplazo de digests `@sha256:` rotados en [`.agents/scripts/validate_calm_architecture.sh`](.agents/scripts/validate_calm_architecture.sh) (`sinfallas/base-node-ionic:latest`), [`scripts/actualizar-grafos-graphify.sh`](scripts/actualizar-grafos-graphify.sh) (`sinfallas/remote-graphify:latest`), [`scripts/auditar-pagespeed.sh`](scripts/auditar-pagespeed.sh) (`sinfallas/base-python-uv:latest`) y [`scripts/{verificar-secretos,audit-edge,make-docker}.sh`](scripts/verificar-secretos.sh) (`sinfallas/base-bash-qa:latest`), evitando fallos `not found` en GitHub Actions al reconstruirse las imágenes base.
 
 ---
 

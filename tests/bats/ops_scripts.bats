@@ -112,3 +112,20 @@ EOF
   grep -qF -- "-e QA_TEST_PROP" "${dlog}"
   ! grep -qF "apk add" "${dlog}"
 }
+
+@test "scripts operativos y CALM: usan etiquetas sinfallas/*:latest sin digests sha256 caducables" {
+  grep -qF 'sinfallas/base-node-ionic:latest' "${REPO_ROOT}/.agents/scripts/validate_calm_architecture.sh"
+  grep -qF 'sinfallas/remote-graphify:latest' "${REPO_ROOT}/scripts/actualizar-grafos-graphify.sh"
+  grep -qF 'sinfallas/base-python-uv:latest' "${REPO_ROOT}/scripts/auditar-pagespeed.sh"
+  grep -qF 'sinfallas/base-bash-qa:latest' "${REPO_ROOT}/scripts/verificar-secretos.sh"
+  grep -qF 'sinfallas/base-bash-qa:latest' "${REPO_ROOT}/scripts/audit-edge.sh"
+  grep -qF 'sinfallas/base-bash-qa:latest' "${REPO_ROOT}/scripts/make-docker.sh"
+
+  ! grep -qE 'sinfallas/[^"[:space:]]+@sha256:' \
+    "${REPO_ROOT}/.agents/scripts/validate_calm_architecture.sh" \
+    "${REPO_ROOT}/scripts/actualizar-grafos-graphify.sh" \
+    "${REPO_ROOT}/scripts/auditar-pagespeed.sh" \
+    "${REPO_ROOT}/scripts/verificar-secretos.sh" \
+    "${REPO_ROOT}/scripts/audit-edge.sh" \
+    "${REPO_ROOT}/scripts/make-docker.sh"
+}
