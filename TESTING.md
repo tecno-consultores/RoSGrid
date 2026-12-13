@@ -2,8 +2,8 @@
 
 **Licencia:** GPL-3.0-only  
 **Estándar Aplicado:** QA Testing Blueprints (Nivel 11X)  
-**Versión Vigente:** `1.4.1` (`2026-12-06`)  
-**Estado Actual:** Hitos 0 al 29, **Hito 31 (`Spec 119` / `v1.4.0`)**, **Parche de Mantenimiento y Validación EVE-NG (`v1.4.1`)** y **Hito 32.1–32.2 (`SPEC-OLA0-HARDENING-RLS-QA` — Ola 0A + Ola 0B, `14/14` requisitos `PASS`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 están **PASSED**; en **Hito 32**, permanecen planificadas las Olas 1A, 1B y 1C.
+**Versión Vigente:** `1.5.0` (`2026-12-13`)  
+**Estado Actual:** Hitos 0 al 29, **Hito 31 (`Spec 119` / `v1.4.0`)**, **Parche EVE-NG (`v1.4.1`)** y **Hito 32.1–32.2 (`SPEC-OLA0-HARDENING-RLS-QA` — Ola 0A + Ola 0B, `14/14` requisitos `PASS` + remediación `orjson` `PYSEC-2026-4403..4406` en `v1.5.0`)** COMPLETADOS y certificados en Docker efímero. En el **Hito 30 (`v1.3.0`)**, Olas 1–4 y las compuertas principales de Gate 4 están **PASSED**; en **Hito 32**, permanecen planificadas las Olas 1A, 1B y 1C.
 > **Archivo Histórico de Certificación (`Hitos 15 al 29`):** Consulta los reportes históricos detallados en [`docs/archive/TESTING_HISTORICO.md`](docs/archive/TESTING_HISTORICO.md).
 
 ---

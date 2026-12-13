@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:a1596c1d-d17a-4caf-acc9-6ff317752939",
+  "serialNumber": "urn:uuid:eacf20de-2110-451c-870b-954f18890ae3",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-13T14:18:10+00:00",
+    "timestamp": "2026-12-13T14:33:15+00:00",
     "tools": {
       "components": [
         {
@@ -20,7 +20,7 @@
       ]
     },
     "component": {
-      "bom-ref": "b05b4476-0db5-4ed8-8bd8-71cfc982d17c",
+      "bom-ref": "426fa13c-e896-4ce7-a3b1-2cbb1d475423",
       "type": "application",
       "name": "/workspace",
       "properties": [
@@ -33,22 +33,7 @@
   },
   "components": [
     {
-      "bom-ref": "616781fb-e968-40fd-97eb-7c4504803a34",
-      "type": "application",
-      "name": "vue3/pnpm-lock.yaml",
-      "properties": [
-        {
-          "name": "aquasecurity:trivy:Class",
-          "value": "lang-pkgs"
-        },
-        {
-          "name": "aquasecurity:trivy:Type",
-          "value": "pnpm"
-        }
-      ]
-    },
-    {
-      "bom-ref": "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c",
+      "bom-ref": "21fe4e01-6c29-4a97-8a98-ff5638c460d4",
       "type": "application",
       "name": "fastapi/uv.lock",
       "properties": [
@@ -59,6 +44,21 @@
         {
           "name": "aquasecurity:trivy:Type",
           "value": "uv"
+        }
+      ]
+    },
+    {
+      "bom-ref": "28e5f7b8-63a1-4635-b27b-9f01dac9c7b9",
+      "type": "application",
+      "name": "vue3/pnpm-lock.yaml",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pnpm"
         }
       ]
     },
@@ -2900,15 +2900,15 @@
       ]
     },
     {
-      "bom-ref": "pkg:pypi/rosgrid-backend@1.4.1",
+      "bom-ref": "pkg:pypi/rosgrid-backend@1.5.0",
       "type": "library",
       "name": "rosgrid-backend",
-      "version": "1.4.1",
-      "purl": "pkg:pypi/rosgrid-backend@1.4.1",
+      "version": "1.5.0",
+      "purl": "pkg:pypi/rosgrid-backend@1.5.0",
       "properties": [
         {
           "name": "aquasecurity:trivy:PkgID",
-          "value": "rosgrid-backend@1.4.1"
+          "value": "rosgrid-backend@1.5.0"
         },
         {
           "name": "aquasecurity:trivy:PkgType",
@@ -3429,7 +3429,13 @@
   ],
   "dependencies": [
     {
-      "ref": "616781fb-e968-40fd-97eb-7c4504803a34",
+      "ref": "21fe4e01-6c29-4a97-8a98-ff5638c460d4",
+      "dependsOn": [
+        "pkg:pypi/rosgrid-backend@1.5.0"
+      ]
+    },
+    {
+      "ref": "28e5f7b8-63a1-4635-b27b-9f01dac9c7b9",
       "dependsOn": [
         "pkg:npm/leaflet@1.9.4",
         "pkg:npm/pinia@2.3.1",
@@ -3440,16 +3446,10 @@
       ]
     },
     {
-      "ref": "b05b4476-0db5-4ed8-8bd8-71cfc982d17c",
+      "ref": "426fa13c-e896-4ce7-a3b1-2cbb1d475423",
       "dependsOn": [
-        "616781fb-e968-40fd-97eb-7c4504803a34",
-        "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c"
-      ]
-    },
-    {
-      "ref": "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c",
-      "dependsOn": [
-        "pkg:pypi/rosgrid-backend@1.4.1"
+        "21fe4e01-6c29-4a97-8a98-ff5638c460d4",
+        "28e5f7b8-63a1-4635-b27b-9f01dac9c7b9"
       ]
     },
     {
@@ -4423,7 +4423,7 @@
       ]
     },
     {
-      "ref": "pkg:pypi/rosgrid-backend@1.4.1",
+      "ref": "pkg:pypi/rosgrid-backend@1.5.0",
       "dependsOn": [
         "pkg:pypi/alembic@1.20.0",
         "pkg:pypi/argon2-cffi@25.1.0",

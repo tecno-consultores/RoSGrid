@@ -16,7 +16,7 @@ LC_ALL=C
 set -euo pipefail
 
 QA_DOCKERENV_FILE="${QA11X_DOCKERENV_PATH:-/.dockerenv}"
-BASH_QA_IMAGE="${QA_BASH_IMAGE:-sinfallas/base-bash-qa@sha256:2d1f579e20ef384e85da839304dbae2d28231fcdc893c21cbe79861b44d675a7}"
+BASH_QA_IMAGE="${QA_BASH_IMAGE:-sinfallas/base-bash-qa@sha256:9aa9aff39303b33268917378585f1706cfec079a02aaabc6bf29c8df2cd5059d}"
 CURL_BIN="${CURL_BIN:-curl}"
 EDGE_MISSING_ASSET_PROBE="${EDGE_MISSING_ASSET_PROBE:-/assets/__audit_missing_probe__.js}"
 EDGE_NO_CACHE_PATHS="${EDGE_NO_CACHE_PATHS:-}"

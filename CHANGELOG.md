@@ -6,6 +6,12 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
 
 ## [Unreleased]
 
+Sin cambios pendientes posteriores a la versión `1.5.0`.
+
+---
+
+## [1.5.0] - 2026-12-13
+
 ### Security
 - **Remediación `orjson` (`PYSEC-2026-4403`, `PYSEC-2026-4404`, `PYSEC-2026-4405`, `PYSEC-2026-4406`) y limpieza Bandit `B110`:**
   - Eliminación total de `orjson` (`3.13.0`, sin parche upstream) de [`fastapi/pyproject.toml`](fastapi/pyproject.toml), [`fastapi/uv.lock`](fastapi/uv.lock), [`docs/examples/fastapi/pyproject.toml.example`](docs/examples/fastapi/pyproject.toml.example) y regeneración del SBOM CycloneDX [`docs/sbom/rosgrid-sbom.cdx.json`](docs/sbom/rosgrid-sbom.cdx.json).
@@ -37,6 +43,9 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo sigu
   - **Estabilidad ante Reinicios de KeyDB Volátil (`--appendonly no --save ""`):** `_resolve_persistent_instance_id()` deriva ahora el hash irreversible `HMAC-SHA256` a partir del `system_identifier` inmutable del clúster PostgreSQL 17 (`SELECT system_identifier::text FROM pg_control_system()`), evitando la duplicación de instancias activas tras reinicios de KeyDB y usando `SET ... NX` atómico únicamente como fallback si PostgreSQL no está disponible.
   - **Preservación de `last_sent_at` y Recálculo Vivo de `fleet_bucket`:** `send_telemetry_heartbeat_once()` devuelve `delivered: bool` y `last_attempt_at`, emite `logger.warning` ante rechazos remotos (`HTTP >= 400`) y evita sobrescribir `last_sent_at` cuando un latido falla (`offline_skipped` o `http_4xx`/`http_5xx`); `get_telemetry_beacon_status()` recalcula siempre `fleet_bucket` desde el conteo vivo de routers en `PRODUCTION`.
   - **Eliminación de Falsos Positivos en `/admin/tenants` (`TenantsManagementView.vue`):** La tarjeta muestra `DESACTIVADO` (en lugar de `FAIL-SILENT`) y deshabilita `#btn-trigger-beacon` cuando `ROSGRID_TELEMETRY_BEACON_ENABLED=false`, despliega estado de entrega legible en `.beacon-delivery-status` sin códigos crudos y muestra banner de error real (`.banner--error`) en lugar de éxito verde si la entrega remota falla o está desactivada.
+
+### Changed
+- **Corte Formal de Release `1.5.0` (`2026-12-13`):** Actualización SSOT de versión a `1.5.0` en `fastapi/pyproject.toml`, `fastapi/uv.lock`, `fastapi/src/core/config.py`, `vue3/package.json`, `vue3/src/stores/useVersionCheckStore.ts`, `vue3/src/views/LoginView.vue`, `.env.example`, `docker-compose.prod.yml`, `scripts/{build,generar-sbom-cyclonedx,instalar-rosgrid}.sh`, actualización de digest rotado `sinfallas/base-bash-qa@sha256:9aa9aff3...` en `scripts/{verificar-secretos,audit-edge,make-docker}.sh`, pruebas unitarias/Karate BDD/BATS, espejos `docs/examples/`, `SECURITY.md`, `architecture/rosgrid.calm.json`, manuales vigentes, SBOM CycloneDX `1.7` (`pkg:pypi/rosgrid-backend@1.5.0`, sin `orjson`), grafos AST Graphify y publicación multi-arquitectura (`linux/amd64`, `linux/arm64`) en Docker Hub (`sinfallas/rosgrid-backend:1.5.0` y `sinfallas/rosgrid-frontend:1.5.0`).
 
 ---
 

@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 CURRENT_PWD="$(pwd -P)"
-MAKE_DOCKER_IMAGE="${MAKE_DOCKER_IMAGE:-sinfallas/base-bash-qa@sha256:2d1f579e20ef384e85da839304dbae2d28231fcdc893c21cbe79861b44d675a7}"
+MAKE_DOCKER_IMAGE="${MAKE_DOCKER_IMAGE:-sinfallas/base-bash-qa@sha256:9aa9aff39303b33268917378585f1706cfec079a02aaabc6bf29c8df2cd5059d}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "❌ Error: Docker no está instalado o no se encuentra en el PATH." >&2
