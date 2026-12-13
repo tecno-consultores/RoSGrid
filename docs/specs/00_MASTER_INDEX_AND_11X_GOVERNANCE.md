@@ -128,7 +128,7 @@ rosgrid/
 │   ├── Dockerfile                           # Imagen multi-stage no-root para sinfallas/rosgrid-backend
 │   ├── docker-compose.qa.yml                # Orquestador efímero 11X para Backend (con KeyDB)
 │   ├── Makefile                             # Comandos: qa-lint, qa-unit, qa-mutation, qa-all, clean-cache
-│   ├── pyproject.toml                       # Dependencias de producción (orjson, uvloop) + QA 11X
+│   ├── pyproject.toml                       # Dependencias de producción (uvloop, httptools) + QA 11X
 │   ├── tox.ini                              # Matriz de validación y Radon (CC < C, MI >= B)
 │   ├── alembic.ini                          # Configuración de migraciones PostgreSQL
 │   ├── locustfile.py                        # Pruebas de estrés y caos para RoSGrid
@@ -136,7 +136,7 @@ rosgrid/
 │   │   └── entrypoint.sh                    # Arranque con pg_advisory_lock + alembic upgrade head + uvicorn (uvloop)
 │   ├── migrations/                          # Versiones de esquema Alembic (RLS + WORM + BRIN)
 │   ├── src/
-│   │   ├── main.py                          # App FastAPI (ORJSONResponse) + /metrics + Swagger Off en prod
+│   │   ├── main.py                          # App FastAPI (JSONResponse) + /metrics + Swagger Off en prod
 │   │   ├── core/                            # Config, Seguridad, Criptografía AES-256-GCM, CSRF, TOTP, Auditoría
 │   │   ├── db/                              # Engine Async SQLAlchemy, Sesión, Contexto RLS Multi-Tenant
 │   │   ├── redis_layer/                     # Cliente KeyDB/RESP, Idempotencia, Sesiones Kill-Switch, Pipelines Monitor

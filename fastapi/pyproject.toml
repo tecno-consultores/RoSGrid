@@ -27,7 +27,6 @@ dependencies = [
     "pyotp>=2.9.0",
     "PyJWT>=2.9.0",
     "python-multipart>=0.0.12",
-    "orjson>=3.10.7",
     "uvloop>=0.20.0",
     "httptools>=0.6.1",
     "prometheus-fastapi-instrumentator>=7.0.0",

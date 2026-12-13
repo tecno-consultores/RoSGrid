@@ -11,7 +11,7 @@ Backend: [![Descargas de Docker](https://img.shields.io/docker/pulls/sinfallas/r
 
 **Sitio Oficial:** [https://rosgrid.net](https://rosgrid.net)  
 **Licencia:** GNU General Public License v3.0 (GPL-3.0-only)  
-**Stack Principal:** FastAPI (Python 3.15 + `orjson` + `uvloop`) + Vue 3 (TypeScript / Pinia / Node.js 26 LTS) + PostgreSQL 17 (RLS + BRIN) + KeyDB Multi-Hilo (Compatible DragonflyDB)  
+**Stack Principal:** FastAPI (Python 3.15 + `uvloop`) + Vue 3 (TypeScript / Pinia / Node.js 26 LTS) + PostgreSQL 17 (RLS + BRIN) + KeyDB Multi-Hilo (Compatible DragonflyDB)  
 **Calidad y Seguridad:** Certificado bajo el Estándar Corporativo **[QA 11X](https://github.com/tecno-consultores/qa-testing-blueprints)**
 
 ---
@@ -42,7 +42,7 @@ flowchart TB
 
     subgraph "Núcleo de Aplicación RoSGrid"
         SPA["🌐 Frontend: Vue 3 + TS + Pinia<br>Tabs KeepAlive :max=5 | Canvas 2D | Virtual Scroll"]
-        API["⚡ Backend: FastAPI Async + orjson + uvloop<br>11 Roles RBAC (Paridad 11×30 FE/BE) | Maker-Checker (202) | Safe Mode (60s)"]
+        API["⚡ Backend: FastAPI Async + uvloop<br>11 Roles RBAC (Paridad 11×30 FE/BE) | Maker-Checker (202) | Safe Mode (60s)"]
     end
 
     subgraph "Capa de Datos y Memoria"

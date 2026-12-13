@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:c6e637c7-5d7c-417c-b39f-9e7329c42de6",
+  "serialNumber": "urn:uuid:a1596c1d-d17a-4caf-acc9-6ff317752939",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-06T17:40:43+00:00",
+    "timestamp": "2026-12-13T14:18:10+00:00",
     "tools": {
       "components": [
         {
@@ -20,7 +20,7 @@
       ]
     },
     "component": {
-      "bom-ref": "ef47ca56-5e5b-4390-a991-32e4b103b192",
+      "bom-ref": "b05b4476-0db5-4ed8-8bd8-71cfc982d17c",
       "type": "application",
       "name": "/workspace",
       "properties": [
@@ -33,22 +33,7 @@
   },
   "components": [
     {
-      "bom-ref": "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
-      "type": "application",
-      "name": "fastapi/uv.lock",
-      "properties": [
-        {
-          "name": "aquasecurity:trivy:Class",
-          "value": "lang-pkgs"
-        },
-        {
-          "name": "aquasecurity:trivy:Type",
-          "value": "uv"
-        }
-      ]
-    },
-    {
-      "bom-ref": "6de6248e-3f7e-43ee-b2e6-a3726fd2811f",
+      "bom-ref": "616781fb-e968-40fd-97eb-7c4504803a34",
       "type": "application",
       "name": "vue3/pnpm-lock.yaml",
       "properties": [
@@ -59,6 +44,21 @@
         {
           "name": "aquasecurity:trivy:Type",
           "value": "pnpm"
+        }
+      ]
+    },
+    {
+      "bom-ref": "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c",
+      "type": "application",
+      "name": "fastapi/uv.lock",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "uv"
         }
       ]
     },
@@ -2169,23 +2169,6 @@
       ]
     },
     {
-      "bom-ref": "pkg:pypi/orjson@3.13.0",
-      "type": "library",
-      "name": "orjson",
-      "version": "3.13.0",
-      "purl": "pkg:pypi/orjson@3.13.0",
-      "properties": [
-        {
-          "name": "aquasecurity:trivy:PkgID",
-          "value": "orjson@3.13.0"
-        },
-        {
-          "name": "aquasecurity:trivy:PkgType",
-          "value": "uv"
-        }
-      ]
-    },
-    {
       "bom-ref": "pkg:pypi/packageurl-python@0.17.6",
       "type": "library",
       "name": "packageurl-python",
@@ -3446,13 +3429,7 @@
   ],
   "dependencies": [
     {
-      "ref": "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
-      "dependsOn": [
-        "pkg:pypi/rosgrid-backend@1.4.1"
-      ]
-    },
-    {
-      "ref": "6de6248e-3f7e-43ee-b2e6-a3726fd2811f",
+      "ref": "616781fb-e968-40fd-97eb-7c4504803a34",
       "dependsOn": [
         "pkg:npm/leaflet@1.9.4",
         "pkg:npm/pinia@2.3.1",
@@ -3463,10 +3440,16 @@
       ]
     },
     {
-      "ref": "ef47ca56-5e5b-4390-a991-32e4b103b192",
+      "ref": "b05b4476-0db5-4ed8-8bd8-71cfc982d17c",
       "dependsOn": [
-        "262e8fa9-6907-4954-9f1a-0d1b333a49ff",
-        "6de6248e-3f7e-43ee-b2e6-a3726fd2811f"
+        "616781fb-e968-40fd-97eb-7c4504803a34",
+        "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c"
+      ]
+    },
+    {
+      "ref": "d5a36ad4-cd2b-41d2-a36c-7e4637210a1c",
+      "dependsOn": [
+        "pkg:pypi/rosgrid-backend@1.4.1"
       ]
     },
     {
@@ -4193,10 +4176,6 @@
       ]
     },
     {
-      "ref": "pkg:pypi/orjson@3.13.0",
-      "dependsOn": []
-    },
-    {
       "ref": "pkg:pypi/packageurl-python@0.17.6",
       "dependsOn": []
     },
@@ -4458,7 +4437,6 @@
         "pkg:pypi/locust@2.46.7",
         "pkg:pypi/mutmut@3.8.0",
         "pkg:pypi/mypy@2.4.0",
-        "pkg:pypi/orjson@3.13.0",
         "pkg:pypi/pip-audit@2.10.1",
         "pkg:pypi/prometheus-client@0.26.0",
         "pkg:pypi/prometheus-fastapi-instrumentator@8.1.0",

@@ -2,12 +2,12 @@
 # Copyright (C) 2026 Jesus Palencia <sinfallas@gmail.com> (Creado en Tecno Consultores)
 """Guardia ASGI puro contra bytes NUL (\\x00) en ruta, query y cuerpo de petición."""
 
+import json
 import re
 from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qsl, unquote
 
-import orjson
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -124,8 +124,8 @@ def _inspect_json_bytes(body: bytes) -> list[str | int] | None:
     if b"\x00" in body:
         return ["body"]
     try:
-        parsed = orjson.loads(body)
-    except (orjson.JSONDecodeError, ValueError):
+        parsed = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
     return _find_nul_in_json_value(parsed)
 

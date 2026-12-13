@@ -731,7 +731,7 @@ RoSGrid almacena la respuesta en KeyDB durante 120 segundos. Las peticiones idé
 
 ## 3. Especificación de Canales WebSocket (`/ws/v1/*`)
 
-Los canales WebSocket de RoSGrid requieren pasar la cookie `__Host-rg_at` durante el apretón de manos inicial (`Upgrade: websocket`) y operan frames codificados en JSON ultrarrápido con **`orjson`**.
+Los canales WebSocket de RoSGrid requieren pasar la cookie `__Host-rg_at` durante el apretón de manos inicial (`Upgrade: websocket`) y operan frames codificados en JSON estricto (RFC 8259).
 
 ### 3.0 Seguridad Pre-Handshake y Mitigación Anti-CSWSH
 
@@ -772,8 +772,8 @@ flowchart TD
 
     KeyDBEvents -.->|Mensajes PubSub| WSHub
     KeyDBTelemetry -.->|Ticks cada 2s| WSHub
-    WSHub -.->|Frames JSON orjson| NOC
-    WSHub -.->|Frames JSON orjson| LiveTab
+    WSHub -.->|Frames JSON| NOC
+    WSHub -.->|Frames JSON| LiveTab
 ```
 
 ### 3.1 Canal de Telemetría en Vivo de Router

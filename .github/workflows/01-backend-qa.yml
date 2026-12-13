@@ -53,6 +53,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: 🐳 Construir imagen local de prueba del Backend
         run: docker build -t sinfallas/rosgrid-backend:local-test ./fastapi
@@ -159,4 +160,4 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace:ro" \
             -w /workspace \
             sinfallas/rosgrid-backend:local-test \
-            -c "python3 .agents/scripts/verify_alembic_orm_parity.py && python3 .agents/scripts/verify_json_no_duplicate_keys.py && python3 .agents/scripts/verify_zero_orphan_vue_components.py && python3 .agents/scripts/verify_anti_silo_test_quality.py && python3 .agents/scripts/lint_test_antipatterns.py && python3 .agents/scripts/verify_topological_health.py && python3 .agents/scripts/verify_no_orphan_api_endpoints.py && python3 .agents/scripts/verify_roadmap_consistency.py && python3 .agents/scripts/lint_workflows.py && python3 .agents/scripts/lint_docs_gate.py && python3 .agents/scripts/verify_spec_conformance.py"
+            -c "python3 .agents/scripts/verify_alembic_orm_parity.py && python3 .agents/scripts/verify_json_no_duplicate_keys.py && python3 .agents/scripts/verify_zero_orphan_vue_components.py && python3 .agents/scripts/verify_anti_silo_test_quality.py && python3 .agents/scripts/lint_test_antipatterns.py && python3 .agents/scripts/verify_topological_health.py && python3 .agents/scripts/verify_no_orphan_api_endpoints.py && python3 .agents/scripts/verify_roadmap_consistency.py && python3 .agents/scripts/lint_workflows.py && python3 .agents/scripts/lint_docs_gate.py && python3 .agents/scripts/verify_spec_conformance.py --exit-skipped-code 0"

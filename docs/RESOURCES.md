@@ -49,7 +49,7 @@ Este documento centraliza las referencias técnicas, imágenes oficiales de Dock
 
 | Imagen en Docker Hub / Registro | Rol en el Ecosistema RoSGrid |
 | :--- | :--- |
-| `sinfallas/rosgrid-backend:latest` | Imagen oficial inmutable de producción para `rosgrid-api` y `rosgrid-worker` (usuario no-root `10001`, `uvloop` + `orjson`). |
+| `sinfallas/rosgrid-backend:latest` | Imagen oficial inmutable de producción para `rosgrid-api` y `rosgrid-worker` (usuario no-root `10001`, `uvloop`). |
 | `sinfallas/rosgrid-frontend:latest` | Imagen oficial inmutable de producción para `rosgrid-ui` sobre Nginx endurecido no-root (`8080`). |
 | `eqalpha/keydb:alpine` | Motor en memoria **Multi-Hilo predeterminado** (`--server-threads 2`, ~35 MB RAM, licencia BSD-3-Clause). |
 | `docker.dragonflydb.io/dragonflydb/dragonfly:v1.26.2` | Perfil opcional de **Alto Rendimiento** (*Shared-Nothing* `io_uring`) para flotas masivas ISP (> 300–500 routers). |

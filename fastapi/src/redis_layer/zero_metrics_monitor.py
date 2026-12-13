@@ -216,7 +216,7 @@ async def write_monitoring_state_pipeline(
                 pipe.expire(telem_key, min(ttl_seconds, 300))
             await pipe.execute()
             return
-    except Exception as exc:  # nosec B110
+    except Exception as exc:
         logger.debug("Fallback en write_monitoring_state_pipeline para %s/%s: %s", tenant_id, router_id, exc)
     await _write_monitoring_state_fallback(
         redis,

@@ -8,7 +8,6 @@ from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
 import jwt
-import orjson
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
@@ -482,11 +481,17 @@ def build_audit_actor(claims: dict[str, Any], request: Any = None) -> dict[str, 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 
+def _reject_non_rfc8259_constant(token: str) -> Any:
+    """Rechaza constantes JSON fuera de RFC 8259 (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Constante JSON no permitida por RFC 8259: {token}")
+
+
 async def parse_strict_json_object(request: Request) -> dict[str, Any]:
     """Parsea el cuerpo JSON siguiendo estrictamente RFC 8259 (rechaza NaN/Infinity y cuerpos no-objeto)."""
     try:
-        body = orjson.loads(await request.body())
-    except (orjson.JSONDecodeError, ValueError, UnicodeDecodeError) as exc:
+        raw_body = (await request.body()).decode("utf-8")
+        body = json.loads(raw_body, parse_constant=_reject_non_rfc8259_constant)
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise HTTPException(
             status_code=422,
             detail="JSON inválido o malformado.",

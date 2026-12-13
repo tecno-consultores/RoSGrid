@@ -93,7 +93,7 @@ flowchart LR
     end
 
     ROS --> Collector
-    WS_Server -.->|Frames orjson| WS_Client
+    WS_Server -.->|Frames JSON| WS_Client
 ```
 
 RoSGrid implementa una arquitectura de cero costo de renderizado:
